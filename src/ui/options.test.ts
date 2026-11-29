@@ -143,3 +143,19 @@ describe('the three options on the create step', () => {
         expect($('.opts').lastElementChild).toBe($('.opt-btns'));
     });
 });
+
+describe('the wrapper picker on the create step', () => {
+    it('fetches each case\'s small picture itself: none is left to the browser\'s lazy loading', async () => {
+        // Without an observer every case is filled at once, as it is when a case nears the view.
+        vi.stubGlobal('IntersectionObserver', undefined);
+        try {
+            await toCreate();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+        const stills = all<HTMLImageElement>('.case-art img');
+        expect(stills.length).toBeGreaterThan(10);
+        // A lazy picture with no height yet stands outside its case's window and is never fetched.
+        for (const img of stills) expect(img.getAttribute('loading')).toBeNull();
+    });
+});

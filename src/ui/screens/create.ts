@@ -527,7 +527,10 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const fillCase = (c: (typeof cases)[number]): void => {
         if (c.card || disposed) return;
         // A small picture of the wrapper, closed: 24 mounted scenes are more than a phone's browser will hold.
-        c.card = { el: h('div', { class: 'stage-card' }, h('img', { class: 'door-still', src: thumbUrl(c.def.id), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' })), handle: null, overlay: h('div', null), destroy() {} };
+        // Fetched at once: the case is filled only when it nears the view (`seen`), which is all the waiting there
+        // is to do. The browser's own lazy loading must not be asked for here. Until the picture has arrived its box
+        // has no height and stands above the case's window, where the browser takes it for out of sight for good.
+        c.card = { el: h('div', { class: 'stage-card' }, h('img', { class: 'door-still', src: thumbUrl(c.def.id), alt: '', decoding: 'async', draggable: 'false' })), handle: null, overlay: h('div', null), destroy() {} };
         c.art.append(c.card.el);
     };
     const seen =
