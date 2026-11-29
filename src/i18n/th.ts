@@ -374,6 +374,8 @@ export const th: Record<keyof typeof vi, string> = {
     'pkg.many.none': "ของขวัญทุกชิ้นในลิงก์นี้มีคนนำไปแล้ว",
     'pkg.many.left.short': "เหลือ {k}/{n} ชิ้น",
     'pkg.many.none.short': "ของขวัญหมดแล้ว",
+    'pkg.check.reading': "กำลังตรวจว่าของขวัญยังอยู่ไหม…",
+    'pkg.check.there': "ของขวัญยังอยู่",
     'sent.group.title': "ของขวัญ {n} ชิ้นที่สร้างพร้อมกัน",
     'sent.group.left': "ยังไม่มีคนนำไป {k} จาก {n} ชิ้น",
     'sent.group.reading': "กำลังอ่านของขวัญ…",

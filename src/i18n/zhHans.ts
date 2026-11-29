@@ -374,6 +374,8 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'pkg.many.none': "这个链接里的礼物都已被领走。",
     'pkg.many.left.short': "还剩 {k}/{n} 份",
     'pkg.many.none.short': "礼物已领完",
+    'pkg.check.reading': "正在查看礼物是否还在…",
+    'pkg.check.there': "礼物还在",
     'sent.group.title': "一起创建的 {n} 份礼物",
     'sent.group.left': "{n} 份中有 {k} 份还没被领走",
     'sent.group.reading': "正在读取礼物…",

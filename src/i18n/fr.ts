@@ -374,6 +374,8 @@ export const fr: Record<keyof typeof vi, string> = {
     'pkg.many.none': "Tous les cadeaux de ce lien ont déjà été récupérés.",
     'pkg.many.left.short': "Encore {k}/{n} cadeaux",
     'pkg.many.none.short': "Plus aucun cadeau",
+    'pkg.check.reading': "Vérification : le cadeau est-il encore là ?…",
+    'pkg.check.there': "Le cadeau est encore là",
     'sent.group.title': "{n} cadeaux créés ensemble",
     'sent.group.left': "Pas encore récupérés : {k} sur {n}",
     'sent.group.reading': "Lecture des cadeaux…",

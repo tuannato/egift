@@ -374,6 +374,8 @@ export const ko: Record<keyof typeof vi, string> = {
     'pkg.many.none': "이 링크의 선물은 모두 이미 가져갔어요.",
     'pkg.many.left.short': "남은 선물 {k}/{n}",
     'pkg.many.none.short': "선물이 모두 나갔습니다",
+    'pkg.check.reading': "선물이 남아 있는지 확인하는 중…",
+    'pkg.check.there': "선물이 아직 있습니다",
     'sent.group.title': "함께 만든 선물 {n}개",
     'sent.group.left': "{n}개 중 {k}개 아직 안 가져감",
     'sent.group.reading': "선물을 읽는 중…",

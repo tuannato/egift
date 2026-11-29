@@ -1082,3 +1082,11 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 .many-text { min-width: 0; }
 .many-left[data-none="yes"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); box-shadow: inset 0 0 0 1.5px var(--danger); }
 .many-left[data-none="yes"] .many-dot { box-shadow: inset 0 0 0 1.5px var(--danger); }
+
+/* The network is being asked: the pill is grey and its dots breathe. */
+.many-left[data-state="reading"] { color: var(--dim); background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 25%, transparent); font-weight: 600; }
+.many-left[data-state="reading"] .many-dot { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 30%, transparent); animation: many-wait 1.2s ease-in-out infinite; }
+.many-left[data-state="reading"] .many-dot:nth-child(3n + 2) { animation-delay: 0.2s; }
+.many-left[data-state="reading"] .many-dot:nth-child(3n) { animation-delay: 0.4s; }
+@keyframes many-wait { 50% { background: color-mix(in srgb, var(--ink) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .many-left[data-state="reading"] .many-dot { animation: none; } }

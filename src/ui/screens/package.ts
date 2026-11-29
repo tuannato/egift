@@ -148,11 +148,27 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     const leftDots = h('span', { class: 'many-dots', 'aria-hidden': 'true' });
     const leftText = h('span', { class: 'many-text' });
     const left = h('p', { class: 'many-left', role: 'status', 'aria-live': 'polite', hidden: true }, leftDots, leftText);
+    /**
+     * What the pill says while the network is asked: grey, with the words "checking". `dots` is how many gifts the
+     * link names (none for a link to one gift). Said only while nothing is known yet: a later look changes nothing
+     * on screen until it has an answer.
+     */
+    const showReading = (dots: number): void => {
+        leftDots.replaceChildren(...Array.from({ length: dots }, () => h('span', { class: 'many-dot', 'data-on': 'no' })));
+        leftDots.hidden = dots === 0;
+        leftText.textContent = t('pkg.check.reading');
+        left.removeAttribute('aria-label');
+        left.dataset.none = 'no';
+        left.dataset.state = 'reading';
+        left.hidden = false;
+    };
+    let known = false;
     let counting = 0;
     async function countLeft(): Promise<void> {
         if (link.many !== true || link.spots === undefined) return;
         // A later count wins: an earlier one that comes back after it says nothing.
         const mine = ++counting;
+        if (!known) showReading(link.spots.length);
         let there = 0;
         try {
             // One after another: nine questions at once is nine connections on a phone.
@@ -162,8 +178,8 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                 if (state.kind === 'funded' && state.xecSats >= FLOOR_SATS) there++;
             }
         } catch {
-            // Not known now: nothing is said rather than something wrong.
-            if (mine === counting) left.hidden = true;
+            // Not known now: nothing is said rather than something wrong (what was known before stays).
+            if (mine === counting && !known) left.hidden = true;
             return;
         }
         const n = link.spots.length;
@@ -172,6 +188,9 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         // The pill is short; the whole sentence is what a screen reader says.
         left.setAttribute('aria-label', there === 0 ? t('pkg.many.none') : t('pkg.many.left', { k: there, n }));
         left.dataset.none = there === 0 ? 'yes' : 'no';
+        left.dataset.state = 'known';
+        leftDots.hidden = false;
+        known = true;
         left.hidden = false;
     }
     void countLeft();
@@ -387,15 +406,30 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         if (!spotAddress || !spot) return;
         if (again !== undefined) clearTimeout(again);
         again = undefined;
+        // A link to one gift that names its address: the pill says the network is being asked, then what it said.
+        const single = link.many !== true;
+        if (single && !known) showReading(0);
         let state: Awaited<ReturnType<typeof ctx.chain.read>>;
         try {
             state = await ctx.chain.read(spotAddress);
         } catch {
+            if (single && !known && !disposed) left.hidden = true;
             // The network could not say. What is shown stands; a screen that is waiting for the gift keeps looking.
             if (!disposed && waiting && n < 20) again = setTimeout(() => void lookAhead(n + 1), 15000);
             return;
         }
         if (disposed) return;
+        if (single) {
+            // The gift is there: said in the pill. Gone or not funded yet: the screen itself says so, the pill steps aside.
+            known = state.kind === 'funded';
+            left.hidden = !known;
+            if (known) {
+                leftDots.hidden = true;
+                leftText.textContent = t('pkg.check.there');
+                left.dataset.state = 'known';
+                left.dataset.none = 'no';
+            }
+        }
         if (state.kind !== 'funded') {
             showGone(state.kind === 'taken' ? 'taken' : 'empty');
             // "Not funded yet" can change: the page looks again now and then, quietly, for five minutes.

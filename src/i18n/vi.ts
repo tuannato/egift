@@ -372,6 +372,8 @@ export const vi = {
     'pkg.many.none': "Mọi phần quà trong link này đã được mang về.",
     'pkg.many.left.short': "Còn {k}/{n} phần quà",
     'pkg.many.none.short': "Đã hết quà",
+    'pkg.check.reading': "Đang kiểm tình trạng quà…",
+    'pkg.check.there': "Quà vẫn còn",
     'sent.group.title': "{n} quà tạo cùng lượt",
     'sent.group.left': "Còn {k}/{n} quà chưa ai mang về",
     'sent.group.reading': "Đang đọc trạng thái các quà…",

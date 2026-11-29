@@ -374,6 +374,8 @@ export const id: Record<keyof typeof vi, string> = {
     'pkg.many.none': "Semua hadiah di tautan ini sudah diambil.",
     'pkg.many.left.short': "Sisa {k}/{n} hadiah",
     'pkg.many.none.short': "Hadiah sudah habis",
+    'pkg.check.reading': "Memeriksa apakah hadiah masih ada…",
+    'pkg.check.there': "Hadiah masih ada",
     'sent.group.title': "{n} hadiah dibuat bersamaan",
     'sent.group.left': "{k} dari {n} belum diambil",
     'sent.group.reading': "Membaca hadiah…",

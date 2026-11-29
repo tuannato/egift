@@ -440,6 +440,39 @@ describe('a riddle link that names where the gift is', () => {
         expect(main(app).querySelector('.slide')).not.toBeNull();
     });
 
+    it('while the network is asked the pill says so; then it says the gift is still here, or steps aside when it is not', async () => {
+        const chain = createDemoChain();
+        const { frag } = await spotGift(chain, 'funded');
+        // The network takes a moment to answer.
+        const read = chain.read.bind(chain);
+        chain.read = async (a: string) => (await new Promise(r => setTimeout(r, 80)), read(a));
+        history.replaceState(null, '', '/' + frag);
+        // What the pill said while it was waiting, caught the moment it showed.
+        let seen: { text: string; hidden: boolean; dots: boolean } | null = null;
+        const watch = new MutationObserver(() => {
+            const p = app?.root.querySelector<HTMLElement>('.many-left[data-state="reading"]');
+            if (p && !seen) seen = { text: p.textContent ?? '', hidden: p.hidden, dots: p.querySelector<HTMLElement>('.many-dots')!.hidden };
+        });
+        watch.observe(document.body, { subtree: true, attributes: true, childList: true, characterData: true });
+        app = boot(chain);
+        const pill = (): HTMLElement => app!.root.querySelector<HTMLElement>('.many-left')!;
+        await until(() => app!.root.querySelector('.many-left[data-state="known"]') !== null);
+        watch.disconnect();
+        expect(seen).toEqual({ text: t('pkg.check.reading'), hidden: false, dots: true });
+        expect(pill().textContent).toBe(t('pkg.check.there'));
+        expect(pill().hidden).toBe(false);
+        app.stop();
+        app = null;
+        // Taken: the screen says so itself, and the pill is gone.
+        resetPage('en');
+        const chain2 = createDemoChain({ delayMs: 20 });
+        const gone = await spotGift(chain2, 'taken');
+        history.replaceState(null, '', '/' + gone.frag);
+        app = boot(chain2);
+        await until(() => app!.root.querySelector('.riddle-gone') !== null);
+        expect(app.root.querySelector<HTMLElement>('.many-left')?.hidden ?? true).toBe(true);
+    });
+
     it('a gift already taken, or not funded yet, says so before any answer: no field, no button, the warning', async () => {
         for (const [state, title, next] of [['taken', 'pkg.taken', 'pkg.taken.next'], ['unfunded', 'pkg.empty', 'pkg.empty.next']] as const) {
             resetPage('en');

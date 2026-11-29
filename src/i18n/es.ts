@@ -374,6 +374,8 @@ export const es: Record<keyof typeof vi, string> = {
     'pkg.many.none': "Todos los regalos de este enlace ya fueron retirados.",
     'pkg.many.left.short': "Quedan {k}/{n} regalos",
     'pkg.many.none.short': "No quedan regalos",
+    'pkg.check.reading': "Comprobando si el regalo sigue aquí…",
+    'pkg.check.there': "El regalo sigue aquí",
     'sent.group.title': "{n} regalos creados juntos",
     'sent.group.left': "Sin retirar: {k} de {n}",
     'sent.group.reading': "Leyendo los regalos…",

@@ -374,6 +374,8 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'pkg.many.none': "這個連結裡的禮物都已被領走。",
     'pkg.many.left.short': "還剩 {k}/{n} 份",
     'pkg.many.none.short': "禮物已領完",
+    'pkg.check.reading': "正在查看禮物是否還在…",
+    'pkg.check.there': "禮物還在",
     'sent.group.title': "一起建立的 {n} 份禮物",
     'sent.group.left': "{n} 份中有 {k} 份還沒被領走",
     'sent.group.reading': "正在讀取禮物…",

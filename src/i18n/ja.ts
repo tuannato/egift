@@ -374,6 +374,8 @@ export const ja: Record<keyof typeof vi, string> = {
     'pkg.many.none': "このリンクのギフトはすべて取り出し済みです。",
     'pkg.many.left.short': "残り {k}/{n} 個",
     'pkg.many.none.short': "ギフトはもうありません",
+    'pkg.check.reading': "ギフトが残っているか確認中…",
+    'pkg.check.there': "ギフトはまだあります",
     'sent.group.title': "まとめて作った {n} 個のギフト",
     'sent.group.left': "{n} 個中 {k} 個が未取り出し",
     'sent.group.reading': "ギフトを読み込み中…",

@@ -374,6 +374,8 @@ export const ru: Record<keyof typeof vi, string> = {
     'pkg.many.none': "Все подарки по этой ссылке уже забрали.",
     'pkg.many.left.short': "Осталось {k}/{n} подарков",
     'pkg.many.none.short': "Подарков не осталось",
+    'pkg.check.reading': "Проверяем, на месте ли подарок…",
+    'pkg.check.there': "Подарок ещё на месте",
     'sent.group.title': "Подарки, созданные вместе: {n}",
     'sent.group.left': "Ещё не забрали: {k} из {n}",
     'sent.group.reading': "Читаем подарки…",
