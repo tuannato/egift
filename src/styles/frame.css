@@ -305,6 +305,14 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 .btn-quiet:disabled { border-color: transparent; opacity: 0.5; }
 .btn-reason { margin-top: var(--s2); font-size: var(--t13); line-height: 1.45; color: var(--dim); }
 .btn-reason:empty { display: none; }
+/* Why a button cannot be pressed yet: a quiet line that names the one thing missing, and goes to it when pressed. */
+.reason-go {
+    display: inline-flex; align-items: center; gap: 9px; align-self: flex-start; min-height: 40px; margin-top: var(--s2); padding: 4px 2px;
+    border: 0; border-radius: 6px; background: none; font: 500 14px / 1.4 var(--text); color: var(--ink); text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.reason-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.reason-arrow { flex: none; font: 600 15px / 1 var(--text); color: var(--accent); }
+.reason-text { text-decoration: underline; text-decoration-color: var(--line-strong); text-decoration-thickness: 1px; text-underline-offset: 5px; }
 /* Development only: a demo control that cannot be mistaken for a real one. */
 .btn-demo {
     min-height: 40px; padding: 4px 14px; align-self: flex-start;
@@ -473,6 +481,30 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 }
 .qr-panel .panel-title { text-align: left; }
 .qr-svg { display: block; width: 100%; height: auto; }
+/* The card and the full-screen QR, under the link's own buttons; the warning of the card opens under them. */
+.qr-actions > * + *, .qr-ask > * + * { margin-top: var(--s2); }
+.qr-actions .small:empty { display: none; }
+/* The QR on the whole screen, for the person opposite: white and black, whatever the wrapper wears. */
+.qr-full {
+    position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: #ffffff; color: #14151a; color-scheme: light; overflow: hidden; overscroll-behavior: contain;
+}
+.qr-full-close {
+    position: absolute; top: calc(14px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+    min-height: 44px; padding: 4px 12px; border: 0; background: none; cursor: pointer;
+    font: 500 11px / 1.3 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: #5b6070;
+}
+.qr-full-close:focus-visible { outline: 2px solid #14151a; outline-offset: 2px; }
+.qr-full-mid { display: flex; flex-direction: column; align-items: center; text-align: center; }
+/* As large as the narrower side allows; the code's own quiet zone stays around it. */
+.qr-full-code { width: min(100vw - 16px, 100vh - 176px); width: min(100vw - 16px, 100dvh - 176px); }
+.qr-full-line { margin-top: 6px; font: 500 17px / 1.3 var(--text); color: #14151a; }
+.qr-full .qr-dense { margin-top: 6px; padding: 0 16px; color: #5b6070; text-wrap: balance; }
+/* A phone held sideways: the control stands beside the code, not above it. */
+@media (orientation: landscape) { .qr-full-code { width: min(100vw - 176px, 100vh - 96px); width: min(100vw - 176px, 100dvh - 96px); } }
+/* The page behind does not scroll while it is open. */
+:root.qr-full-on, :root.qr-full-on body { overflow: hidden; }
 
 /* ---------- The ribbon guide glyph ---------- */
 .ribbon { display: inline-flex; flex: none; width: 24px; height: 24px; }
@@ -579,7 +611,26 @@ html { touch-action: pan-x pan-y; }
 .people-sub { font-size: 13px; color: var(--dim); }
 .people[data-open="yes"] .people-sub { display: none; }
 .people-body { display: grid; gap: 12px; padding: 2px 10px 14px; }
-.people-lead, .people-one-hint { margin: 0; }
+.people-lead, .people-one-open, .people-one-status { margin: 0; }
+/* A link each, or one link for all: a switch of two parts, the chosen one filled. */
+.seg { display: flex; gap: 4px; padding: 4px; border-radius: var(--r-field, 14px); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); }
+.seg-part {
+    flex: 1 1 0; min-width: 0; min-height: 42px; padding: 6px 8px; border: 0; border-radius: calc(var(--r-field, 14px) - 4px); background: transparent; color: var(--dim);
+    font: 600 13px / 1.2 var(--text); cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.seg-part[aria-checked="true"] { background: var(--accent); color: var(--on-accent); }
+.seg-part:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.seg-part:disabled { opacity: 0.6; cursor: default; }
+/* The total of the rows, and the two ways to share it out over them. */
+.people-total-block { display: grid; gap: 6px; }
+.people-total-block .label { margin: 0; }
+/* Where the words of the two buttons are long, or the screen narrow, the two go under the box together. */
+.people-total-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.people-total-line .people-amount-box { flex: 1 1 96px; min-width: 96px; }
+.people-splits { flex: none; display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+.people-total-line .people-total { min-height: 46px; padding: 0 44px 0 10px; font-size: 14px; text-align: right; width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+.people-total-line .people-split { flex: none; width: auto; min-height: 46px; padding: 4px 12px; font-size: 13px; white-space: nowrap; }
+.people-total-block .field-msg { margin-top: 0; }
 .people-rows { display: grid; gap: 14px; }
 .people-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 44px; gap: 6px 8px; align-items: center; }
 .people-row .input { min-height: 46px; padding: 0 10px; font-size: 15px; min-width: 0; width: 100%; }

@@ -278,7 +278,7 @@ describe('the riddle lock', () => {
         type(app.root.querySelector('#f-riddle-q') as HTMLInputElement, 'Our café?');
         type(app.root.querySelector('#f-riddle-a') as HTMLInputElement, '   ');
         expect(submit.disabled).toBe(true);
-        expect(app.root.textContent).toContain(t('create.need.riddle'));
+        expect(app.root.textContent).toContain(t('create.need.answer'));
         type(app.root.querySelector('#f-riddle-a') as HTMLInputElement, 'Giảng');
         // The answer is typed twice; a different second answer is not a lock either.
         expect(submit.disabled).toBe(true);

@@ -66,6 +66,8 @@ export const SAFETY_KEYS: readonly Key[] = [
     'pkg.tok.claim',
     'pkg.tok.xec',
     'create.riddle.forget',
+    'people.one.warn',
+    'people.one.lock',
     'created.keepopen',
     'take.xeconly.warn',
     'take.token.wallet',
@@ -77,6 +79,7 @@ export const SAFETY_KEYS: readonly Key[] = [
     'create.truth.3',
     'take.s2',
     'link.qr.warn',
+    'link.card.warn',
     'link.manual',
     'created.startover.unsaved',
 ];

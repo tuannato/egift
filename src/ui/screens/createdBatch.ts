@@ -14,7 +14,7 @@ import type { Ctx } from '../ctx';
 import { getLang, t } from '../../i18n';
 import { clearBatch, getBatch } from '../session';
 import type { BatchGift } from '../session';
-import { copyText, linkBox, linkButtons } from '../linkBox';
+import { copyText, linkBox, linkButtons, qrActions } from '../linkBox';
 import { qrPanel } from './qr';
 import { plate } from '../plate';
 import { fold, layout, stepRow } from '../layout';
@@ -33,7 +33,7 @@ const QUIET_MS = [60_000, 120_000, 300_000] as const;
  *
  * One request funds them all (and pays a paid wrapper once): there is no funding of one gift by itself, except
  * for a gift the wallet left out. The gifts are a list of rows; a row holds its own link (or, when all share one
- * link, nothing to send: the link is one, above). Nothing here is written to storage but the giver's own record of
+ * link, nothing to send: the link is one, above, with or without a riddle). Nothing here is written to storage but the giver's own record of
  * each gift once it is seen funded: where it is, what was meant to go in, and the name the giver gave it.
  */
 export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
@@ -51,6 +51,8 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     const giftSum = batch.gifts.reduce((s, g) => s + g.sats, 0n);
     const total = giftSum + (offer.kind === 'paid' ? offer.sats : 0n);
     const label = (g: BatchGift, i: number): string => (g.name !== '' ? g.name : t('people.nth', { n: i + 1 }));
+    /** One link for all the gifts: locked with a riddle (`answers`) or not (`open`). */
+    const one = batch.kind !== 'links';
 
     /** The one request that funds every gift, and pays the wrapper once when it has a price. */
     const fundAll = (gifts: readonly BatchGift[]): FundLinks => {
@@ -65,10 +67,17 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     const seenFunded: boolean[] = batch.gifts.map(() => false);
     const recorded: boolean[] = batch.gifts.map(() => false);
     const fundedCount = (): number => seenFunded.filter(Boolean).length;
+    // Gifts that are only a token are not ready when their XEC is in: each has to hold its token too. Whoever opened
+    // one before that would take the XEC, and the token sent afterwards would be stuck at an emptied address.
+    const tokenOnly = batch.tokenOnly === true;
+    /** Seen holding a token at least once (a gift taken afterwards still counts: it went out whole). */
+    const seenToken: boolean[] = batch.gifts.map(() => false);
+    /** Everything the giver meant to put in is in: the XEC of every gift, and for token-only gifts the token of every gift. */
+    const ready = (): boolean => fundedCount() === n && (!tokenOnly || seenToken.every(Boolean));
 
     // ---- Step 1: save ----
     const lines = (): string =>
-        batch.kind === 'answers'
+        one
             ? [batch.link!, '', ...batch.gifts.map((g, i) => `${i + 1}. ${label(g, i)} — ${formatXec(g.sats, lang)} XEC`)].join('\n')
             : batch.gifts.map((g, i) => `${i + 1}. ${label(g, i)} — ${formatXec(g.sats, lang)} XEC\n${g.link!}`).join('\n\n');
     const saveMsg = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
@@ -167,8 +176,14 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         t('batch.skip'),
     );
     const saveStep =
-        batch.kind === 'answers'
-            ? [h('p', null, t('batch.one.body', { n })), linkBox({ link: batch.link!, onSaved: unlock, primary: batch.saved !== true })]
+        one
+            ? [
+                  h('p', null, t('batch.one.body', { n })),
+                  linkBox({ link: batch.link!, onSaved: unlock, primary: batch.saved !== true }),
+                  // What one link for all costs is said where the link is taken from: with no riddle, that whoever has it
+                  // can take part after part; with one, that an answer known or guessed is all it takes.
+                  h('p', { class: 'warning batch-one-warn' }, t(batch.kind === 'open' ? 'people.one.warn' : 'people.one.lock')),
+              ]
             : [h('p', null, t('batch.save.body', { n })), h('p', { class: 'warning' }, t('batch.save.warn', { n })), h('div', { class: 'btn-row btn-row--equal' }, download, copyAll), saveMsg, allBox, manual];
 
     // ---- Step 2: one request for all ----
@@ -346,14 +361,16 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         tokMsg.textContent = '';
         paintTok();
     });
-    // Open from the start when the giver said, on the create step, that the gifts would carry a token.
+    // Open from the start when the giver said, on the create step, that the gifts would carry a token. For gifts that
+    // are only a token it is not a thing one may leave out, and its title does not call it so.
     const tokStep = fold(
-        t('batch.tok.title'),
+        t(tokenOnly ? 'batch.tok.title.must' : 'batch.tok.title'),
         { id: 'batch.tok', open: batch.withToken === true },
         h('p', null, t('batch.tok.body')),
         h('p', { class: 'note' }, t('batch.tok.one')),
-        // Taking a token home costs more: said when the fee the giver covered does not reach it.
-        (batch.feeCovered ?? 0n) < takeFeeEstimate(true) ? h('p', { class: 'note' }, t('created.tok.feenote', { fee: formatXec(takeFeeEstimate(true), lang) })) : null,
+        // Taking a token home costs more: said when the fee the giver covered does not reach it. (Gifts that are only
+        // a token hold their XEC for that fee and nothing else.)
+        batch.tokenOnly !== true && (batch.feeCovered ?? 0n) < takeFeeEstimate(true) ? h('p', { class: 'note' }, t('created.tok.feenote', { fee: formatXec(takeFeeEstimate(true), lang) })) : null,
         h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-btok-id' }, t('batch.tok.id')), tokId, tokName),
         h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-btok-qty' }, t('batch.tok.qty')), tokQty),
         tokWeb,
@@ -375,7 +392,9 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     const kindsIn = (s: PackageState | null | undefined): number =>
         s === null || s === undefined ? 0 : new Set(s.coins.filter(c => c.token && c.tokenInfo !== undefined && !c.tokenInfo.baton).map(c => c.tokenInfo!.tokenId)).size;
     // Funded: what is left to do is to send, said where the status is.
-    const nextStep = h('p', { class: 'strong batch-next', hidden: true }, t(batch.kind === 'answers' ? 'batch.next.one' : 'batch.next.links'));
+    const nextStep = h('p', { class: 'strong batch-next', hidden: true }, t(batch.kind === 'open' ? 'batch.next.open' : one ? 'batch.next.one' : 'batch.next.links'));
+    // Token-only gifts with their XEC in and a token still to come: what to do now, and that nothing is sent out yet.
+    const tokenNext = h('p', { class: 'strong batch-token-next', hidden: true }, t('batch.tokenonly.next'));
     const topUpHost = h('div', { class: 'stack batch-topup', hidden: true });
     /** A whole round of reads, none failed, that began after a gift was already seen funded: only then is "left out" known. */
     let settled = false;
@@ -466,11 +485,13 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                 qr.setAttribute('aria-expanded', String(qrShown));
                 qr.textContent = t(qrShown ? 'link.qr.hide' : 'link.qr.show');
                 qr.classList.toggle('btn-back', qrShown);
-                qrHost.replaceChildren(...(qrShown ? [qrPanel({ text: link, title: t('qr.title.link'), warning: t('link.qr.warn') })] : []));
+                qrHost.replaceChildren(...(qrShown ? [qrPanel({ text: link, title: t('qr.title.link'), warning: t('link.qr.warn'), print: true })] : []));
             });
-            body.append(box, linkButtons({ link: g.link, onSaved: markSent }), sent, qr, qrHost);
+            // The card and the full-screen QR of this gift, with its name on the card. Neither marks the link as sent.
+            body.append(box, linkButtons({ link: g.link, onSaved: markSent }), sent, qrActions({ link: g.link, name: g.name }), qr, qrHost);
         } else {
-            body.append(h('p', { class: 'note' }, t('batch.row.answer')));
+            // Through the one link: by this gift's own answer, by the answer all share, or (no riddle) in its turn.
+            body.append(h('p', { class: 'note' }, t(batch.kind === 'open' ? 'batch.row.open' : g.own === true ? 'batch.row.answer' : 'batch.row.common')));
         }
         // Where this gift is on the chain: public, and a press copies it.
         body.append(h('p', { class: 'note batch-ref' }, `${t('gift.ref.label')} `, copyRef(g.key.address, shortId(g.key.address))));
@@ -489,12 +510,15 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             r.el.dataset.state = key.slice('batch.row.'.length);
         });
         const all = k === n;
-        // Ready is said only once every gift has its money: until then these are links to empty packages.
-        title.textContent = all ? t(batch!.kind === 'answers' ? 'batch.title.one' : 'batch.title', { n }) : k > 0 ? t('created.many.some', { k, n }) : t(batch!.kind === 'answers' ? 'created.many.one.empty' : 'created.many.empty', { n });
+        const full = ready();
+        // Ready is said only once every gift has all that was meant for it: until then these are links to packages
+        // that are empty, or (token-only gifts with their XEC in) that hold nothing but the fee.
+        title.textContent = full ? t(one ? 'batch.title.one' : 'batch.title', { n }) : k > 0 ? t('created.many.some', { k, n }) : t(one ? 'created.many.one.empty' : 'created.many.empty', { n });
         const mixed = batch!.gifts.map((g, i) => (kindsIn(states[i]) > 1 ? label(g, i) : '')).filter(x => x !== '');
         twoKinds.hidden = mixed.length === 0;
         if (mixed.length > 0) setUserText(twoKinds, t('batch.tok.two', { who: mixed.join(', ') }));
-        nextStep.hidden = !all;
+        nextStep.hidden = !full;
+        tokenNext.hidden = !(all && !full);
         paintTok();
         status.className = 'status ' + (all ? 'status--ok' : 'status--waiting');
         statusText.textContent = k === 0 ? t('batch.status.waiting') : t(all ? 'batch.status.all' : 'batch.status.some', { k, n });
@@ -522,6 +546,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             sats: String(g.sats),
             ...(batch!.wish ? { wish: batch!.wish } : {}),
             ...(g.name !== '' ? { name: g.name } : {}),
+            ...(batch!.tokenOnly === true ? { tokenOnly: true } : {}),
             part: `${i + 1}/${n}`,
         });
     }
@@ -551,6 +576,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                         seenFunded[i] = true;
                         record(i);
                     }
+                    if (s.hasToken) seenToken[i] = true;
                 } catch {
                     // Not known now: an old answer must not stand for "still empty".
                     states[i] = null;
@@ -598,7 +624,8 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         if (disposed || document.hidden) return;
         // A token on its way to the gifts is waited for at the usual pace: only the first gift is watched live.
         const tokenDue = batch!.tokenSent !== undefined && !states.every(s => s !== null && s !== undefined && (s.hasToken || s.kind === 'taken'));
-        const calm = fundedCount() === n && !tokenDue;
+        // Token-only gifts are waited on the same way until each holds its token, whoever sends it and from where.
+        const calm = ready() && !tokenDue;
         // Each calm wait that ran its course makes the next one longer; anything else starts over.
         quiet = !calm ? -1 : fired ? Math.min(quiet + 1, QUIET_MS.length - 1) : Math.max(quiet, 0);
         timer = setTimeout(() => {
@@ -642,7 +669,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     if (batch.riddle !== undefined) {
         const q = h('blockquote', { class: 'riddle-q' });
         setUserText(q, batch.riddle);
-        riddleNote = h('div', { class: 'riddle-note' }, h('p', { class: 'label' }, t('created.riddle.label')), q, h('p', { class: 'warning' }, t(batch.kind === 'answers' ? 'batch.riddle.one' : 'batch.riddle.body')));
+        riddleNote = h('div', { class: 'riddle-note' }, h('p', { class: 'label' }, t('created.riddle.label')), q, h('p', { class: 'warning' }, t(one ? 'batch.riddle.one' : 'batch.riddle.body')));
     }
 
     if (batch.saved) unlock();
@@ -657,8 +684,8 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                 body: [
                     amountBlock({ text: formatXec(total, lang), label: t('batch.total.label'), size: 'small' }),
                     offer.kind === 'paid' ? h('p', { class: 'note' }, t('batch.total.price', { gifts: formatXec(giftSum, lang), price: formatXec(offer.sats, lang) })) : null,
-                    h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), stampNote, twoKinds, nextStep),
-                    stepRow(1, t(batch.kind === 'answers' ? 'created.step1.title' : 'batch.step1.title'), ...saveStep, riddleNote),
+                    h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), stampNote, twoKinds, nextStep, tokenNext),
+                    stepRow(1, t(one ? 'created.step1.title' : 'batch.step1.title'), ...saveStep, riddleNote),
                     stepRow(
                         2,
                         t('batch.step2.title'),

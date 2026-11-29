@@ -60,15 +60,18 @@ export interface BatchGift {
 }
 
 /**
- * Several gifts made by one press, held ONLY in memory, like `Made`. Two kinds:
+ * Several gifts made by one press, held ONLY in memory, like `Made`. Three kinds:
  * - `links`: each gift has its own secret and its own link;
- * - `answers`: one secret and ONE link for all; each gift's key comes from that secret and its own answer.
+ * - `answers`: one secret and ONE link for all, locked with a riddle; each gift's key comes from that secret and
+ *   the answer that opens it (its own, or the one all share), rows with one answer being that answer's gifts in turn;
+ * - `open`: one secret and ONE link for all, with no riddle; the gifts are that secret's keys in the order listed,
+ *   which is the order they are opened in.
  * The answers are not kept, here or anywhere.
  */
 export interface MadeBatch {
-    readonly kind: 'links' | 'answers';
+    readonly kind: 'links' | 'answers' | 'open';
     readonly gifts: readonly BatchGift[];
-    /** The one link of an `answers` batch. */
+    /** The one link of an `answers` or `open` batch. */
     readonly link?: string;
     readonly wrapper: string;
     readonly recipe?: string;
@@ -79,6 +82,8 @@ export interface MadeBatch {
     readonly feeCovered?: bigint;
     /** The giver said the gifts will also carry a token. */
     readonly withToken?: boolean;
+    /** The giver means to give a token to each: the XEC of every gift is only what its recipient needs to take it home. */
+    readonly tokenOnly?: boolean;
     /** When the batch was made: one time for all its records. */
     readonly at: number;
     saved: boolean;

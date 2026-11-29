@@ -2,7 +2,7 @@ import { applyTheme } from '../theme';
 import type { WrapperDef } from '../../stage';
 import type { Recipe, RecipeFace } from '../../core';
 import { coversFee, setCoversFee } from '../prefs';
-import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, deriveKey, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
+import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
 import { WRAPPERS, offerOf, wrapperById, inLang } from '../../wrappers';
 import { thumbUrl } from '../../wrappers/artUrl';
 import { ACCENTS, COLOURWAYS, accentFor, colourwaysOf, dressed } from '../../wrappers/looks';
@@ -50,6 +50,8 @@ export function resetCreate(): void {
     draft.people = [];
     draft.peopleOpen = false;
     draft.oneLink = false;
+    draft.split = null;
+    draft.peopleWas = null;
 }
 
 /** Amounts people like to give, in sats: 88, 888, 8,888 and 88,888 XEC. */
@@ -141,7 +143,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         t('create.tokenonly'),
     );
     // Several people: a table of who gets how much, in place of the one amount. Closed, nothing here changes.
-    const people = peopleBlock({ firstAmount: () => amount.value.trim(), onChange: () => validate() });
+    // Opened, its rows share the amount already typed (the one that stood before "token only" took the box, if it did).
+    const people = peopleBlock({ firstAmount: () => (draft.tokenOnly && draft.amountWas !== null ? draft.amountWas : amount.value).trim(), onChange: () => validate() });
     // The network fee, said before the gift exists: what the recipient will get, and a way for the giver to pay it.
     // A gift that will also carry a token costs more to take home: the giver says so here, so the figures are right.
     const fee = (): bigint => takeFeeEstimate(draft.withToken);
@@ -214,12 +217,15 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         validate();
     });
     const hideRow = h('label', { class: 'check check--riddle', for: 'f-riddle-hide' }, hideBox, h('span', null, h('span', null, t('create.riddle.hide')), h('span', { class: 'check-why' }, ' ' + t('create.riddle.hide.why'))));
+    // For several gifts the answer typed here is the one all share: a row may have its own instead.
+    const answerLabel = h('label', { class: 'label', for: 'f-riddle-a' }, t('create.riddle.a.label'));
+    const answer2Label = h('label', { class: 'label', for: 'f-riddle-a2' }, t('create.riddle.a2.label'));
     const riddleFields = h(
         'div',
         { class: 'riddle-fields' },
         h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-riddle-q' }, t('create.riddle.q.label')), question, riddleMsg),
-        h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-riddle-a' }, t('create.riddle.a.label')), answer, h('p', { id: 'f-riddle-hint', class: 'field-msg' }, t('create.riddle.a.hint')), answerWeak, answerShown),
-        h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-riddle-a2' }, t('create.riddle.a2.label')), answer2, answer2Msg),
+        h('div', { class: 'field' }, answerLabel, answer, h('p', { id: 'f-riddle-hint', class: 'field-msg' }, t('create.riddle.a.hint')), answerWeak, answerShown),
+        h('div', { class: 'field' }, answer2Label, answer2, answer2Msg),
         hideRow,
         // Two honest limits, said before the gift exists.
         h('p', { class: 'warning' }, t('create.riddle.limit')),
@@ -333,8 +339,6 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         riddleBtn.hidden = open.riddle;
         optButtons.hidden = open.people && open.token && open.riddle;
         for (const b of [peopleBtn, tokenBtn, riddleBtn, tokenOnlyBtn, ...options.querySelectorAll<HTMLButtonElement>('.opt-cancel')]) b.disabled = working;
-        // A gift that is only a token is one gift's choice: not offered while there are several.
-        tokenOnlyRow.hidden = draft.peopleOpen;
         // What several gifts come to, and who pays their fees, is said with the rows; for one gift, under its amount.
         const home = open.people ? peoplePanel : amountBeat;
         if (feeNote.parentElement !== home) home.append(feeNote, feeRow);
@@ -355,14 +359,40 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const priceNote = h('p', { class: 'note price-note', hidden: true });
     /** The chosen wrapper's price, beside the picker's label: seen before anything is typed. */
     const priceChip = h('span', { class: 'home-price pick-price' });
+    // The picker folded into one line: a small still of the chosen wrapper and its name. One picture, fetched at once.
+    const pickThumb = h('img', { class: 'pick-thumb', alt: '', decoding: 'async', draggable: 'false' });
+    const pickName = h('span', { class: 'pick-name' });
     const priceOf = (def: WrapperDef): string => {
         const offer = offerOf(def);
         return offer.kind === 'paid' ? `${formatXec(offer.sats, lang)} XEC` : t('home.price.free');
     };
+    // What a busy button is doing, said under it.
     const submitWhy = h('p', { class: 'btn-reason' });
+    // Why the button cannot be pressed: the one thing still missing, named, as a quiet line that goes to it when pressed.
+    type Why = { readonly text: string; readonly field: () => HTMLElement | null };
+    let why: Why | null = null;
+    const whyText = h('span', { class: 'reason-text' });
+    const whyBtn = h(
+        'button',
+        {
+            type: 'button',
+            id: 'f-why',
+            class: 'reason-go',
+            hidden: true,
+            onclick: () => {
+                const field = why?.field();
+                if (!field) return;
+                // The capsule makes room and brings the field's own block into view; the field takes the caret.
+                (field.closest('.people-row, .people-total-block, .field') ?? field).dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+                field.focus({ preventScroll: true });
+            },
+        },
+        h('span', { class: 'reason-arrow', 'aria-hidden': 'true' }, '↑'),
+        whyText,
+    );
     const errBox = h('p', { class: 'field-msg field-msg--bad', role: 'alert' });
-    const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, t('create.submit'));
-    const finishHost = h('div', { class: 'finish-host' }, submit, submitWhy);
+    const submit = h('button', { type: 'submit', class: 'btn btn-primary', 'aria-describedby': 'f-why' }, t('create.submit'));
+    const finishHost = h('div', { class: 'finish-host' }, submit, whyBtn, submitWhy);
 
     function needsConfirm(sats: bigint): boolean {
         return sats >= CONFIRM_SATS || wantConfirm;
@@ -375,11 +405,18 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     let disposed = false;
     /** The amount of the one gift this form makes: the big figure, or the only row of the table. Null for several, or none. */
     const oneAmount = (v: { sats: bigint | null; rowSats: readonly bigint[] | null; multi: boolean }): bigint | null => (v.multi ? (v.rowSats !== null && v.rowSats.length === 1 ? v.rowSats[0]! : null) : v.sats);
-    /** What the table as it stands would make: every amount and answer, to compare with what was confirmed. */
+    /**
+     * What the table as it stands would make, to compare with what was confirmed: every amount and answer, and
+     * everything that changes what each gift is funded with (who pays the fee, and the larger fee of a gift with a token).
+     */
     const tableSig = (): string =>
         JSON.stringify([
+            people.one(),
             draft.oneLink,
+            draft.tokenOnly,
+            draft.withToken,
             draft.coverFee,
+            String(draft.coverFee && !draft.tokenOnly ? fee() : 0n),
             draft.riddleOn,
             draft.riddleHide,
             draft.wrapper,
@@ -404,14 +441,19 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             } else if (p < FLOOR_SATS) msg = t('create.err.floor', { min: formatXec(FLOOR_SATS, lang), fee: formatXec(takeFeeEstimate(), lang) });
             else sats = p;
         }
+        // "Token only" holds while the amount is the least one; any other figure is an ordinary gift again.
+        if (sats !== FLOOR_SATS) draft.tokenOnly = false;
+        // The amount that stood before is kept only for as long as the switch is on.
+        if (!draft.tokenOnly) draft.amountWas = null;
         // Several people: each row is a gift of its own; the big figure and what belongs to one gift step aside.
         const multi = people.active();
         let rowSats: bigint[] | null = null;
         const badAmounts = new Set<number>();
+        /** The rows are each an amount, but together they are more than one gift may hold. */
+        let overCap = false;
         if (multi) {
-            // A gift that is only a token is one gift's choice; several gifts may still carry a token each (sent to
-            // all of them at once after they are made), and the fee the giver covers then counts for it.
-            draft.tokenOnly = false;
+            // Gifts that are only a token each hold the least amount, every one of them: the rows are not typed then.
+            people.fix(draft.tokenOnly ? String(FLOOR_SATS / 100n) : null);
             const parsed = people.rows().map(r => parseXec(r.amount.trim()));
             parsed.forEach((x, i) => {
                 if (x === null || x < FLOOR_SATS) badAmounts.add(i);
@@ -421,21 +463,19 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             if (rowSats !== null && rowSats.reduce((a, b) => a + b + fee(), 0n) > CAP_SATS) {
                 rowSats.forEach((_, i) => badAmounts.add(i));
                 rowSats = null;
+                overCap = true;
             }
             msg = '';
         }
         amountField.hidden = multi;
         chips.hidden = multi;
         amountMsg.hidden = multi;
-        // "Token only" holds while the amount is the least one; any other figure is an ordinary gift again.
-        if (sats !== FLOOR_SATS) draft.tokenOnly = false;
-        // The amount that stood before is kept only for as long as the switch is on.
-        if (!draft.tokenOnly) draft.amountWas = null;
         tokenOnlyBtn.setAttribute('aria-pressed', String(draft.tokenOnly));
         tokenOnlyNote.hidden = !draft.tokenOnly;
         // An ordinary gift says what arrives. (A token-only gift's XEC is all fee; its own note says so.)
-        const showFee = multi ? rowSats !== null : sats !== null && !draft.tokenOnly;
-        feeNote.hidden = !showFee;
+        const showFee = !draft.tokenOnly && (multi ? rowSats !== null : sats !== null);
+        // Several gifts always say what they come to, token only or not: the giver funds them in one payment.
+        feeNote.hidden = !(showFee || (multi && rowSats !== null));
         feeRow.hidden = !showFee;
         const FEE = fee();
         // Several gifts: the fee is paid for each of them, so the switch says what one costs and what they all come to.
@@ -444,7 +484,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         if (multi && rowSats !== null) {
             const sum = rowSats.reduce((a, b) => a + b, 0n);
             const fees = FEE * BigInt(rowSats.length);
-            feeNote.textContent = draft.coverFee
+            feeNote.textContent = draft.coverFee && !draft.tokenOnly
                 ? t('people.fee.on', { total: formatXec(sum + fees, lang), n: rowSats.length, fee: formatXec(fees, lang) })
                 : t('people.fee.off', { total: formatXec(sum, lang), n: rowSats.length, fee: formatXec(FEE, lang) });
         } else if (sats !== null && showFee)
@@ -479,19 +519,20 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const qOver = qBytes > RIDDLE_MAX_BYTES;
         const norm = normaliseAnswer(answer.value);
         const same = norm !== '' && normaliseAnswer(answer2.value) === norm;
-        // A row may have an answer of its own; without one it takes the answer all share. One link for all: every
-        // row needs its own, and no two the same (the answer is what tells the gifts apart).
-        const own = multi ? people.rows().map(r => normaliseAnswer(r.answer)) : [];
-        const one = multi && draft.riddleOn && draft.oneLink;
+        // A row may have an answer of its own; without one it takes the answer all share. So the lock is whole when
+        // the shared answer is given (twice, the same), or when every row has its own and no shared one is begun.
+        // (Through one link, rows that end up with one answer are several gifts behind it, opened one at a time.)
+        const own = several ? people.rows().map(r => normaliseAnswer(r.answer)) : [];
+        const noShared = answer.value.trim() === '' && answer2.value.trim() === '';
         const badAnswers = new Set<number>();
-        // Rows that share an answer are several gifts behind that answer, opened one at a time.
-        if (one) own.forEach((a, i) => (a === '' ? badAnswers.add(i) : undefined));
+        // Some rows answer for themselves and nothing is shared: the rows left without an answer are what is missing.
+        if (draft.riddleOn && noShared && own.some(a => a !== '')) own.forEach((a, i) => (a === '' ? badAnswers.add(i) : undefined));
         const allOwn = several && own.every(a => a !== '');
-        const sharedOk = one ? badAnswers.size === 0 : same || (allOwn && answer.value.trim() === '' && answer2.value.trim() === '');
+        const sharedOk = same || (allOwn && noShared);
         const riddleOk = !draft.riddleOn || (qBytes > 0 && !qOver && sharedOk);
-        // The answer all share has no part in a gift whose every row answers for itself through one link.
-        for (const f of [answer, answer2]) if (f.parentElement) f.parentElement.hidden = one;
-        people.sync({ riddleOn: draft.riddleOn, working, badAmounts, badAnswers, tried });
+        answerLabel.textContent = t(several ? 'create.riddle.a.shared' : 'create.riddle.a.label');
+        answer2Label.textContent = t(several ? 'create.riddle.a2.shared' : 'create.riddle.a2.label');
+        people.sync({ riddleOn: draft.riddleOn, working, badAmounts, badAnswers, tried, shared: answer.value });
         paintOptions(working);
         const mismatch = draft.riddleOn && answer2.value.trim() !== '' && !same;
         answer2Msg.textContent = mismatch ? t('create.riddle.a2.diff') : '';
@@ -502,20 +543,33 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         riddleMsg.textContent = draft.riddleOn && qOver ? t('create.riddle.over') : '';
         riddleMsg.classList.toggle('field-msg--bad', draft.riddleOn && qOver);
         submit.disabled = working || (multi ? rowSats === null : sats === null) || !wishOk || !riddleOk;
-        submitWhy.textContent = working
-            ? t('create.working')
-            : multi && rowSats === null
-              ? t('people.need.amounts', { min: formatXec(FLOOR_SATS, lang) })
-              : !multi && sats === null
-              ? raw === ''
-                  ? t('create.need.amount')
-                  : t('create.need.fix')
-              : !wishOk
-                ? t('create.need.wish')
-                : !riddleOk
-                  ? t('create.need.riddle')
-                  : '';
-        submitWhy.hidden = !submit.disabled;
+        submitWhy.textContent = working ? t('create.working') : '';
+        submitWhy.hidden = !working;
+        // The first thing still missing, in the order the form is read, and the field it is typed in.
+        const missing = (): Why | null => {
+            const min = formatXec(FLOOR_SATS, lang);
+            if (working) return null;
+            if (multi && rowSats === null) {
+                if (overCap) return { text: t('people.need.cap'), field: () => people.field('total') };
+                const i = Math.min(...badAmounts);
+                const typed = people.rows()[i]?.amount.trim() ?? '';
+                return { text: t(typed === '' ? 'people.need.amount' : parseXec(typed) === null ? 'people.need.fix' : 'people.need.floor', { n: i + 1, min }), field: () => people.field('amount', i) };
+            }
+            if (!multi && sats === null) {
+                const refused = whyNotXec(raw);
+                return { text: t(raw === '' ? 'create.need.amount' : refused === 'too-large' ? 'create.need.large' : refused !== null ? 'create.need.fix' : 'create.need.floor', { min }), field: () => amount };
+            }
+            if (!wishOk) return { text: t('create.need.wish'), field: () => wish };
+            if (riddleOk) return null;
+            if (qBytes === 0 || qOver) return { text: t(qOver ? 'create.need.question.long' : 'create.need.question'), field: () => question };
+            const lacks = Math.min(...badAnswers);
+            if (badAnswers.size > 0) return { text: t('people.need.answer', { n: lacks + 1 }), field: () => people.field('answer', lacks) };
+            if (norm === '') return { text: t('create.need.answer'), field: () => answer };
+            return { text: t(answer2.value.trim() === '' ? 'create.need.answer2' : 'create.need.same'), field: () => answer2 };
+        };
+        why = missing();
+        whyText.textContent = why?.text ?? '';
+        whyBtn.hidden = why === null;
         backBtn.disabled = working;
         const chosen = wrapperById(draft.wrapper);
         const offer = chosen ? offerOf(chosen) : ({ kind: 'free' } as const);
@@ -523,6 +577,10 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         priceNote.textContent = offer.kind !== 'paid' ? '' : several ? t('people.price.once', { price: formatXec(offer.sats, lang) }) : t('create.price', { price: formatXec(offer.sats, lang) });
         priceChip.textContent = chosen ? priceOf(chosen) : '';
         priceChip.hidden = !chosen;
+        // The folded picker's one line follows the choice, however it was made (a case, an arrow, a swipe of the stage).
+        pickName.textContent = nameOf(chosen);
+        const still = chosen ? thumbUrl(chosen.id) : '';
+        if (pickThumb.getAttribute('src') !== still) pickThumb.setAttribute('src', still);
         return { sats, wishOk, riddleOk, rowSats, multi };
     }
     amount.addEventListener('input', () => {
@@ -900,36 +958,60 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         if (seen) seen.observe(c.art);
         else fillCase(c);
     }
+    // Folded on arrival: one line that names the chosen wrapper. Its control opens the strip of cases, the preview and
+    // the look under the line, and folds them again. `&pick=1` or `&dress=1` (the dev demo) opens it for stills.
+    let pickOpen = import.meta.env.DEV && (ctx.demo?.params.get('pick') === '1' || ctx.demo?.params.get('dress') === '1');
+    const pickWord = h('span', null, t(pickOpen ? 'create.pick.done' : 'create.pick.change'));
+    const pickChange = h('button', { type: 'button', class: 'pick-change', 'aria-expanded': String(pickOpen), 'aria-controls': 'f-picks' }, pickWord, h('span', { class: 'pick-chev', 'aria-hidden': 'true' }));
+    const pickMore = h('div', { id: 'f-picks', class: 'pick-more', hidden: !pickOpen });
+    /** Bring the chosen case to the middle of the strip (sideways only: the page does not jump). */
+    const centreChosen = (): void => {
+        const on = tabs.find(tab => tab.getAttribute('aria-checked') === 'true');
+        if (!disposed && on && strip && typeof strip.scrollTo === 'function') strip.scrollTo({ left: on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2, behavior: 'auto' });
+    };
+    pickChange.addEventListener('click', () => {
+        pickOpen = !pickOpen;
+        pickMore.hidden = !pickOpen;
+        pickChange.setAttribute('aria-expanded', String(pickOpen));
+        pickWord.textContent = t(pickOpen ? 'create.pick.done' : 'create.pick.change');
+        if (!pickOpen) return;
+        // The cases had no place on the page while the strip was folded: each one still empty is looked at afresh,
+        // so the ones now near the view get their picture, and the chosen one is brought to the middle.
+        for (const c of cases) {
+            if (c.card || !seen) continue;
+            seen.unobserve(c.art);
+            seen.observe(c.art);
+        }
+        centreChosen();
+    });
     const picker =
         WRAPPERS.length > 0
             ? h(
                   'div',
                   { class: 'picks-wrap' },
-                  h('p', { class: 'label pick-head' }, h('span', { id: 'f-wrapper-label' }, t('create.wrapper.label')), priceChip),
-                  (strip = h(
-                      'div',
-                      { class: 'picks-row cases' },
-                      h('div', { class: 'picks', role: 'radiogroup', 'aria-labelledby': 'f-wrapper-label' }, ...tabs),
-                      // The last case is not a wrapper: it stands for the ones that are not made yet.
-                      h(
-                          'span',
-                          { class: 'pick case pick--workshop', title: t('create.workshop.body') },
-                          h('span', { class: 'case-art case-art--soon', 'aria-hidden': 'true' }, '+'),
-                          h('span', { class: 'case-name' }, t('create.workshop.name'), h('span', { class: 'pick-soon' }, t('create.workshop.soon'))),
-                      ),
-                  )),
+                  h('div', { class: 'pick-line' }, pickThumb, h('span', { class: 'pick-text' }, h('span', { id: 'f-wrapper-label', class: 'label' }, t('create.wrapper.label')), pickName), priceChip, pickChange),
                   priceNote,
-                  previewBtn,
-                  dress,
+                  pickMore,
               )
             : null;
+    pickMore.append(
+        (strip = h(
+            'div',
+            { class: 'picks-row cases' },
+            h('div', { class: 'picks', role: 'radiogroup', 'aria-labelledby': 'f-wrapper-label' }, ...tabs),
+            // The last case is not a wrapper: it stands for the ones that are not made yet.
+            h(
+                'span',
+                { class: 'pick case pick--workshop', title: t('create.workshop.body') },
+                h('span', { class: 'case-art case-art--soon', 'aria-hidden': 'true' }, '+'),
+                h('span', { class: 'case-name' }, t('create.workshop.name'), h('span', { class: 'pick-soon' }, t('create.workshop.soon'))),
+            ),
+        )),
+        previewBtn,
+        dress,
+    );
     // The chosen case is brought into view once the strip is on the page (it was chosen before the strip existed).
-    if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => {
-            const on = tabs.find(tab => tab.getAttribute('aria-checked') === 'true');
-            if (!disposed && on && strip && typeof strip.scrollTo === 'function') strip.scrollTo({ left: on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2, behavior: 'auto' });
-        });
-    }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(centreChosen);
 
     const truths = h(
         'div',
@@ -984,17 +1066,21 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.people = [];
         draft.peopleOpen = false;
         draft.oneLink = false;
+        draft.split = null;
+        draft.peopleWas = null;
         ctx.nav.toCreated();
     }
 
     /**
      * Several gifts by one press. `rowSats` are the gifts themselves; the fee the giver covers is added to each.
-     * Each gift gets its own secret and link, or (one link for all) one secret and a key from each row's answer.
+     * Each gift gets its own secret and link, or (one link for all) one secret for all of them: with a riddle a key
+     * from the answer each row opens with, without one the secret's own keys, first, second, third.
      */
     async function createBatch(rowSats: readonly bigint[]): Promise<void> {
         errBox.textContent = '';
-        const rows = people.rows().map(r => ({ ...r }));
-        const covered = draft.coverFee ? fee() : 0n;
+        const typed = people.rows().map((r, i) => ({ ...r, sats: rowSats[i]! }));
+        const tokenOnly = draft.tokenOnly;
+        const covered = draft.coverFee && !tokenOnly ? fee() : 0n;
         try {
             working = true;
             showSubmit();
@@ -1002,7 +1088,11 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const text = wish.value.trim();
             const riddle = draft.riddleOn ? question.value.trim() : undefined;
             const recipe = formatRecipe(parseRecipe(draft.recipe));
-            const one = riddle !== undefined && draft.oneLink;
+            const one = people.one();
+            // One link with no riddle: whoever opens it takes the next gift in line. The line is drawn by chance here,
+            // once, so which gift comes first is luck and not the order the giver happened to type them in.
+            const open = one && riddle === undefined;
+            const rows = open ? shuffled(typed, cryptoRandom) : typed;
             const shared = one ? newSecret() : null;
             const common = { version: 1 as const, wrapper, recipe, wish: text === '' ? undefined : text, riddle };
             const gifts: BatchGift[] = [];
@@ -1016,35 +1106,40 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 const secret = shared ?? newSecret();
                 let root = secret;
                 // A locked gift: the slow hash, once for each (the salt is each gift's own secret, or the answer differs).
+                // A row opens with its own answer, or with the one all share.
                 const own = riddle !== undefined && normaliseAnswer(row.answer) !== '';
+                const opensWith = own ? row.answer : answer.value;
                 let slot = 0;
-                if (one) {
-                    const a = normaliseAnswer(row.answer);
+                if (open) slot = i;
+                else if (one) {
+                    const a = normaliseAnswer(opensWith);
                     const known = roots.get(a);
-                    root = known ?? (await track(riddleRoot(secret, row.answer)));
+                    root = known ?? (await track(riddleRoot(secret, opensWith)));
                     roots.set(a, root);
                     slot = slots.get(a) ?? 0;
                     slots.set(a, slot + 1);
-                } else if (riddle !== undefined) root = await track(riddleRoot(secret, own ? row.answer : answer.value));
+                } else if (riddle !== undefined) root = await track(riddleRoot(secret, opensWith));
                 if (disposed) return;
                 const key = deriveKey(root, slot);
                 const link = one ? undefined : encodeLink({ ...common, secret, ...(riddle !== undefined && !draft.riddleHide ? { spot: key.pkh } : {}) }, location.origin);
-                gifts.push({ name: keepableName(row.name) ?? '', key, sats: rowSats[i]! + covered, ...(link !== undefined ? { link } : {}), ...(own ? { own: true } : {}) });
+                gifts.push({ name: keepableName(row.name) ?? '', key, sats: row.sats + covered, ...(link !== undefined ? { link } : {}), ...(own ? { own: true } : {}) });
             }
             // Two gifts at one address would be one gift: each row has its own secret, answer or slot, and it is refused if it ever happens.
             if (new Set(gifts.map(g => g.key.address)).size !== gifts.length) throw new Error('Two gifts share a key');
             setBatch({
-                kind: one ? 'answers' : 'links',
+                kind: open ? 'open' : one ? 'answers' : 'links',
                 gifts,
                 // One link for all carries no address: there are several.
-                // Unless the giver hides it, the link names where every gift is, so that a page can say how many are left.
-                ...(one ? { link: encodeLink({ ...common, secret: shared!, many: true, ...(draft.riddleHide ? {} : { spots: gifts.map(g => g.key.pkh) }) }, location.origin) } : {}),
+                // Locked, and unless the giver hides it, the link names where every gift is, so that a page can say how
+                // many are left. (With no riddle the link itself gives every gift's key: it has no need to name them.)
+                ...(one ? { link: encodeLink({ ...common, secret: shared!, many: true, ...(open || draft.riddleHide ? {} : { spots: gifts.map(g => g.key.pkh) }) }, location.origin) } : {}),
                 wrapper,
                 ...(recipe !== undefined ? { recipe } : {}),
                 ...(text !== '' ? { wish: text } : {}),
                 ...(riddle !== undefined ? { riddle } : {}),
                 ...(covered > 0n ? { feeCovered: covered } : {}),
-                ...(draft.withToken ? { withToken: true } : {}),
+                ...(draft.withToken || tokenOnly ? { withToken: true } : {}),
+                ...(tokenOnly ? { tokenOnly: true } : {}),
                 at: Date.now(),
                 saved: false,
                 opened: false,
@@ -1058,6 +1153,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         }
         working = false;
         draft.amount = '';
+        draft.tokenOnly = false;
+        draft.amountWas = null;
         draft.coverFee = coversFee();
         draft.withToken = false;
         draft.wish = '';
@@ -1068,14 +1165,17 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.people = [];
         draft.peopleOpen = false;
         draft.oneLink = false;
+        draft.split = null;
+        draft.peopleWas = null;
         ctx.nav.toCreated();
     }
 
     /** Several gifts, read back before they are made: who, how much, and each answer that is a row's own. */
     function showConfirmBatch(rowSats: readonly bigint[]): void {
         const sig = tableSig();
-        const covered = draft.coverFee ? fee() : 0n;
+        const covered = draft.coverFee && !draft.tokenOnly ? fee() : 0n;
         const total = rowSats.reduce((a, b) => a + b + covered, 0n);
+        const one = people.one();
         const hold = holdButton({
             label: t('create.confirm.hold'),
             again: t('create.confirm.again'),
@@ -1089,8 +1189,10 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         });
         const back = h('button', { type: 'button', class: 'btn btn-quiet btn-back', onclick: showSubmit }, t('create.confirm.cancel'));
         const anyOwn = draft.riddleOn && people.rows().some(r => normaliseAnswer(r.answer) !== '');
-        /** How many rows have this row's answer. */
-        const sameAs = (i: number): number => people.rows().filter(r => normaliseAnswer(r.answer) === normaliseAnswer(people.rows()[i]!.answer)).length;
+        /** The answer a row opens with: its own, or the one all share. */
+        const opensWith = (r: { answer: string }): string => normaliseAnswer(r.answer) || normaliseAnswer(answer.value);
+        /** How many rows open with this row's answer. */
+        const sameAs = (i: number): number => people.rows().filter(r => opensWith(r) === opensWith(people.rows()[i]!)).length;
         const lines = people.rows().map((r, i) => {
             const own = draft.riddleOn && normaliseAnswer(r.answer) !== '';
             return h(
@@ -1101,7 +1203,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 h('span', { class: 'confirm-amt mono' }, `${formatXec(rowSats[i]!, lang)} XEC`),
                 own ? h('span', { class: 'confirm-ans' }, t('people.confirm.answer', { answer: normaliseAnswer(r.answer) })) : draft.riddleOn ? h('span', { class: 'confirm-ans' }, t('people.confirm.shared')) : null,
                 // One link for all: a row whose answer another row has too is one of several gifts behind that answer.
-                draft.oneLink && own && sameAs(i) > 1 ? h('span', { class: 'confirm-ans' }, t('people.confirm.slot', { n: sameAs(i) })) : null,
+                one && draft.riddleOn && sameAs(i) > 1 ? h('span', { class: 'confirm-ans' }, t('people.confirm.slot', { n: sameAs(i) })) : null,
             );
         });
         const totalRow = h(
@@ -1125,6 +1227,11 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 label(t('create.confirm.title')),
                 h('p', { class: 'confirm-body' }, t('people.confirm.body', { n: rowSats.length, total: formatXec(total, lang), wrapper: nameOf(wrapperById(draft.wrapper)) })),
                 h('ol', { class: 'confirm-list' }, ...lines, totalRow),
+                // One link for all: what that costs is read once more before the press, and (with no riddle) how the gifts are handed out.
+                one ? h('p', { class: 'warning' }, t(draft.riddleOn ? 'people.one.lock' : 'people.one.warn')) : null,
+                one && draft.riddleOn && people.rows().some((_, i) => sameAs(i) > 1) ? h('p', { class: 'warning' }, t('people.one.same')) : null,
+                one && !draft.riddleOn ? h('p', { class: 'note' }, t('people.one.open')) : null,
+                draft.tokenOnly ? h('p', { class: 'note' }, t('create.tokenonly.note', { min: formatXec(FLOOR_SATS, lang) })) : null,
                 anyOwn ? h('p', { class: 'warning danger' }, t('people.confirm.answers')) : null,
                 wroteRow,
                 hold,
@@ -1136,7 +1243,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     }
 
     function showSubmit(): void {
-        finishHost.replaceChildren(submit, submitWhy);
+        finishHost.replaceChildren(submit, whyBtn, submitWhy);
         form.classList.remove('is-confirming');
         validate();
     }

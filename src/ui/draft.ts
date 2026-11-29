@@ -7,7 +7,8 @@ import { coversFee } from './prefs';
  * `coverFee` starts as the giver last left it (`prefs.ts`): on, unless they switched it off.
  * `recipe` is how they dressed the chosen wrapper (`core/recipe.ts`), in its one spelling; empty for the wrapper as it is.
  * `people` are the rows of "several people" (a name, an amount, an answer of their own), `peopleOpen` whether that
- * table stands in for the one amount, `oneLink` whether all of them share one link.
+ * table stands in for the one amount, `oneLink` whether all of them share one link, `split` how the rows' amounts were
+ * last shared out of the total (null once a row was typed by hand).
  */
 export const draft = {
     amount: '',
@@ -26,6 +27,9 @@ export const draft = {
     people: [] as { name: string; amount: string; answer: string }[],
     peopleOpen: false,
     oneLink: false,
+    split: null as 'even' | 'random' | null,
+    /** The rows' amounts as they stood when "token only" fixed them at the least amount, to put back when it is switched off. */
+    peopleWas: null as { amounts: string[]; split: 'even' | 'random' | null } | null,
     /** The options open on the create step, in the order they were opened: their panels stand in that order. */
     optOrder: [] as ('people' | 'token' | 'riddle')[],
 };

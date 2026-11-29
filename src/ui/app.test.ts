@@ -633,39 +633,21 @@ describe('take home', () => {
         expect(main(a).querySelector('.done-mark')).toBeNull();
     });
 
-    it('a take that lost the race leads with that, on the screen the package turns into; a visitor who pressed nothing sees the plain one', async () => {
+    it('a take that lost the race ends on the plain "taken home" screen: the page cannot know who took it, and it is often the reader', async () => {
         for (const verdict of ['invalid', 'conflict'] as const) {
             resetPage('en');
-            const l = linkFor();
-            const a = await openTake(l);
-            // Someone else's transaction wins while this one is on its way.
+            const a = await openTake(linkFor());
             a.chain.nextVerdict(verdict, 5);
             type(main(a).querySelector('#th-addr') as HTMLInputElement, dest());
             goBtn(a).click();
             for (let i = 0; i < 200 && main(a).querySelector('.panel-take') !== null; i++) await new Promise(r => setTimeout(r, 10));
             await flush();
-            // The package is "taken" now and the panel is gone: what is left says who took it.
             expect(main(a).querySelector('.panel-take'), verdict).toBeNull();
-            expect(main(a).querySelector('.state-title')?.textContent, verdict).toBe(t('take.lost'));
-            expect(main(a).textContent).toContain(t('pkg.taken.next'));
-            expect(main(a).textContent).not.toContain(t('pkg.taken'));
+            expect(main(a).querySelector('.state-title')?.textContent, verdict).toBe(t('pkg.taken'));
             expect(main(a).querySelector('.done-mark')).toBeNull();
-            // It is still said after the screen is drawn again (a change of language).
             a.stop();
-            const b = openAt(l.frag, a.chain);
-            await flush();
-            expect(main(b).querySelector('.state-title')?.textContent, verdict).toBe(t('take.lost'));
-            b.stop();
             app = null;
         }
-        // Someone who only opens a link to a gift already taken is told the plain thing.
-        resetPage('en');
-        const l = linkFor();
-        const c = openAt(l.frag);
-        c.chain.fund(l.key.address, 8888n);
-        c.chain.steal(l.key.address);
-        await flush();
-        expect(main(c).querySelector('.state-title')?.textContent).toBe(t('pkg.taken'));
     });
 
     it('a send that failed is brought into view and takes the focus: the message is not left under the edge', async () => {

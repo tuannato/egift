@@ -83,17 +83,35 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
             if (state === 'unfinal') chain.fund(address, sats, { final: false });
             if (state === 'taken') chain.steal(address);
         };
+        // `&many=3`: one link with three gifts and no question (the keys the secret gives at 0, 1, 2), each a little
+        // larger than the one before it. `&gone=1`: the first of them was already taken.
+        // With `&riddle=1` the three gifts are behind the one answer, and the link names where they are.
+        const shared = Math.min(9, Number(params.get('many') ?? 0));
+        const many = riddle === undefined ? shared : 0;
         if (riddle !== undefined) void riddleRoot(DEMO_SECRET, lang === 'vi' ? 'mèo' : 'cat').then(root => {
-                const k = deriveKey(root);
-                fund(k.address, k.pkh);
+                const ks = Array.from({ length: Math.max(1, shared) }, (_, i) => deriveKey(root, i));
+                const k = ks[0]!;
+                ks.forEach((x, i) => {
+                    fund(x.address, x.pkh);
+                    if (shared >= 2 && i < Number(params.get('gone') ?? 0)) chain.steal(x.address);
+                });
                 // As a locked gift is written by default, the link names its address; `&spot=0` leaves it out.
                 if (params.get('spot') === '0') return;
-                const named = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, spot: k.pkh }, location.origin);
+                const where = shared >= 2 ? { many: true as const, spots: ks.map(x => x.pkh) } : { spot: k.pkh };
+                const named = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...where }, location.origin);
                 history.replaceState(null, '', location.pathname + location.search + named.slice(named.indexOf('#')));
                 window.dispatchEvent(new HashChangeEvent('hashchange'));
             });
+        else if (many >= 2)
+            for (let i = 0; i < many; i++) {
+                const k = deriveKey(DEMO_SECRET, i);
+                fund(k.address, k.pkh);
+                if (state === 'funded' && i > 0) chain.fund(k.address, BigInt(i) * 10_000n);
+                if (i < Number(params.get('gone') ?? 0)) chain.steal(k.address);
+            }
         else fund(key.address);
-        history.replaceState(null, '', location.pathname + location.search + link.slice(link.indexOf('#')));
+        const shown = many >= 2 ? encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, many: true }, location.origin) : link;
+        history.replaceState(null, '', location.pathname + location.search + shown.slice(shown.indexOf('#')));
         return 'package';
     }
     if (params.get('screen') === 'create') {

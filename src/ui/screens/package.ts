@@ -1,5 +1,5 @@
 import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, numberMarks, addressOfPkh, deriveKey, encodeLink, entitlement, isStamp, formatXec, giftTokens, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX } from '../../core';
-import type { GiftToken, PackageKey, PackageLink, PackageState, TokenMeta } from '../../core';
+import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, TokenMeta } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
 import { offerOf, wrapperById, inLang, LOCK_WRAPPER } from '../../wrappers';
 import { dressed } from '../../wrappers/looks';
@@ -27,7 +27,7 @@ import { autoKeep, downloadKeepsake, dressOf, isKept, keep, keepableWish, keptId
 import type { Kept, KeptToken } from '../kept';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
-import { previewSweep, resetTakeChoice, takeHolds, takeHomePanel, takeLost } from './takeHome';
+import { previewSweep, resetTakeChoice, takeHolds, takeHomePanel } from './takeHome';
 
 type PanelKind = 'take' | 'qr';
 
@@ -76,6 +76,51 @@ function fmtTime(sec: number): string {
     } catch {
         return '';
     }
+}
+
+/**
+ * "3 of 9 gifts are still here": a pill with one dot for each gift (filled while it is there) beside the words.
+ * When none is left the pill says so in the colour of a warning. While the network is asked it is grey and says
+ * "checking"; that is said only while nothing is known yet.
+ */
+interface LeftPill {
+    readonly el: HTMLElement;
+    readonly dots: HTMLElement;
+    readonly text: HTMLElement;
+    /** Grey, "checking". `dots`: how many gifts are known of (none: no dots). `many`: the words speak of several gifts. */
+    reading(dots: number, many?: boolean): void;
+    /** `there` of `n` gifts are still here. */
+    count(there: number, n: number): void;
+}
+function leftPill(): LeftPill {
+    const dots = h('span', { class: 'many-dots', 'aria-hidden': 'true' });
+    const text = h('span', { class: 'many-text' });
+    const el = h('p', { class: 'many-left', role: 'status', 'aria-live': 'polite', hidden: true }, dots, text);
+    return {
+        el,
+        dots,
+        text,
+        reading(n, many = n > 0) {
+            dots.replaceChildren(...Array.from({ length: n }, () => h('span', { class: 'many-dot', 'data-on': 'no' })));
+            dots.hidden = n === 0;
+            // Several gifts: the words speak of how many, not of "the gift".
+            text.textContent = t(many ? 'pkg.check.reading.many' : 'pkg.check.reading');
+            el.removeAttribute('aria-label');
+            el.dataset.none = 'no';
+            el.dataset.state = 'reading';
+            el.hidden = false;
+        },
+        count(there, n) {
+            dots.replaceChildren(...Array.from({ length: n }, (_, i) => h('span', { class: 'many-dot', 'data-on': i < there ? 'yes' : 'no' })));
+            text.textContent = there === 0 ? t('pkg.many.none.short') : t('pkg.many.left.short', { k: there, n });
+            // The pill is short; the whole sentence is what a screen reader says.
+            el.setAttribute('aria-label', there === 0 ? t('pkg.many.none') : t('pkg.many.left', { k: there, n }));
+            el.dataset.none = there === 0 ? 'yes' : 'no';
+            el.dataset.state = 'known';
+            dots.hidden = false;
+            el.hidden = false;
+        },
+    };
 }
 
 /** Parse a fragment the way the router does. Exposed for the router. */
@@ -141,28 +186,12 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     // link from one that is not, without asking the network.
     const spotsHex: ReadonlySet<string> = new Set((link.many === true ? (link.spots ?? []) : []).map(s => [...s].map(b => b.toString(16).padStart(2, '0')).join('')));
     const hexOf = (pkh: Uint8Array): string => [...pkh].map(b => b.toString(16).padStart(2, '0')).join('');
-    /**
-     * "3 of 9 gifts are still here", when the link says where they are: a pill with one dot for each gift (filled
-     * while it is there) beside the words. When none is left the pill says so in the colour of a warning.
-     */
-    const leftDots = h('span', { class: 'many-dots', 'aria-hidden': 'true' });
-    const leftText = h('span', { class: 'many-text' });
-    const left = h('p', { class: 'many-left', role: 'status', 'aria-live': 'polite', hidden: true }, leftDots, leftText);
-    /**
-     * What the pill says while the network is asked: grey, with the words "checking". `dots` is how many gifts the
-     * link names (none for a link to one gift). Said only while nothing is known yet: a later look changes nothing
-     * on screen until it has an answer.
-     */
-    const showReading = (dots: number): void => {
-        leftDots.replaceChildren(...Array.from({ length: dots }, () => h('span', { class: 'many-dot', 'data-on': 'no' })));
-        leftDots.hidden = dots === 0;
-        // Several gifts: the words speak of how many, not of "the gift".
-        leftText.textContent = t(dots > 0 ? 'pkg.check.reading.many' : 'pkg.check.reading');
-        left.removeAttribute('aria-label');
-        left.dataset.none = 'no';
-        left.dataset.state = 'reading';
-        left.hidden = false;
-    };
+    // "3 of 9 gifts are still here", when the link says where they are. While the network is asked the pill says
+    // "checking" (`dots`: how many gifts the link names, none for a link to one gift), and only while nothing is
+    // known yet: a later look changes nothing on screen until it has an answer.
+    const pill = leftPill();
+    const { el: left, dots: leftDots, text: leftText } = pill;
+    const showReading = (dots: number): void => pill.reading(dots);
     let known = false;
     /** The look at one gift has said "checking" once: a later look is quiet. */
     let looked = false;
@@ -203,19 +232,20 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         }
         // None is left: there is nothing to answer for, so the question steps aside as it does for one gift taken.
         showGone(there === 0 ? 'taken' : null);
-        leftDots.replaceChildren(...Array.from({ length: n }, (_, i) => h('span', { class: 'many-dot', 'data-on': i < there ? 'yes' : 'no' })));
-        leftText.textContent = there === 0 ? t('pkg.many.none.short') : t('pkg.many.left.short', { k: there, n });
-        // The pill is short; the whole sentence is what a screen reader says.
-        left.setAttribute('aria-label', there === 0 ? t('pkg.many.none') : t('pkg.many.left', { k: there, n }));
-        left.dataset.none = there === 0 ? 'yes' : 'no';
-        left.dataset.state = 'known';
-        leftDots.hidden = false;
-        left.hidden = false;
+        pill.count(there, n);
     }
 
     const q = h('blockquote', { class: 'riddle-q' });
     setUserText(q, link.riddle ?? '');
-    const answer = h('input', { id: 'rd-answer', class: 'input', type: 'text', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go', 'aria-describedby': 'rd-msg' });
+    const answer = h('input', { id: 'rd-answer', class: 'input', type: 'text', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go', 'aria-describedby': 'rd-wrong rd-msg' });
+    // A wrong answer is said right under the box it was typed in, and the box takes a red edge: both go as soon as
+    // the text changes. Everything else the screen has to say of an answer stands under the button.
+    const wrong = h('p', { id: 'rd-wrong', class: 'field-msg field-msg--bad riddle-wrong', role: 'alert' });
+    const unsay = (): void => {
+        answer.classList.remove('input--bad');
+        answer.removeAttribute('aria-invalid');
+        wrong.textContent = '';
+    };
     const msg = h('div', { id: 'rd-msg', class: 'riddle-msg', role: 'alert' });
     const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, t('pkg.riddle.submit'));
 
@@ -234,6 +264,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         submit.disabled = true;
         submit.textContent = t('pkg.riddle.working');
         say();
+        unsay();
         let outcome: 'right' | 'wrong' | 'taken' | 'gone' | 'offline' = 'offline';
         let key: PackageKey | null = null;
         try {
@@ -351,11 +382,18 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         }
         cue.deny();
         answer.classList.add('input--bad');
-        // Nothing at that address: no payment control, and the same warning an empty package carries.
-        say(h('p', { class: 'state-title' }, t('pkg.riddle.wrong')), h('p', { class: 'state-next' }, t(link.many === true ? 'pkg.riddle.wrong.many' : spot ? 'pkg.riddle.again' : 'pkg.riddle.wrong.next')));
+        answer.setAttribute('aria-invalid', 'true');
+        // One line. A link with several gifts that names them knows the answer is wrong, and says so; one that
+        // hides them only knows that no gift is behind this answer (it is wrong, or its gifts are gone). A link to
+        // one gift that hides its status adds that the gift may not be funded yet. Two sentences are set side by
+        // side as the language writes them: with a space, or with none.
+        const gap = /^(ja|zh)/.test(getLang()) ? '' : ' ';
+        wrong.textContent =
+            link.many === true ? t(spotsHex.size > 0 ? 'pkg.riddle.wrong.named' : 'pkg.riddle.wrong.many') : t('pkg.riddle.wrong') + gap + t(spot ? 'pkg.riddle.again' : 'pkg.riddle.wrong.next');
+        // The answer stays, selected: what is typed next takes its place.
         answer.select?.();
     }
-    answer.addEventListener('input', () => answer.classList.remove('input--bad'));
+    answer.addEventListener('input', unsay);
 
     const form = h(
         'form',
@@ -368,7 +406,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             },
         },
         h('div', { class: 'field' }, h('p', { class: 'label' }, t('pkg.riddle.q.label')), q),
-        h('div', { class: 'field' }, h('label', { class: 'label', for: 'rd-answer' }, t('pkg.riddle.a.label')), answer),
+        h('div', { class: 'field' }, h('label', { class: 'label', for: 'rd-answer' }, t('pkg.riddle.a.label')), answer, wrong),
         // The question is a stranger's words on this page: what nobody may ask for is said before any answer is sent,
         // in view between the box and the button, and no longer between the question and where it is answered.
         h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')),
@@ -412,7 +450,11 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             }
         }
         if (kind === null) {
-            if (!slot.contains(form)) slot.replaceChildren(form);
+            if (!slot.contains(form)) {
+                // The question comes back after the gift was away: what was said of an earlier answer is not said of this one.
+                unsay();
+                slot.replaceChildren(form);
+            }
             return;
         }
         // The form is taken off the page, not hidden: there is nothing here to press.
@@ -497,6 +539,10 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             }),
         ),
     );
+    // On a short screen the button would lie under the edge: the capsule rises just as far as shows it, with the
+    // warning above it, and the lock keeps the room that is left. The slot ends at the button (or, when the gift is
+    // not there to be opened, at the warning that stands in its place; or at what is said under the button).
+    slot.dispatchEvent(new CustomEvent('cap:fit', { bubbles: true }));
     let looking: Promise<void> | null = lookAhead();
     void countLeft();
     // A page that says "nothing here yet" looks again when it is come back to, or when the network returns.
@@ -533,15 +579,15 @@ const paidFor = (address: string, wrapper: string): string => `${address} ${wrap
 /** After the first answer, how long to wait before each further look when the chain could not say. */
 const ENTITLE_RETRIES_MS = [2000, 6000, 15000];
 
-function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey): Dispose {
+function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part?: SharedPart): Dispose {
     const wanted = wrapperById(link.wrapper);
     const offer = wanted ? offerOf(wanted) : ({ kind: 'free' } as const);
     // The look the giver chose (the link's recipe) dresses the wrapper the link names, and only that one: the
     // default wrapper standing in for it, below, is shown as it is. The recipe is not signed; what it cannot
     // mean changes nothing.
     const worn = wanted ? dressed(wanted, link.recipe) : undefined;
-    if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER));
-    if (ENTITLED.has(paidFor(key.address, wanted.id))) return openPackage(root, ctx, link, key, worn);
+    if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part);
+    if (ENTITLED.has(paidFor(key.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part);
     const fallback = wrapperById(DEFAULT_WRAPPER);
     const card = stageCard(fallback);
     root.append(
@@ -577,7 +623,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
         inner();
         destroyCapsules();
         clear(root);
-        inner = openPackage(root, ctx, link, key, def);
+        inner = openPackage(root, ctx, link, key, def, part);
     };
     /** The gift is still closed and nothing has been pressed: changing its wrapper now interrupts nobody. */
     const untouched = (): boolean => root.querySelector('.slide:not(.is-done)') !== null;
@@ -631,6 +677,8 @@ export function mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | nu
         });
         return () => inner();
     }
+    // Several gifts and no question: the secret gives a key for each of them.
+    if (link.many === true) return sharedPage(root, ctx, link);
     let key: PackageKey;
     try {
         key = deriveKey(link.secret);
@@ -640,7 +688,296 @@ export function mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | nu
     return entitledPackage(root, ctx, link, key);
 }
 
-function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, def: WrapperDef | undefined): Dispose {
+/** What a gift's screen is handed when the gift is one of several behind a link without a question (`sharedPage`). */
+interface SharedPart {
+    /** The line that says the link holds several gifts, and the pill that says how many are left: over a gift still closed. */
+    readonly lead: HTMLElement;
+    readonly pill: HTMLElement;
+    /** The way on to another gift, a slide: beside a gift that is gone, while one is left. Hidden otherwise. */
+    readonly more: HTMLElement;
+    /** Every gift was gone when the link was opened: the heading says that of all of them. */
+    none(): boolean;
+    /** The person slid to this gift from one that was gone: it opens as a slide on it would open it. True once. */
+    opens(): boolean;
+    /** What the network says of the gift on screen, each time it says so. */
+    onState(kind: PackageState['kind']): void;
+}
+
+/**
+ * What this tab remembers of a shared link without a question: which of its gifts is on screen and what was last
+ * known of them. Kept under the link as the router holds it, so that a screen drawn again (a change of language)
+ * stays on its gift, while the link opened again is looked at afresh. No secret in it; never in storage.
+ */
+interface SharedMemory {
+    slot: number;
+    kind?: PackageState['kind'];
+    /** `k` of `n` gifts were still there at the last look that could read them all. */
+    k?: number;
+    n?: number;
+    none?: boolean;
+}
+const sharedAt = new WeakMap<PackageLink, SharedMemory>();
+
+/** How many of a shared link's gifts are asked about at once: nine questions at once is nine connections on a phone. */
+const PARTS_AT_ONCE = 3;
+
+/**
+ * Ask about every gift a shared link may hold, a few at a time. A question that fails is asked once more; if that
+ * fails too its answer is "not known" (null), which is never read as "nothing there".
+ */
+async function readParts(chain: Chain, keys: readonly PackageKey[]): Promise<(PackageState | null)[]> {
+    const out: (PackageState | null)[] = keys.map(() => null);
+    let next = 0;
+    const ask = (address: string): Promise<PackageState> => Promise.resolve().then(() => chain.read(address));
+    const worker = async (): Promise<void> => {
+        while (next < keys.length) {
+            const i = next++;
+            const address = keys[i]!.address;
+            out[i] = await ask(address)
+                .catch(() => ask(address))
+                .catch(() => null);
+        }
+    };
+    await Promise.all(Array.from({ length: PARTS_AT_ONCE }, worker));
+    return out;
+}
+
+/** What a look at a shared link's gifts found, by their place in the link. */
+interface SharedView {
+    /** Gifts that are still there, in their order. */
+    readonly there: readonly number[];
+    /** Gifts that were there and were taken home. */
+    readonly taken: readonly number[];
+    /** The one of `taken` that went last, when the network says when (else the first of them). */
+    readonly last: number;
+    /** Places the network could not be asked about. */
+    readonly unknown: number;
+    /**
+     * The gift to open: the first still there, when every place before it could be read. -1 when none is there, and
+     * also when a place before it is not known: a gift may be there, and opening a later one would not be "the first
+     * still there", nor the same gift when the link is opened again.
+     */
+    readonly open: number;
+}
+/** A place holds a gift when at least the least gift is there, or was there and is gone: crumbs sent to it are no gift. */
+function sharedView(states: readonly (PackageState | null)[]): SharedView {
+    const there: number[] = [];
+    const taken: number[] = [];
+    let unknown = 0;
+    let last = -1;
+    let blind = -1;
+    states.forEach((s, i) => {
+        if (s === null) {
+            unknown++;
+            if (blind < 0) blind = i;
+        } else if (s.kind === 'funded' && s.xecSats >= FLOOR_SATS) there.push(i);
+        else if (s.kind === 'taken') {
+            taken.push(i);
+            if (last < 0 || (s.takenAt ?? 0) > (states[last]?.takenAt ?? 0)) last = i;
+        }
+    });
+    const first = there[0] ?? -1;
+    return { there, taken, last, unknown, open: blind >= 0 && blind < first ? -1 : first };
+}
+
+/**
+ * One link, several gifts, no question (`many` without a riddle). The gifts are the keys the secret gives at index
+ * 0, 1, 2 …; whoever has the link can open every one of them. The page looks at all the places a gift may be and
+ * opens the first one still there, in their order (not one at random: opened again, the link leads to the same
+ * gift for as long as it is there). From there on it is that gift's own screen, as for a link to one gift, with a
+ * line and a pill that say there are several.
+ *
+ * Nothing is taken without a press, and the page moves to another gift by itself only from a screen that had
+ * nothing to press (the gifts were not funded yet). Nothing about the link is stored, and this page keeps no note
+ * of having taken a gift: the link opened again gives the next one.
+ */
+function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
+    let keys: PackageKey[];
+    try {
+        keys = Array.from({ length: BATCH_MAX }, (_, i) => deriveKey(link.secret, i));
+    } catch {
+        return invalidPage(root, ctx);
+    }
+    const pill = leftPill();
+    const lead = h('p', { class: 'lead' }, t('pkg.many.lead'));
+    const said = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
+    const more = h('div', { class: 'stack many-more', hidden: true });
+    /** The person slid on from a gift that was gone: the gift that is mounted next opens itself, once. */
+    let opening = false;
+    const mem: SharedMemory = sharedAt.get(link) ?? { slot: -1 };
+    let gone = false;
+    let inner: Dispose = () => {};
+    /** What is on the page: the first look under way, a look that could not be made, or a gift's own screen. */
+    let screen: 'wait' | 'unread' | 'part' = 'wait';
+    let seq = 0;
+    let again: ReturnType<typeof setTimeout> | undefined;
+
+    const paintPill = (): void => {
+        if (mem.n !== undefined && mem.n > 0) pill.count(mem.k ?? 0, mem.n);
+        else pill.el.hidden = true;
+    };
+    /** Ask about every gift. What comes back is said in the pill. Null: the screen has gone, or a later look is under way. */
+    async function look(): Promise<SharedView | null> {
+        const mine = ++seq;
+        const states = await readParts(ctx.chain, keys);
+        if (gone || mine !== seq) return null;
+        const v = sharedView(states);
+        if (v.unknown === 0) {
+            mem.k = v.there.length;
+            mem.n = v.there.length + v.taken.length;
+            paintPill();
+        } else if (mem.n === undefined) pill.el.hidden = true; // Not known now: nothing is said rather than something wrong.
+        // Beside a gift that is gone: the way on shows while a gift is left, and stays as it is when that is not known.
+        if (v.there.length > 0 || v.unknown === 0) more.hidden = !(mem.kind === 'taken' && v.there.length > 0);
+        return v;
+    }
+
+    // Until a gift is chosen the stage shows what nobody has to pay for: the link's wrapper when it is free, else the default one.
+    const wanted = wrapperById(link.wrapper);
+    const free = wanted && offerOf(wanted).kind === 'free' ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+    const plain = (kind: 'wait' | 'unread', ...body: HTMLElement[]): void => {
+        inner();
+        destroyCapsules();
+        clear(root);
+        screen = kind;
+        const card = stageCard(free);
+        root.append(h('section', { class: 'screen screen-package' }, layout({ kind: 'package', plate: plate(card, free), body })));
+        inner = () => card.destroy();
+    };
+    const mount = (slot: number, kind: PackageState['kind']): void => {
+        inner();
+        destroyCapsules();
+        clear(root);
+        screen = 'part';
+        mem.slot = slot;
+        mem.kind = kind;
+        sharedAt.set(link, mem);
+        more.hidden = !(kind === 'taken' && (mem.k ?? 0) > 0);
+        said.textContent = '';
+        setSlide();
+        inner = entitledPackage(root, ctx, link, keys[slot]!, part);
+    };
+    /** Show what a look found: the first gift still there; or that every gift is gone; or that none was ever there. */
+    const show = (v: SharedView): void => {
+        if (v.open >= 0) {
+            mem.none = false;
+            return mount(v.open, 'funded');
+        }
+        // Some place could not be asked about, and no gift was seen or the one seen stands after it: neither "all
+        // taken" nor "not funded yet" may be said, and a later gift is not opened in place of an earlier one.
+        if (v.unknown > 0)
+            return plain(
+                'unread',
+                h('p', { class: 'warning' }, t('pkg.neterr')),
+                h('div', null, h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => void arrive() }, t('common.retry'))),
+            );
+        mem.none = v.taken.length > 0;
+        // All gone: the screen of the gift that went last. Never funded: the screen a link to one gift shows then.
+        mount(mem.none ? v.last : 0, mem.none ? 'taken' : 'empty');
+    };
+    /**
+     * A look made without a press. The pill follows it; the screen changes only where it says "nothing here yet",
+     * which has nothing to press: a gift that has arrived is shown. That screen looks again now and then, quietly,
+     * for five minutes.
+     */
+    async function relook(round = 0): Promise<void> {
+        if (again !== undefined) clearTimeout(again);
+        again = undefined;
+        const v = await look();
+        if (!v || mem.kind !== 'empty') return;
+        if (v.open >= 0 || (v.unknown === 0 && v.taken.length > 0)) return show(v);
+        if (round < 20) again = setTimeout(() => void relook(round + 1), 15000);
+    }
+    /** The first look, with the pill saying that the network is asked. */
+    async function arrive(): Promise<void> {
+        pill.reading(0, true);
+        plain('wait', h('div', { class: 'many-head' }, lead, pill.el));
+        const v = await look();
+        if (!v) return;
+        show(v);
+        if (mem.kind === 'empty' && screen === 'part') again = setTimeout(() => void relook(1), 15000);
+    }
+
+    const part: SharedPart = {
+        lead,
+        pill: pill.el,
+        more,
+        none: () => mem.none === true,
+        opens() {
+            const yes = opening;
+            opening = false;
+            return yes;
+        },
+        onState(kind) {
+            // Only a gift that is there is opened by the slide that led to it.
+            if (kind !== 'funded') opening = false;
+            if (kind === mem.kind) return;
+            mem.kind = kind;
+            if (kind !== 'taken') more.hidden = true;
+            // The gift on screen arrived, or went: how many are left has changed with it.
+            void relook();
+        },
+    };
+    /**
+     * The way on from a gift that is gone: the slide that opens a gift, for the next one. Slid (or its knob
+     * pressed), the page looks again and the first gift still there takes the screen and opens, with the
+     * wrapper's own opening, as a slide on it would have opened it. It shows its amount; taking it home is the
+     * person's own press. A slide is spent once it is slid, so a fresh one is set each time.
+     */
+    const setSlide = (): void => {
+        more.replaceChildren(
+            slideToOpen({
+                hint: t('pkg.many.slide'),
+                label: t('pkg.many.next'),
+                // There is no scene to pull along yet: the next gift's own is played once it is on stage.
+                onScrub: p => cue.scrub(p),
+                onCancel: () => cue.scrubEnd(),
+                onCommit: () => {
+                    cue.scrubEnd();
+                    said.textContent = '';
+                    void track(look()).then(v => {
+                        if (!v) return;
+                        if (v.open >= 0) {
+                            opening = true;
+                            return show(v);
+                        }
+                        // The look could not be made: said here, and the slide is there to be slid again. (None left:
+                        // the pill says so and the way on has stepped aside; the look did both.)
+                        setSlide();
+                        if (v.unknown > 0) said.textContent = t('pkg.neterr');
+                    });
+                },
+            }),
+            said,
+        );
+    };
+    setSlide();
+
+    if (mem.slot >= 0) {
+        // Drawn again (a change of language): the same gift, and what was known of the others.
+        paintPill();
+        mount(mem.slot, mem.kind ?? 'funded');
+        if (mem.kind === 'empty') again = setTimeout(() => void relook(1), 15000);
+    } else void arrive();
+    // Come back to, or the network returned: a screen that waits for the gifts looks again, and so does one that
+    // says how many are left.
+    const back = (): void => {
+        if (gone || document.visibilityState === 'hidden') return;
+        if (screen === 'unread') void arrive();
+        else if (screen === 'part' && (mem.kind === 'empty' || pill.el.isConnected)) void relook();
+    };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('online', back);
+    return () => {
+        gone = true;
+        if (again !== undefined) clearTimeout(again);
+        document.removeEventListener('visibilitychange', back);
+        window.removeEventListener('online', back);
+        inner();
+    };
+}
+
+function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, def: WrapperDef | undefined, part?: SharedPart): Dispose {
     const lang = getLang();
 
     /** The fragment this screen was opened with: the only one it may ever remove from the address bar. */
@@ -1034,7 +1371,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     function renderFunded(s: PackageState): void {
         if (!revealed) {
             below.append(sealedBlock({ label: t('gift.amount.label'), address: key.address, refLabel: t('gift.ref.label'), mark: numberMarks(lang)[1] }));
-            if (!opened) below.append(h('div', { class: 'invite' }, guide('bow', t('pkg.invite')), openBtn()));
+            // One of several gifts behind the link: said, with how many are left, between the invitation and the slide.
+            if (!opened) below.append(h('div', { class: 'invite' }, guide('bow', t('pkg.invite')), part ? h('div', { class: 'many-head' }, part.lead, part.pill) : null, openBtn()));
             else if (card.handle) below.append(h('div', { class: 'invite' }, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => {
                 // Skipped: the tune is cut, and the reveal's own sound takes over.
                 score.stop();
@@ -1193,11 +1531,15 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             );
             if (state.hasToken) below.append(h('p', { class: 'note token' }, t('pkg.token')));
         } else if (state.kind === 'taken') {
-            // This tab pressed "take home" and someone else's transaction won: said first, so that "taken home" is not
-            // read as the reader's own gift arriving.
-            below.append(h('p', { class: 'state-title' }, t(takeLost(key.address) ? 'take.lost' : 'pkg.taken')), h('p', { class: 'state-next' }, t('pkg.taken.next')));
+            // The heading stays the plain one whoever took the gift, also after this page's own take lost to another: the
+            // page cannot know who that was, and often it was the reader. (Of a shared link found with every gift gone,
+            // it says that.)
+            below.append(h('p', { class: 'state-title' }, t(part?.none() ? 'pkg.many.none' : 'pkg.taken')), h('p', { class: 'state-next' }, t('pkg.taken.next')));
+            // One of several gifts behind a link without a question: how many are left, and the slide that opens the
+            // next while there is one. The next one is opened and shown: nothing is taken without a press.
+            if (part) below.append(part.pill, part.more);
             // One link with several gifts: this one went to someone quicker, another may be left for the same answer.
-            if (link !== null && link.many === true)
+            else if (link.many === true)
                 below.append(h('p', { class: 'strong' }, t('pkg.many.again')), h('div', null, h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => location.reload() }, t('pkg.many.retry'))));
             if (state.takenAt) below.append(h('p', { class: 'note' }, t('pkg.taken.at', { time: fmtTime(state.takenAt) })));
             // The words came in the link, not in the package: they can still be read after the gift has gone.
@@ -1237,12 +1579,15 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             }
         }
         syncOverlay();
+        part?.onState(s.kind);
         if (firstApply) {
             firstApply = false;
             if (import.meta.env.DEV && ctx.demo) demoStart(ctx.demo.params);
             else if (opened && s.kind === 'funded') card.handle?.seek(Infinity);
         }
         if (changed) renderBelow();
+        // Slid to from a gift of the same link that was gone: this one opens as its own slide would open it.
+        if (s.kind === 'funded' && !opened && part?.opens()) tapToOpen();
     }
 
     /** Development stills: `&still=<ms>` and `&panel=take|qr`. */

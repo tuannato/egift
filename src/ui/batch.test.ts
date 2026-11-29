@@ -96,15 +96,15 @@ describe('several people on the create step', () => {
         expect($('#f-amount').closest<HTMLElement>('.field')!.hidden).toBe(false);
         type($<HTMLInputElement>('#f-amount'), '50');
         $<HTMLButtonElement>('.people-toggle').click();
-        // Two rows, each starting from the amount already typed; the big figure steps aside.
-        expect(all<HTMLInputElement>('.people-amount').map(i => i.value)).toEqual(['50', '50']);
+        // Two rows that share the amount already typed; the big figure steps aside.
+        expect(all<HTMLInputElement>('.people-amount').map(i => i.value)).toEqual(['25', '25']);
         expect($('#f-amount').closest<HTMLElement>('.field')!.hidden).toBe(true);
         // Several gifts may each carry a token: the giver can say so, as for one.
         expect($<HTMLButtonElement>('.opt-btn[data-opt="token"]').hidden).toBe(false);
         // A row under the floor: said, and nothing can be made.
         type(all<HTMLInputElement>('.people-amount')[1]!, '1');
         expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(true);
-        expect(app.root.textContent).toContain(t('people.need.amounts', { min: '10' }));
+        expect(app.root.textContent).toContain(t('people.need.floor', { n: 2, min: '10' }));
         type(all<HTMLInputElement>('.people-amount')[1]!, '60');
         expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(false);
         // Nine at most.
@@ -252,35 +252,33 @@ describe('several people on the create step', () => {
         await flush();
         people([{ amount: '20' }, { amount: '30' }]);
         riddle('Your word?');
-        const one = $<HTMLInputElement>('#f-onelink');
-        one.checked = true;
-        one.dispatchEvent(new Event('change', { bubbles: true }));
+        $<HTMLButtonElement>('.people-mode [data-mode="one"]').click();
         const bad = (): boolean[] => all<HTMLInputElement>('.people-answer').map(a => a.classList.contains('input--bad'));
-        // Every row needs an answer of its own now, and Create waits for them; but nothing has been touched yet.
+        // No shared answer and no row with its own: Create waits for the shared answer, and no row is marked.
         expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(true);
         expect(bad()).toEqual([false, false]);
-        // Typed and emptied again: that row says so, the other is still untouched.
+        // One row answers for itself: the other now lacks an answer, but has not been touched yet.
         type(all<HTMLInputElement>('.people-answer')[0]!, 'kite');
         expect(bad()).toEqual([false, false]);
-        type(all<HTMLInputElement>('.people-answer')[0]!, '');
-        expect(bad()).toEqual([true, false]);
         // Gone into and left empty counts as touched.
         all<HTMLInputElement>('.people-answer')[1]!.dispatchEvent(new Event('blur'));
-        expect(bad()).toEqual([true, true]);
+        expect(bad()).toEqual([false, true]);
+        // Emptied again: no row answers for itself, so it is the shared answer that is missing, not a row's.
+        type(all<HTMLInputElement>('.people-answer')[0]!, '');
+        expect(bad()).toEqual([false, false]);
         app.stop();
 
-        // Create pressed with rows still empty: all of them are marked, touched or not.
+        // Create pressed with a row still empty: it is marked, touched or not.
         resetPage('en');
         app = boot();
         await flush();
         people([{ amount: '20' }, { amount: '30' }]);
         riddle('Your word?');
-        const again = $<HTMLInputElement>('#f-onelink');
-        again.checked = true;
-        again.dispatchEvent(new Event('change', { bubbles: true }));
+        $<HTMLButtonElement>('.people-mode [data-mode="one"]').click();
+        type(all<HTMLInputElement>('.people-answer')[0]!, 'kite');
         expect(bad()).toEqual([false, false]);
         submit();
-        expect(bad()).toEqual([true, true]);
+        expect(bad()).toEqual([false, true]);
         expect(getBatch()).toBeNull();
         // The "weak answer" line and the warning box under it do not touch: the box stands off the line above it.
         expect(readFileSync(join(process.cwd(), 'src/styles/frame.css'), 'utf8')).toContain('.field > .field-msg + .warning { margin-top: var(--s2); }');
@@ -302,18 +300,15 @@ describe('several people on the create step', () => {
         app = boot();
         await flush();
         people([{ name: 'A', amount: '20', answer: 'red kite' }, { name: 'B', amount: '30', answer: 'red kite' }, { name: 'C', amount: '40', answer: '' }]);
-        // Without a riddle there is no such thing.
-        expect($('#f-onelink').closest<HTMLElement>('label')!.hidden).toBe(true);
+        // The switch is offered with or without a riddle.
+        expect($('.people-mode').hidden).toBe(false);
         riddle('Your word?');
-        const one = $<HTMLInputElement>('#f-onelink');
-        expect(one.closest<HTMLElement>('label')!.hidden).toBe(false);
-        one.checked = true;
-        one.dispatchEvent(new Event('change', { bubbles: true }));
+        $<HTMLButtonElement>('.people-mode [data-mode="one"]').click();
         // What it costs is in view at once, not behind a press.
         expect($('.people-one-warn').hidden).toBe(false);
         expect($('.people-one-warn').closest('details')).toBeNull();
-        // The shared answer has no part here; a row with no answer stops the gift.
-        expect($('#f-riddle-a').parentElement!.hidden).toBe(true);
+        // The shared answer may stand in for a row's own; with neither, the row stops the gift.
+        expect($('#f-riddle-a').parentElement!.hidden).toBe(false);
         expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(true);
         // Two rows with one answer: allowed, and what it means is said in view at once.
         expect($('.people-same-warn').hidden).toBe(false);
@@ -379,7 +374,7 @@ describe('opening one link shared by several', () => {
         chain.read = async (a: string) => (asked++, read0(a));
         type(answer, 'green hill');
         buttonByText(app.root, t('pkg.riddle.submit')).click();
-        await until(() => app!.root.textContent!.includes(t('pkg.riddle.wrong')));
+        await until(() => app!.root.textContent!.includes(t('pkg.riddle.wrong.many')));
         expect(asked).toBe(2);
         expect(app.root.textContent).toContain(t('pkg.riddle.wrong.many'));
         // The answer of a part that someone already took home.
@@ -518,7 +513,7 @@ describe('a shared link that names its gifts', () => {
         chain.read = async (a: string) => (asked++, read(a));
         type($<HTMLInputElement>('#rd-answer'), 'wrong one');
         buttonByText(app.root, t('pkg.riddle.submit')).click();
-        await until(() => app!.root.textContent!.includes(t('pkg.riddle.wrong')));
+        await until(() => app!.root.textContent!.includes(t('pkg.riddle.wrong.named')));
         // The answer cost nothing: a key that is none of the link's gifts is not asked about, and the count is not read again.
         await flush(12);
         expect(asked).toBe(0);

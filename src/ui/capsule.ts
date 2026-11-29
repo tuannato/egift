@@ -3,7 +3,8 @@
  * the gift. It takes the height of what it holds and morphs when that changes
  * (a pill when there is one thing to do, a card when there is something to
  * read, a sheet when there is a job to finish). Past a limit it scrolls inside
- * itself; the grabber lifts that limit. The page behind it never scrolls.
+ * itself; the grabber lifts that limit, and a screen may ask for just enough
+ * of a lift to keep one element in view. The page behind it never scrolls.
  *
  * It also tells the page how tall it is (`--cap-h`), so the gift can stand in
  * the room that is left, and it stays above an on-screen keyboard.
@@ -24,10 +25,28 @@ export interface Capsule {
 /** How tall the capsule is when stepped down to a strip. */
 const PEEK_PX = 76;
 
+/** The fade at the capsule's foot: an element counts as in view when it stands clear of it. */
+const FIT_CLEAR = 28;
+/** The room left under an element the capsule had to rise for: the fade and a little air, so that what follows shows its edge. */
+const FIT_GAP = 52;
+
 /** The height the capsule takes: its content plus chrome, up to the limit. Pure. */
 export function capsuleHeight(content: number, chrome: number, limit: number): number {
     const want = Math.max(0, Math.ceil(content)) + Math.max(0, chrome);
     return Math.max(0, Math.min(want, Math.floor(limit)));
+}
+
+/**
+ * The limit of a capsule that was asked to keep one element in view (`cap:fit`): the resting limit when the
+ * element already stands clear of the fade there (no lift at all), as much more as it needs when it does not,
+ * and never more than the lifted limit. `need` is how far the element's lower edge lies under the top of the
+ * content; null when there is no such element, or when the person has moved the capsule themselves. Pure.
+ */
+export function fitLimit(need: number | null, chrome: number, rest: number, full: number): number {
+    if (need === null) return rest;
+    const low = Math.ceil(need) + Math.max(0, chrome);
+    if (low + FIT_CLEAR <= rest) return rest;
+    return Math.max(rest, Math.min(low + FIT_GAP, full));
 }
 
 const live = new Set<Capsule>();
@@ -63,12 +82,25 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     };
     let first = true;
     let raf = 0;
+    /** The element a screen asked to keep in view (`cap:fit`), if any. */
+    let fitTo: HTMLElement | null = null;
+    /** The person has pressed the grabber: the height is theirs from then on, and no element lifts the capsule again. */
+    let held = false;
 
-    const limit = (): number => {
+    /** What is really visible (above an on-screen keyboard), and whether the screen is a wide one, with one limit only. */
+    const room = (): { vh: number; wide: boolean } => {
         const vv = window.visualViewport;
-        const vh = vv ? vv.height : window.innerHeight || 800;
-        const wide = typeof matchMedia === 'function' && matchMedia('(min-width: 960px)').matches;
-        return vh * (wide ? 0.86 : tall ? 0.9 : 0.6);
+        return { vh: vv ? vv.height : window.innerHeight || 800, wide: typeof matchMedia === 'function' && matchMedia('(min-width: 960px)').matches };
+    };
+    /** How far the lower edge of the element to keep in view lies under the top of the content. Read once for each measure. */
+    const fitNeed = (): number | null => {
+        if (held || !fitTo || !inner.contains(fitTo)) return null;
+        return fitTo.getBoundingClientRect().bottom - inner.getBoundingClientRect().top;
+    };
+    const limit = (chrome: number): number => {
+        const { vh, wide } = room();
+        if (wide) return vh * 0.86;
+        return tall ? vh * 0.9 : fitLimit(fitNeed(), chrome, vh * 0.6, vh * 0.9);
     };
 
     function measure(): void {
@@ -83,13 +115,13 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         }
         const content = inner.offsetHeight;
         if (content === 0 && !inner.isConnected) return;
-        const lim = limit();
         const chrome = grab.isConnected ? grab.offsetHeight : 0;
+        const lim = limit(chrome);
         const hgt = capsuleHeight(content, chrome, lim);
         // Something to scroll, or lifted: the grabber shows so the limit can be changed.
         // On a wide screen the capsule has one limit only, so there is nothing for a grabber to change.
-        const wide = typeof matchMedia === 'function' && matchMedia('(min-width: 960px)').matches;
-        const overflow = !wide && content + chrome > vhLimit(false) + 1;
+        const { vh, wide } = room();
+        const overflow = !wide && content + chrome > vh * 0.6 + 1;
         if (grab.isConnected !== overflow) {
             if (overflow) el.insertBefore(grab, scroller);
             else grab.remove();
@@ -106,21 +138,24 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         } else el.style.setProperty('height', `${hgt}px`);
         root.style.setProperty('--cap-h', `${hgt}px`);
     }
-    function vhLimit(isTall: boolean): number {
-        const keep = tall;
-        tall = isTall;
-        const v = limit();
-        tall = keep;
-        return v;
-    }
     function schedule(): void {
         if (raf !== 0) return;
         raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(measure) : (setTimeout(measure, 0) as unknown as number);
     }
 
     grab.addEventListener('click', () => {
-        tall = !tall;
+        // One rule for the grabber: a capsule standing above its resting height comes down, one at rest goes up.
+        // So a capsule that rose for an element comes down at the first press; and it does not rise for it again.
+        const risen = !tall && limit(grab.offsetHeight) > room().vh * 0.6 + 1;
+        held = true;
+        if (!risen) tall = !tall;
         el.classList.toggle('is-tall', tall);
+        schedule();
+    });
+    // Keep one element in view (the event's target): the capsule rises as far as that takes and no further (`fitLimit`).
+    // Asked once; every later measure (the content changed height, the screen turned) reads the element again.
+    el.addEventListener('cap:fit', e => {
+        fitTo = e.target instanceof HTMLElement && e.target !== el ? e.target : null;
         schedule();
     });
     // Step down to a strip or back up. `text` is what the strip says; `label` and `run` give it one button, which

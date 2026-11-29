@@ -7,9 +7,10 @@ import { RIDDLE_MAX_BYTES, WISH_MAX_BYTES } from './limits';
  *   1.<flags>.<secret>.<wrapper>[.<item>][.<recipe>][.<wish>][.<riddle>][.<spot>]
  *
  * flags: a decimal number 0..63 with no leading zero; bit0 item, bit1 recipe,
- * bit2 wish, bit3 riddle, bit4 spot (only together with a riddle), bit5 "shared by several" (only with a riddle;
- * no field of its own; with it, the spot field holds the hashes of all the gifts, two to nine of them, end to
- * end, instead of one). Optional
+ * bit2 wish, bit3 riddle, bit4 spot (only together with a riddle), bit5 "shared by several" (no field of its own;
+ * with a riddle, the spot field then holds the hashes of all the gifts, two to nine of them, end to end, instead of
+ * one; without a riddle there is no spot field, and the gifts are the keys the secret gives at index 0, 1, 2 …,
+ * `deriveKey(secret, index)`, two to nine of them). Optional
  * fields appear in that order, exactly when their bit is set. Every field has one canonical spelling, so a link decodes
  * to one value and back to the same string; anything else decodes to `null`.
  *
@@ -41,7 +42,7 @@ const FLAG_RECIPE = 2;
 const FLAG_WISH = 4;
 const FLAG_RIDDLE = 8;
 const FLAG_SPOT = 16;
-/** No field of its own: the link is shared by several people, each with an answer of their own. */
+/** No field of its own: the link holds several gifts, opened one at a time (with a riddle: one for each right answer). */
 const FLAG_MANY = 32;
 
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -168,7 +169,9 @@ export function encodeLink(link: PackageLink, origin: string): string {
     if (link.many !== undefined) {
         if (link.many !== true) throw new Error('Invalid mark');
         // Several gifts behind one link have several addresses: there is no one spot to name, only all of them.
-        if (link.riddle === undefined || link.spot !== undefined) throw new Error('Only a riddle link without a spot is shared by several');
+        if (link.spot !== undefined) throw new Error('A link shared by several names no one spot');
+        // Without a riddle the secret itself gives every gift's key: there is nothing for the link to name.
+        if (link.riddle === undefined && link.spots !== undefined) throw new Error('Only a riddle link names its spots');
         flags |= FLAG_MANY;
     }
     if (link.spots !== undefined) {
@@ -205,8 +208,8 @@ function decodeStrict(hash: string): PackageLink | null {
     const flags = Number(parts[1]);
     // A spot belongs to a riddle: without one it would say nothing the secret does not.
     if (flags & FLAG_SPOT && !(flags & FLAG_RIDDLE)) return null;
-    // Shared by several: a riddle link. (With the spot bit its spot field names all the gifts, not one.)
-    if (flags & FLAG_MANY && !(flags & FLAG_RIDDLE)) return null;
+    // Shared by several, with or without a riddle. (With a riddle and the spot bit, the spot field names all the
+    // gifts, not one; without a riddle there is no spot field, by the rule above.)
     const optionalCount = (flags & 1) + ((flags >> 1) & 1) + ((flags >> 2) & 1) + ((flags >> 3) & 1) + ((flags >> 4) & 1);
     if (parts.length !== 4 + optionalCount) return null;
 

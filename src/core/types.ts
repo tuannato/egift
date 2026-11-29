@@ -26,12 +26,14 @@ export interface PackageLink {
      */
     readonly riddle?: string;
     /**
-     * Only with a riddle, and never with a single spot: this one link holds several gifts, and each right answer
-     * opens one of them. It changes no key: it only lets the page say so to whoever opens the link.
+     * Never with a single spot: this one link holds several gifts, opened one at a time.
+     * With a riddle, each right answer opens one of them, and the mark changes no key: it only lets the page say so
+     * to whoever opens the link. Without a riddle the gifts are the keys the secret gives at index 0, 1, 2 …
+     * (`deriveKey(secret, index)`), two to nine of them: whoever has the link can open every one.
      */
     readonly many?: true;
     /**
-     * Only with `many`: the public key hashes of every gift behind the link (two to nine, no one twice), so that a
+     * Only with `many` and a riddle: the public key hashes of every gift behind the link (two to nine, no one twice), so that a
      * page can say how many are still there before anyone answers. They name where the gifts are; they open
      * nothing. Untrusted, like `spot`: an answer's own key is held against them.
      */

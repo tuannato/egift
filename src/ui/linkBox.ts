@@ -2,6 +2,7 @@ import { isInAppBrowser } from './inapp';
 import { h, clear } from './dom';
 import { t } from '../i18n';
 import { qrPanel } from './screens/qr';
+import { decodeFragment } from '../core';
 
 /** How long the browser's clipboard is waited for before the copy counts as failed. */
 const COPY_WAIT_MS = 1500;
@@ -165,7 +166,100 @@ export function linkButtons(o: { link: string; onSaved: () => void; select?: () 
     return h('div', { class: 'link-buttons' }, row, msg, manual);
 }
 
-/** The link in a read-only box, with Copy / Share / Download and a QR toggle. */
+/**
+ * What only a giver who presses for it needs is fetched at that press: the drawing of the card, the full-screen
+ * page. Named here, one by one, so that a test can see when each is asked for.
+ */
+export const lazy = {
+    card: () => import('./qrCard'),
+    full: () => import('./qrFull'),
+};
+
+/**
+ * Two more ways to hand a link over as a QR: a card saved as a picture, and the QR on the whole screen for the
+ * person opposite. Neither counts as saving the link: a picture in a photo library is not the giver's safe copy,
+ * and a QR on the screen is gone with the screen. `name`: whom the card is for (a row of several gifts).
+ */
+export function qrActions(o: { link: string; name?: string }): HTMLElement {
+    const msg = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
+    const say = (s: string) => {
+        msg.textContent = s;
+    };
+    // A link with a riddle opens nothing without its answer. Any other link IS the gift, and so is its picture.
+    const bare = decodeFragment(o.link.slice(o.link.indexOf('#') + 1))?.riddle === undefined;
+    type Card = Awaited<ReturnType<typeof lazy.card>>;
+    let card: Promise<{ png: Blob; give: Card['giveQrCard'] }> | null = null;
+    // Drawn once for this box: a second press hands over the same picture at once.
+    const draw = (): NonNullable<typeof card> => (card ??= lazy.card().then(async m => ({ png: await m.makeQrCard(o), give: m.giveQrCard })));
+    let busy = false;
+    const give = async (): Promise<void> => {
+        if (busy) return;
+        busy = true;
+        say(t('link.card.busy'));
+        try {
+            const c = await draw();
+            const how = await c.give(c.png);
+            // A download inside another app's browser often does nothing and says nothing: it is not called done there.
+            say(how === 'closed' ? '' : how === 'shared' ? t('link.shared') : t(isInAppBrowser() ? 'link.card.inapp' : 'link.card.done'));
+        } catch {
+            card = null;
+            say(t('link.card.fail'));
+        } finally {
+            busy = false;
+        }
+    };
+    const answer = (yes: boolean): void => {
+        ask.hidden = true;
+        save.focus({ preventScroll: true });
+        if (yes) void give();
+    };
+    // Said in the open, under the buttons, before a picture of a gift without a riddle is made: never folded away.
+    const ask = h(
+        'div',
+        { class: 'qr-ask', hidden: true },
+        h('p', { class: 'warning', role: 'alert' }, t('link.card.warn')),
+        h(
+            'div',
+            { class: 'btn-row btn-row--equal' },
+            h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => answer(true) }, t('link.card.go')),
+            h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => answer(false) }, t('link.card.cancel')),
+        ),
+    );
+    const save = h(
+        'button',
+        {
+            type: 'button',
+            class: 'btn btn-secondary',
+            onclick: () => {
+                if (!bare) return void give();
+                say('');
+                ask.hidden = false;
+                // Drawn while the warning is read: the share sheet of a phone opens only soon after a press.
+                void draw().catch(() => {
+                    card = null;
+                });
+            },
+        },
+        t('link.card.save'),
+    );
+    const full: HTMLButtonElement = h(
+        'button',
+        {
+            type: 'button',
+            class: 'btn btn-secondary',
+            onclick: () => {
+                void lazy.full().then(
+                    m => void m.openQrFull(o.link, full),
+                    () => say(t('qr.fail')),
+                );
+            },
+        },
+        t('link.qr.full'),
+    );
+    return h('div', { class: 'qr-actions' }, h('div', { class: 'btn-row btn-row--equal' }, save, full), ask, msg);
+}
+
+/** The link in a read-only box, with Copy / Share / Download, a card and a full-screen QR, and a QR toggle. */
 export function linkBox(opts: { link: string; onSaved: () => void; label?: string; primary?: boolean }): HTMLElement {
     const id = 'lb-' + Math.random().toString(36).slice(2, 8);
     const box = h('textarea', {
@@ -195,7 +289,7 @@ export function linkBox(opts: { link: string; onSaved: () => void; label?: strin
                 // Hiding it is a way back: no forward arrow.
                 toggle.classList.toggle('btn-back', qrOpen);
                 clear(qrHost);
-                if (qrOpen) qrHost.append(qrPanel({ text: opts.link, title: t('qr.title.link'), warning: t('link.qr.warn') }));
+                if (qrOpen) qrHost.append(qrPanel({ text: opts.link, title: t('qr.title.link'), warning: t('link.qr.warn'), print: true }));
             },
         },
         t('link.qr.show'),
@@ -205,6 +299,8 @@ export function linkBox(opts: { link: string; onSaved: () => void; label?: strin
         { class: 'linkbox-wrap' },
         box,
         linkButtons({ link: opts.link, onSaved: opts.onSaved, select: () => box.select(), download: true, ...(opts.primary === true ? { primary: true } : {}) }),
+        // No name on the card of a single gift: the box does not ask whom it is for.
+        qrActions({ link: opts.link }),
         toggle,
         qrHost,
     );

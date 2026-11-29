@@ -60,15 +60,15 @@ describe('the three options on the create step', () => {
         type($<HTMLInputElement>('#f-riddle-a'), 'miu');
         type($<HTMLInputElement>('#f-riddle-a2'), 'miu');
         type(all<HTMLInputElement>('.people-answer')[1]!, 'own');
-        ($<HTMLInputElement>('#f-onelink')).click();
+        $<HTMLButtonElement>('.people-mode [data-mode="one"]').click();
         expect(draft.oneLink).toBe(true);
         cancel('riddle');
         expect(draft.riddleOn).toBe(false);
         expect(draft.question).toBe('');
         expect(draft.answer).toBe('');
         expect(draft.people.map(p => p.answer)).toEqual(['', '']);
-        // One link for all cannot stand without a riddle.
-        expect(draft.oneLink).toBe(false);
+        // One link for all stands with or without a riddle.
+        expect(draft.oneLink).toBe(true);
         expect(panel('riddle').hidden).toBe(true);
         expect(btn('riddle').hidden).toBe(false);
         expect([$<HTMLInputElement>('#f-riddle-q').value, $<HTMLInputElement>('#f-riddle-a').value, $<HTMLInputElement>('#f-riddle-a2').value]).toEqual(['', '', '']);
@@ -76,7 +76,7 @@ describe('the three options on the create step', () => {
         btn('riddle').click();
         expect(all<HTMLInputElement>('.people-answer').map(i => i.value)).toEqual(['', '']);
         expect($<HTMLTextAreaElement>('#f-wish').value).toBe('For you');
-        expect(draft.people.map(p => p.amount)).toEqual(['50', '50']);
+        expect(draft.people.map(p => p.amount)).toEqual(['25', '25']);
     });
 
     it('cancelling several people empties the table and brings the one amount back as it was', async () => {
@@ -93,10 +93,10 @@ describe('the three options on the create step', () => {
         expect($('#f-amount').closest<HTMLElement>('.field')!.hidden).toBe(false);
         expect($<HTMLInputElement>('#f-amount').value).toBe('50');
         expect(panel('people').contains($('.fee-note'))).toBe(false);
-        // Opened again: two fresh rows from the amount.
+        // Opened again: two fresh rows that share the amount.
         btn('people').click();
         expect(all<HTMLInputElement>('.people-name').map(i => i.value)).toEqual(['', '']);
-        expect(all<HTMLInputElement>('.people-amount').map(i => i.value)).toEqual(['50', '50']);
+        expect(all<HTMLInputElement>('.people-amount').map(i => i.value)).toEqual(['25', '25']);
     });
 
     it('the token panel is the switch: open is "with a token" and the higher fee, cancelled is neither; it never stands empty', async () => {
@@ -105,10 +105,10 @@ describe('the three options on the create step', () => {
         expect(draft.withToken).toBe(true);
         expect(panel('token').textContent).toContain(t('create.fee.token'));
         expect($('.fee-note').textContent).toContain((Number(takeFeeEstimate(true)) / 100).toFixed(2));
-        // A gift that is only a token is one gift's choice: offered here, not while there are several.
+        // A gift that is only a token: offered here, for one gift and for several (each row is then the least amount).
         expect(buttonByText(panel('token'), t('create.tokenonly')).closest<HTMLElement>('.opt-row')!.hidden).toBe(false);
         btn('people').click();
-        expect(buttonByText(panel('token'), t('create.tokenonly')).closest<HTMLElement>('.opt-row')!.hidden).toBe(true);
+        expect(buttonByText(panel('token'), t('create.tokenonly')).closest<HTMLElement>('.opt-row')!.hidden).toBe(false);
         expect(panel('token').textContent).toContain(t('create.fee.token'));
         cancel('people');
         cancel('token');

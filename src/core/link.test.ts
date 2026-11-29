@@ -240,7 +240,7 @@ describe('the spot of a riddle link', () => {
         expect(decodeFragment('#' + all.split('#')[1]!)!.spot).toEqual(spot);
     });
 
-    it('one link shared by several: a mark and nothing more, only on a riddle link that names no address', () => {
+    it('one link shared by several: a mark and nothing more, on a link that names no one address', () => {
         const url = encodeLink({ ...base, wish: 'hi', riddle: 'Your word?', many: true }, origin);
         const f = url.slice(url.indexOf('#') + 1).split('.');
         // Wish 4 + riddle 8 + shared 32; the mark adds no field.
@@ -253,20 +253,31 @@ describe('the spot of a riddle link', () => {
         // The same link without the mark is another link, and reads as one that is not shared.
         const plain = encodeLink({ ...base, wish: 'hi', riddle: 'Your word?' }, origin);
         expect(decodeFragment(plain.slice(plain.indexOf('#')))!.many).toBeUndefined();
-        // Never without a riddle, never with a spot: written or read.
-        expect(() => encodeLink({ ...base, many: true }, origin)).toThrow();
+        // Never with a spot: written or read.
         expect(() => encodeLink({ ...base, riddle: 'q', spot: new Uint8Array(20).fill(7), many: true }, origin)).toThrow();
         expect(() => encodeLink({ ...base, riddle: 'q', many: false as unknown as true }, origin)).toThrow();
-        expect(decodeFragment('#1.32.AAAAAAAAAAAAAAAAAAAAAA.lixi')).toBeNull();
-        expect(decodeFragment('#1.36.AAAAAAAAAAAAAAAAAAAAAA.lixi.aGk')).toBeNull();
         expect(decodeFragment('#1.40.AAAAAAAAAAAAAAAAAAAAAA.lixi.cQ')!.many).toBe(true);
         expect(decodeFragment('#1.56.AAAAAAAAAAAAAAAAAAAAAA.lixi.cQ.' + 'A'.repeat(27))).toBeNull();
-        // Every flags value from 32 up: only 40..47 (a riddle, no spot) can be a link at all.
+        // Without a riddle: several gifts whose keys the secret itself gives. The mark alone, and no field for it.
+        const open = encodeLink({ ...base, wish: 'hi', many: true }, origin);
+        const of = open.slice(open.indexOf('#') + 1).split('.');
+        expect(of[1]).toBe('36');
+        expect(of).toHaveLength(5);
+        const openBack = decodeFragment(open.slice(open.indexOf('#')))!;
+        expect(openBack.many).toBe(true);
+        expect(openBack.riddle).toBeUndefined();
+        expect(openBack.spots).toBeUndefined();
+        expect(encodeLink(openBack, origin)).toBe(open);
+        expect(decodeFragment('#1.32.AAAAAAAAAAAAAAAAAAAAAA.lixi')!.many).toBe(true);
+        // Such a link names no addresses: there is nothing to name that the secret does not give.
+        expect(() => encodeLink({ ...base, many: true, spots: [new Uint8Array(20).fill(1), new Uint8Array(20).fill(2)] }, origin)).toThrow();
+        expect(decodeFragment('#1.48.AAAAAAAAAAAAAAAAAAAAAA.lixi.' + 'A'.repeat(54))).toBeNull();
+        // Every flags value from 32 up: 32..39 (no riddle, no spot) and 40..47 (a riddle, no spot) can be a link at all.
         const tail = ['ab'.repeat(32) + '-5000', '1cd', 'aGk', 'cQ', 'A'.repeat(27)];
         for (let f = 32; f < 64; f++) {
             const fields = tail.filter((_, bit) => (f >> bit) & 1);
             const got = decodeFragment(['#1', String(f), 'AAAAAAAAAAAAAAAAAAAAAA', 'lixi', ...fields].join('.'));
-            if (f >= 40 && f <= 47) {
+            if (f >= 32 && f <= 47) {
                 expect(got?.many, String(f)).toBe(true);
                 expect(encodeLink(got!, origin).split('#')[1], String(f)).toBe(['1', String(f), 'AAAAAAAAAAAAAAAAAAAAAA', 'lixi', ...fields].join('.'));
             } else expect(got, String(f)).toBeNull();

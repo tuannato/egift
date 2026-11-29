@@ -131,11 +131,6 @@ export function takeHolds(address: string): boolean {
     return !!s && (s.phase === 'working' || s.phase === 'pending' || s.phase === 'done');
 }
 
-/** This tab's own take of the package ended with someone else's transaction winning. */
-export function takeLost(address: string): boolean {
-    return takes.get(address)?.phase === 'lost';
-}
-
 function session(address: string): TakeSession {
     let s = takes.get(address);
     if (!s) {
