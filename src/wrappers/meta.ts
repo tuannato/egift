@@ -63,6 +63,7 @@ const HOLIDAY: ReadonlySet<string> = new Set([
     'hanukkiah', 'harvest', 'bauble', 'shutters', 'fir',
     'midnight', 'balldrop', 'confetti',
     'candybox', 'papercut', 'firecrackers',
+    'fanous', 'egg', 'diya',
 ]);
 export function isHoliday(def: Pick<WrapperDef, 'id'>): boolean {
     return HOLIDAY.has(def.id);

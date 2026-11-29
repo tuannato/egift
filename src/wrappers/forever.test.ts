@@ -26,6 +26,8 @@ const SHIPPED = [
     'hanukkiah', 'harvest', 'bauble', 'shutters', 'fir',
     'midnight', 'balldrop', 'confetti',
     'candybox', 'papercut', 'firecrackers',
+    'fanous', 'egg', 'diya',
+    'wish', 'balloons', 'rings', 'aisle', 'disco', 'speakers',
 ] as const;
 
 describe('links are forever', () => {

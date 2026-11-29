@@ -63,6 +63,15 @@ import { confetti } from './confetti';
 import { candybox } from './candybox';
 import { papercut } from './papercut';
 import { firecrackers } from './firecrackers';
+import { fanous } from './fanous';
+import { egg } from './egg';
+import { diya } from './diya';
+import { wish } from './wish';
+import { balloons } from './balloons';
+import { rings } from './rings';
+import { aisle } from './aisle';
+import { disco } from './disco';
+import { speakers } from './speakers';
 
 /**
  * The wrapper of a locked gift, before its riddle is answered: whatever the
@@ -71,7 +80,7 @@ import { firecrackers } from './firecrackers';
  */
 export const LOCK_WRAPPER: WrapperDef = lock;
 
-export const WRAPPERS: readonly WrapperDef[] = [lixi, mecha, signal, fold, cake, letter, inkwash, snowbox, fireworks, dopaper, lantern, bouquet, lace, cloudmoon, diploma, wreath, skyline, basket, latte, dawn, pumpkin, rangoli, paperbag, archmoon, vinyl, bottle, seeds, crane, cradle, orbit, curtain, medal, neon, sakura, compass, cylinder, airmail, beacon, lotus, keys, domino, chest, aurora, pop, flap, drone, stars, umbrella, starship, terminal, hanukkiah, harvest, bauble, shutters, fir, midnight, balldrop, confetti, candybox, papercut, firecrackers];
+export const WRAPPERS: readonly WrapperDef[] = [lixi, mecha, signal, fold, cake, letter, inkwash, snowbox, fireworks, dopaper, lantern, bouquet, lace, cloudmoon, diploma, wreath, skyline, basket, latte, dawn, pumpkin, rangoli, paperbag, archmoon, vinyl, bottle, seeds, crane, cradle, orbit, curtain, medal, neon, sakura, compass, cylinder, airmail, beacon, lotus, keys, domino, chest, aurora, pop, flap, drone, stars, umbrella, starship, terminal, hanukkiah, harvest, bauble, shutters, fir, midnight, balldrop, confetti, candybox, papercut, firecrackers, fanous, egg, diya, wish, balloons, rings, aisle, disco, speakers];
 
 export function wrapperById(id: string): WrapperDef | undefined {
     return WRAPPERS.find(w => w.id === id);
