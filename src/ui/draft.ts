@@ -18,6 +18,8 @@ export const draft = {
     question: '',
     answer: '',
     tokenOnly: false,
+    /** The amount that stood in the box when "token only" was switched on, to put back when it is switched off. */
+    amountWas: null as string | null,
     coverFee: coversFee(),
     withToken: false,
     recipe: '',

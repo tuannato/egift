@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../stage', async orig => {
@@ -48,9 +50,9 @@ function linkFor(wish?: string, wrapper = 'lixi') {
     return { secret, key, link, frag: link.slice(link.indexOf('#')) };
 }
 
-function openAt(frag: string): Booted {
+function openAt(frag: string, chain?: Booted['chain']): Booted {
     history.replaceState(null, '', '/' + frag);
-    app = boot();
+    app = boot(chain);
     return app;
 }
 
@@ -349,6 +351,28 @@ describe('package screen', () => {
         expect(withSession).toContain('same');
     });
 
+    it('the QR button says "hide" while the QR is on show, and "show" again once it is put away', async () => {
+        const l = linkFor();
+        const a = openAt(l.frag);
+        a.chain.fund(l.key.address, 8888n);
+        await reveal(a);
+        const actions = (): string[] => [...main(a).querySelectorAll('.actions button')].map(b => b.textContent ?? '');
+        const show = buttonByText(main(a), t('pkg.qr'));
+        expect(show.getAttribute('aria-expanded')).toBe('false');
+        // Showing is a way forward and keeps its arrow; hiding is a way back and has none.
+        expect(show.classList.contains('btn-back')).toBe(false);
+        show.click();
+        await flush();
+        expect(main(a).querySelector('.qr-panel')).not.toBeNull();
+        expect(actions()).toEqual([t('pkg.take'), t('link.qr.hide')]);
+        const hide = buttonByText(main(a), t('link.qr.hide'));
+        expect(hide.getAttribute('aria-expanded')).toBe('true');
+        expect(hide.classList.contains('btn-back')).toBe(true);
+        hide.click();
+        await flush();
+        expect(actions()).toEqual([t('pkg.take'), t('pkg.qr')]);
+    });
+
     it('a token in the package is information only: the XEC can still be taken', async () => {
         const l = linkFor();
         const chain = createDemoChain();
@@ -447,13 +471,16 @@ describe('take home', () => {
         expect(localStorage.getItem('gift.dest')).toBe(home);
         a.stop();
 
-        // The next gift: the address is shown whole, the box is empty and the button cannot be pressed.
+        // The next gift: the address is shown shortened, as every address is (its start and its end, the form the
+        // confirm line uses); the box is empty and the button cannot be pressed.
         vi.mocked(takeHome).mockClear();
         const b = await openTake(linkFor());
         const box = main(b).querySelector('.saved-dest') as HTMLElement;
         const input = main(b).querySelector('#th-addr') as HTMLInputElement;
         expect(box.hasAttribute('hidden')).toBe(false);
-        expect(box.querySelector('.saved-dest-addr')?.textContent).toBe(home);
+        const bare = home.replace('ecash:', '');
+        expect(box.querySelector('.saved-dest-addr')?.textContent).toBe(`${bare.slice(0, 6)}…${bare.slice(-4)}`);
+        expect(main(b).textContent).not.toContain(bare);
         // What to check before using it sits under one line with the switch, folded; no warning box in a fold.
         const notes = [...main(b).querySelectorAll('details.fold')].find(d => d.querySelector('summary')?.textContent === t('take.saved.sum')) as HTMLDetailsElement;
         expect(notes.open).toBe(false);
@@ -468,9 +495,11 @@ describe('take home', () => {
         expect(box.hasAttribute('hidden')).toBe(true);
         type(input, '');
         expect(box.hasAttribute('hidden')).toBe(false);
+        // Pressed, the box holds the whole address, and the confirm line names it in the same short form.
         buttonByText(box, t('take.saved.use')).click();
         expect(input.value).toBe(home);
         expect(goBtn(b).disabled).toBe(false);
+        expect(main(b).querySelector('.confirm')?.textContent).toContain(`${bare.slice(0, 6)}…${bare.slice(-4)}`);
         expect(box.hasAttribute('hidden')).toBe(true);
         expect(takeHome).not.toHaveBeenCalled();
     });
@@ -510,6 +539,9 @@ describe('take home', () => {
         const box = main(a).querySelector('.saved-dest') as HTMLElement;
         const forget = buttonByText(main(a), t('take.saved.forget'));
         expect(forget.closest('details.fold')).not.toBeNull();
+        // Forgetting is not a way forward: the quiet button's arrow is taken off it.
+        expect(forget.classList.contains('btn-back')).toBe(true);
+        expect(readFileSync(join(process.cwd(), 'src/styles/frame.css'), 'utf8')).toContain('.btn-back::after { content: none; }');
         forget.click();
         expect(forget.hidden).toBe(true);
         expect(localStorage.getItem('gift.dest')).toBeNull();
@@ -599,6 +631,65 @@ describe('take home', () => {
         await flush();
         expect(main(a).textContent).toContain(t('take.lost'));
         expect(main(a).querySelector('.done-mark')).toBeNull();
+    });
+
+    it('a take that lost the race leads with that, on the screen the package turns into; a visitor who pressed nothing sees the plain one', async () => {
+        for (const verdict of ['invalid', 'conflict'] as const) {
+            resetPage('en');
+            const l = linkFor();
+            const a = await openTake(l);
+            // Someone else's transaction wins while this one is on its way.
+            a.chain.nextVerdict(verdict, 5);
+            type(main(a).querySelector('#th-addr') as HTMLInputElement, dest());
+            goBtn(a).click();
+            for (let i = 0; i < 200 && main(a).querySelector('.panel-take') !== null; i++) await new Promise(r => setTimeout(r, 10));
+            await flush();
+            // The package is "taken" now and the panel is gone: what is left says who took it.
+            expect(main(a).querySelector('.panel-take'), verdict).toBeNull();
+            expect(main(a).querySelector('.state-title')?.textContent, verdict).toBe(t('take.lost'));
+            expect(main(a).textContent).toContain(t('pkg.taken.next'));
+            expect(main(a).textContent).not.toContain(t('pkg.taken'));
+            expect(main(a).querySelector('.done-mark')).toBeNull();
+            // It is still said after the screen is drawn again (a change of language).
+            a.stop();
+            const b = openAt(l.frag, a.chain);
+            await flush();
+            expect(main(b).querySelector('.state-title')?.textContent, verdict).toBe(t('take.lost'));
+            b.stop();
+            app = null;
+        }
+        // Someone who only opens a link to a gift already taken is told the plain thing.
+        resetPage('en');
+        const l = linkFor();
+        const c = openAt(l.frag);
+        c.chain.fund(l.key.address, 8888n);
+        c.chain.steal(l.key.address);
+        await flush();
+        expect(main(c).querySelector('.state-title')?.textContent).toBe(t('pkg.taken'));
+    });
+
+    it('a send that failed is brought into view and takes the focus: the message is not left under the edge', async () => {
+        const a = await openTake(linkFor());
+        const shown: EventTarget[] = [];
+        a.root.addEventListener('cap:show', e => void shown.push(e.target!));
+        vi.mocked(takeHome).mockResolvedValueOnce({ kind: 'error', code: 'rejected', message: '' });
+        type(main(a).querySelector('#th-addr') as HTMLInputElement, dest());
+        goBtn(a).click();
+        await flush();
+        const result = main(a).querySelector('.panel-take .result') as HTMLElement;
+        expect(result.textContent).toContain(t('take.err.rejected'));
+        // The capsule is asked to show the message itself, and a screen reader lands on it.
+        expect(shown).toContain(result);
+        expect(document.activeElement).toBe(result);
+        expect(result.getAttribute('role')).toBe('status');
+        // The form is back for another try.
+        expect(goBtn(a).disabled).toBe(false);
+        // An answer that is not a failure moves nothing.
+        shown.length = 0;
+        vi.mocked(takeHome).mockResolvedValueOnce({ kind: 'pending', txid: 'ab'.repeat(32), sentSats: 8000n, leftCoins: 0 } as TakeResult);
+        goBtn(a).click();
+        await flush();
+        expect(shown).toHaveLength(0);
     });
 
     it('gives a plain sentence for an error code', async () => {

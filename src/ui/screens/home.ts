@@ -6,7 +6,7 @@ import type { Sent } from '../kept';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
 import { isHoliday, offerOf, inLang } from '../../wrappers/meta';
-import { SHELF as WRAPPERS, shelfById as wrapperById, fullWrapper, loadWrappers, type ShelfDef } from '../../wrappers/shelf';
+import { SHELF as WRAPPERS, shelfById as wrapperById, fullWrapper, loadWrappers, wrapperIfHere, type ShelfDef } from '../../wrappers/shelf';
 import { doorUrl, thumbUrl } from '../../wrappers/artUrl';
 import { formatXec } from '../../core/money';
 import type { PackageState } from '../../core';
@@ -236,9 +236,20 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         d.art.replaceChildren(d.card.el);
     }
 
+    /**
+     * The worn door still stands on its picture (its scene could not be fetched: a network that dropped, a tab opened
+     * before a new version went up): ask again. Asked twice, it is still mounted once (`remount` counts the asks).
+     */
+    function retry(): void {
+        const d = doors.find(x => x.def.id === worn);
+        if (d && !d.live) remount(d);
+    }
+    window.addEventListener('online', retry);
+
     /** Put a wrapper on (or take it off: `null` shows the whole shelf). */
     function wear(id: string | null): void {
-        if (id === worn) return;
+        // The door that is already open: pressed again, it tries once more for a scene it does not have yet.
+        if (id === worn) return retry();
         const apply = (): void => {
             if (previewing) {
                 const was = doors.find(d => d.def.id === worn);
@@ -617,7 +628,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                         'button',
                         {
                             type: 'button',
-                            class: 'btn btn-quiet btn-small',
+                            class: 'btn btn-quiet btn-small btn-back',
                             onclick: () => {
                                 if (!window.confirm(t('kept.remove.confirm'))) return;
                                 removeKept(k.ref);
@@ -717,7 +728,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                         'button',
                         {
                             type: 'button',
-                            class: 'btn btn-quiet btn-small',
+                            class: 'btn btn-quiet btn-small btn-back',
                             onclick: () => {
                                 if (!window.confirm(t('sent.group.forget.confirm', { n: sorted.length }))) return;
                                 for (const k of sorted) {
@@ -783,7 +794,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                         'button',
                         {
                             type: 'button',
-                            class: 'btn btn-quiet btn-small',
+                            class: 'btn btn-quiet btn-small btn-back',
                             onclick: () => {
                                 if (!window.confirm(t('sent.forget.confirm'))) return;
                                 forgetSent(k.address);
@@ -870,7 +881,9 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             else if (!on) rest(d);
         }
         fitStills();
-        applyTheme(def);
+        // The whole definition, when it is already here, carries the wrapper's own sound: the page keeps it across
+        // a repaint (a heart, a filter), and a wrapper put on sounds its own instrument under the finger at once.
+        applyTheme((worn ? wrapperIfHere(worn) : undefined) ?? def);
         setAmbient(def);
         renderBody();
         // The shelf runs on sideways: the door just touched is put in the middle of it, at once. The doors
@@ -908,6 +921,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     return () => {
         disposed = true;
         document.removeEventListener('visibilitychange', onSight);
+        window.removeEventListener('online', retry);
         score.stop();
         window.removeEventListener('resize', fitStills);
         for (const d of doors) d.card.destroy();

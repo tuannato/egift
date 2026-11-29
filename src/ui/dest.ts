@@ -4,7 +4,7 @@
  *
  * It is written only after a gift has arrived at that address, on its own
  * unless the person switched that off (`keepsDest`). It is never put into the
- * address box by the page: the take-home screen shows it in full, and the
+ * address box by the page: the take-home screen shows it shortened, and the
  * person presses to use it or to forget it. One key, one address (or the word
  * "off"), and nothing about any gift: this file knows no package, no amount
  * and no record.

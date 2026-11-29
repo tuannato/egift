@@ -108,8 +108,8 @@ interface TakeSession {
     tokenHome?: boolean;
     /** The token stayed at the package. */
     tokenLeft?: boolean;
-    /** The panel currently on screen, told when the answer arrives. */
-    view?: { o: TakeHomeOpts; paint(): void };
+    /** The panel currently on screen, told when the answer arrives. `tell`: the answer is news, to be brought into view. */
+    view?: { o: TakeHomeOpts; paint(tell?: boolean): void };
 }
 
 const takes = new Map<string, TakeSession>();
@@ -129,6 +129,11 @@ export function forgetTakes(): void {
 export function takeHolds(address: string): boolean {
     const s = takes.get(address);
     return !!s && (s.phase === 'working' || s.phase === 'pending' || s.phase === 'done');
+}
+
+/** This tab's own take of the package ended with someone else's transaction winning. */
+export function takeLost(address: string): boolean {
+    return takes.get(address)?.phase === 'lost';
 }
 
 function session(address: string): TakeSession {
@@ -185,7 +190,7 @@ function run(s: TakeSession, o: TakeHomeOpts, timed: boolean): void {
             s.err = errorText(r.code);
             cur.onBusy(false);
         }
-        s.view?.paint();
+        s.view?.paint(true);
     };
     // One function for the life of the session: "check again" is `takeHome` with the very same arguments.
     s.onSent ??= (): void => {
@@ -198,6 +203,12 @@ function run(s: TakeSession, o: TakeHomeOpts, timed: boolean): void {
         settle({ kind: 'error', code: 'offline', message: '' }),
     );
 }
+
+/** An address as this panel shows it: its start and its end, never the whole of it. */
+const shortDest = (to: string): string => {
+    const body = to.replace(/^ecash:/i, '');
+    return `${body.slice(0, 6)}…${body.slice(-4)}`;
+};
 
 export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
     const lang = getLang();
@@ -218,7 +229,7 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
     const go = h('button', { type: 'button', class: 'btn btn-primary', disabled: true }, t('take.go'));
     // Why the button cannot be pressed yet, in one short line under it.
     const goWhy = h('p', { class: 'btn-reason' }, t('take.need.addr'));
-    const result = h('div', { class: 'result', role: 'status', 'aria-live': 'polite' });
+    const result = h('div', { class: 'result', role: 'status', 'aria-live': 'polite', tabindex: '-1' });
     const form = h('div', { class: 'stack' });
 
     /** The token this press would carry: the gift's, unless the person chose to leave it. */
@@ -276,9 +287,8 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
         s.feeFor = p.sentSats;
         // Where it goes is said again beside what arrives: the start and the end of the address, enough to tell a
         // wrong paste from the right one at a glance.
-        const body = to.replace(/^ecash:/i, '');
         confirm.textContent =
-            t('take.confirm.to', { to: `${body.slice(0, 6)}…${body.slice(-4)}` }) +
+            t('take.confirm.to', { to: shortDest(to) }) +
             ' ' +
             t('take.confirm', { amount: formatXec(p.sentSats, lang), fee: formatXec(p.feeSats, lang) }) +
             ' ' +
@@ -315,7 +325,8 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
         t('take.paste'),
     );
 
-    // An address kept from an earlier gift is shown, never typed in by the page: the person presses to use it.
+    // An address kept from an earlier gift is shown (shortened, as every address is), never typed in by the page: the
+    // person presses to use it, and the box then holds the whole of it.
     let kept = savedDest();
     const keptBox = h('div', { class: 'stack saved-dest', hidden: kept === null || s.draft.trim() !== '' });
     // What goes with keeping an address (what to check before using one, forgetting it, the switch) is folded
@@ -325,7 +336,7 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
         'button',
         {
             type: 'button',
-            class: 'btn btn-quiet btn-small',
+            class: 'btn btn-quiet btn-small btn-back',
             hidden: kept === null,
             onclick: () => {
                 forgetDest();
@@ -354,7 +365,7 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
             },
             t('take.saved.use'),
         );
-        keptBox.append(h('p', null, t('take.saved.title')), h('p', { class: 'mono saved-dest-addr' }, mine), use);
+        keptBox.append(h('p', null, t('take.saved.title')), h('p', { class: 'mono saved-dest-addr' }, shortDest(mine)), use);
     }
     const keepBox = h('input', {
         type: 'checkbox',
@@ -378,8 +389,16 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
         run(s, o, true);
     });
 
-    function paint(): void {
+    function paint(tell = false): void {
         clear(result);
+        // A take that failed says so where it can be seen: the screen was drawn again from its top, so the capsule
+        // brings the message back into view and the focus goes to it.
+        if (tell && s.phase === 'error')
+            setTimeout(() => {
+                if (!result.isConnected) return;
+                result.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+                result.focus({ preventScroll: true });
+            }, 0);
         const busy = s.phase === 'working';
         form.hidden = !(s.phase === 'form' || s.phase === 'error');
         input.disabled = busy;

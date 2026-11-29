@@ -30,12 +30,16 @@ export interface PeopleBlock {
     /** Draw the rows again from what is kept (after something outside emptied a field of theirs). */
     redraw(): void;
     /** Repaint for what changed outside: the riddle switched on or off, the form busy, a row's amount found wrong. */
-    sync(o: { riddleOn: boolean; working: boolean; badAmounts: ReadonlySet<number>; badAnswers: ReadonlySet<number> }): void;
+    /** `tried`: Create was pressed, so a row that lacks its answer is marked whether or not it was touched. */
+    sync(o: { riddleOn: boolean; working: boolean; badAmounts: ReadonlySet<number>; badAnswers: ReadonlySet<number>; tried?: boolean }): void;
 }
 
 export function peopleBlock(opts: { firstAmount: () => string; onChange: () => void }): PeopleBlock {
     let riddleOn = false;
     let working = false;
+    /** The rows whose answer box the giver has been in: an empty box is not called wrong before that. */
+    const touched = new WeakSet<Person>();
+    let tried = false;
     const list = h('div', { class: 'people-rows' });
     const add = h('button', { type: 'button', class: 'btn btn-secondary btn-small people-add' }, t('people.add'));
     const oneBox = h('input', { id: 'f-onelink', class: 'check-box', type: 'checkbox' });
@@ -89,6 +93,13 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         answer.value = p.answer;
         answer.addEventListener('input', () => {
             p.answer = answer.value;
+            touched.add(p);
+            opts.onChange();
+        });
+        // Left empty after being in it: from then on the box may say so.
+        answer.addEventListener('blur', () => {
+            if (touched.has(p)) return;
+            touched.add(p);
             opts.onChange();
         });
         // What the box is for is written above it, so it is still there once something is typed.
@@ -125,7 +136,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             // An answer of its own is for telling several gifts apart: one gift has the one answer, typed twice below.
             answerBox.hidden = !riddleOn || n < 2;
             answerCap.textContent = answerHint();
-            answer.classList.toggle('input--bad', badAnswers.has(i));
+            answer.classList.toggle('input--bad', badAnswers.has(i) && (tried || touched.has(draft.people[i]!)));
         });
     }
 
@@ -177,6 +188,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         sync(o) {
             riddleOn = o.riddleOn;
             working = o.working;
+            tried = o.tried === true;
             toggle.disabled = working;
             paintState(o.badAmounts, o.badAnswers);
         },

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../stage', async orig => {
@@ -10,7 +12,7 @@ vi.mock('../core', async orig => {
     return { ...real, newSecret: vi.fn(real.newSecret) };
 });
 
-import { FLOOR_SATS, batchFundLinks, batchTokenFundLinks, createDemoChain, decodeFragment, deriveKey, encodeLink, newSecret, riddleRoot, unlockKey } from '../core';
+import { FLOOR_SATS, batchFundLinks, batchTokenFundLinks, createDemoChain, decodeFragment, deriveKey, encodeLink, formatXec, newSecret, riddleRoot, takeFeeEstimate, unlockKey } from '../core';
 import { t } from '../i18n';
 import { WRAPPERS, setOfferForDev } from '../wrappers';
 import { getBatch, getMade } from './session';
@@ -218,6 +220,73 @@ describe('several people on the create step', () => {
         submit();
         expect($('.confirm-step').textContent).toContain(t('people.confirm.shared'));
         expect(app.root.querySelector('#f-wrote')).toBeNull();
+    });
+
+    it('the fee switch says what it adds for several gifts: for each of them, and in all', async () => {
+        app = boot();
+        await flush();
+        const label = (): string => $('label[for="f-fee"]').textContent ?? '';
+        const xec = (sats: bigint): string => formatXec(sats, 'en');
+        type($<HTMLInputElement>('#f-amount'), '20');
+        expect(label()).toBe(t('create.fee.toggle', { fee: xec(takeFeeEstimate(false)) }));
+        people([{ amount: '20' }, { amount: '30' }]);
+        // Two gifts: the total under it adds the fee twice, and the switch now says so.
+        expect(label()).toBe(t('people.fee.toggle', { fee: xec(takeFeeEstimate(false)), total: xec(takeFeeEstimate(false) * 2n) }));
+        const box = $<HTMLInputElement>('#f-fee');
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        expect($('.fee-note').textContent).toBe(t('people.fee.on', { total: xec(5_000n + takeFeeEstimate(false) * 2n), n: 2, fee: xec(takeFeeEstimate(false) * 2n) }));
+        $<HTMLButtonElement>('.people-add').click();
+        expect(label()).toContain(xec(takeFeeEstimate(false) * 3n));
+        // With a token each, the larger fee, three times.
+        $<HTMLButtonElement>('.opt-btn[data-opt="token"]').click();
+        expect(label()).toBe(t('people.fee.toggle', { fee: xec(takeFeeEstimate(true)), total: xec(takeFeeEstimate(true) * 3n) }));
+        // One row is one gift: the one figure is the whole of it.
+        all<HTMLButtonElement>('.people-remove').pop()!.click();
+        all<HTMLButtonElement>('.people-remove').pop()!.click();
+        expect(label()).toBe(t('create.fee.toggle', { fee: xec(takeFeeEstimate(true)) }));
+    });
+
+    it('one link for all: a row is not marked wrong for an answer nobody has had the chance to type', async () => {
+        app = boot();
+        await flush();
+        people([{ amount: '20' }, { amount: '30' }]);
+        riddle('Your word?');
+        const one = $<HTMLInputElement>('#f-onelink');
+        one.checked = true;
+        one.dispatchEvent(new Event('change', { bubbles: true }));
+        const bad = (): boolean[] => all<HTMLInputElement>('.people-answer').map(a => a.classList.contains('input--bad'));
+        // Every row needs an answer of its own now, and Create waits for them; but nothing has been touched yet.
+        expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(true);
+        expect(bad()).toEqual([false, false]);
+        // Typed and emptied again: that row says so, the other is still untouched.
+        type(all<HTMLInputElement>('.people-answer')[0]!, 'kite');
+        expect(bad()).toEqual([false, false]);
+        type(all<HTMLInputElement>('.people-answer')[0]!, '');
+        expect(bad()).toEqual([true, false]);
+        // Gone into and left empty counts as touched.
+        all<HTMLInputElement>('.people-answer')[1]!.dispatchEvent(new Event('blur'));
+        expect(bad()).toEqual([true, true]);
+        app.stop();
+
+        // Create pressed with rows still empty: all of them are marked, touched or not.
+        resetPage('en');
+        app = boot();
+        await flush();
+        people([{ amount: '20' }, { amount: '30' }]);
+        riddle('Your word?');
+        const again = $<HTMLInputElement>('#f-onelink');
+        again.checked = true;
+        again.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(bad()).toEqual([false, false]);
+        submit();
+        expect(bad()).toEqual([true, true]);
+        expect(getBatch()).toBeNull();
+        // The "weak answer" line and the warning box under it do not touch: the box stands off the line above it.
+        expect(readFileSync(join(process.cwd(), 'src/styles/frame.css'), 'utf8')).toContain('.field > .field-msg + .warning { margin-top: var(--s2); }');
+        const weak = $('#f-riddle-weak');
+        expect(weak.nextElementSibling?.classList.contains('warning')).toBe(true);
+        expect(weak.parentElement!.classList.contains('field')).toBe(true);
     });
 
     it('all the gifts together are held to the cap of one', async () => {
@@ -457,6 +526,113 @@ describe('a shared link that names its gifts', () => {
         type($<HTMLInputElement>('#rd-answer'), 'kite');
         buttonByText(app.root, t('pkg.riddle.submit')).click();
         await until(() => app!.root.querySelector('#rd-answer') === null);
+    });
+});
+
+describe('a shared link whose gifts are not there', () => {
+    async function shared(chain: ReturnType<typeof createDemoChain>, state: 'unfunded' | 'taken') {
+        const secret = newSecret();
+        const root = await riddleRoot(secret, 'kite');
+        const s = [deriveKey(root, 0), deriveKey(root, 1), deriveKey(await riddleRoot(secret, 'hill'), 0)];
+        if (state === 'taken')
+            for (const k of s) {
+                chain.fund(k.address, 5_000n);
+                chain.steal(k.address);
+            }
+        const url = encodeLink({ version: 1, secret, wrapper: 'signal', riddle: 'Your word?', many: true, spots: s.map(k => k.pkh) }, location.origin);
+        history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));
+        return s;
+    }
+    const pill = (): HTMLElement => app!.root.querySelector<HTMLElement>('.many-left')!;
+
+    it('while it counts, the pill speaks of several gifts, not of "the gift"', async () => {
+        const chain = createDemoChain({ delayMs: 30 });
+        const s = await shared(chain, 'unfunded');
+        chain.fund(s[0]!.address, 5_000n);
+        app = boot(chain);
+        await until(() => app!.root.querySelector('.many-left[data-state="reading"]') !== null);
+        expect(pill().hidden).toBe(false);
+        expect(pill().textContent).toBe(t('pkg.check.reading.many'));
+        expect(pill().textContent).not.toBe(t('pkg.check.reading'));
+        expect(pill().querySelectorAll('.many-dot')).toHaveLength(3);
+        await until(() => pill().textContent === t('pkg.many.left.short', { k: 1, n: 3 }));
+        expect(app.root.querySelector('#rd-answer')).not.toBeNull();
+    });
+
+    it('never funded is not "all taken": it reads as a gift not funded yet, asks for no answer, and looks again quietly', async () => {
+        const chain = createDemoChain();
+        const s = await shared(chain, 'unfunded');
+        app = boot(chain);
+        await until(() => app!.root.querySelector('.riddle-gone') !== null);
+        const text = (): string => app!.root.querySelector('main')!.textContent ?? '';
+        // What a link to one gift says when it is not funded yet; no red pill, nothing to press.
+        expect(app.root.querySelector('main h1')?.textContent).toBe(t('pkg.empty'));
+        expect(text()).toContain(t('pkg.empty.next'));
+        expect(text()).not.toContain(t('pkg.many.none.short'));
+        expect(pill().hidden).toBe(true);
+        expect(pill().dataset.none).not.toBe('yes');
+        expect(app.root.querySelector('main')!.querySelector('.riddle-form, input, button')).toBeNull();
+        expect(app.root.querySelectorAll('main .scam')).toHaveLength(1);
+        // A later look shows nothing while it asks.
+        const read = vi.fn(chain.read.bind(chain));
+        chain.read = async (a: string) => (await new Promise(r => setTimeout(r, 20)), read(a));
+        let blinked = false;
+        const watch = new MutationObserver(() => {
+            if (!pill().hidden) blinked = true;
+        });
+        watch.observe(pill(), { subtree: true, attributes: true, childList: true, characterData: true });
+        window.dispatchEvent(new Event('online'));
+        await until(() => read.mock.calls.length >= 3);
+        await flush();
+        watch.disconnect();
+        expect(blinked).toBe(false);
+        expect(app.root.querySelector('.riddle-gone')).not.toBeNull();
+        // The giver funds two of them: the question comes back, with the count.
+        chain.read = read;
+        chain.fund(s[0]!.address, 5_000n);
+        chain.fund(s[2]!.address, 5_000n);
+        window.dispatchEvent(new Event('online'));
+        await until(() => app!.root.querySelector('#rd-answer') !== null);
+        expect(app.root.querySelector('main h1')?.textContent).toBe(t('pkg.riddle.title'));
+        expect(pill().hidden).toBe(false);
+        expect(pill().textContent).toBe(t('pkg.many.left.short', { k: 2, n: 3 }));
+        expect([...app.root.querySelectorAll<HTMLElement>('main .lead')].some(p => !p.hidden && p.textContent === t('pkg.riddle.lead.many'))).toBe(true);
+    });
+
+    it('never funded is looked at again every fifteen seconds, without a press', async () => {
+        const chain = createDemoChain();
+        const s = await shared(chain, 'unfunded');
+        vi.useFakeTimers();
+        try {
+            app = boot(chain);
+            await vi.advanceTimersByTimeAsync(50);
+            expect(app.root.querySelector('.riddle-gone')).not.toBeNull();
+            chain.fund(s[1]!.address, 5_000n);
+            await vi.advanceTimersByTimeAsync(14_000);
+            expect(app.root.querySelector('#rd-answer')).toBeNull();
+            await vi.advanceTimersByTimeAsync(1_500);
+            expect(app.root.querySelector('#rd-answer')).not.toBeNull();
+            expect(pill().textContent).toBe(t('pkg.many.left.short', { k: 1, n: 3 }));
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('all taken: the red pill stays and the question is taken off the page', async () => {
+        const chain = createDemoChain();
+        await shared(chain, 'taken');
+        app = boot(chain);
+        await until(() => app!.root.querySelector('.riddle-gone') !== null);
+        const page = app.root.querySelector('main')!;
+        expect(pill().hidden).toBe(false);
+        expect(pill().dataset.none).toBe('yes');
+        expect(pill().textContent).toBe(t('pkg.many.none.short'));
+        expect(page.querySelector('h1')?.textContent).toBe(t('pkg.many.none'));
+        expect(page.textContent).toContain(t('pkg.taken.next'));
+        // The line that invites an answer is put away with the question.
+        expect([...page.querySelectorAll<HTMLElement>('.lead')].every(p => p.hidden)).toBe(true);
+        expect(page.querySelector('.riddle-form, input, button')).toBeNull();
+        expect(page.querySelectorAll('.scam')).toHaveLength(1);
     });
 });
 

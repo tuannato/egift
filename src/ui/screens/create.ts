@@ -37,6 +37,7 @@ export function resetCreate(): void {
     wantConfirm = false;
     draft.amount = '';
     draft.tokenOnly = false;
+    draft.amountWas = null;
     draft.coverFee = false;
     draft.withToken = false;
     draft.wish = '';
@@ -115,15 +116,25 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         ),
     );
     // A gift that is a token: the package holds only the least XEC, which pays the recipient's way home.
+    // A switch: on, it puts that least amount in the box and remembers what stood there; off, it puts that back.
+    const tokenOnlyOff = (): void => {
+        if (draft.tokenOnly && draft.amountWas !== null) amount.value = draft.amount = draft.amountWas;
+        draft.tokenOnly = false;
+    };
     const tokenOnlyBtn = h(
         'button',
         {
             type: 'button',
             class: 'chip chip--token',
+            'aria-pressed': 'false',
             onclick: () => {
-                amount.value = String(FLOOR_SATS / 100n);
-                draft.amount = amount.value;
-                draft.tokenOnly = true;
+                if (draft.tokenOnly) tokenOnlyOff();
+                else {
+                    draft.amountWas = amount.value;
+                    amount.value = String(FLOOR_SATS / 100n);
+                    draft.amount = amount.value;
+                    draft.tokenOnly = true;
+                }
                 validate();
             },
         },
@@ -260,7 +271,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         t('create.opt.token'),
         () => {
             draft.withToken = false;
-            draft.tokenOnly = false;
+            tokenOnlyOff();
             tokBox.checked = false;
             validate();
             tokenBtn.focus();
@@ -358,6 +369,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     }
 
     let working = false;
+    /** Create was pressed: from then on every row that still lacks its answer is marked, touched or not. */
+    let tried = false;
     /** The screen was left: a derivation still running must not make a gift behind the giver's back. */
     let disposed = false;
     /** The amount of the one gift this form makes: the big figure, or the only row of the table. Null for several, or none. */
@@ -416,13 +429,18 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         amountMsg.hidden = multi;
         // "Token only" holds while the amount is the least one; any other figure is an ordinary gift again.
         if (sats !== FLOOR_SATS) draft.tokenOnly = false;
+        // The amount that stood before is kept only for as long as the switch is on.
+        if (!draft.tokenOnly) draft.amountWas = null;
+        tokenOnlyBtn.setAttribute('aria-pressed', String(draft.tokenOnly));
         tokenOnlyNote.hidden = !draft.tokenOnly;
         // An ordinary gift says what arrives. (A token-only gift's XEC is all fee; its own note says so.)
         const showFee = multi ? rowSats !== null : sats !== null && !draft.tokenOnly;
         feeNote.hidden = !showFee;
         feeRow.hidden = !showFee;
         const FEE = fee();
-        feeLabel.textContent = t('create.fee.toggle', { fee: formatXec(FEE, lang) });
+        // Several gifts: the fee is paid for each of them, so the switch says what one costs and what they all come to.
+        const gifts = multi ? people.rows().length : 1;
+        feeLabel.textContent = gifts > 1 ? t('people.fee.toggle', { fee: formatXec(FEE, lang), total: formatXec(FEE * BigInt(gifts), lang) }) : t('create.fee.toggle', { fee: formatXec(FEE, lang) });
         if (multi && rowSats !== null) {
             const sum = rowSats.reduce((a, b) => a + b, 0n);
             const fees = FEE * BigInt(rowSats.length);
@@ -473,7 +491,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const riddleOk = !draft.riddleOn || (qBytes > 0 && !qOver && sharedOk);
         // The answer all share has no part in a gift whose every row answers for itself through one link.
         for (const f of [answer, answer2]) if (f.parentElement) f.parentElement.hidden = one;
-        people.sync({ riddleOn: draft.riddleOn, working, badAmounts, badAnswers });
+        people.sync({ riddleOn: draft.riddleOn, working, badAmounts, badAnswers, tried });
         paintOptions(working);
         const mismatch = draft.riddleOn && answer2.value.trim() !== '' && !same;
         answer2Msg.textContent = mismatch ? t('create.riddle.a2.diff') : '';
@@ -765,6 +783,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         stageHost.replaceChildren(fig);
         previewing = false;
         previewBtn.textContent = t('create.preview.play');
+        previewBtn.classList.remove('btn-back');
         previewBtn.hidden = !show.handle;
     }
     function select(id: string, dir: -1 | 0 | 1 = 0, focus = false): void {
@@ -801,6 +820,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         }
         previewing = true;
         previewBtn.textContent = t('create.preview.reset');
+        // Closing it again is a way back: it carries no forward arrow.
+        previewBtn.classList.add('btn-back');
         // As the gift will sound: the wrapper's tune, or only the small opening sound when the giver chose quiet.
         cue.open();
         void show.handle.open().catch(() => {});
@@ -1066,7 +1087,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 void createBatch(v.rowSats);
             },
         });
-        const back = h('button', { type: 'button', class: 'btn btn-quiet', onclick: showSubmit }, t('create.confirm.cancel'));
+        const back = h('button', { type: 'button', class: 'btn btn-quiet btn-back', onclick: showSubmit }, t('create.confirm.cancel'));
         const anyOwn = draft.riddleOn && people.rows().some(r => normaliseAnswer(r.answer) !== '');
         /** How many rows have this row's answer. */
         const sameAs = (i: number): number => people.rows().filter(r => normaliseAnswer(r.answer) === normaliseAnswer(people.rows()[i]!.answer)).length;
@@ -1136,7 +1157,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 void create(sats, covered);
             },
         });
-        const back = h('button', { type: 'button', class: 'btn btn-quiet', onclick: showSubmit }, t('create.confirm.cancel'));
+        const back = h('button', { type: 'button', class: 'btn btn-quiet btn-back', onclick: showSubmit }, t('create.confirm.cancel'));
         finishHost.replaceChildren(
             h(
                 'div',
@@ -1158,6 +1179,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             novalidate: true,
             onsubmit: (e: Event) => {
                 e.preventDefault();
+                tried = true;
                 const v = validate();
                 if (working || !v.wishOk || !v.riddleOk) return;
                 // Two rows or more: several gifts, always read back first.

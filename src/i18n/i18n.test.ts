@@ -70,6 +70,20 @@ describe('i18n', () => {
         }
     });
 
+    it('the hints about one shared link name the riddle option by its own title, never by where it stands on the page', () => {
+        // The option panels stand in the order they were opened: "below" may be above.
+        for (const [lang, table] of Object.entries(tables_forTest())) {
+            const option = table['create.riddle.toggle'];
+            expect(table['people.one.hint'].includes(option), `${lang} hint`).toBe(true);
+            expect(table['people.one.status'].includes(option), `${lang} status names the panel`).toBe(true);
+            expect(table['people.one.status'].includes(table['create.riddle.hide']), `${lang} status names the switch`).toBe(true);
+        }
+        for (const key of ['people.one.hint', 'people.one.status'] as const) {
+            expect(/\b(below|above)\b/i.test(en[key]), key).toBe(false);
+            expect(/ở dưới|bên dưới|ở trên|bên trên/.test(vi[key]), key).toBe(false);
+        }
+    });
+
     it('the picker lists English first, then by tag; a browser language maps to the page language', () => {
         expect(LANGS[0]).toBe('en');
         const tags = LANGS.slice(1).map(l => LANG_INFO[l].tag);

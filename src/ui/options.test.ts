@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { takeFeeEstimate } from '../core';
+import { FLOOR_SATS, takeFeeEstimate } from '../core';
 import { t } from '../i18n';
 import { draft } from './draft';
 import { getMade } from './session';
@@ -116,6 +116,70 @@ describe('the three options on the create step', () => {
         expect(draft.tokenOnly).toBe(false);
         expect(panel('token').hidden).toBe(true);
         expect($('.fee-note').textContent).toContain((Number(takeFeeEstimate(false)) / 100).toFixed(2));
+    });
+
+    it('"token only" is a switch: on, it shows pressed and holds the least amount; off or cancelled, the amount typed before is back', async () => {
+        await toCreate();
+        const amount = $<HTMLInputElement>('#f-amount');
+        const least = String(FLOOR_SATS / 100n);
+        btn('token').click();
+        const only = buttonByText(panel('token'), t('create.tokenonly'));
+        expect(only.getAttribute('aria-pressed')).toBe('false');
+        only.click();
+        expect(draft.tokenOnly).toBe(true);
+        expect(amount.value).toBe(least);
+        expect(only.getAttribute('aria-pressed')).toBe('true');
+        // A second press puts back what was typed.
+        only.click();
+        expect(draft.tokenOnly).toBe(false);
+        expect(amount.value).toBe('50');
+        expect(draft.amount).toBe('50');
+        expect(only.getAttribute('aria-pressed')).toBe('false');
+        // So does cancelling the panel.
+        only.click();
+        expect(amount.value).toBe(least);
+        cancel('token');
+        expect(amount.value).toBe('50');
+        expect(draft.tokenOnly).toBe(false);
+        expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(false);
+        // The pressed state is kept across a redraw (a change of language), and so is the amount to go back to.
+        btn('token').click();
+        buttonByText(panel('token'), t('create.tokenonly')).click();
+        app!.stop();
+        app = boot();
+        await flush();
+        const redrawn = buttonByText(panel('token'), t('create.tokenonly'));
+        expect(redrawn.getAttribute('aria-pressed')).toBe('true');
+        redrawn.click();
+        expect($<HTMLInputElement>('#f-amount').value).toBe('50');
+        // An amount typed by hand while it is on is the giver's own: nothing is put back over it.
+        redrawn.click();
+        type($<HTMLInputElement>('#f-amount'), '70');
+        expect(redrawn.getAttribute('aria-pressed')).toBe('false');
+        cancel('token');
+        expect($<HTMLInputElement>('#f-amount').value).toBe('70');
+    });
+
+    it('the quiet buttons that go back or close carry no forward arrow; the ones that go on keep it', async () => {
+        await toCreate();
+        // "Preview the opening" goes on; the same button, while it reads "close it again", goes back.
+        const preview = $<HTMLButtonElement>('.btn-preview');
+        expect(preview.classList.contains('btn-quiet')).toBe(true);
+        expect(preview.classList.contains('btn-back')).toBe(false);
+        preview.click();
+        expect(preview.textContent).toBe(t('create.preview.reset'));
+        expect(preview.classList.contains('btn-back')).toBe(true);
+        preview.click();
+        expect(preview.textContent).toBe(t('create.preview.play'));
+        expect(preview.classList.contains('btn-back')).toBe(false);
+        // The read-back's way out: "go back and edit".
+        const ask = $<HTMLInputElement>('#f-confirm');
+        ask.checked = true;
+        ask.dispatchEvent(new Event('change', { bubbles: true }));
+        $<HTMLFormElement>('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        const back = buttonByText(app!.root, t('create.confirm.cancel'));
+        expect(back.classList.contains('btn-quiet')).toBe(true);
+        expect(back.classList.contains('btn-back')).toBe(true);
     });
 
     it('an option left open does not follow the giver to the next gift', async () => {

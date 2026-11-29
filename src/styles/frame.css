@@ -262,6 +262,8 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 .meter-fill--over { background: var(--danger); }
 .field-msg { min-height: 1.4em; margin-top: 6px; font-size: var(--t13); line-height: 1.45; color: var(--dim); }
 .field-msg:empty { min-height: 0; margin-top: 0; }
+/* A warning box under a field's messages stands off them as they stand off each other. */
+.field > .field-msg + .warning { margin-top: var(--s2); }
 .field-msg--count { font: 400 var(--t11) / 1.4 var(--mono); letter-spacing: 0.04em; color: var(--mute); text-align: right; }
 .field-msg--bad, .field-msg--count.field-msg--bad { color: var(--danger); }
 .input-row { display: flex; gap: var(--s2); }
@@ -292,6 +294,8 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
     font: 500 var(--label-size) / 1.4 var(--mono); letter-spacing: var(--track-label); text-transform: uppercase; color: var(--dim);
 }
 .btn-quiet::after { content: "→"; letter-spacing: 0; transition: transform var(--fast); }
+/* A quiet button that goes back, closes or forgets points nowhere: no forward arrow. */
+.btn-back::after { content: none; }
 .btn-quiet:hover:not(:disabled) { color: var(--ink); }
 .btn-small { min-height: 44px; padding: 4px var(--s4); font-size: var(--t13); }
 /* Disabled reads as not-yet, never as pressable: no fill, a hairline, quiet text, and a reason under it. */
@@ -453,6 +457,8 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 .watch { display: inline-flex; align-items: center; gap: var(--s2); font: 500 var(--t13) / 1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
 .watch-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--signal); animation: pulse 1s ease-in-out infinite; }
 .result > * + * { margin-top: var(--s4); }
+/* The result takes the focus when a take fails, to be read out; it is not a control and draws no ring. */
+.result:focus { outline: none; }
 .done > * + * { margin-top: var(--s4); }
 .done-head { display: flex; align-items: center; gap: var(--s3); }
 .done-mark { color: var(--ok); font: 700 var(--t22) / 1 var(--display); }

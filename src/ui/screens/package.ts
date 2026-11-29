@@ -27,7 +27,7 @@ import { autoKeep, downloadKeepsake, dressOf, isKept, keep, keepableWish, keptId
 import type { Kept, KeptToken } from '../kept';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
-import { previewSweep, resetTakeChoice, takeHolds, takeHomePanel } from './takeHome';
+import { previewSweep, resetTakeChoice, takeHolds, takeHomePanel, takeLost } from './takeHome';
 
 type PanelKind = 'take' | 'qr';
 
@@ -156,33 +156,53 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     const showReading = (dots: number): void => {
         leftDots.replaceChildren(...Array.from({ length: dots }, () => h('span', { class: 'many-dot', 'data-on': 'no' })));
         leftDots.hidden = dots === 0;
-        leftText.textContent = t('pkg.check.reading');
+        // Several gifts: the words speak of how many, not of "the gift".
+        leftText.textContent = t(dots > 0 ? 'pkg.check.reading.many' : 'pkg.check.reading');
         left.removeAttribute('aria-label');
         left.dataset.none = 'no';
         left.dataset.state = 'reading';
         left.hidden = false;
     };
     let known = false;
+    /** The look at one gift has said "checking" once: a later look is quiet. */
+    let looked = false;
     let counting = 0;
-    async function countLeft(): Promise<void> {
+    async function countLeft(round = 0): Promise<void> {
         if (link.many !== true || link.spots === undefined) return;
         // A later count wins: an earlier one that comes back after it says nothing.
         const mine = ++counting;
+        if (again !== undefined) clearTimeout(again);
+        again = undefined;
         if (!known) showReading(link.spots.length);
         let there = 0;
+        let never = 0;
         try {
             // One after another: nine questions at once is nine connections on a phone.
             for (const s of link.spots) {
                 const state = await ctx.chain.read(addressOfPkh(s));
                 if (disposed || mine !== counting) return;
                 if (state.kind === 'funded' && state.xecSats >= FLOOR_SATS) there++;
+                else if (state.kind === 'empty') never++;
             }
         } catch {
             // Not known now: nothing is said rather than something wrong (what was known before stays).
             if (mine === counting && !known) left.hidden = true;
+            // A screen that is waiting for the gifts keeps looking.
+            if (mine === counting && waiting && round < 20) again = setTimeout(() => void countLeft(round + 1), 15000);
             return;
         }
         const n = link.spots.length;
+        known = true;
+        // Nothing was ever put at any of them: the gifts are not funded yet, which is not "all taken". The screen says
+        // what a link to one gift says then, and looks again now and then, quietly, for five minutes.
+        if (never === n) {
+            left.hidden = true;
+            showGone('empty');
+            if (round < 20) again = setTimeout(() => void countLeft(round + 1), 15000);
+            return;
+        }
+        // None is left: there is nothing to answer for, so the question steps aside as it does for one gift taken.
+        showGone(there === 0 ? 'taken' : null);
         leftDots.replaceChildren(...Array.from({ length: n }, (_, i) => h('span', { class: 'many-dot', 'data-on': i < there ? 'yes' : 'no' })));
         leftText.textContent = there === 0 ? t('pkg.many.none.short') : t('pkg.many.left.short', { k: there, n });
         // The pill is short; the whole sentence is what a screen reader says.
@@ -190,10 +210,8 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         left.dataset.none = there === 0 ? 'yes' : 'no';
         left.dataset.state = 'known';
         leftDots.hidden = false;
-        known = true;
         left.hidden = false;
     }
-    void countLeft();
 
     const q = h('blockquote', { class: 'riddle-q' });
     setUserText(q, link.riddle ?? '');
@@ -369,15 +387,20 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     let deferred: 'taken' | 'empty' | null | undefined;
     /** The screen says "nothing here yet": worth another look when the page comes back or the network does. */
     let waiting = false;
+    /** What the screen says now: the question (null), or that the gift is gone or not there yet. */
+    let shown: 'taken' | 'empty' | null = null;
     const showGone = (kind: 'taken' | 'empty' | null): void => {
         if (working) {
             deferred = kind;
             return;
         }
         waiting = kind === 'empty';
+        // The same answer as before: nothing on the page is touched, so nothing is said a second time.
+        if (kind === shown) return;
+        shown = kind;
         lead.hidden = kind !== null;
-        // The heading says what is true now: a gift that is gone is not "locked".
-        title.textContent = t(kind === 'taken' ? 'pkg.taken' : kind === 'empty' ? 'pkg.empty' : 'pkg.riddle.title');
+        // The heading says what is true now: a gift that is gone is not "locked". (Of a link with several, all are gone.)
+        title.textContent = t(kind === 'taken' ? (link.many === true ? 'pkg.many.none' : 'pkg.taken') : kind === 'empty' ? 'pkg.empty' : 'pkg.riddle.title');
         // A gift taken home was opened: the lock stands open. Any other state has it closed.
         if ((kind === 'taken') !== standsOpen) {
             standsOpen = kind === 'taken';
@@ -408,7 +431,9 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         again = undefined;
         // A link to one gift that names its address: the pill says the network is being asked, then what it said.
         const single = link.many !== true;
-        if (single && !known) showReading(0);
+        // Only the first look says "checking": a look made again every few seconds must not blink the pill on and off.
+        if (single && !looked) showReading(0);
+        looked = true;
         let state: Awaited<ReturnType<typeof ctx.chain.read>>;
         try {
             state = await ctx.chain.read(spotAddress);
@@ -473,6 +498,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         ),
     );
     let looking: Promise<void> | null = lookAhead();
+    void countLeft();
     // A page that says "nothing here yet" looks again when it is come back to, or when the network returns.
     const relook = (): void => {
         if (disposed || document.visibilityState === 'hidden') return;
@@ -913,7 +939,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             'div',
             { class: 'btn-col actions' },
             panel === 'take' ? null : btn('take', t('pkg.take'), 'btn-primary', !tokensReady),
-            btn('qr', t('pkg.qr'), 'btn-quiet', false),
+            // While the QR is on show the same button puts it away, and says so.
+            panel === 'qr' ? btn('qr', t('link.qr.hide'), 'btn-quiet btn-back', false) : btn('qr', t('pkg.qr'), 'btn-quiet', false),
         );
     }
 
@@ -1166,7 +1193,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             );
             if (state.hasToken) below.append(h('p', { class: 'note token' }, t('pkg.token')));
         } else if (state.kind === 'taken') {
-            below.append(h('p', { class: 'state-title' }, t('pkg.taken')), h('p', { class: 'state-next' }, t('pkg.taken.next')));
+            // This tab pressed "take home" and someone else's transaction won: said first, so that "taken home" is not
+            // read as the reader's own gift arriving.
+            below.append(h('p', { class: 'state-title' }, t(takeLost(key.address) ? 'take.lost' : 'pkg.taken')), h('p', { class: 'state-next' }, t('pkg.taken.next')));
             // One link with several gifts: this one went to someone quicker, another may be left for the same answer.
             if (link !== null && link.many === true)
                 below.append(h('p', { class: 'strong' }, t('pkg.many.again')), h('div', null, h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => location.reload() }, t('pkg.many.retry'))));

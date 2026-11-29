@@ -10,7 +10,14 @@ vi.mock('../core', async orig => {
     return { ...real, newSecret: vi.fn(real.newSecret), deriveKey: vi.fn(real.deriveKey) };
 });
 
+vi.mock('../wrappers/shelf', async orig => {
+    const real = await orig<typeof import('../wrappers/shelf')>();
+    return { ...real, fullWrapper: vi.fn(real.fullWrapper) };
+});
+
 import { createDemoChain, decodeFragment, deriveKey, encodeLink, newSecret, unlockKey } from '../core';
+import { fullWrapper } from '../wrappers/shelf';
+import { getSound } from './sound';
 import type { DemoChain } from '../core';
 import { t } from '../i18n';
 import { WRAPPERS, isHoliday, offerOf, setOfferForDev } from '../wrappers';
@@ -106,6 +113,69 @@ describe('the shop', () => {
         buttonByText(main(app), t('home.all')).click();
         expect(root().dataset.material).toBe('glass');
         expect(door(app, WRAPPERS[0]!.id).dataset.state).toBe('even');
+    });
+
+    it('the worn wrapper keeps its own sound when the counter is drawn again, and a wrapper put on sounds its own at once', async () => {
+        app = boot(undefined, { stay: true });
+        const [a, b] = WRAPPERS.filter(w => w.sound !== undefined);
+        (door(app, a!.id).querySelector('.door-btn') as HTMLButtonElement).click();
+        // The whole definition arrives with the scene, and its sound with it.
+        await until(() => door(app!, a!.id).querySelector('.stage') !== null);
+        expect(getSound()).toBe(a!.sound);
+        // A heart, then a filter chip: the counter and the theme are drawn again, and the sound is still the wrapper's.
+        (app.root.querySelector('.home-fav') as HTMLButtonElement).click();
+        expect(getSound()).toBe(a!.sound);
+        (app.root.querySelector('.home-filter-chip[data-switch="free"]') as HTMLButtonElement).click();
+        expect(getSound()).toBe(a!.sound);
+        // The definitions are here now: another wrapper wears its own sound in the very press that puts it on.
+        (door(app, b!.id).querySelector('.door-btn') as HTMLButtonElement).click();
+        expect(getSound()).toBe(b!.sound);
+        // The whole shelf again: no wrapper's sound.
+        buttonByText(main(app), t('home.all')).click();
+        expect(getSound()).toBeNull();
+    });
+
+    it('a door whose scene could not be fetched tries again when it is pressed again, or when the network is back; it is mounted once', async () => {
+        app = boot(undefined, { stay: true });
+        const [a, b] = WRAPPERS;
+        const press = (id: string): void => (door(app!, id).querySelector('.door-btn') as HTMLButtonElement).click();
+        const live = (id: string): boolean => door(app!, id).querySelector('.door-art .stage') !== null;
+        const play = (): HTMLButtonElement => app!.root.querySelector('.home-play') as HTMLButtonElement;
+        // The wrappers' file does not arrive.
+        vi.mocked(fullWrapper).mockResolvedValueOnce(undefined);
+        press(a!.id);
+        await flush();
+        expect(door(app, a!.id).dataset.state).toBe('open');
+        expect(live(a!.id)).toBe(false);
+        expect(play().hidden).toBe(true);
+        // Every scene put up in this door from here on is counted.
+        let mounts = 0;
+        const watch = new MutationObserver(list => {
+            for (const m of list) for (const n of m.addedNodes) if (n instanceof HTMLElement && n.querySelector('.stage')) mounts++;
+        });
+        watch.observe(door(app, a!.id).querySelector('.door-art')!, { childList: true });
+        // The same door, pressed again (twice, by an impatient hand): the scene is asked for again and put up once.
+        press(a!.id);
+        press(a!.id);
+        await until(() => live(a!.id));
+        await flush();
+        expect(mounts).toBe(1);
+        expect(play().hidden).toBe(false);
+        expect(document.documentElement.dataset.wears).toBe(a!.id);
+        // A door that has its scene is left alone by another press, and by the network coming back.
+        press(a!.id);
+        window.dispatchEvent(new Event('online'));
+        await flush();
+        expect(mounts).toBe(1);
+        watch.disconnect();
+        // The other way back: the browser says the network has returned.
+        vi.mocked(fullWrapper).mockResolvedValueOnce(undefined);
+        press(b!.id);
+        await flush();
+        expect(live(b!.id)).toBe(false);
+        window.dispatchEvent(new Event('online'));
+        await until(() => live(b!.id));
+        expect(play().hidden).toBe(false);
     });
 
     it('wrapping a gift carries the wrapper to the create screen, and back returns to the shop', () => {
@@ -512,6 +582,35 @@ describe('a riddle link that names where the gift is', () => {
         expect(main(app).querySelector('h1')?.textContent).toBe(t('pkg.riddle.title'));
         await answer(app, 'cat');
         expect(main(app).querySelector('.slide')).not.toBeNull();
+    });
+
+    it('a gift not funded yet: the looks that follow the first are silent, no "checking" pill and nothing said again', async () => {
+        const chain = createDemoChain();
+        const { frag } = await spotGift(chain, 'unfunded');
+        history.replaceState(null, '', '/' + frag);
+        app = boot(chain);
+        await until(() => app!.root.querySelector('.riddle-gone') !== null);
+        const pill = app.root.querySelector<HTMLElement>('.many-left')!;
+        const said = app.root.querySelector('.riddle-gone');
+        expect(pill.hidden).toBe(true);
+        // The network takes a moment over each later look; anything the pill shows meanwhile is caught.
+        const read = vi.fn(chain.read.bind(chain));
+        chain.read = async (a: string) => (await new Promise(r => setTimeout(r, 40)), read(a));
+        let blinked = false;
+        const watch = new MutationObserver(() => {
+            if (!pill.hidden) blinked = true;
+        });
+        watch.observe(pill, { subtree: true, attributes: true, childList: true, characterData: true });
+        for (let i = 0; i < 2; i++) {
+            window.dispatchEvent(new Event('online'));
+            await until(() => read.mock.calls.length > i);
+            await flush();
+        }
+        watch.disconnect();
+        expect(blinked).toBe(false);
+        expect(pill.hidden).toBe(true);
+        // The sentence on screen is the very one that was there: a live region is not written again every 15 seconds.
+        expect(app.root.querySelector('.riddle-gone')).toBe(said);
     });
 
     it('a gift taken between the look and the answer: the right answer goes on to its own screen, which says so', async () => {

@@ -13,14 +13,26 @@ export function shelfById(id: string): ShelfDef | undefined {
  * that failed is forgotten, so the next ask tries again.
  */
 let full: Promise<typeof import('./index')> | undefined;
+/** The definitions, once they are here. */
+let here: typeof import('./index') | undefined;
 export function loadWrappers(): Promise<typeof import('./index')> {
     if (full === undefined) {
         full = import('./index');
-        full.catch(() => {
-            full = undefined;
-        });
+        full.then(
+            m => {
+                here = m;
+            },
+            () => {
+                full = undefined;
+            },
+        );
     }
     return full;
+}
+
+/** One wrapper's full definition, at once: only when the definitions have already arrived. Nothing is fetched for it. */
+export function wrapperIfHere(id: string): WrapperDef | undefined {
+    return here?.wrapperById(id);
 }
 
 /** One wrapper's full definition, or undefined when there is no such wrapper or it could not be fetched. */

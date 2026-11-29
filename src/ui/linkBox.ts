@@ -192,6 +192,8 @@ export function linkBox(opts: { link: string; onSaved: () => void; label?: strin
                 qrOpen = !qrOpen;
                 toggle.setAttribute('aria-expanded', String(qrOpen));
                 toggle.textContent = qrOpen ? t('link.qr.hide') : t('link.qr.show');
+                // Hiding it is a way back: no forward arrow.
+                toggle.classList.toggle('btn-back', qrOpen);
                 clear(qrHost);
                 if (qrOpen) qrHost.append(qrPanel({ text: opts.link, title: t('qr.title.link'), warning: t('link.qr.warn') }));
             },

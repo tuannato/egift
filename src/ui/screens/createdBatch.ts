@@ -465,6 +465,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                 qrShown = !qrShown;
                 qr.setAttribute('aria-expanded', String(qrShown));
                 qr.textContent = t(qrShown ? 'link.qr.hide' : 'link.qr.show');
+                qr.classList.toggle('btn-back', qrShown);
                 qrHost.replaceChildren(...(qrShown ? [qrPanel({ text: link, title: t('qr.title.link'), warning: t('link.qr.warn') })] : []));
             });
             body.append(box, linkButtons({ link: g.link, onSaved: markSent }), sent, qr, qrHost);
