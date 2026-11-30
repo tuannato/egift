@@ -1,0 +1,268 @@
+/*
+ * What every screen of a timed gift says about its time, in one place.
+ *
+ * A link carries the lock time `T`: before it the network lets nobody move the gift. After it the network still
+ * needs six blocks stamped later than `T` (the median of eleven must pass it), which most often takes about fifty
+ * minutes. So the time a giver types, and the time every screen names as "opens around", is `X = T + LAG`; `T`
+ * itself is said as the one certain thing: nobody before it.
+ */
+import { blocksNeeded, isOpen, opensAroundBlock } from '../core';
+import type { Chain, ChainTime } from '../core';
+import { getLang, localeOf, t } from '../i18n';
+import { h } from './dom';
+import { USUAL_FROM_SECONDS, USUAL_TO_SECONDS, aroundOf, fmtClock, fmtWhen } from './timedText';
+
+export * from './timedText';
+
+const BLOCK_SECONDS = 600;
+/** Further off than this, by the chain's own time, a lock was not made by this page: 93 days. */
+const FAR_SECONDS = 93 * 86400;
+
+const fmtNum = (n: number): string => {
+    try {
+        return new Intl.NumberFormat(localeOf(getLang())).format(n);
+    } catch {
+        return String(n);
+    }
+};
+
+/** "3 days 4 hours 12 minutes": the largest units, never seconds; under an hour, minutes alone. */
+export function fmtLeft(seconds: number): string {
+    const unit = (n: number, u: 'day' | 'hour' | 'minute'): string => {
+        try {
+            return new Intl.NumberFormat(localeOf(getLang()), { ['style']: 'unit', unit: u, unitDisplay: 'long' }).format(n);
+        } catch {
+            return `${n} ${u[0]}`;
+        }
+    };
+    const mins = Math.max(1, Math.ceil(seconds / 60));
+    if (mins < 60) return unit(mins, 'minute');
+    const d = Math.floor(mins / 1440);
+    const hrs = Math.floor((mins % 1440) / 60);
+    return [d > 0 ? unit(d, 'day') : '', d > 0 || hrs > 0 ? unit(hrs, 'hour') : '', unit(mins % 60, 'minute')].filter(x => x !== '').join(' ');
+}
+
+/** "Opens around 08:00 Thursday … (usually between 07:45 and 09:00)." */
+export const aroundLine = (opensAt: number): string => t('timed.around', { time: fmtWhen(aroundOf(opensAt)), from: fmtClock(opensAt + USUAL_FROM_SECONDS), to: fmtClock(opensAt + USUAL_TO_SECONDS) });
+
+/** The block figures beside the time, never instead of it: where the chain is, and about where the gift opens. */
+export function blocksLine(ct: ChainTime, opensAt: number): string {
+    const at = opensAroundBlock(ct.height, ct.time, opensAt);
+    return t('timed.blocks', { at: fmtNum(at), now: fmtNum(ct.height), n: fmtNum(at - ct.height) });
+}
+
+// ---- The trusted clock ----
+
+/** Unix seconds, now. */
+export type Now = () => number;
+
+let source: (() => Promise<number | null>) | null = null;
+/** Tests and the dev demo: where "now" comes from in place of the page's own host (unix seconds, or null for "not known"). `null` puts the host back. */
+export function setClockSource(fn: (() => Promise<number | null>) | null): void {
+    source = fn;
+}
+
+/** The `Date` header of this page's own host: a clock the device's owner did not set. */
+async function hostTime(): Promise<number | null> {
+    const res = await fetch('/', { method: 'HEAD', cache: 'no-store' });
+    const ms = Date.parse(res.headers.get('date') ?? '');
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+/**
+ * A clock to hold a lock time against: the host's, carried on by the time that has passed on this page since it was
+ * read. The device's own clock is used only when the two agree within two minutes (it then says the seconds the
+ * header leaves out). Null when the host's time cannot be had: then nothing that needs "now" is decided.
+ */
+export async function trustedClock(): Promise<Now | null> {
+    const at = performance.now();
+    let host: number | null;
+    try {
+        host = await (source ?? hostTime)();
+    } catch {
+        host = null;
+    }
+    if (host === null || !Number.isFinite(host) || host <= 0) return null;
+    const base = host;
+    if (Math.abs(Date.now() / 1000 - base) <= 120) return () => Math.floor(Date.now() / 1000);
+    return () => Math.floor(base + (performance.now() - at) / 1000);
+}
+
+// ---- The receiver's view of a gift that waits ----
+
+/** The chain's clock as this tab last read it: a screen drawn again (a change of language) starts from it. Memory only. */
+let lastClock: ChainTime | null = null;
+/** For tests. */
+export function forgetClock(): void {
+    lastClock = null;
+}
+
+/**
+ * The part of a screen that says when a timed gift opens, kept true by itself: one countdown to the estimated
+ * opening, the certain line, the block figures, six dots once the time has come, and the safety sentence.
+ */
+export interface TimedWatch {
+    /** The heading: "opens at a set time", then "the time has come". */
+    readonly title: HTMLElement;
+    readonly el: HTMLElement;
+    /** The chain's clock has passed the lock time: the gift can be taken. Never true from the device's clock. */
+    readonly open: boolean;
+    /** Called after every repaint, and once when the gift opens. */
+    listen(fn: () => void): void;
+    stop(): void;
+}
+
+/**
+ * Whether the gift is open is decided by the chain's clock alone (`isOpen`). The device's clock only paints the
+ * countdown, and only where the trusted clock or the newest block's time bears it out.
+ */
+export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
+    const title = h('h1', null, t('pkg.timed.title'));
+    const label = h('p', { class: 'label timed-label' }, t('pkg.timed.left'));
+    const figure = h('p', { class: 'timed-count', role: 'timer' });
+    const dots = h('span', { class: 'many-dots', 'aria-hidden': 'true' });
+    const dotsText = h('span', { class: 'many-text' });
+    const pill = h('p', { class: 'many-left timed-dots', hidden: true }, dots, dotsText);
+    const need = h('p', { class: 'timed-need', role: 'status', 'aria-live': 'polite', hidden: true });
+    const certain = h('p', { class: 'strong timed-certain' }, t('timed.certain', { time: fmtWhen(opensAt) }));
+    const around = h('p', { class: 'note timed-around' }, aroundLine(opensAt));
+    const blocks = h('p', { class: 'note mono timed-blocks', hidden: true });
+    const retry = h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => void read() }, t('common.retry'));
+    const unread = h('div', { class: 'stack', hidden: true }, h('p', { class: 'warning' }, t('pkg.timed.unread')), h('div', null, retry));
+    // Never folded, on both faces of the screen: a balance that cannot be taken yet is what a bait looks like.
+    const safety = h('p', { class: 'warning danger timed-safety' }, t('pkg.timed.safety'));
+    // A lock further off than this page ever makes one (92 days at the most): said, and nothing is held back for it.
+    const far = h('p', { class: 'warning timed-far', hidden: true }, t('pkg.timed.far', { time: fmtWhen(aroundOf(opensAt)) }));
+    const el = h('div', { class: 'stack timed' }, label, figure, pill, need, certain, around, blocks, far, unread, safety);
+
+    let ct: ChainTime | null = lastClock;
+    let now: Now | null = null;
+    /** When the last clock was read (by this page's own steady time), and the estimate made from it. */
+    let target: number | null = null;
+    let open = false;
+    let stopped = false;
+    /** The first read of the chain's clock has come back, with an answer or without: only then is "could not be read" said. */
+    let tried = false;
+    const listeners: (() => void)[] = [];
+    const tell = (): void => listeners.forEach(fn => fn());
+
+    /** "Now" for the countdown: the trusted clock, else the device's when the newest block's time bears it out (within two hours). */
+    const nowS = (): number | null => {
+        if (now) return now();
+        const dev = Math.floor(Date.now() / 1000);
+        return ct && Math.abs(dev - ct.time) <= 7200 ? dev : null;
+    };
+
+    function paint(): void {
+        if (stopped || open) return;
+        const n = nowS();
+        const k = ct ? blocksNeeded(ct.times, opensAt) : null;
+        // The time has come: by the clock, or by a block already stamped later than it.
+        const come = (n !== null && n >= opensAt) || (k !== null && k < 6);
+        title.textContent = t(come ? 'pkg.timed.title.wait' : 'pkg.timed.title');
+        around.hidden = come;
+        pill.hidden = !(come && k !== null);
+        need.hidden = pill.hidden;
+        unread.hidden = ct !== null || !tried;
+        far.hidden = !(ct !== null && opensAt - ct.time > FAR_SECONDS);
+        blocks.hidden = ct === null;
+        let left: number | null = null;
+        if (!come) left = n === null ? null : aroundOf(opensAt) - n;
+        else if (k !== null && ct) {
+            dots.replaceChildren(...Array.from({ length: 6 }, (_, i) => h('span', { class: 'many-dot', 'data-on': i < 6 - k ? 'yes' : 'no' })));
+            dotsText.textContent = t('pkg.timed.dots', { k: 6 - k });
+            need.textContent = t('pkg.timed.need', { k, min: k * 10 });
+            blocks.textContent = t('timed.blocks.after', { now: fmtNum(ct.height), at: fmtNum(ct.height + k) });
+            left = n !== null && target !== null ? target - n : k * BLOCK_SECONDS;
+        }
+        if (!come && ct) blocks.textContent = blocksLine(ct, opensAt);
+        // Never a negative figure: an estimate that has run out says so in words until the next read.
+        label.hidden = left === null || left <= 0;
+        figure.hidden = left === null;
+        figure.textContent = left === null ? '' : left <= 0 ? t('pkg.timed.soon') : fmtLeft(left);
+        // The figure fills the width whatever its length, as the amount does.
+        figure.style.setProperty('--chars', String(Math.max(8, [...(figure.textContent ?? '')].length)));
+        figure.classList.toggle('timed-count--soon', left !== null && left <= 0);
+        tell();
+    }
+
+    /** From the time on, the estimate is made from each fresh read: so many blocks, ten minutes each. */
+    function estimate(): void {
+        const k = ct ? blocksNeeded(ct.times, opensAt) : null;
+        const n = nowS();
+        target = k !== null && n !== null ? n + k * BLOCK_SECONDS : null;
+    }
+    let reading = 0;
+    async function read(): Promise<void> {
+        if (stopped || open) return;
+        if (!chain.chainTime) {
+            tried = true;
+            return paint();
+        }
+        const mine = ++reading;
+        let got: ChainTime | null = null;
+        try {
+            got = await chain.chainTime();
+        } catch {
+            got = null;
+        }
+        if (stopped || open || mine !== reading) return;
+        tried = true;
+        if (got !== null) {
+            ct = got;
+            lastClock = got;
+            estimate();
+            if (isOpen(got.times, opensAt)) return opened();
+        }
+        paint();
+    }
+    function opened(): void {
+        open = true;
+        stop();
+        tell();
+    }
+
+    let off: () => void = () => {};
+    try {
+        off = chain.onBlock?.(() => void read()) ?? off;
+    } catch {
+        /* no ticks: the page still reads when it is come back to */
+    }
+    // Once a minute is all a countdown without seconds needs.
+    const beat = setInterval(paint, 60_000);
+    const back = (): void => {
+        if (document.visibilityState !== 'hidden') void read();
+    };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('online', back);
+    function stop(): void {
+        stopped = true;
+        clearInterval(beat);
+        off();
+        document.removeEventListener('visibilitychange', back);
+        window.removeEventListener('online', back);
+    }
+
+    // A clock this tab read before says "open" for good: the chain's clock does not go back.
+    if (ct !== null && isOpen(ct.times, opensAt)) opened();
+    else {
+        paint();
+        void read();
+        void trustedClock().then(c => {
+            if (stopped || c === null) return;
+            now = c;
+            // The estimate after the time is made from "now": made again with the better clock.
+            estimate();
+            paint();
+        });
+    }
+    return {
+        title,
+        el,
+        get open() {
+            return open;
+        },
+        listen: fn => void listeners.push(fn),
+        stop,
+    };
+}

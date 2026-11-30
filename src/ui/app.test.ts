@@ -635,7 +635,7 @@ describe('take home', () => {
         expect(main(a).querySelector('.done-mark')).toBeNull();
     });
 
-    it('a take that lost the race ends on the plain "taken home" screen: the page cannot know who took it, and it is often the reader', async () => {
+    it('a take that lost the race is said: this tab pressed take-home and another transaction won, so the screen leads with "someone else took this gift first"', async () => {
         for (const verdict of ['invalid', 'conflict'] as const) {
             resetPage('en');
             const a = await openTake(linkFor());
@@ -645,7 +645,7 @@ describe('take home', () => {
             for (let i = 0; i < 200 && main(a).querySelector('.panel-take') !== null; i++) await new Promise(r => setTimeout(r, 10));
             await flush();
             expect(main(a).querySelector('.panel-take'), verdict).toBeNull();
-            expect(main(a).querySelector('.state-title')?.textContent, verdict).toBe(t('pkg.taken'));
+            expect(main(a).querySelector('.state-title')?.textContent, verdict).toBe(t('pkg.taken.lost'));
             expect(main(a).querySelector('.done-mark')).toBeNull();
             a.stop();
             app = null;

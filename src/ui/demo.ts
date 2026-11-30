@@ -2,8 +2,10 @@
  * Development-only helpers for `?demo`. Every use in the app is guarded by
  * `import.meta.env.DEV`, so none of this reaches a production build.
  */
-import { DEFAULT_WRAPPER, deriveKey, encodeLink, parseXec, plainPlace, riddleRoot, stampOpReturnRaw } from '../core';
-import type { DemoChain } from '../core';
+import { DEFAULT_WRAPPER, deriveKey, encodeLink, lockedPlace, parseXec, plainPlace, riddleRoot, stampOpReturnRaw } from '../core';
+import type { DemoChain, PackageKey, Place } from '../core';
+import { LAG_SECONDS, setClockSource } from './timed';
+import { whenValue } from './timedPanel';
 import { clearMade, setMade } from './session';
 import { chooseWrapper } from './screens/create';
 import { draft } from './draft';
@@ -26,6 +28,20 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
     const offer = price !== null && price >= 546n ? { sats: price, payTo: maker.address, ...(params.get('licence') === '1' ? { licence: { tokenId: LICENCE, buyAt: 'https://cashtab.com/' } } : {}) } : null;
     if (offer && params.get('owned') === '1') chain.grant(LICENCE, OWNER);
     if (offer) setOfferForDev(wrapper, offer);
+    // `&opens=<minutes>`: a timed gift, meant to open that many minutes from now (the lock time is fifty minutes
+    // earlier; a negative number is a time already past). `&blocks=<0..6>`: how many of the chain's newest blocks
+    // are stamped later than the lock time (six and the gift is open); without it the demo chain's clock is the
+    // device's. `&waits=1`: a riddle that is asked only once the time has come. The page's trusted clock is the
+    // demo chain's newest block: no request leaves a demo page.
+    const asked0 = params.get('opens');
+    const opensAt = asked0 !== null && asked0 !== '' && Number.isFinite(Number(asked0)) ? Math.floor((Date.now() / 1000 + Number(asked0) * 60 - LAG_SECONDS) / 60) * 60 : undefined;
+    setClockSource(async () => (await chain.chainTime()).time);
+    const later = Number(params.get('blocks') ?? NaN);
+    if (opensAt !== undefined && Number.isInteger(later) && later >= 0 && later <= 11)
+        chain.setClock(Array.from({ length: 11 }, (_, i) => (i < 11 - later ? opensAt - 300 - (10 - later - i) * 600 : opensAt + 60 + (i - (11 - later)) * 600)), 978_228);
+    const timedBody = { opensAt, ...(opensAt !== undefined && params.get('riddle') === '1' && params.get('waits') === '1' ? { riddleWaits: true as const } : {}) };
+    /** Where a demo gift is: behind the lock when the demo is of a timed gift. */
+    const placeFor = (k: PackageKey): Place => (opensAt === undefined ? plainPlace(k) : lockedPlace(k, opensAt));
     const p2pkh = (pkh: Uint8Array): string => '76a914' + [...pkh].map(b => b.toString(16).padStart(2, '0')).join('') + '88ac';
     const stampTx = (pkh: Uint8Array) =>
         offer && params.get('stamped') === '1'
@@ -36,8 +52,8 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
 
     if (params.get('screen') === 'created') {
         const key = deriveKey(DEMO_SECRET);
-        const at = plainPlace(key);
-        const link = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe }, location.origin);
+        const at = placeFor(key);
+        const link = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, opensAt }, location.origin);
         clearMade();
         setMade({ secret: DEMO_SECRET, key, place: at, link, sats, wrapper, ...(recipe !== undefined ? { recipe } : {}), saved: params.get('saved') === '1' });
         if (params.get('funded') === '1') chain.fund(at.address, sats, stampTx(at.hash));
@@ -60,12 +76,12 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
 
     const state = params.get('state');
     if (state === 'funded' || state === 'empty' || state === 'taken' || state === 'unfinal') {
-        const key = plainPlace(deriveKey(DEMO_SECRET));
+        const key = placeFor(deriveKey(DEMO_SECRET));
         const sample = lang === 'vi' ? 'Chúc mừng sinh nhật! Mua gì con thích nhé.' : 'Happy birthday! Buy yourself something nice.';
         const wish = params.has('wish') ? (params.get('wish') ?? '') : sample;
         // `&riddle=1`: a locked gift. The question is in the link; the answer is "mèo".
         const riddle = params.get('riddle') === '1' ? (lang === 'vi' ? 'Con gì kêu meo meo?' : 'What says meow?') : undefined;
-        const link = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle }, location.origin);
+        const link = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...timedBody }, location.origin);
         const fund = (address: string, pkh: Uint8Array = key.hash): void => {
             if (state === 'funded' || state === 'taken') chain.fund(address, sats, stampTx(pkh));
             // `&token=alp|slp|nft`: the giver's token rides along. `&spam=1`: a stranger's token too.
@@ -90,7 +106,7 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         const shared = Math.min(9, Number(params.get('many') ?? 0));
         const many = riddle === undefined ? shared : 0;
         if (riddle !== undefined) void riddleRoot(DEMO_SECRET, lang === 'vi' ? 'mèo' : 'cat').then(root => {
-                const ks = Array.from({ length: Math.max(1, shared) }, (_, i) => plainPlace(deriveKey(root, i)));
+                const ks = Array.from({ length: Math.max(1, shared) }, (_, i) => placeFor(deriveKey(root, i)));
                 const k = ks[0]!;
                 ks.forEach((x, i) => {
                     fund(x.address, x.hash);
@@ -99,19 +115,19 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
                 // As a locked gift is written by default, the link names its address; `&spot=0` leaves it out.
                 if (params.get('spot') === '0') return;
                 const where = shared >= 2 ? { many: true as const, spots: ks.map(x => x.hash) } : { spot: k.hash };
-                const named = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...where }, location.origin);
+                const named = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...where, ...timedBody }, location.origin);
                 history.replaceState(null, '', location.pathname + location.search + named.slice(named.indexOf('#')));
                 window.dispatchEvent(new HashChangeEvent('hashchange'));
             });
         else if (many >= 2)
             for (let i = 0; i < many; i++) {
-                const k = plainPlace(deriveKey(DEMO_SECRET, i));
+                const k = placeFor(deriveKey(DEMO_SECRET, i));
                 fund(k.address, k.hash);
                 if (state === 'funded' && i > 0) chain.fund(k.address, BigInt(i) * 10_000n);
                 if (i < Number(params.get('gone') ?? 0)) chain.steal(k.address);
             }
         else fund(key.address);
-        const shown = many >= 2 ? encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, many: true }, location.origin) : link;
+        const shown = many >= 2 ? encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, many: true, opensAt }, location.origin) : link;
         history.replaceState(null, '', location.pathname + location.search + shown.slice(shown.indexOf('#')));
         return 'package';
     }
@@ -119,6 +135,13 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         chooseWrapper(wrapper);
         // The create step keeps of it what this wrapper can wear, in its one spelling.
         draft.recipe = recipe ?? '';
+        // `&opens=<minutes>` on the create step: the timed option open, with that time in its field.
+        if (asked0 !== null && Number.isFinite(Number(asked0))) {
+            draft.timedOn = true;
+            draft.when = whenValue(Math.ceil((Date.now() / 1000 + Number(asked0) * 60) / 300) * 300);
+            if (params.get('amount') !== null) draft.amount = params.get('amount') ?? '';
+            if (params.has('wish')) draft.wish = params.get('wish') ?? '';
+        }
         return 'create';
     }
     return 'home';

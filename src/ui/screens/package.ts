@@ -1,4 +1,4 @@
-import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, numberMarks, placeOf, placeOfHash, timedGifts, deriveKey, encodeLink, entitlement, isStamp, formatXec, giftTokens, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX } from '../../core';
+import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, deriveKey, encodeLink, entitlement, isStamp, formatXec, giftTokens, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX } from '../../core';
 import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
 import { offerOf, wrapperById, inLang, LOCK_WRAPPER } from '../../wrappers';
@@ -27,7 +27,9 @@ import { autoKeep, downloadKeepsake, dressOf, isKept, keep, keepableWish, keptId
 import type { Kept, KeptToken } from '../kept';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
-import { previewSweep, resetTakeChoice, takeHolds, takeHomePanel } from './takeHome';
+import { previewSweep, resetTakeChoice, takeHolds, takeHomePanel, takeLost } from './takeHome';
+import { forgetClock, timedWatch } from '../timed';
+import type { TimedWatch } from '../timed';
 
 type PanelKind = 'take' | 'qr';
 
@@ -53,6 +55,8 @@ interface PkgMemory {
     whole?: boolean;
     /** The record was written once without a press: not again, so that taking it back out holds. */
     autoKept?: boolean;
+    /** This tab saw the gift there: if it is then gone without a take from here, it went from somewhere else just now. */
+    seen?: boolean;
 }
 const memory = new Map<string, PkgMemory>();
 
@@ -63,11 +67,32 @@ const memory = new Map<string, PkgMemory>();
 const unlocked = new Map<string, PackageKey>();
 const secretId = (secret: Uint8Array): string => [...secret].map(b => b.toString(16).padStart(2, '0')).join('');
 
+/**
+ * The other places of the same link, by address: a timed gift's plain address and the reverse, and the other gifts of
+ * a shared link. A gift is never sent to one of them (`takeHomePanel`, `avoid`). Public addresses only; memory only.
+ */
+const sameLink = new Map<string, readonly string[]>();
+function noteSameLink(link: PackageLink, keys: readonly PackageKey[]): void {
+    try {
+        const all = [...new Set(keys.flatMap(k => [placeOf(link, k).address, plainPlace(k).address]))];
+        for (const a of all) sameLink.set(a, all);
+    } catch {
+        /* a place that cannot be made is refused where it is used */
+    }
+}
+/** The same link with no time in it: where money sent to the plain address of a gift's key would be. */
+function plainLinkOf(link: PackageLink): PackageLink {
+    const { opensAt: _t, riddleWaits: _w, spot: _s, spots: _ss, ...rest } = link;
+    return rest;
+}
+
 /** For tests. */
 export function forgetPackages(): void {
     memory.clear();
     unlocked.clear();
+    sameLink.clear();
     openedFor = null;
+    forgetClock();
 }
 
 function fmtTime(sec: number): string {
@@ -124,7 +149,7 @@ function leftPill(): LeftPill {
 }
 
 /** Parse a fragment the way the router does. Exposed for the router. */
-function invalidPage(root: HTMLElement, ctx: Ctx): Dispose {
+function invalidPage(root: HTMLElement, ctx: Ctx, newer = false): Dispose {
     // An empty plate: no wrapper, nothing to open.
     const card = stageCard(undefined);
     root.append(
@@ -135,9 +160,13 @@ function invalidPage(root: HTMLElement, ctx: Ctx): Dispose {
                 kind: 'invalid',
                 plate: plate(card, undefined, { caption: false }),
                 body: [
-                    h('h1', null, t('pkg.invalid.title')),
-                    h('p', { class: 'lead' }, t('pkg.invalid.body')),
-                    h('button', { type: 'button', class: 'btn btn-primary', onclick: () => ctx.nav.toCreate() }, t('pkg.invalid.cta')),
+                    // A link with something in it that only a later page knows: never read as far as it goes. The way on
+                    // is the up-to-date page, which a reload fetches.
+                    h('h1', null, t(newer ? 'pkg.newer.title' : 'pkg.invalid.title')),
+                    h('p', { class: 'lead' }, t(newer ? 'pkg.newer.body' : 'pkg.invalid.body')),
+                    newer
+                        ? h('button', { type: 'button', class: 'btn btn-primary', onclick: () => location.reload() }, t('pkg.newer.cta'))
+                        : h('button', { type: 'button', class: 'btn btn-primary', onclick: () => ctx.nav.toCreate() }, t('pkg.invalid.cta')),
                 ],
             }),
         ),
@@ -165,7 +194,9 @@ function invalidPage(root: HTMLElement, ctx: Ctx): Dispose {
  * - nothing at all: "not this one" (a wrong answer, or a gift not funded yet —
  *   the two cannot be told apart, and the screen says so).
  */
-function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: (key: PackageKey) => void): Dispose {
+function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: (key: PackageKey, root?: Uint8Array) => void, timed?: TimedWatch): Dispose {
+    /** The answer's own root, for a link with several gifts: which of its gifts is opened is looked at again when a timed gift opens. */
+    let answerRoot: Uint8Array | undefined;
     // Every locked gift wears the same wrapper before the answer, a lock: the giver's own comes after it.
     const def = LOCK_WRAPPER;
     const card = stageCard(def);
@@ -277,6 +308,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                 // first slot a wallet left out is still found). Otherwise the first slot that holds a gift is opened;
                 // a slot with only crumbs in it (less than the least gift) is passed over, so it cannot block the rest.
                 const root = await track(riddleRoot(link.secret, answer.value));
+                answerRoot = root;
                 let taken: PackageKey | null = null;
                 /** Some slot so far was funded at some time: this is an answer of the link, and every slot is looked at. */
                 let used = false;
@@ -328,7 +360,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         if (outcome === 'gone' && key) {
             // The right answer to a gift that is no longer (or not yet) there: on to its own screen, which says so.
             unlocked.set(secretId(link.secret), key);
-            onUnlocked(key);
+            onUnlocked(key, answerRoot);
             return;
         }
         if (outcome === 'right' && key) {
@@ -346,7 +378,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                 /* the gift is shown whether or not the lock could be played */
             }
             if (disposed) return;
-            onUnlocked(key);
+            onUnlocked(key, answerRoot);
             return;
         }
         if (outcome === 'taken' && key) {
@@ -363,7 +395,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                     if (disposed) return;
                     if (txs.some(tx => isStamp(tx, wanted.id, at, offer))) {
                         unlocked.set(secretId(link.secret), key);
-                        onUnlocked(key);
+                        onUnlocked(key, answerRoot);
                         return;
                     }
                 } catch {
@@ -421,6 +453,18 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     const title = h('h1', null, t('pkg.riddle.title'));
     // One link given to several people: said before anything is typed, so nobody compares answers and thinks theirs is wrong.
     const lead = h('p', { class: 'lead' }, t(link.many === true ? 'pkg.riddle.lead.many' : 'pkg.riddle.lead'));
+    // A timed gift whose riddle may be answered before its time: what the time is stands above the question until
+    // the gift opens, with the word that an answer may be given now. Then the screen is the one every riddle has.
+    const timedWrap = timed ? h('div', { class: 'stack timed-wrap' }, timed.el, h('p', { class: 'note' }, t('pkg.timed.riddle.now'))) : null;
+    const syncTimed = (): void => {
+        if (!timed || !timedWrap) return;
+        const on = !timed.open;
+        timedWrap.hidden = !on;
+        // The heading is the time's while the gift is there to wait for; one that is gone or not there yet says that.
+        timed.title.hidden = !(on && shown === null);
+        title.hidden = on && shown === null;
+        lead.hidden = shown !== null || on;
+    };
     /** The lock is shown as it is after its opening. */
     let standsOpen = false;
     // What stands in place of the question when the gift is not there to be opened: no field, no button, and the
@@ -442,6 +486,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         if (kind === shown) return;
         shown = kind;
         lead.hidden = kind !== null;
+        syncTimed();
         // The heading says what is true now: a gift that is gone is not "locked". (Of a link with several, all are gone.)
         title.textContent = t(kind === 'taken' ? (link.many === true ? 'pkg.many.none' : 'pkg.taken') : kind === 'empty' ? 'pkg.empty' : 'pkg.riddle.title');
         // A gift taken home was opened: the lock stands open. Any other state has it closed.
@@ -540,8 +585,8 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             layout({
                 kind: 'locked',
                 plate: plate(card, def),
-                head: [title, lead, left],
-                body: [slot, h('p', { class: 'warning danger recovery' }, t('pkg.recovery'))],
+                head: [title, timed?.title, lead, left],
+                body: [timedWrap, slot, h('p', { class: 'warning danger recovery' }, t('pkg.recovery'))],
             }),
         ),
     );
@@ -549,6 +594,8 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     // warning above it, and the lock keeps the room that is left. The slot ends at the button (or, when the gift is
     // not there to be opened, at the warning that stands in its place; or at what is said under the button).
     slot.dispatchEvent(new CustomEvent('cap:fit', { bubbles: true }));
+    syncTimed();
+    timed?.listen(syncTimed);
     let looking: Promise<void> | null = lookAhead();
     void countLeft();
     // A page that says "nothing here yet" looks again when it is come back to, or when the network returns.
@@ -669,10 +716,16 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
 /** A wrapper's name in the page's language, or nothing when there is no such wrapper. */
 const nameOf = (def: { readonly name: Readonly<Record<'vi' | 'en', string>> } | undefined): string => (def ? inLang(def.name, getLang()) : '');
 
-export function mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | null): Dispose {
+export function mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | null | 'newer'): Dispose {
+    if (link === 'newer') return invalidPage(root, ctx, true);
     if (!link) return invalidPage(root, ctx);
     // A timed gift while timed gifts are switched off (`core/gate.ts`): refused like a link that cannot be read.
     if (link.opensAt !== undefined && !timedGifts()) return invalidPage(root, ctx);
+    return link.opensAt !== undefined ? timedGate(root, ctx, link) : untimed(root, ctx, link);
+}
+
+/** A gift with no time to wait for, or whose time has come: the screens every gift has. */
+function untimed(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     if (link.riddle !== undefined) {
         // One link shared by several: the secret names no one gift, so an answer given here is not remembered for it.
         // (The next person to open the same link in this tab must not land in the first person's gift.)
@@ -698,6 +751,186 @@ export function mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | nu
         return invalidPage(root, ctx);
     }
     return entitledPackage(root, ctx, link, key);
+}
+
+/**
+ * A timed gift. Until the chain's clock has passed its time (`TimedWatch.open`) nothing of it can be taken, so
+ * nothing of it is shown: the wrapper stays sealed, with when it opens, and neither the amount nor the giver's words
+ * are on the page. Once it is open the screens are the ones every gift has.
+ *
+ * With a riddle, the link says which way round (`riddleWaits`): the question is asked at once and the gift then
+ * waits, answered; or the question itself waits for the time.
+ */
+function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
+    const watch = timedWatch(ctx.chain, link.opensAt!);
+    if (watch.open) return untimed(root, ctx, link);
+    let gone = false;
+    let inner: Dispose = () => {};
+    const swap = (mount: () => Dispose): void => {
+        inner();
+        destroyCapsules();
+        clear(root);
+        inner = mount();
+    };
+    /** The key, once it is known: at once without a riddle, after the right answer with one. Not for a link with several gifts. */
+    let key: PackageKey | undefined;
+    try {
+        if (link.riddle === undefined && link.many !== true) placeOf(link, (key = deriveKey(link.secret)));
+        else if (link.riddle !== undefined && link.many !== true) key = unlocked.get(secretId(link.secret));
+    } catch {
+        watch.stop();
+        return invalidPage(root, ctx);
+    }
+    const plainLink = (): PackageLink => plainLinkOf(link);
+    /** The root of an answer given before the time to a link with several gifts: which gift it opens is looked at again at the opening. */
+    let answerRoot: Uint8Array | undefined;
+    const named: ReadonlySet<string> = new Set((link.spots ?? []).map(s => [...s].join(',')));
+    /** The first gift of that answer that is still there, as the untimed flow picks it at answer time. Null: none, or not known. */
+    async function pickSlot(from: Uint8Array): Promise<PackageKey | null> {
+        try {
+            for (let slot = 0; slot < BATCH_MAX; slot++) {
+                const k = deriveKey(from, slot);
+                const at = placeOf(link, k);
+                if (named.size > 0 && !named.has([...at.hash].join(','))) continue;
+                const s = await ctx.chain.read(at.address);
+                if (s.kind === 'funded' && s.xecSats >= FLOOR_SATS) return k;
+            }
+        } catch {
+            /* not known: the gift that was answered for stands */
+        }
+        return null;
+    }
+
+    /** The sealed wrapper and the time. `k`: the gift's key, when known; then the page also looks whether the gift is there. */
+    const waitPage = (k: PackageKey | undefined): Dispose => {
+        // What nobody has to pay for: the link's wrapper when it is free (or was seen paid for), else the default one.
+        const wanted = wrapperById(link.wrapper);
+        const def = wanted && (offerOf(wanted).kind === 'free' || (k !== undefined && ENTITLED.has(paidFor(placeOf(link, k).address, wanted.id)))) ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+        const card = stageCard(def);
+        const said = h('div', { class: 'stack timed-state', role: 'status', 'aria-live': 'polite' });
+        const pill = leftPill();
+        let stopped = false;
+        let again: ReturnType<typeof setTimeout> | undefined;
+        let netLooked = false;
+        const keys = k !== undefined ? [k] : link.riddle === undefined && link.many === true ? Array.from({ length: BATCH_MAX }, (_, i) => deriveKey(link.secret, i)) : [];
+        noteSameLink(link, keys);
+        // The heading may have been put away by the question's screen (a gift not there yet, then the right answer).
+        watch.title.hidden = false;
+        async function look(round = 0): Promise<void> {
+            if (again !== undefined) clearTimeout(again);
+            again = undefined;
+            if (keys.length === 0) return;
+            const states = await readParts(ctx.chain, keys.map(x => placeOf(link, x)));
+            if (stopped) return;
+            const later = (): void => {
+                if (round < 20) again = setTimeout(() => void look(round + 1), 15000);
+            };
+            if (states.some(x => x?.kind === 'funded')) {
+                // There: nothing of it is said before its time, but how many gifts a shared link still holds.
+                if (keys.length > 1) {
+                    const v = sharedView(states);
+                    if (v.unknown === 0) pill.count(v.there.length, v.there.length + v.taken.length);
+                    said.replaceChildren(h('p', { class: 'lead' }, t('pkg.many.lead')), pill.el);
+                } else said.replaceChildren();
+                return;
+            }
+            // Not known now: nothing is said rather than something wrong.
+            if (states.some(x => x === null)) return later();
+            // Gone already (it cannot be by the network's rule before the time, but the page says what it reads):
+            // never "nothing here yet". The gift's own screens say "taken", as for any gift.
+            if (states.some(x => x?.kind === 'taken')) {
+                watch.stop();
+                return swap(() => (link.riddle !== undefined && k !== undefined ? entitledPackage(root, ctx, link, k) : untimed(root, ctx, link)));
+            }
+            const check = h('div', null, h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => void look() }, t('take.check')));
+            said.replaceChildren(h('p', { class: 'state-title' }, t('pkg.empty')), h('p', { class: 'state-next' }, t('pkg.empty.next')), check);
+            // The safety net, once: the same key has a plain address too, and money put there by mistake is not
+            // behind the lock. It is said plainly, and can be opened and taken like any gift.
+            if (!netLooked) {
+                netLooked = true;
+                const plain = await readParts(ctx.chain, keys.map(plainPlace));
+                if (stopped) return;
+                if (plain.some(x => x?.kind === 'funded')) {
+                    const open = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
+                        watch.stop();
+                        swap(() => (link.riddle !== undefined && k !== undefined ? entitledPackage(root, ctx, plainLink(), k) : untimed(root, ctx, plainLink())));
+                    } }, t('pkg.open'));
+                    said.replaceChildren(h('p', { class: 'strong' }, t('pkg.timed.plain')), h('div', null, open));
+                    return;
+                }
+            }
+            later();
+        }
+        root.append(
+            h(
+                'section',
+                { class: 'screen screen-package screen-timed' },
+                layout({
+                    kind: 'package',
+                    plate: plate(card, def),
+                    body: [
+                        watch.title,
+                        watch.el,
+                        // With a riddle: answered already, or the question is still to come.
+                        link.riddle === undefined ? null : h('p', { class: 'note' }, t(k !== undefined ? 'pkg.timed.answered' : 'pkg.timed.riddle.later')),
+                        said,
+                        h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')),
+                    ],
+                }),
+            ),
+        );
+        void look();
+        return () => {
+            stopped = true;
+            if (again !== undefined) clearTimeout(again);
+            card.destroy();
+        };
+    };
+
+    /** The question stands on the page: it stays there when the gift opens, and only what is said of the time goes. */
+    let asking = false;
+    const first = (): Dispose => {
+        if (link.riddle === undefined || link.riddleWaits === true || key !== undefined) return waitPage(key);
+        asking = true;
+        return lockedPage(
+            root,
+            ctx,
+            link,
+            (answered, from) => {
+                asking = false;
+                // Open by now: on to the gift. Else the gift waits, answered.
+                if (watch.open) swap(() => entitledPackage(root, ctx, link, answered));
+                else {
+                    key = answered;
+                    answerRoot = link.many === true ? from : undefined;
+                    swap(() => waitPage(answered));
+                }
+            },
+            watch,
+        );
+    };
+    watch.title.hidden = false;
+    inner = first();
+    watch.listen(() => {
+        if (gone || !watch.open || asking) return;
+        // The time has come by the chain's clock: the gift's own screens take over. (An answer given before is kept.)
+        const k = key;
+        const show = (with_: PackageKey | undefined): void => swap(() => (link.riddle !== undefined && with_ !== undefined ? entitledPackage(root, ctx, link, with_) : untimed(root, ctx, link)));
+        // One link for several, answered before the time: the answerer is not held to the gift that was first then.
+        // The first gift of that answer still there is looked for again now, as an answer given now would find it.
+        if (answerRoot !== undefined) {
+            void pickSlot(answerRoot).then(now => {
+                if (!gone) show(now ?? k);
+            });
+            return;
+        }
+        show(k);
+    });
+    return () => {
+        gone = true;
+        watch.stop();
+        inner();
+    };
 }
 
 /** What a gift's screen is handed when the gift is one of several behind a link without a question (`sharedPage`). */
@@ -997,6 +1230,13 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     // Where the gift is. Everything this screen reads, watches, remembers, shows as a reference or takes home goes
     // by this place, never by the key alone: a timed gift is not at its key's plain address.
     const place = placeOf(link, key);
+    // A gift is never sent to another place of its own link: for a timed gift, at the least, the plain address of its key.
+    if (link.opensAt !== undefined && !sameLink.has(place.address)) noteSameLink(link, [key]);
+    /** The safety net of a timed gift found empty (see where the empty state is drawn). */
+    const netBox = h('div', { class: 'stack timed-state' });
+    let netLooked = false;
+    /** The plain gift's own screen, once the person went on to it from here. */
+    let onward: Dispose | null = null;
 
     /** The fragment this screen was opened with: the only one it may ever remove from the address bar. */
     const mountedHash = location.hash;
@@ -1214,6 +1454,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 place,
                 state: s,
                 tokenId: chosen(),
+                ...(sameLink.has(place.address) ? { avoid: sameLink.get(place.address)!.filter(a => a !== place.address) } : {}),
                 onBusy: busy,
                 onDone: (sats, left, tokenLeft, more) => {
                     finished = true;
@@ -1555,11 +1796,38 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')),
             );
             if (state.hasToken) below.append(h('p', { class: 'note token' }, t('pkg.token')));
+            // The safety net, also once the time has come: a timed gift that is not at its lock's address may have
+            // been funded at the plain address of the same key. Looked at once; said plainly; opened like any gift.
+            if (link.opensAt !== undefined) {
+                below.append(netBox);
+                if (!netLooked) {
+                    netLooked = true;
+                    ctx.chain.read(plainPlace(key).address).then(
+                        s => {
+                            if (disposed || s.kind !== 'funded') return;
+                            const open = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
+                                leave();
+                                destroyCapsules();
+                                clear(root);
+                                onward = entitledPackage(root, ctx, plainLinkOf(link), key);
+                            } }, t('pkg.open'));
+                            netBox.replaceChildren(h('p', { class: 'strong' }, t('pkg.timed.plain')), h('div', null, open));
+                        },
+                        () => {
+                            netLooked = false;
+                        },
+                    );
+                }
+            }
         } else if (state.kind === 'taken') {
-            // The heading stays the plain one whoever took the gift, also after this page's own take lost to another: the
-            // page cannot know who that was, and often it was the reader. (Of a shared link found with every gift gone,
-            // it says that.)
-            below.append(h('p', { class: 'state-title' }, t(part?.none() ? 'pkg.many.none' : 'pkg.taken')), h('p', { class: 'state-next' }, t('pkg.taken.next')));
+            // Losing a race is said where the page knows it. This tab pressed take-home and another transaction won:
+            // someone else took it first. This tab saw the gift there and then saw it gone without a press here: it
+            // has just been taken from somewhere else (which may be the reader's own other device, so not "by
+            // someone else"). Found already gone when the page loaded: the plain heading, as ever. Kept in this
+            // tab's memory only, so a reload is the plain case. (Of a shared link found with every gift gone, it
+            // says that.)
+            const how = part?.none() ? 'pkg.many.none' : takeLost(place.address) ? 'pkg.taken.lost' : mem.seen === true && !mem.finished ? 'pkg.taken.elsewhere' : 'pkg.taken';
+            below.append(h('p', { class: 'state-title' }, t(how)), h('p', { class: 'state-next' }, t('pkg.taken.next')));
             // One of several gifts behind a link without a question: how many are left, and the slide that opens the
             // next while there is one. The next one is opened and shown: nothing is taken without a press.
             if (part) below.append(part.pill, part.more);
@@ -1594,7 +1862,10 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 void loadTokens(s, tsig);
             }
         }
-        if (s.kind === 'funded') mem.lastFunded = s;
+        if (s.kind === 'funded') {
+            mem.lastFunded = s;
+            mem.seen = true;
+        }
         if (changed) cache = {};
         if (s.kind === 'taken') {
             try {
@@ -1719,11 +1990,12 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     }
     renderBelow();
     void load(true);
-    return () => {
+    function leave(): void {
         disposed = true;
         cue.scrubEnd();
         score.stop();
         unwatch();
         card.destroy();
-    };
+    }
+    return () => (onward ? onward() : leave());
 }

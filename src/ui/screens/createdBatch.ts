@@ -18,6 +18,7 @@ import { copyText, linkBox, linkButtons, qrActions } from '../linkBox';
 import { qrPanel } from './qr';
 import { plate } from '../plate';
 import { fold, layout, stepRow } from '../layout';
+import { recoveryFold, timedFunding } from '../timedFund';
 import { amountBlock } from '../amount';
 import { setUserText } from '../text';
 
@@ -96,6 +97,23 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     const saveMsg = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
     const fundHint = h('p', { class: 'btn-reason' }, t('batch.step2.locked'));
     const fundBtns: HTMLButtonElement[] = [];
+    // One time for all the gifts of a batch. They are funded as timed gifts only while that time is still far enough
+    // away, by a clock the giver did not set: held against it again at every press (`timedFund.ts`).
+    const opensAt = named![0]!.opensAt;
+    const gate = opensAt !== undefined ? timedFunding(opensAt, { funded: () => ready() && !(batch.withToken === true && !seenToken.every(Boolean)), onChange: () => syncFund() }) : null;
+    const canFund = (): boolean => batch.saved && (gate === null || gate.ok());
+    function syncFund(): void {
+        // The token request is held by the same gate, funded or not.
+        paintTok();
+        if (fundedCount() > 0) return;
+        fundBtns.forEach(b => (b.disabled = !canFund()));
+        if (gate !== null && !gate.ok()) {
+            // The QR is put away as a press on its button would put it away: the next press shows it again.
+            qrOpen = false;
+            qrBtn?.setAttribute('aria-expanded', 'false');
+            qrHost.replaceChildren();
+        }
+    }
     let keptSinceFunded = false;
     // What reloading costs matters once there is something to press: said with the funding controls, when they open.
     const keepOpen = h('p', { class: 'warning', hidden: batch.saved !== true }, t('created.keepopen'));
@@ -104,7 +122,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         batch.saved = true;
         download.classList.replace('btn-primary', 'btn-secondary');
         if (fundedCount() > 0) keptSinceFunded = true;
-        fundBtns.forEach(b => (b.disabled = false));
+        fundBtns.forEach(b => (b.disabled = !canFund()));
         fundHint.hidden = true;
         skip.hidden = true;
         skipAsk.hidden = true;
@@ -212,11 +230,11 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     }
     const openAsk = h('p', { class: 'warning', hidden: true }, t('batch.fund.again'));
     const fundBtn = (text: string, url: () => string): HTMLButtonElement => {
-        const b = h('button', { type: 'button', class: 'btn btn-primary', disabled: !batch.saved }, text);
+        const b = h('button', { type: 'button', class: 'btn btn-primary', disabled: !canFund() }, text);
         let armed = false;
         b.addEventListener('click', () => {
             // Once any gift is funded the whole request is never sent again (the buttons are also put away).
-            if (!batch.saved || fundedCount() > 0) return;
+            if (!canFund() || fundedCount() > 0) return;
             // A second press of the same request would fund everything twice: asked first, every time.
             if (batch.opened && !armed) {
                 armed = true;
@@ -246,10 +264,12 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                   {
                       type: 'button',
                       class: 'btn btn-secondary',
-                      disabled: !batch.saved,
+                      disabled: !canFund(),
+                      'aria-expanded': 'false',
                       onclick: () => {
-                          if (!batch.saved || fundedCount() > 0) return;
+                          if (!canFund() || fundedCount() > 0) return;
                           qrOpen = !qrOpen;
+                          qrBtn?.setAttribute('aria-expanded', String(qrOpen));
                           // A wallet may pay from the QR: the buttons then ask before opening one again.
                           if (qrOpen) batch.opened = true;
                           qrHost.replaceChildren(...(qrOpen ? [qrPanel({ text: links.bip21, title: t('batch.fund.qr.title', { n }) })] : []));
@@ -267,9 +287,9 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             {
                 type: 'button',
                 class: 'btn btn-demo',
-                disabled: !batch.saved,
+                disabled: !canFund(),
                 onclick: () => {
-                    if (batch.saved) for (const g of batch.gifts) demo.chain.fund(placeOfGift(g).address, g.sats);
+                    if (canFund()) for (const g of batch.gifts) demo.chain.fund(placeOfGift(g).address, g.sats);
                 },
             },
             t('created.fund.demo'),
@@ -337,6 +357,8 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         let armed = false;
         b.addEventListener('click', () => {
             const l = tokLinks();
+            // A token goes into timed gifts only while their time is still far enough away, like the XEC.
+            if (gate !== null && !gate.ok()) return;
             if (!batch.saved || l === null) {
                 tokMsg.textContent = t('created.tok.bad');
                 return;
@@ -364,7 +386,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     function paintTok(): void {
         // After the XEC: a gift needs it for the token to be taken home, and the single request for the XEC must
         // not be mistaken for this one.
-        const ready = batch!.saved && fundedCount() === n && tokLinks() !== null;
+        const ready = batch!.saved && fundedCount() === n && tokLinks() !== null && (gate === null || gate.ok());
         tokWeb.disabled = !ready;
         tokApp.disabled = !ready;
         tokHint.hidden = ready;
@@ -381,6 +403,8 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         { id: 'batch.tok', open: batch.withToken === true },
         h('p', null, t('batch.tok.body')),
         h('p', { class: 'note' }, t('batch.tok.one')),
+        // A token sent into a timed gift waits for the same time.
+        opensAt !== undefined ? h('p', { class: 'note' }, t('created.timed.token')) : null,
         // Taking a token home costs more: said when the fee the giver covered does not reach it. (Gifts that are only
         // a token hold their XEC for that fee and nothing else.)
         batch.tokenOnly !== true && (batch.feeCovered ?? 0n) < takeFeeEstimate(true) ? h('p', { class: 'note' }, t('created.tok.feenote', { fee: formatXec(takeFeeEstimate(true), lang) })) : null,
@@ -432,6 +456,8 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             const b = h('button', { type: 'button', class: 'btn btn-secondary' }, text);
             let armed = false;
             b.addEventListener('click', () => {
+                // Timed gifts left out are funded only while the time is still far enough away, like the others.
+                if (gate !== null && !gate.ok()) return;
                 if (topOpened && !armed) {
                     armed = true;
                     ask.hidden = false;
@@ -544,6 +570,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             qrHost.replaceChildren();
         }
         paintTopUp();
+        gate?.refresh();
     }
 
     // The giver's own record of each gift, once it is seen funded: never a link, never an answer.
@@ -699,6 +726,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                 body: [
                     amountBlock({ text: formatXec(total, lang), label: t('batch.total.label'), size: 'small' }),
                     offer.kind === 'paid' ? h('p', { class: 'note' }, t('batch.total.price', { gifts: formatXec(giftSum, lang), price: formatXec(offer.sats, lang) })) : null,
+                    gate?.note,
                     h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), stampNote, twoKinds, nextStep, tokenNext),
                     stepRow(1, t(one ? 'created.step1.title' : 'batch.step1.title'), ...saveStep, riddleNote),
                     stepRow(
@@ -706,6 +734,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                         t('batch.step2.title'),
                         h('p', null, t('batch.step2.body', { n, total: formatXec(total, lang) })),
                         keepOpen,
+                        gate?.warn,
                         webBtn,
                         fundHint,
                         h('div', { class: 'btn-row btn-row--equal' }, appBtn, qrBtn),
@@ -715,6 +744,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                         qrHost,
                         demoBtn,
                         topUpHost,
+                        recoveryFold(),
                     ),
                     tokStep,
                     h('section', { class: 'batch-list', 'aria-label': t('batch.list.label') }, h('p', { class: 'label' }, t('batch.list.label')), ...rows.map(r => r.el)),
@@ -732,6 +762,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         unwatch();
         watchMissing([]);
         window.removeEventListener('beforeunload', onLeave);
+        gate?.stop();
         card.destroy();
     };
 }

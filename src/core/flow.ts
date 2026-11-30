@@ -168,13 +168,16 @@ async function send(chain: Chain, address: string, r: Remembered, onSent?: () =>
 /** What a take says when the network refused it because the gift's time has not come. Never "lost", never "rejected". */
 const NOT_OPEN: TakeResult = { kind: 'error', code: 'early', message: 'The gift is not open yet; nothing was sent and nothing is lost' };
 
-async function takeHomeOnce(p: { chain: Chain; key: PackageKey; place: Place; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void }): Promise<TakeResult> {
+async function takeHomeOnce(p: { chain: Chain; key: PackageKey; place: Place; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void; avoid?: readonly string[] }): Promise<TakeResult> {
     const { chain, key, place, to, marker } = p;
     const wanted = p.tokenId ?? null;
     // Everything about a gift is asked and remembered under the address of its place: a timed gift's own, not its key's plain one.
     const address = place.address;
     const dest = parseEcashAddress(to);
     if (dest === null) return { kind: 'error', code: 'bad-address', message: 'The destination is not a valid ecash: address' };
+    // Never to another place of the same gift or link (`avoid`): a timed gift's plain address, or the reverse. The
+    // sweep builders refuse the place itself; these are the others, which only whoever read the link knows.
+    if (p.avoid?.some(a => parseEcashAddress(a)?.address === dest.address)) return { kind: 'error', code: 'bad-address', message: 'The destination is one of the gift\'s own places' };
 
     let state: PackageState | undefined;
     const earlier = memory.get(address);
@@ -288,11 +291,12 @@ async function takeHomeOnce(p: { chain: Chain; key: PackageKey; place: Place; to
  *   the token does the XEC go alone, and the result says `tokenLeft`. Before a token leaves, a node is asked what the
  *   transaction would do to it; without a clean answer nothing is sent.
  * - `onSent`: see `send`. Not called when nothing is broadcast in this call.
+ * - `avoid`: addresses the gift must never be sent to, beside its own place: the other places of the same link.
  * - `place`: where the gift is (`placeOf(link, key)`). Reads, the settlement and the one remembered sweep all go by
  *   its address. From a timed place, a take the network refuses because the time has not come ends as an `error`
  *   with code `early`: the gift is untouched, and calling again later is all there is to do.
  */
-export function takeHome(p: { chain: Chain; key: PackageKey; place: Place; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void }): Promise<TakeResult> {
+export function takeHome(p: { chain: Chain; key: PackageKey; place: Place; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void; avoid?: readonly string[] }): Promise<TakeResult> {
     const address = p.place.address;
     const asked = `${p.to}|${p.marker}|${p.tokenId ?? ''}`;
     const running = inFlight.get(address);

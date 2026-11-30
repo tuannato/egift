@@ -1,15 +1,16 @@
 /*
  * The switch for timed gifts, in one place.
  *
- * The core can make, find and take a timed gift, but the screens that explain one (when it opens, that nobody can
- * take it back before then, what the receiver sees while waiting) are not built yet. Until they are, the page must
- * not let anybody make or open one: money would sit behind a lock the page has no words for.
+ * The core can make, find and take a timed gift, and the screens that explain one are built (when it opens, that
+ * nobody can take it back before then, what the receiver sees while waiting). The switch stays, so that the page
+ * can be shipped without them again by changing one word: off, no timed link is funded or opened, and the create
+ * step does not offer the option.
  *
  * This file imports nothing, so the shop can read the switch without fetching the signing library.
  */
 
-/** False: no timed link is funded by this page, and a timed link is refused like a link that cannot be read. */
-export const TIMED_GIFTS = false;
+/** True: the page makes and opens timed gifts. False: a timed link is refused like a link that cannot be read, and none can be made. */
+export const TIMED_GIFTS = true;
 
 let on: boolean = TIMED_GIFTS;
 

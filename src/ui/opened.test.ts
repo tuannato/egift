@@ -459,7 +459,7 @@ describe('a link with several gifts and no question', () => {
         }
     });
 
-    it('a take that lost the race keeps the plain heading and offers a slide to the next gift, which opens with its own scene and amount; nothing is taken without a press', async () => {
+    it('a take that lost the race says so in the heading and offers a slide to the next gift, which opens with its own scene and amount; nothing is taken without a press', async () => {
         const chain = createDemoChain({ delayMs: 5 });
         const l = shared(chain, [5_000n, 6_000n, 7_000n]);
         const a = openAt(l.frag, chain);
@@ -470,7 +470,7 @@ describe('a link with several gifts and no question', () => {
         await take(a);
         await until(() => main(a).querySelector('.state-title') !== null && more(a) !== null);
         // The heading is the plain one: the page cannot know who took the gift, and often it was the reader.
-        expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken'));
+        expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken.lost'));
         expect(text(a)).not.toContain(t('take.lost'));
         expect(text(a)).not.toContain(t('pkg.many.none'));
         expect(pillSays(a)).toBe(left(2, 3));
@@ -524,7 +524,7 @@ describe('a link with several gifts and no question', () => {
         expect((await chain.read(l.keys[2]!.address)).kind).toBe('funded');
     });
 
-    it('a lost race with no gift left: the plain heading, the red pill, no slide', async () => {
+    it('a lost race with no gift left: the heading says who was first, the red pill, no slide', async () => {
         const chain = createDemoChain({ delayMs: 5 });
         const l = shared(chain, [5_000n, 6_000n]);
         chain.steal(l.keys[1]!.address);
@@ -535,7 +535,7 @@ describe('a link with several gifts and no question', () => {
         chain.nextVerdict('conflict', 5);
         await take(a);
         await until(() => main(a).querySelector('.state-title') !== null && pillSays(a) === t('pkg.many.none.short'));
-        expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken'));
+        expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken.lost'));
         expect(pill(a)!.dataset.none).toBe('yes');
         expect(more(a)).toBeNull();
     });
@@ -588,7 +588,7 @@ describe('a link with several gifts and no question', () => {
         const first = more(a)!;
         first.click();
         await until(() => text(a).includes(t('pkg.neterr')));
-        expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken'));
+        expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken.lost'));
         expect(main(a).querySelector('.amount-block')).toBeNull();
         expect(text(a)).not.toContain(t('pkg.many.none.short'));
         expect(stage.opens).toBe(1);

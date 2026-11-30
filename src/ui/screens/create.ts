@@ -22,6 +22,9 @@ import { cue, score } from '../sound';
 import { figureWidth } from '../amount';
 import { holdButton } from '../hold';
 import { track } from '../busy';
+import { timedGifts } from '../../core';
+import { aroundLine, blocksLine, fmtWhen } from '../timed';
+import type { TimedPanel } from '../timedPanel';
 
 import { draft, chooseWrapper, chosenWrapper } from '../draft';
 export { chooseWrapper, chosenWrapper };
@@ -52,6 +55,10 @@ export function resetCreate(): void {
     draft.oneLink = false;
     draft.split = null;
     draft.peopleWas = null;
+    draft.timedOn = false;
+    draft.when = '';
+    draft.riddleWaits = false;
+    draft.optOrder = [];
 }
 
 /** Amounts people like to give, in sats: 88, 888, 8,888 and 88,888 XEC. */
@@ -308,6 +315,53 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         h('p', { class: 'note' }, t('create.riddle.why')),
         riddleFields,
     );
+    // ---- Open at a set time: the panel's own logic is a piece only a giver fetches (`timedPanel.ts`) ----
+    let timed: TimedPanel | null = null;
+    const timedHost = h('div', { class: 'timed-host' }, h('p', { class: 'note' }, t('create.timed.checking')));
+    const loadTimed = (): void => {
+        if (timed !== null) return;
+        void import('../timedPanel').then(
+            m => {
+                if (disposed || timed !== null || !draft.timedOn) return;
+                timed = m.timedPanel({ chain: ctx.chain, value: draft.when, riddleWaits: draft.riddleWaits, onValue: v => (draft.when = v), onRiddleWaits: w => (draft.riddleWaits = w), onChange: () => validate() });
+                timedHost.replaceChildren(timed.el);
+                validate();
+            },
+            () => {
+                if (!disposed) timedHost.replaceChildren(h('p', { class: 'warning' }, t('pkg.neterr')));
+            },
+        );
+    };
+    const timedOff = (): void => {
+        draft.timedOn = false;
+        draft.when = '';
+        draft.riddleWaits = false;
+        timed?.stop();
+        timed = null;
+        timedHost.replaceChildren(h('p', { class: 'note' }, t('create.timed.checking')));
+    };
+    const timedPanelEl = optPanel(
+        'timed',
+        t('create.timed.toggle'),
+        () => {
+            timedOff();
+            validate();
+            timedBtn.focus();
+        },
+        timedHost,
+    );
+    const timedBtn = optButton('timed', t('create.timed.toggle'), () => {
+        draft.timedOn = true;
+        loadTimed();
+        reveal(timedPanelEl, timedPanelEl.querySelector<HTMLElement>('.opt-cancel'));
+    });
+    // On a row of its own, under the other three.
+    timedBtn.classList.add('opt-btn--row');
+    // Not offered at all while timed gifts are switched off (`core/gate.ts`).
+    const timedOffered = timedGifts();
+    if (!timedOffered) draft.timedOn = false;
+    /** The lock time of what this step makes, held against the limits at this very moment: none for a gift with no time, null while a time is still missing. */
+    const lockTime = (): number | undefined | null => (!draft.timedOn ? undefined : (timed?.state().opensAt ?? null));
     const peopleBtn = optButton('people', t('people.title'), () => {
         people.open();
         reveal(peoplePanel);
@@ -322,26 +376,30 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         reveal(riddlePanel, question);
     });
     const amountBeat = h('div', { class: 'beat' }, amountField, chips, amountMsg, feeNote, feeRow);
-    const optButtons = h('div', { class: 'opt-btns', role: 'group', 'aria-label': t('create.opt.label') }, peopleBtn, tokenBtn, riddleBtn);
-    const options = h('div', { class: 'beat opts' }, peoplePanel, tokenPanel, riddlePanel, optButtons);
+    const optButtons = h('div', { class: 'opt-btns', role: 'group', 'aria-label': t('create.opt.label') }, peopleBtn, tokenBtn, riddleBtn, timedOffered ? timedBtn : null);
+    const options = h('div', { class: 'beat opts' }, peoplePanel, tokenPanel, riddlePanel, timedOffered ? timedPanelEl : null, optButtons);
+    const OPTS = timedOffered ? (['people', 'token', 'riddle', 'timed'] as const) : (['people', 'token', 'riddle'] as const);
     /** Which options are open, from what the giver has chosen: called by every repaint. */
     const paintOptions = (working: boolean): void => {
-        const open = { people: draft.peopleOpen, token: draft.withToken || draft.tokenOnly, riddle: draft.riddleOn };
+        const open = { people: draft.peopleOpen, token: draft.withToken || draft.tokenOnly, riddle: draft.riddleOn, timed: draft.timedOn };
         peoplePanel.hidden = !open.people;
         tokenPanel.hidden = !open.token;
         riddlePanel.hidden = !open.riddle;
+        timedPanelEl.hidden = !open.timed;
         // The panels stand in the order they were opened: one opened later comes under those opened before it.
         // Only a panel out of place is moved, so a panel being typed in keeps its focus.
         draft.optOrder = draft.optOrder.filter(id => open[id]);
-        for (const id of ['people', 'token', 'riddle'] as const) if (open[id] && !draft.optOrder.includes(id)) draft.optOrder.push(id);
-        const panels = { people: peoplePanel, token: tokenPanel, riddle: riddlePanel };
-        const want = [...draft.optOrder.map(id => panels[id]), ...(['people', 'token', 'riddle'] as const).filter(id => !open[id]).map(id => panels[id])];
+        for (const id of OPTS) if (open[id] && !draft.optOrder.includes(id)) draft.optOrder.push(id);
+        const panels = { people: peoplePanel, token: tokenPanel, riddle: riddlePanel, timed: timedPanelEl };
+        const want = [...draft.optOrder.map(id => panels[id]), ...OPTS.filter(id => !open[id]).map(id => panels[id])];
         if (want.some((el, i) => options.children[i] !== el)) for (const el of want) options.insertBefore(el, optButtons);
         peopleBtn.hidden = open.people;
         tokenBtn.hidden = open.token;
         riddleBtn.hidden = open.riddle;
-        optButtons.hidden = open.people && open.token && open.riddle;
-        for (const b of [peopleBtn, tokenBtn, riddleBtn, tokenOnlyBtn, ...options.querySelectorAll<HTMLButtonElement>('.opt-cancel')]) b.disabled = working;
+        timedBtn.hidden = open.timed;
+        optButtons.hidden = open.people && open.token && open.riddle && (open.timed || !timedOffered);
+        timed?.sync({ riddleOn: draft.riddleOn, working });
+        for (const b of [peopleBtn, tokenBtn, riddleBtn, timedBtn, tokenOnlyBtn, ...options.querySelectorAll<HTMLButtonElement>('.opt-cancel')]) b.disabled = working;
         // What several gifts come to, and who pays their fees, is said with the rows; for one gift, under its amount.
         const home = open.people ? peoplePanel : amountBeat;
         if (feeNote.parentElement !== home) home.append(feeNote, feeRow);
@@ -398,7 +456,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const finishHost = h('div', { class: 'finish-host' }, submit, whyBtn, submitWhy);
 
     function needsConfirm(sats: bigint): boolean {
-        return sats >= CONFIRM_SATS || wantConfirm;
+        // A timed gift is always read back first: its time cannot be changed once it is made.
+        return sats >= CONFIRM_SATS || wantConfirm || draft.timedOn;
     }
 
     let working = false;
@@ -422,6 +481,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             String(draft.coverFee && !draft.tokenOnly ? fee() : 0n),
             draft.riddleOn,
             draft.riddleHide,
+            lockTime() ?? '',
+            draft.timedOn && draft.riddleOn && draft.riddleWaits,
             draft.wrapper,
             draft.recipe,
             question.value.trim(),
@@ -429,7 +490,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             normaliseAnswer(answer.value),
             people.rows().map(r => [r.name.trim(), r.amount.trim(), normaliseAnswer(r.answer)]),
         ]);
-    function validate(): { sats: bigint | null; wishOk: boolean; riddleOk: boolean; rowSats: bigint[] | null; multi: boolean } {
+    function validate(): { sats: bigint | null; wishOk: boolean; riddleOk: boolean; rowSats: bigint[] | null; multi: boolean; opensAt: number | undefined | null } {
         const raw = amount.value.trim();
         let sats: bigint | null = null;
         let msg = '';
@@ -505,10 +566,10 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         // From a million up the question is always asked; the toggle shows it and cannot be switched off.
         // Several gifts are always read back before they are made: the amounts, the names, the answers.
         const several = multi && people.rows().length >= 2;
-        const forced = several || (multi ? rowSats !== null && rowSats.length === 1 && funded(rowSats[0]!) >= CONFIRM_SATS : sats !== null && funded(sats) >= CONFIRM_SATS);
+        const forced = several || draft.timedOn || (multi ? rowSats !== null && rowSats.length === 1 && funded(rowSats[0]!) >= CONFIRM_SATS : sats !== null && funded(sats) >= CONFIRM_SATS);
         confirmBox.disabled = forced;
         confirmBox.checked = forced || wantConfirm;
-        confirmWhy.textContent = !forced ? '' : several ? ' ' + t('people.confirm.forced') : ' ' + t('create.confirm.forced', { min: formatXec(CONFIRM_SATS, lang) });
+        confirmWhy.textContent = !forced ? '' : several ? ' ' + t('people.confirm.forced') : draft.timedOn ? ' ' + t('create.timed.forced') : ' ' + t('create.confirm.forced', { min: formatXec(CONFIRM_SATS, lang) });
 
         const n = wishBytes(wish.value.trim());
         const wishOk = n <= WISH_MAX_BYTES;
@@ -546,7 +607,9 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         for (const f of [question, answer, answer2, riddleBox, hideBox, tokBox, feeBox]) f.disabled = working;
         riddleMsg.textContent = draft.riddleOn && qOver ? t('create.riddle.over') : '';
         riddleMsg.classList.toggle('field-msg--bad', draft.riddleOn && qOver);
-        submit.disabled = working || (multi ? rowSats === null : sats === null) || !wishOk || !riddleOk;
+        // A gift with a time needs one the limits allow, by a clock the giver did not set.
+        const opensAt = lockTime();
+        submit.disabled = working || (multi ? rowSats === null : sats === null) || !wishOk || !riddleOk || opensAt === null;
         submitWhy.textContent = working ? t('create.working') : '';
         submitWhy.hidden = !working;
         // The first thing still missing, in the order the form is read, and the field it is typed in.
@@ -564,7 +627,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 return { text: t(raw === '' ? 'create.need.amount' : refused === 'too-large' ? 'create.need.large' : refused !== null ? 'create.need.fix' : 'create.need.floor', { min }), field: () => amount };
             }
             if (!wishOk) return { text: t('create.need.wish'), field: () => wish };
-            if (riddleOk) return null;
+            if (riddleOk) return opensAt === null ? { text: timed?.state().why ?? t('create.timed.checking'), field: () => timed?.field ?? null } : null;
             if (qBytes === 0 || qOver) return { text: t(qOver ? 'create.need.question.long' : 'create.need.question'), field: () => question };
             const lacks = Math.min(...badAnswers);
             if (badAnswers.size > 0) return { text: t('people.need.answer', { n: lacks + 1 }), field: () => people.field('answer', lacks) };
@@ -585,7 +648,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         pickName.textContent = nameOf(chosen);
         const still = chosen ? thumbUrl(chosen.id) : '';
         if (pickThumb.getAttribute('src') !== still) pickThumb.setAttribute('src', still);
-        return { sats, wishOk, riddleOk, rowSats, multi };
+        return { sats, wishOk, riddleOk, rowSats, multi, opensAt };
     }
     amount.addEventListener('input', () => {
         draft.amount = amount.value;
@@ -1024,14 +1087,18 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         h('ul', { class: 'truths' }, h('li', null, t('create.truth.1')), h('li', null, t('create.truth.2')), h('li', null, t('create.truth.3'))),
     );
 
-    /**
-     * The lock time of what this step makes: none. The step has no way to set one yet, and until it has, every gift
-     * is a plain one. It is named here so that the link and the gift's place are written from one value.
-     */
-    const NO_LOCK_TIME: number | undefined = undefined;
+    /** What a timed gift's link says beside its time: that its riddle waits for the time, when the giver chose so. */
+    const timedBody = (opensAt: number | undefined, riddle: string | undefined): { opensAt: number | undefined; riddleWaits?: true } => ({ opensAt, ...(opensAt !== undefined && riddle !== undefined && draft.riddleWaits ? { riddleWaits: true as const } : {}) });
+    const clearTimed = (): void => {
+        timedOff();
+    };
 
-    /** `sats` is what the package is funded with; `covered` the part of it added for the recipient's fee. */
-    async function create(sats: bigint, covered: bigint): Promise<void> {
+    /**
+     * `sats` is what the package is funded with; `covered` the part of it added for the recipient's fee; `opensAt`
+     * the lock time that was read back (none for a gift with no time): the link and the gift's place are both
+     * written from this one value.
+     */
+    async function create(sats: bigint, covered: bigint, opensAt: number | undefined): Promise<void> {
         const tokenOnly = draft.tokenOnly && sats === FLOOR_SATS;
         errBox.textContent = '';
         try {
@@ -1056,7 +1123,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const recipe = formatRecipe(parseRecipe(draft.recipe));
             // Everything the link will say apart from where the gift is; the place is made from this and the key, so
             // that what decides the address (a lock time, when there is one) is written once and used for both.
-            const body = { version: 1 as const, secret, wrapper, recipe, wish: text === '' ? undefined : text, riddle, opensAt: NO_LOCK_TIME };
+            const body = { version: 1 as const, secret, wrapper, recipe, wish: text === '' ? undefined : text, riddle, ...timedBody(opensAt, riddle) };
             const place = placeOf(body, key);
             const link = encodeLink({ ...body, ...(riddle !== undefined && !draft.riddleHide ? { spot: place.hash } : {}) }, location.origin);
             setMade({ secret, key, place, link, sats, wrapper, riddle, ...(recipe !== undefined ? { recipe } : {}), ...(text !== '' ? { wish: text } : {}), ...(tokenOnly ? { tokenOnly: true } : {}), ...(covered > 0n ? { feeCovered: covered } : {}), ...(draft.withToken && !tokenOnly ? { withToken: true } : {}), ...(name !== undefined ? { name } : {}), saved: false });
@@ -1082,6 +1149,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.oneLink = false;
         draft.split = null;
         draft.peopleWas = null;
+        clearTimed();
         ctx.nav.toCreated();
     }
 
@@ -1090,7 +1158,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
      * Each gift gets its own secret and link, or (one link for all) one secret for all of them: with a riddle a key
      * from the answer each row opens with, without one the secret's own keys, first, second, third.
      */
-    async function createBatch(rowSats: readonly bigint[]): Promise<void> {
+    async function createBatch(rowSats: readonly bigint[], opensAt: number | undefined): Promise<void> {
         errBox.textContent = '';
         const typed = people.rows().map((r, i) => ({ ...r, sats: rowSats[i]! }));
         const tokenOnly = draft.tokenOnly;
@@ -1108,7 +1176,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const open = one && riddle === undefined;
             const rows = open ? shuffled(typed, cryptoRandom) : typed;
             const shared = one ? newSecret() : null;
-            const common = { version: 1 as const, wrapper, recipe, wish: text === '' ? undefined : text, riddle, opensAt: NO_LOCK_TIME };
+            // One time for all the gifts of a batch.
+            const common = { version: 1 as const, wrapper, recipe, wish: text === '' ? undefined : text, riddle, ...timedBody(opensAt, riddle) };
             const gifts: BatchGift[] = [];
             // One link for all: the slow hash once for each different answer, and a slot for each row that uses it.
             const roots = new Map<string, Uint8Array>();
@@ -1183,6 +1252,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.oneLink = false;
         draft.split = null;
         draft.peopleWas = null;
+        clearTimed();
         ctx.nav.toCreated();
     }
 
@@ -1199,8 +1269,9 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             onDone: () => {
                 // Made from the form as it now stands: it must still be valid, and still what was read back.
                 const v = validate();
-                if (!v.multi || v.rowSats === null || v.rowSats.length < 2 || !v.wishOk || !v.riddleOk || tableSig() !== sig) return showSubmit();
-                void createBatch(v.rowSats);
+                // (The time is in what was read back; held against the limits again at this press, it must still stand.)
+                if (!v.multi || v.rowSats === null || v.rowSats.length < 2 || !v.wishOk || !v.riddleOk || v.opensAt === null || tableSig() !== sig) return showSubmit();
+                void createBatch(v.rowSats, v.opensAt);
             },
         });
         const back = h('button', { type: 'button', class: 'btn btn-quiet btn-back', onclick: showSubmit }, t('create.confirm.cancel'));
@@ -1248,6 +1319,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 one && draft.riddleOn && people.rows().some((_, i) => sameAs(i) > 1) ? h('p', { class: 'warning' }, t('people.one.same')) : null,
                 one && !draft.riddleOn ? h('p', { class: 'note' }, t('people.one.open')) : null,
                 draft.tokenOnly ? h('p', { class: 'note' }, t('create.tokenonly.note', { min: formatXec(FLOOR_SATS, lang) })) : null,
+                ...timedLines(),
                 anyOwn ? h('p', { class: 'warning danger' }, t('people.confirm.answers')) : null,
                 wroteRow,
                 hold,
@@ -1256,6 +1328,19 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         );
         form.classList.add('is-confirming');
         (anyOwn ? wrote : hold).focus();
+    }
+
+    /** The time of a timed gift, read back before the press: the two lines every screen says, and about which block. */
+    function timedLines(): HTMLElement[] {
+        const at = lockTime();
+        if (at === undefined || at === null) return [];
+        const tip = timed?.tip() ?? null;
+        return [
+            h('p', { class: 'confirm-timed strong' }, t('timed.certain.you', { time: fmtWhen(at) })),
+            h('p', { class: 'note' }, aroundLine(at)),
+            ...(tip ? [h('p', { class: 'note mono' }, blocksLine(tip, at))] : []),
+            ...(draft.riddleOn ? [h('p', { class: 'note' }, `${t('create.timed.riddle.label')}: ${t(draft.riddleWaits ? 'create.timed.riddle.wait' : 'create.timed.riddle.any')}`)] : []),
+        ];
     }
 
     function showSubmit(): void {
@@ -1267,6 +1352,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     /** The question, in place of the Create button: the amount restated, the truths in view, and a held press. */
     function showConfirm(sats: bigint, covered: bigint): void {
         const name = nameOf(wrapperById(draft.wrapper));
+        const readBack = lockTime();
+        const waits = draft.riddleWaits;
         const hold = holdButton({
             label: t('create.confirm.hold'),
             again: t('create.confirm.again'),
@@ -1276,8 +1363,9 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 // still be valid (a changed riddle answer still matches its repeat) and the amount must be the one confirmed.
                 const v = validate();
                 const amt = oneAmount(v);
-                if (amt === null || !v.wishOk || !v.riddleOk || funded(amt) !== sats) return showSubmit();
-                void create(sats, covered);
+                // And the time must be the one read back, still within the limits at this press.
+                if (amt === null || !v.wishOk || !v.riddleOk || funded(amt) !== sats || v.opensAt === null || v.opensAt !== readBack || draft.riddleWaits !== waits) return showSubmit();
+                void create(sats, covered, v.opensAt);
             },
         });
         const back = h('button', { type: 'button', class: 'btn btn-quiet btn-back', onclick: showSubmit }, t('create.confirm.cancel'));
@@ -1289,6 +1377,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 h('p', { class: 'confirm-body' }, t('create.confirm.body', { amount: formatXec(sats, lang), wrapper: name })),
                 // The figure is what will be paid in: when the giver covers the fee it is more than what was typed, and says why.
                 covered > 0n ? h('p', { class: 'confirm-ans' }, t('people.confirm.fee', { fee: formatXec(covered, lang) })) : null,
+                ...timedLines(),
                 hold,
                 back,
             ),
@@ -1306,14 +1395,16 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 e.preventDefault();
                 tried = true;
                 const v = validate();
-                if (working || !v.wishOk || !v.riddleOk) return;
+                if (working || !v.wishOk || !v.riddleOk || v.opensAt === null) return;
+                // The block line of the read-back is made from the tip as it is now.
+                timed?.readTip();
                 // Two rows or more: several gifts, always read back first.
                 if (v.multi && v.rowSats !== null && v.rowSats.length >= 2) return showConfirmBatch(v.rowSats);
                 const sats = oneAmount(v);
                 if (sats === null) return;
                 const total = funded(sats);
                 if (needsConfirm(total)) showConfirm(total, total - sats);
-                else void create(total, total - sats);
+                else void create(total, total - sats, undefined);
             },
         },
         layout({
@@ -1336,9 +1427,12 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         }),
     );
     root.append(h('section', { class: 'screen screen-create' }, form));
+    // The option was open before the screen was drawn again (a change of language): its panel comes back.
+    if (draft.timedOn) loadTimed();
     validate();
     return () => {
         disposed = true;
+        timed?.stop();
         seen?.disconnect();
         for (const c of cases) c.card?.destroy();
         // The tune of a preview does not follow the giver to the next screen.

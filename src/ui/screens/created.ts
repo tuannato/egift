@@ -20,6 +20,7 @@ import { plate } from '../plate';
 import { fold, layout, openFold, stepRow } from '../layout';
 import { amountBlock } from '../amount';
 import { setUserText } from '../text';
+import { recoveryFold, timedFunding } from '../timedFund';
 
 /** Screen B. Only reachable in the session that made the key. */
 export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
@@ -55,18 +56,48 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     let owns = false;
     const links = (sats: bigint): FundLinks => (owns ? fundLinks(place, sats) : stamped(sats));
 
+    // A timed gift is funded only while its time is still far enough away, by a clock the giver did not set: held
+    // against it again at every press (`timedFund.ts`). A gift with no time has no such gate.
+    let fundedOk = false;
+    const fundBtns: HTMLButtonElement[] = [];
+    // The same gate holds everything that asks for a payment into the gift or hands out its address: the token
+    // controls, the wrapper paid for later, the address copied from the amount block. Its warning stays in view
+    // for as long as anything is still due: the XEC, or a token the giver said would come.
+    const tokenDueNow = (): boolean => (made.tokenOnly === true || made.withToken === true) && !tokenIn;
+    const gate = place.opensAt !== undefined ? timedFunding(place.opensAt, { funded: () => fundedOk && !tokenDueNow(), onChange: () => syncFund() }) : null;
+    const canFund = (): boolean => made.saved && (gate === null || gate.ok());
+    /** Too late, or the time cannot be checked: nothing more goes into a timed gift. Never so for a gift with no time. */
+    const held = (): boolean => gate !== null && !gate.ok();
+    const refEl = copyRef(place.address, shortId(place.address));
+    function syncFund(): void {
+        fundBtns.forEach(b => (b.disabled = !canFund()));
+        if (gate !== null) {
+            for (const b of [tokQrBtn, tokOpen, tokOpenApp, tokCopy, stampLater, stampLaterApp, ...refEl.querySelectorAll('button')]) b.disabled = held();
+            // A token QR on screen is the gift's address: put away with the rest.
+            if (held() && tokQrOpen) {
+                tokQrOpen = false;
+                paintTokQr();
+            }
+        }
+        // A request already on screen is put away with the buttons.
+        if (gate !== null && !gate.ok() && !fundedOk && qrOpen) {
+            qrOpen = false;
+            qrBtn.setAttribute('aria-expanded', 'false');
+            clear(qrHost);
+        }
+    }
+
     // Step 2 controls
     const fundHint = h('p', { class: 'btn-reason' }, t('created.step2.locked'));
-    const fundBtns: HTMLButtonElement[] = [];
     const fundBtn = (label: string, pick: 'web' | 'app') =>
         h(
             'button',
             {
                 type: 'button',
                 class: 'btn btn-primary',
-                disabled: !made.saved,
+                disabled: !canFund(),
                 onclick: () => {
-                    if (!made.saved) return;
+                    if (!canFund()) return;
                     // Synchronous: iOS blocks window.open after an await.
                     const l = links(made.sats);
                     openOut(pick === 'app' ? appRoad(l) : l.web);
@@ -84,10 +115,10 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         {
             type: 'button',
             class: 'btn btn-secondary btn-small',
-            disabled: !made.saved,
+            disabled: !canFund(),
             'aria-expanded': 'false',
             onclick: () => {
-                if (!made.saved) return;
+                if (!canFund()) return;
                 qrOpen = !qrOpen;
                 qrBtn.setAttribute('aria-expanded', String(qrOpen));
                 clear(qrHost);
@@ -112,9 +143,9 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             {
                 type: 'button',
                 class: 'btn btn-demo',
-                disabled: !made.saved,
+                disabled: !canFund(),
                 onclick: () => {
-                    if (made.saved) demo.chain.fund(place.address, made.sats);
+                    if (canFund()) demo.chain.fund(place.address, made.sats);
                 },
             },
             t('created.fund.demo'),
@@ -125,7 +156,6 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     // So the browser is asked to check with the person before the tab goes: from the moment the gift is made until
     // it is funded AND its link was saved once more after that (a copy made before funding may have been replaced
     // on the clipboard on the way to the wallet). Once the person starts over, the gift is no longer this page's.
-    let fundedOk = false;
     let keptSinceFunded = false;
     const onLeave = (e: BeforeUnloadEvent): void => {
         if (getMade() !== made || (fundedOk && keptSinceFunded)) return;
@@ -140,7 +170,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         keepOpen.hidden = false;
         markSaved();
         if (fundedOk) keptSinceFunded = true;
-        fundBtns.forEach(b => (b.disabled = false));
+        syncFund();
         fundHint.hidden = true;
     };
 
@@ -217,6 +247,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         for (const k of ['waiting', 'unfinal', 'bad']) status.classList.toggle('status--' + k, tone === k);
         fundedOk = done;
         taken = s !== null && s.kind === 'taken';
+        gate?.refresh();
         // Funded as meant: the gift is remembered, unless the giver switched that off. The one chance is spent
         // either way and is kept with the gift, not with this screen (a change of language builds the screen
         // again): a record the giver took back out, or a switch turned on later, never writes it behind their back.
@@ -311,7 +342,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             class: 'btn btn-secondary btn-small',
             'aria-expanded': 'false',
             onclick: () => {
-                if (!made.saved) return;
+                if (!made.saved || held()) return;
                 tokQrOpen = !tokQrOpen;
                 paintTokQr();
             },
@@ -331,6 +362,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             type: 'button',
             class: 'btn btn-secondary',
             onclick: () => {
+                if (held()) return;
                 if (!made.saved) return;
                 tokMsg.textContent = '';
                 const send = tokLinks();
@@ -351,6 +383,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             type: 'button',
             class: 'btn btn-secondary btn-small',
             onclick: () => {
+                if (held()) return;
                 if (!made.saved) return;
                 tokMsg.textContent = '';
                 const send = tokLinks();
@@ -370,6 +403,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             type: 'button',
             class: 'btn btn-secondary btn-small',
             onclick: () => {
+                if (held()) return;
                 if (!made.saved) return;
                 void navigator.clipboard?.writeText(place.address).then(
                     () => {
@@ -385,6 +419,8 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     const tokMain = made.tokenOnly === true || made.withToken === true;
     const tokParts = [
         h('p', null, t('created.tok.body')),
+        // A token sent into a timed gift waits for the same time.
+        place.opensAt !== undefined ? h('p', { class: 'note' }, t('created.timed.token')) : null,
         h('ul', { class: 'token-ways' }, h('li', null, t('created.tok.how1')), h('li', null, t('created.tok.how2'))),
         // A giver who paid the recipient's fee is told that a token makes that fee bigger.
         made.feeCovered !== undefined && made.feeCovered < takeFeeEstimate(true) ? h('p', { class: 'note' }, t('created.tok.feenote', { fee: formatXec(takeFeeEstimate(true), lang) })) : null,
@@ -486,6 +522,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         if (lastState === s) paintHold(s, held);
         tokenIn = found.length > 0;
         paintReady();
+        gate?.refresh();
         saySeen(found.length === 0 ? '' : found.length > 1 ? t('created.tok.two') : t(found[0]!.origin === 'giver' ? 'created.tok.seen' : 'created.tok.seen.other'));
     }
 
@@ -499,6 +536,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             class: 'btn btn-secondary btn-small',
             hidden: true,
             onclick: () => {
+                if (held()) return;
                 if (made.saved) openOut(stamped(DUST_SATS).web);
             },
         },
@@ -512,6 +550,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             class: 'btn btn-secondary btn-small',
             hidden: true,
             onclick: () => {
+                if (held()) return;
                 if (made.saved) openOut(appRoad(stamped(DUST_SATS)));
             },
         },
@@ -725,7 +764,8 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
                 body: [
                     hold,
                     // The giver's own gift: a press on its reference copies where it is.
-                    amountBlock({ text: amountText, label: t('gift.amount.label'), address: place.address, refLabel: t('gift.ref.label'), size: 'small', ref: copyRef(place.address, shortId(place.address)) }),
+                    amountBlock({ text: amountText, label: t('gift.amount.label'), address: place.address, refLabel: t('gift.ref.label'), size: 'small', ref: refEl }),
+                    gate?.note,
                     // The state of the package, near the top: once funded, what to do next is in view without scrolling.
                     h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), tokenNext),
                     stepRow(1, t('created.step1.title'), h('p', null, t('created.step1.body')), linkBox({ link: made.link, onSaved: unlock, primary: !made.saved }), riddleNote),
@@ -744,6 +784,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
                         totalLine,
                         // A money-loss condition: said before the buttons, as a warning.
                         keepOpen,
+                        gate?.warn,
                         h(
                             'div',
                             { class: 'fund' },
@@ -755,6 +796,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
                         qrHost,
                         stampBox,
                         tokenBox,
+                        recoveryFold(),
                     ),
                     sendStep,
                     rememberBox,
@@ -766,6 +808,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     return () => {
         disposed = true;
         window.removeEventListener('beforeunload', onLeave);
+        gate?.stop();
         unwatch();
         card.destroy();
     };

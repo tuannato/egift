@@ -1,0 +1,1091 @@
+/**
+ * The screens of a gift that waits for a time.
+ *
+ * - The receiver: one screen with two faces (before the time; the time has come and the network is waited for),
+ *   the wrapper sealed and nothing of the gift shown until the chain's clock has passed the time; with a riddle,
+ *   either way round; behind a shared link; and the link a newer page made.
+ * - The giver: the fourth option of the create step and its panel (quick choices, limits, a clock the giver did not
+ *   set, a time that does not exist), the read-back, and the funding screens that hold the time against that clock
+ *   again at every press.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDemoChain, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace, setTimedGiftsForTests, takeHome, unlockKey, riddleRoot } from '../core';
+import type { DemoChain, PackageLink } from '../core';
+import { T_2027 } from '../core/testkit';
+import { SAFETY_KEYS, t } from '../i18n';
+import type { Ctx } from './ctx';
+import { rememberSent } from './kept';
+import { mountCreated } from './screens/all';
+import { getBatch, getMade, setBatch, setMade } from './session';
+import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
+import { AHEAD_MAX_SECONDS, AHEAD_MIN_SECONDS, LAG_SECONDS, aroundLine, fmtLeft, fmtWhen, setClockSource } from './timed';
+import { judgeWhen, parseWhen, quickTimes, whenValue } from './timedPanel';
+
+const T = T_2027;
+const X = T + LAG_SECONDS;
+const SECRET = Uint8Array.from({ length: 16 }, (_, i) => i);
+const ORIGIN = 'https://egift.cash';
+const key = deriveKey(SECRET);
+const timed = lockedPlace(key, T);
+const TIMED_FRAG = '#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA';
+/** Three days, four hours and twelve minutes before the gift is said to open. */
+const NOW = X - (3 * 86400 + 4 * 3600 + 12 * 60);
+const clockAt = (tip: number): number[] => Array.from({ length: 11 }, (_, i) => tip - (10 - i) * 600);
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover'];
+
+let app: Booted | null = null;
+let stop: (() => void) | null = null;
+const main = (a: Booted): HTMLElement => a.root.querySelector('main') as HTMLElement;
+const text = (a: Booted): string => main(a).textContent ?? '';
+/** What is on the page to be read: text inside something hidden does not count. */
+const shown = (root: HTMLElement): string => {
+    const copy = root.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('[hidden]').forEach(x => x.remove());
+    return copy.textContent ?? '';
+};
+const until = async (ok: () => boolean, ms = 6000): Promise<void> => {
+    const t0 = Date.now();
+    while (!ok() && Date.now() - t0 < ms) await new Promise(r => setTimeout(r, 10));
+    if (!ok()) throw new Error('waited in vain');
+};
+/** A demo chain whose clock stands at `tip`, and the page's trusted clock reading the same. */
+function chainAt(tip: number): DemoChain {
+    const chain = createDemoChain({ delayMs: 2 });
+    chain.setClock(clockAt(tip), 900_000);
+    setClockSource(async () => (await chain.chainTime()).time);
+    return chain;
+}
+function openAt(frag: string, chain: DemoChain): Booted {
+    history.replaceState(null, '', '/' + frag);
+    app = boot(chain);
+    return app;
+}
+const fragOf = (link: PackageLink): string => {
+    const url = encodeLink(link, ORIGIN);
+    return url.slice(url.indexOf('#'));
+};
+/** Six blocks stamped later than the time: the median of eleven is then past it. */
+const mineOpen = (chain: DemoChain): void => {
+    for (let i = 1; i <= 6; i++) chain.mine(T + i * 600);
+};
+
+beforeEach(() => {
+    resetPage('en');
+    setTimedGiftsForTests(true);
+});
+afterEach(() => {
+    app?.stop();
+    app = null;
+    stop?.();
+    stop = null;
+    setTimedGiftsForTests(null);
+    setClockSource(null);
+    vi.restoreAllMocks();
+});
+
+describe('the receiver of a timed gift', () => {
+    it('before the time: the wrapper sealed, one countdown to the estimated opening without seconds, the certain line, the block figures, the safety sentence; no amount, no words, nothing to take', async () => {
+        const chain = chainAt(NOW);
+        const wish = 'Happy new year, Minh';
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', wish, opensAt: T };
+        chain.fund(timed.address, 8_888n);
+        const a = openAt(fragOf(link), chain);
+        await until(() => text(a).includes('3 days'));
+        expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+        expect(main(a).querySelector('h1')!.textContent).toBe(t('pkg.timed.title'));
+        // The estimate: to the time the giver typed (the lock time and the usual fifty minutes), largest units, no seconds.
+        expect(main(a).querySelector('.timed-label')!.textContent).toBe(t('pkg.timed.left'));
+        expect(main(a).querySelector('.timed-count')!.textContent).toBe('3 days 4 hours 12 minutes');
+        expect(main(a).querySelector('.timed-count')!.textContent).not.toMatch(/second|:\d\d:\d\d/);
+        // The one certain line names the lock time itself, with weekday, year and zone; the range stands under it.
+        expect(main(a).querySelector('.timed-certain')!.textContent).toBe(t('timed.certain', { time: fmtWhen(T) }));
+        expect(fmtWhen(T)).toMatch(/2027/);
+        expect(main(a).querySelector('.timed-around')!.textContent).toBe(aroundLine(T));
+        // Blocks beside the time: the tip, and the tip plus the blocks to the time plus six.
+        const blocks = Math.ceil((T - NOW) / 600) + 6;
+        expect(main(a).querySelector('.timed-blocks')!.textContent).toBe(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000', n: blocks.toLocaleString('en-GB') }));
+        // The safety sentence and the scam sentence: in view, never folded.
+        const safety = main(a).querySelector('.timed-safety')!;
+        expect(safety.textContent).toBe(t('pkg.timed.safety'));
+        expect(safety.closest('details')).toBeNull();
+        expect(SAFETY_KEYS).toContain('pkg.timed.safety');
+        expect(shown(main(a))).toContain(t('pkg.empty.scam'));
+        // Sealed: no amount (not even its sealed figure), no words from the link, no way to open or take.
+        expect(shown(main(a))).not.toContain('88');
+        expect(shown(main(a))).not.toContain(wish);
+        expect(main(a).querySelector('.amount-block, .tap, .slide, .wish')).toBeNull();
+        expect([...main(a).querySelectorAll('button')].some(b => b.textContent === t('pkg.take'))).toBe(false);
+        // No dots yet, and no word about recovery files on a receiver's screen.
+        expect((main(a).querySelector('.timed-dots') as HTMLElement).hidden).toBe(true);
+        expect(text(a)).not.toContain(t('recover.sum'));
+        // Under an hour: minutes alone.
+        expect(fmtLeft(40 * 60)).toBe('40 minutes');
+        expect(fmtLeft(3600)).toBe('1 hour 0 minutes');
+        expect(fmtLeft(5)).toBe('1 minute');
+    });
+
+    it('the time has come and the median lags: the title changes, six dots count the blocks stamped later, the estimate is blocks times ten minutes; six of them and the gift opens by itself', async () => {
+        const chain = chainAt(T - 300);
+        chain.fund(timed.address, 8_888n);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => a.root.querySelector('.screen-timed') !== null && text(a).includes(t('timed.certain', { time: fmtWhen(T) })));
+        expect(main(a).querySelector('h1')!.textContent).toBe(t('pkg.timed.title'));
+        // Two blocks stamped after the time: four more are needed at the least.
+        chain.mine(T + 60);
+        chain.mine(T + 660);
+        await until(() => main(a).querySelector('h1')!.textContent === t('pkg.timed.title.wait'));
+        const pill = main(a).querySelector('.timed-dots') as HTMLElement;
+        expect(pill.hidden).toBe(false);
+        expect(pill.querySelectorAll('.many-dot[data-on="yes"]').length).toBe(2);
+        expect(pill.querySelectorAll('.many-dot').length).toBe(6);
+        expect(pill.textContent).toBe(t('pkg.timed.dots', { k: 2 }));
+        expect(main(a).querySelector('.timed-need')!.textContent).toBe(t('pkg.timed.need', { k: 4, min: 40 }));
+        expect(main(a).querySelector('.timed-count')!.textContent).toBe('40 minutes');
+        expect(main(a).querySelector('.timed-blocks')!.textContent).toBe(t('timed.blocks.after', { now: '900,002', at: '900,006' }));
+        // The certain line stays; the "around" line has given way to the estimate. Still nothing to take.
+        expect(shown(main(a))).toContain(t('timed.certain', { time: fmtWhen(T) }));
+        expect((main(a).querySelector('.timed-around') as HTMLElement).hidden).toBe(true);
+        expect(shown(main(a))).toContain(t('pkg.timed.safety'));
+        expect(main(a).querySelector('.tap')).toBeNull();
+        // A block stamped before the time adds nothing.
+        chain.mine(T - 1);
+        await flush(8);
+        expect(main(a).querySelector('.timed-need')!.textContent).toBe(t('pkg.timed.need', { k: 4, min: 40 }));
+        // Four more after it: the median has passed the time, and the gift's own screen takes over.
+        for (let i = 2; i <= 5; i++) chain.mine(T + i * 600);
+        await until(() => main(a).querySelector('.tap') !== null);
+        expect(a.root.querySelector('.screen-timed')).toBeNull();
+        expect(text(a)).not.toContain(t('pkg.timed.title.wait'));
+    });
+
+    it('an estimate that has run out is words, never a negative figure; a device clock that is wrong changes nothing about whether the gift is open', async () => {
+        const chain = chainAt(T - 300);
+        chain.fund(timed.address, 8_888n);
+        // The device says it is next year already: the chain's clock decides.
+        const realNow = Date.now;
+        vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 400 * 86400 * 1000);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => a.root.querySelector('.screen-timed') !== null);
+        await flush(12);
+        expect(main(a).querySelector('.tap')).toBeNull();
+        expect(main(a).querySelector('.timed-count')!.textContent).not.toMatch(/-/);
+        // The time has come by the trusted clock, the estimate ran out, and no block has come.
+        chain.mine(T + 60);
+        await until(() => main(a).querySelector('h1')!.textContent === t('pkg.timed.title.wait'));
+        const real = performance.now.bind(performance);
+        vi.spyOn(performance, 'now').mockImplementation(() => real() + 3 * 3600 * 1000);
+        chain.mine(T - 5);
+        await flush(8);
+        // (That read made a fresh estimate; an hour and more passes with no block.)
+        vi.spyOn(performance, 'now').mockImplementation(() => real() + 5 * 3600 * 1000);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flush(8);
+        const fig = main(a).querySelector('.timed-count')!.textContent!;
+        expect(fig === t('pkg.timed.soon') || /^\d+ minutes?$/.test(fig)).toBe(true);
+        expect(fig).not.toMatch(/-/);
+    });
+
+    it('the clock of the network cannot be read: the screen says so, offers nothing to take, and opens once it can', async () => {
+        const chain = chainAt(T + 86400);
+        chain.fund(timed.address, 8_888n);
+        const real = chain.chainTime.bind(chain);
+        let down = true;
+        vi.spyOn(chain, 'chainTime').mockImplementation(() => (down ? Promise.reject(new Error('down')) : real()));
+        setClockSource(async () => null);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.timed.unread')));
+        expect(main(a).querySelector('.tap')).toBeNull();
+        expect((main(a).querySelector('.timed-count') as HTMLElement).hidden).toBe(true);
+        down = false;
+        buttonByText(main(a), t('common.retry')).click();
+        await until(() => main(a).querySelector('.tap') !== null);
+    });
+
+    it('with a riddle that may be answered any time: the question stands under the time; the right answer leaves the gift waiting, answered, and it opens by itself when the time has come', async () => {
+        const chain = chainAt(NOW);
+        const base: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', opensAt: T };
+        const k = await unlockKey(base, 'cat');
+        const at = lockedPlace(k, T);
+        chain.fund(at.address, 8_888n);
+        const a = openAt(fragOf({ ...base, spot: at.hash }), chain);
+        await until(() => text(a).includes('3 days'));
+        expect(a.root.querySelector('.screen-locked')).not.toBeNull();
+        expect(shown(main(a))).toContain(t('pkg.timed.title'));
+        expect(shown(main(a))).not.toContain(t('pkg.riddle.title'));
+        expect(shown(main(a))).toContain(t('pkg.timed.riddle.now'));
+        expect(shown(main(a))).toContain(t('pkg.timed.safety'));
+        expect(shown(main(a))).toContain('What says meow?');
+        // A wrong answer is said as ever.
+        type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'dog');
+        buttonByText(main(a), t('pkg.riddle.submit')).click();
+        await until(() => main(a).querySelector('#rd-wrong')!.textContent !== '');
+        type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'cat');
+        buttonByText(main(a), t('pkg.riddle.submit')).click();
+        await until(() => a.root.querySelector('.screen-timed') !== null, 12000);
+        // Answered, and waiting: still sealed.
+        expect(shown(main(a))).toContain(t('pkg.timed.answered'));
+        expect(main(a).querySelector('#rd-answer')).toBeNull();
+        expect(main(a).querySelector('.amount-block, .tap')).toBeNull();
+        expect(shown(main(a))).toContain('3 days 4 hours 12 minutes');
+        mineOpen(chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        expect(a.root.querySelector('.screen-timed')).toBeNull();
+    }, 40000);
+
+    it('with a riddle that waits for the time: no question and no answer box before it; the question appears once the gift is open', async () => {
+        const chain = chainAt(NOW);
+        const base: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', opensAt: T, riddleWaits: true };
+        const k = await unlockKey(base, 'cat');
+        const at = lockedPlace(k, T);
+        chain.fund(at.address, 8_888n);
+        const a = openAt(fragOf({ ...base, spot: at.hash }), chain);
+        await until(() => text(a).includes('3 days'));
+        expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+        expect(shown(main(a))).toContain(t('pkg.timed.riddle.later'));
+        expect(text(a)).not.toContain('What says meow?');
+        expect(main(a).querySelector('#rd-answer')).toBeNull();
+        mineOpen(chain);
+        await until(() => main(a).querySelector('#rd-answer') !== null);
+        expect(a.root.querySelector('.screen-locked')).not.toBeNull();
+        expect(shown(main(a))).toContain('What says meow?');
+        expect(shown(main(a))).toContain(t('pkg.riddle.title'));
+        expect(a.root.querySelector('.screen-timed')).toBeNull();
+    }, 40000);
+
+    it('a question on the page stays there when the gift opens: only what was said of the time goes', async () => {
+        const chain = chainAt(T - 300);
+        const base: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', opensAt: T };
+        const k = await unlockKey(base, 'cat');
+        const at = lockedPlace(k, T);
+        chain.fund(at.address, 8_888n);
+        const a = openAt(fragOf({ ...base, spot: at.hash }), chain);
+        await until(() => main(a).querySelector('#rd-answer') !== null && shown(main(a)).includes(t('pkg.timed.title')));
+        const box = main(a).querySelector('#rd-answer') as HTMLInputElement;
+        type(box, 'ca');
+        mineOpen(chain);
+        await until(() => shown(main(a)).includes(t('pkg.riddle.title')));
+        // The very box, with what was typed in it.
+        expect(main(a).querySelector('#rd-answer')).toBe(box);
+        expect(box.value).toBe('ca');
+        expect(shown(main(a))).not.toContain(t('pkg.timed.safety'));
+        type(box, 'cat');
+        buttonByText(main(a), t('pkg.riddle.submit')).click();
+        await until(() => main(a).querySelector('.tap') !== null, 12000);
+    }, 40000);
+
+    it('one link for several, no riddle: before the time it says there are several and how many are there, with the safety sentence; open, the first gift is on screen', async () => {
+        const chain = chainAt(NOW);
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', many: true, opensAt: T };
+        for (let i = 0; i < 3; i++) chain.fund(lockedPlace(deriveKey(SECRET, i), T).address, 2_000n + BigInt(i));
+        const a = openAt(fragOf(link), chain);
+        await until(() => shown(main(a)).includes(t('pkg.many.lead')));
+        expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+        expect(main(a).querySelector('.many-left:not(.timed-dots)')!.getAttribute('aria-label')).toBe(t('pkg.many.left', { k: 3, n: 3 }));
+        expect(shown(main(a))).toContain(t('pkg.timed.safety'));
+        expect(main(a).querySelector('.amount-block, .tap, .slide')).toBeNull();
+        mineOpen(chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        expect(a.root.querySelector('.screen-timed')).toBeNull();
+        expect(shown(main(a))).toContain(t('pkg.many.lead'));
+    });
+
+    it('one link for several with a riddle: the question under the time, the count of gifts read at the addresses of their locks; an answer leaves its gift waiting', async () => {
+        const chain = chainAt(NOW);
+        const root = await riddleRoot(SECRET, 'cat');
+        const places = [0, 1].map(i => lockedPlace(deriveKey(root, i), T));
+        for (const p of places) chain.fund(p.address, 3_000n);
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', many: true, spots: places.map(p => p.hash), opensAt: T };
+        const a = openAt(fragOf(link), chain);
+        await until(() => main(a).querySelector('.many-left[data-state="known"]') !== null);
+        expect(main(a).querySelector('.many-left[data-state="known"]')!.getAttribute('aria-label')).toBe(t('pkg.many.left', { k: 2, n: 2 }));
+        expect(shown(main(a))).toContain(t('pkg.timed.title'));
+        type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'cat');
+        buttonByText(main(a), t('pkg.riddle.submit')).click();
+        await until(() => a.root.querySelector('.screen-timed') !== null, 12000);
+        expect(shown(main(a))).toContain(t('pkg.timed.answered'));
+        expect(main(a).querySelector('.amount-block, .tap')).toBeNull();
+    }, 40000);
+
+    it('not funded yet: the timed screen says nothing is here, keeps the time and the warnings, and never reads "taken"', async () => {
+        const chain = chainAt(NOW);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        expect(shown(main(a))).toContain(t('pkg.timed.title'));
+        expect(shown(main(a))).toContain(t('pkg.timed.safety'));
+        expect(shown(main(a))).not.toContain(t('pkg.taken'));
+        expect(shown(main(a))).not.toContain(t('pkg.timed.plain'));
+    });
+
+    it('a link that carries something only a newer page knows: its own screen, a reload offered, and the network is asked nothing', async () => {
+        const chain = chainAt(T + 86400);
+        chain.fund(timed.address, 8_888n);
+        const reads = vi.spyOn(chain, 'read');
+        const clock = vi.spyOn(chain, 'chainTime');
+        const a = openAt('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA', chain);
+        await flush(12);
+        expect(a.root.querySelector('.screen-invalid')).not.toBeNull();
+        expect(main(a).querySelector('h1')!.textContent).toBe(t('pkg.newer.title'));
+        expect(text(a)).toContain(t('pkg.newer.body'));
+        expect(text(a)).not.toContain(t('pkg.invalid.title'));
+        expect(buttonByText(main(a), t('pkg.newer.cta'))).toBeTruthy();
+        expect(main(a).querySelector('.tap, .amount-block')).toBeNull();
+        expect(reads).not.toHaveBeenCalled();
+        expect(clock).not.toHaveBeenCalled();
+        // While timed gifts are switched off, too: a newer link is not "not a link".
+        a.stop();
+        setTimedGiftsForTests(false);
+        resetPage('en');
+        const b = openAt('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA', chain);
+        await flush(12);
+        expect(main(b).querySelector('h1')!.textContent).toBe(t('pkg.newer.title'));
+    });
+
+    it('nothing of a timed gift goes into storage: not the link, not the secret, not an answer', async () => {
+        const chain = chainAt(T - 300);
+        chain.fund(timed.address, 8_888n);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => a.root.querySelector('.screen-timed') !== null);
+        mineOpen(chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
+        const stored = JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
+        expect(stored).not.toContain('AAECAwQFBgcICQoLDA0ODw');
+        expect(stored).not.toContain('AQRrNuyA');
+        expect(sessionStorage.length).toBe(0);
+    });
+});
+
+describe('the receiver of a timed gift: what the review found', () => {
+    const plain = plainPlace(key);
+    const home = plainPlace(deriveKey(new Uint8Array(16).fill(7))).address;
+    async function reveal(a: Booted): Promise<void> {
+        (a.root.querySelector('.tap') as HTMLButtonElement).click();
+        await flush();
+        [...a.root.querySelectorAll('button')].find(x => x.textContent === t('common.skip'))?.click();
+        await flush(12);
+    }
+
+    it('a lock further off than this page ever sets (93 days by the chain\'s time) is said in one warning line with its date; nearer, nothing is said', async () => {
+        const chain = chainAt(T - 94 * 86400);
+        chain.fund(timed.address, 8_888n);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.timed.far', { time: fmtWhen(X) })));
+        expect(main(a).querySelector('.timed-far')!.closest('details')).toBeNull();
+        expect(fmtWhen(X)).toMatch(/2027/);
+        // The rest of the screen stands as ever, and the gift opens when its time has come.
+        expect(shown(main(a))).toContain(t('pkg.timed.safety'));
+        mineOpen(chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        a.stop();
+        resetPage('en');
+        const near = chainAt(T - 92 * 86400);
+        near.fund(timed.address, 8_888n);
+        const b = openAt(TIMED_FRAG, near);
+        await until(() => shown(main(b)).includes('900,000'));
+        expect((main(b).querySelector('.timed-far') as HTMLElement).hidden).toBe(true);
+    });
+
+    it('"the network\'s clock could not be read" is not said before the first read has come back', async () => {
+        const chain = chainAt(NOW);
+        chain.fund(timed.address, 8_888n);
+        let fail: (e: Error) => void = () => {};
+        vi.spyOn(chain, 'chainTime').mockImplementation(() => new Promise((_, rej) => (fail = rej)));
+        setClockSource(async () => NOW);
+        const a = openAt(TIMED_FRAG, chain);
+        await flush(12);
+        expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+        expect(shown(main(a))).not.toContain(t('pkg.timed.unread'));
+        fail(new Error('down'));
+        await until(() => shown(main(a)).includes(t('pkg.timed.unread')));
+    });
+
+    it('one link for several, answered before the time: the answerer is not held to the gift that was first then; at the opening the first gift still there is the one shown', async () => {
+        const chain = chainAt(T - 300);
+        const root = await riddleRoot(SECRET, 'cat');
+        const places = [0, 1].map(i => lockedPlace(deriveKey(root, i), T));
+        chain.fund(places[0]!.address, 3_000n);
+        chain.fund(places[1]!.address, 4_000n);
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', many: true, spots: places.map(p => p.hash), opensAt: T };
+        const a = openAt(fragOf(link), chain);
+        await until(() => main(a).querySelector('#rd-answer') !== null);
+        type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'cat');
+        buttonByText(main(a), t('pkg.riddle.submit')).click();
+        await until(() => a.root.querySelector('.screen-timed') !== null, 12000);
+        // Someone quicker takes the first gift the moment it opens.
+        mineOpen(chain);
+        chain.steal(places[0]!.address);
+        await until(() => main(a).querySelector('.tap') !== null);
+        await reveal(a);
+        expect(shown(main(a))).toContain('40');
+        expect(shown(main(a))).not.toContain(t('pkg.taken'));
+    }, 40000);
+
+    it('a timed place that reads "taken" is never "nothing here yet": the gift\'s own screen says it was taken', async () => {
+        const chain = chainAt(NOW);
+        chain.fund(timed.address, 8_888n);
+        chain.steal(timed.address);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => main(a).querySelector('.state-title') !== null);
+        expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken'));
+        expect(shown(main(a))).not.toContain(t('pkg.empty'));
+        expect(a.root.querySelector('.screen-timed')).toBeNull();
+    });
+
+    it('the right answer that comes back after the question\'s screen had put the heading away: the waiting screen shows its heading again', async () => {
+        const chain = chainAt(NOW);
+        const base: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', opensAt: T };
+        const at = lockedPlace(await unlockKey(base, 'cat'), T);
+        // Not funded; and the first look at it is slow, so that it comes back while the answer is being tried.
+        const real = chain.read.bind(chain);
+        let first = true;
+        vi.spyOn(chain, 'read').mockImplementation(async address => {
+            if (first) {
+                first = false;
+                await new Promise(r => setTimeout(r, 250));
+            }
+            return real(address);
+        });
+        const a = openAt(fragOf({ ...base, spot: at.hash }), chain);
+        await until(() => main(a).querySelector('#rd-answer') !== null);
+        type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'cat');
+        buttonByText(main(a), t('pkg.riddle.submit')).click();
+        await until(() => a.root.querySelector('.screen-timed') !== null, 12000);
+        const h1 = main(a).querySelector('h1') as HTMLElement;
+        expect(h1.hidden).toBe(false);
+        expect(h1.textContent).toBe(t('pkg.timed.title'));
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        expect(shown(main(a))).toContain(t('pkg.timed.answered'));
+    }, 40000);
+
+    it('the safety net also after the time: a timed gift found empty once it is open looks at the plain address of its key, says plainly what is there, and it can be taken', async () => {
+        const chain = chainAt(T + 86400);
+        chain.fund(plain.address, 8_888n);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.timed.plain')));
+        expect(shown(main(a))).toContain(t('pkg.empty'));
+        buttonByText(main(a), t('pkg.open')).click();
+        await until(() => main(a).querySelector('.tap') !== null);
+        await reveal(a);
+        expect(shown(main(a))).toContain('qqw8…ym4e');
+        buttonByText(main(a), t('pkg.take')).click();
+        await flush();
+        // Never to the timed address of the same key: the money would go behind the lock.
+        const box = main(a).querySelector('#th-addr') as HTMLInputElement;
+        type(box, timed.address);
+        await flush();
+        expect(shown(main(a))).toContain(t('take.addr.own'));
+        type(box, home);
+        buttonByText(main(a).querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => text(a).includes(t('take.done.title')));
+        expect((await chain.read(home)).xecSats).toBe(8_888n - 185n);
+        // And nothing empty at both places says nothing of the kind.
+        a.stop();
+        resetPage('en');
+        const bare = chainAt(T + 86400);
+        const reads = vi.spyOn(bare, 'read');
+        const b = openAt(TIMED_FRAG, bare);
+        await until(() => shown(main(b)).includes(t('pkg.empty')));
+        await flush(12);
+        expect(shown(main(b))).not.toContain(t('pkg.timed.plain'));
+        expect(reads.mock.calls.filter(c => c[0] === plain.address).length).toBe(1);
+    });
+
+    it('a timed gift is never sent to the plain address of its own key, in the panel or in the core', async () => {
+        const chain = chainAt(T + 86400);
+        chain.fund(timed.address, 8_888n);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        await reveal(a);
+        buttonByText(main(a), t('pkg.take')).click();
+        await flush();
+        type(main(a).querySelector('#th-addr') as HTMLInputElement, plain.address);
+        await flush();
+        expect(shown(main(a))).toContain(t('take.addr.own'));
+        const r = await takeHome({ chain, key, place: plain, to: timed.address, marker: null, avoid: [timed.address] });
+        expect(r).toMatchObject({ kind: 'error', code: 'bad-address' });
+        const r2 = await takeHome({ chain, key, place: timed, to: plain.address, marker: null });
+        expect(r2).toMatchObject({ kind: 'error', code: 'bad-address' });
+        expect((await chain.read(timed.address)).xecSats).toBe(8_888n);
+    });
+});
+
+describe('losing a race is said where the page knows it', () => {
+    const plain = plainPlace(key);
+    const PLAIN_FRAG = '#1.0.AAECAwQFBgcICQoLDA0ODw.snowbox';
+
+    it('seen there and then gone without a press here: "taken from somewhere else"; found gone on arrival, or after a reload: the plain heading', async () => {
+        const chain = createDemoChain({ delayMs: 2 });
+        chain.fund(plain.address, 8_888n);
+        const a = openAt(PLAIN_FRAG, chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        chain.steal(plain.address);
+        await until(() => main(a).querySelector('.state-title') !== null);
+        expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken.elsewhere'));
+        // It may have been the reader's own other device: never "by someone else" here.
+        expect(text(a)).not.toContain(t('pkg.taken.lost'));
+        // A reload knows nothing of what this tab saw.
+        a.stop();
+        resetPage('en');
+        const b = openAt(PLAIN_FRAG, chain);
+        await until(() => main(b).querySelector('.state-title') !== null);
+        expect(main(b).querySelector('.state-title')!.textContent).toBe(t('pkg.taken'));
+    });
+
+    it('this tab pressed take-home and another transaction won: "someone else took this gift first"', async () => {
+        const chain = createDemoChain({ delayMs: 2 });
+        chain.fund(plain.address, 8_888n);
+        const a = openAt(PLAIN_FRAG, chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        (a.root.querySelector('.tap') as HTMLButtonElement).click();
+        await flush();
+        [...a.root.querySelectorAll('button')].find(x => x.textContent === t('common.skip'))?.click();
+        await flush(12);
+        buttonByText(main(a), t('pkg.take')).click();
+        await flush();
+        chain.nextVerdict('conflict', 5);
+        type(main(a).querySelector('#th-addr') as HTMLInputElement, plainPlace(deriveKey(new Uint8Array(16).fill(7))).address);
+        buttonByText(main(a).querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => main(a).querySelector('.state-title') !== null);
+        expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken.lost'));
+    });
+});
+
+describe('the list of gifts sent', () => {
+    it('a timed gift says when it opens, from its record; a gift with no time says nothing of the kind', async () => {
+        rememberSent({ address: timed.address, at: 5, wrapper: 'snowbox', sats: '8888', opensAt: T });
+        rememberSent({ address: plainPlace(key).address, at: 6, wrapper: 'snowbox', sats: '7777' });
+        const chain = createDemoChain({ delayMs: 2 });
+        chain.fund(timed.address, 8_888n);
+        app = boot(chain, { stay: true });
+        (app.root.querySelector('[data-view="sent"], .home-card [data-open="sent"]') as HTMLElement | null)?.click();
+        const nav = [...app.root.querySelectorAll('button')].find(b => b.textContent === t('sent.nav'));
+        nav?.click();
+        await until(() => app!.root.querySelectorAll('.kept-card').length === 2);
+        const lines = [...app.root.querySelectorAll('.sent-opens')].map(x => x.textContent);
+        expect(lines).toEqual([t('timed.opens', { time: fmtWhen(X) })]);
+        // The record holds the time and the address, never anything of the link.
+        expect(localStorage.getItem('gift.sent')).not.toContain('AAECAwQFBgcICQoLDA0ODw');
+    });
+});
+
+describe('picking the time: what is typed, the limits, the quick choices', () => {
+    const inZone = <R>(zone: string, run: () => R): R => {
+        const was = process.env.TZ;
+        process.env.TZ = zone;
+        try {
+            return run();
+        } finally {
+            if (was === undefined) delete process.env.TZ;
+            else process.env.TZ = was;
+        }
+    };
+
+    it('read by its pattern into numbers, as a time of the device\'s zone; what is not a date and time is none', () => {
+        inZone('Asia/Ho_Chi_Minh', () => {
+            expect(parseWhen('2026-12-24T20:00')).toBe(Date.UTC(2026, 11, 24, 13, 0) / 1000);
+            expect(parseWhen(' 2026-12-24T20:00:00 ')).toBe(Date.UTC(2026, 11, 24, 13, 0) / 1000);
+            expect(whenValue(Date.UTC(2026, 11, 24, 13, 0) / 1000)).toBe('2026-12-24T20:00');
+        });
+        inZone('UTC', () => expect(parseWhen('2027-01-01T00:00')).toBe(1_798_761_600));
+        for (const bad of ['', 'tomorrow', '24/12/2026 20:00', '2026-12-24', '2026-12-24 20:00', '2026-13-01T10:00', '2026-02-30T10:00', '2026-12-24T24:00', '2026-12-24T10:60', '26-12-24T10:00', '1999-12-24T10:00', '2026-12-24T10:00Z', '2026-12-24T10:00+07:00']) {
+            expect(parseWhen(bad), bad).toBeNull();
+        }
+    });
+
+    it('a local time that does not exist (the clocks go forward over it) is asked for again, never moved', () => {
+        inZone('Europe/Berlin', () => {
+            // 28 March 2027: 02:00 becomes 03:00.
+            expect(parseWhen('2027-03-28T02:30')).toBe('gap');
+            expect(parseWhen('2027-03-28T02:00')).toBe('gap');
+            expect(typeof parseWhen('2027-03-28T01:59')).toBe('number');
+            expect(typeof parseWhen('2027-03-28T03:00')).toBe('number');
+            expect(judgeWhen('2027-03-28T02:30', Date.UTC(2027, 2, 20) / 1000)).toEqual({ bad: 'gap' });
+            // A time that comes twice (the clocks go back) is a time: the read-back names its zone.
+            expect(typeof parseWhen('2026-10-25T02:30')).toBe('number');
+        });
+        inZone('America/New_York', () => expect(parseWhen('2027-03-14T02:30')).toBe('gap'));
+        inZone('Asia/Ho_Chi_Minh', () => expect(typeof parseWhen('2027-03-28T02:30')).toBe('number'));
+    });
+
+    it('the limits are on what is typed, by the trusted clock: an hour and a half to 92 days ahead; the lock is fifty minutes earlier, on a whole minute', () => {
+        const now = 1_796_000_017;
+        const at = (ahead: number): string => whenValue(Math.ceil(now / 60) * 60 + ahead);
+        expect(judgeWhen(at(AHEAD_MIN_SECONDS), now)).toEqual({ opensAt: Math.ceil(now / 60) * 60 + AHEAD_MIN_SECONDS - LAG_SECONDS });
+        expect(judgeWhen(at(AHEAD_MIN_SECONDS - 60), now)).toEqual({ bad: 'early' });
+        expect(judgeWhen(at(3600), now)).toEqual({ bad: 'early' });
+        expect(judgeWhen(at(-86400), now)).toEqual({ bad: 'early' });
+        expect(judgeWhen(at(AHEAD_MAX_SECONDS - 60), now)).toEqual({ opensAt: Math.ceil(now / 60) * 60 + AHEAD_MAX_SECONDS - 60 - LAG_SECONDS });
+        expect(judgeWhen(at(AHEAD_MAX_SECONDS + 60), now)).toEqual({ bad: 'late' });
+        expect(judgeWhen('', now)).toEqual({ bad: 'empty' });
+        // No trusted time: nothing is a time, whatever was typed.
+        expect(judgeWhen(at(7200), null)).toEqual({ bad: 'noclock' });
+        const ok = judgeWhen(at(7200), now) as { opensAt: number };
+        expect(ok.opensAt % 60).toBe(0);
+        // Forty minutes at the least between now and the lock: time to fund before it.
+        expect((judgeWhen(at(AHEAD_MIN_SECONDS), now) as { opensAt: number }).opensAt - now).toBeGreaterThanOrEqual(39 * 60);
+    });
+
+    it('the quick choices are worked out from the trusted clock and offered only when the limits allow them', () => {
+        inZone('Asia/Ho_Chi_Minh', () => {
+            const local = (y: number, m: number, d: number, hh: number, mi = 0): number => new Date(y, m - 1, d, hh, mi).getTime() / 1000;
+            // 30 November, 10:02 in the morning: two hours (on the next five minutes), tonight, tomorrow morning, the turn of the year.
+            let q = quickTimes(local(2026, 11, 30, 10, 2));
+            expect(q.map(x => x.id)).toEqual(['2h', 'tonight', 'morning', 'newyear']);
+            expect(q.map(x => whenValue(x.at))).toEqual(['2026-11-30T12:05', '2026-11-30T20:00', '2026-12-01T08:00', '2027-01-01T00:00']);
+            // 19:00: tonight at 20:00 is too soon.
+            q = quickTimes(local(2026, 11, 30, 19, 0));
+            expect(q.map(x => x.id)).toEqual(['2h', 'morning', 'newyear']);
+            // 1 September: the turn of the year is more than 92 days away.
+            q = quickTimes(local(2026, 9, 1, 9, 0));
+            expect(q.map(x => x.id)).toEqual(['2h', 'tonight', 'morning']);
+            // 31 December, 23:00: midnight is an hour away, too soon; tomorrow morning is next year.
+            q = quickTimes(local(2026, 12, 31, 23, 0));
+            expect(q.map(x => whenValue(x.at))).toEqual(['2027-01-01T01:00', '2027-01-01T08:00']);
+        });
+    });
+});
+
+describe('the create step: open at a set time', () => {
+    const $ = <E extends HTMLElement = HTMLElement>(sel: string): E => app!.root.querySelector(sel) as E;
+    const submit = (): HTMLButtonElement => $('button[type="submit"]');
+    const send = (): boolean => $('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    /** A "now" on a whole minute, so the figures below are whole. */
+    const NOW0 = 1_796_000_040;
+    async function openPanel(clock: number | null = NOW0): Promise<void> {
+        setClockSource(async () => clock);
+        app = boot(chainAt(NOW0));
+        setClockSource(async () => clock);
+        type($('#f-amount') as HTMLInputElement, '100');
+        $('.opt-btn[data-opt="timed"]').click();
+        await until(() => $('#f-when') !== null);
+        await flush();
+    }
+    const pick = (value: string): void => {
+        const f = $<HTMLInputElement>('#f-when');
+        f.value = value;
+        f.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    async function hold(): Promise<void> {
+        const b = buttonByText(app!.root, t('create.confirm.hold'));
+        b.click();
+        b.click();
+        await until(() => getMade() !== null || getBatch() !== null, 15000);
+        await flush();
+    }
+
+    it('switched off: the option is not on the page at all, and the three others are as they were', () => {
+        setTimedGiftsForTests(false);
+        app = boot();
+        expect(app.root.querySelector('.opt-btn[data-opt="timed"]')).toBeNull();
+        expect(app.root.querySelector('.opt-panel[data-opt="timed"]')).toBeNull();
+        expect(app.root.querySelectorAll('.opt-btn').length).toBe(3);
+    });
+
+    it('a fourth option of the same kind as the other three, on a row of its own; its panel has a cancel that puts the button back and forgets the time', async () => {
+        await openPanel();
+        const panel = $('.opt-panel[data-opt="timed"]');
+        expect(panel.hidden).toBe(false);
+        expect(panel.querySelector('.opt-title')!.textContent).toBe(t('create.timed.toggle'));
+        expect($('.opt-btn[data-opt="timed"]').hidden).toBe(true);
+        expect($('.opt-btn[data-opt="timed"]').classList.contains('opt-btn--row')).toBe(true);
+        expect([...app!.root.querySelectorAll('.opt-btn')].map(b => (b as HTMLElement).dataset.opt)).toEqual(['people', 'token', 'riddle', 'timed']);
+        // The warning is in view, not folded, and a safety sentence of every language.
+        expect(shown(panel)).toContain(t('create.timed.warn'));
+        expect(SAFETY_KEYS).toContain('create.timed.warn');
+        expect(shown(panel)).toContain(t('create.timed.limits'));
+        pick(whenValue(NOW0 + 7200));
+        expect(submit().disabled).toBe(false);
+        (panel.querySelector('.opt-cancel') as HTMLButtonElement).click();
+        expect(panel.hidden).toBe(true);
+        expect($('.opt-btn[data-opt="timed"]').hidden).toBe(false);
+        // A plain gift again, made without a read-back.
+        send();
+        await until(() => getMade() !== null);
+        expect(decodeFragment(getMade()!.link.slice(getMade()!.link.indexOf('#')))!.opensAt).toBeUndefined();
+        expect(getMade()!.place.address.startsWith('ecash:q')).toBe(true);
+    });
+
+    it('no trusted time, no timed gift: said plainly, the button stays shut, and a retry asks again', async () => {
+        await openPanel(null);
+        pick(whenValue(NOW0 + 7200));
+        expect(shown($('.opt-panel[data-opt="timed"]'))).toContain(t('create.timed.err.noclock'));
+        expect(submit().disabled).toBe(true);
+        expect($('#f-why').textContent).toContain(t('create.timed.err.noclock'));
+        expect(app!.root.querySelector('.timed-chips .chip')).toBeNull();
+        send();
+        await flush();
+        expect(getMade()).toBeNull();
+        expect(app!.root.querySelector('.confirm-step')).toBeNull();
+        // The device clock alone is never enough; once the host answers, the panel works.
+        setClockSource(async () => NOW0);
+        buttonByText($('.opt-panel[data-opt="timed"]'), t('common.retry')).click();
+        await until(() => !submit().disabled);
+        expect(shown($('.opt-panel[data-opt="timed"]'))).not.toContain(t('create.timed.err.noclock'));
+    });
+
+    it('what is typed is held against the limits and read back: the time it opens around with its usual range, the certain line fifty minutes earlier, the block line', async () => {
+        await openPanel();
+        const panel = $('.opt-panel[data-opt="timed"]');
+        // Nothing typed: nothing said, nothing made.
+        expect(submit().disabled).toBe(true);
+        expect($('#f-why').textContent).toContain(t('create.timed.need'));
+        pick(whenValue(NOW0 + 3600));
+        expect(shown(panel)).toContain(t('create.timed.err.early'));
+        expect(submit().disabled).toBe(true);
+        pick(whenValue(NOW0 + 93 * 86400));
+        expect(shown(panel)).toContain(t('create.timed.err.late'));
+        expect(submit().disabled).toBe(true);
+        const x = NOW0 + 3 * 86400;
+        pick(whenValue(x));
+        expect(submit().disabled).toBe(false);
+        expect(shown(panel)).not.toContain(t('create.timed.err.late'));
+        expect(shown(panel)).toContain(aroundLine(x - LAG_SECONDS));
+        expect(shown(panel)).toContain(fmtWhen(x));
+        expect(shown(panel)).toContain(t('timed.certain.you', { time: fmtWhen(x - LAG_SECONDS) }));
+        await until(() => shown(panel).includes('900,000'));
+        const blocks = Math.ceil((x - LAG_SECONDS - NOW0) / 600) + 6;
+        expect(shown(panel)).toContain(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000', n: String(blocks) }));
+    });
+
+    it('a quick choice fills the field; the gift is always read back, with the two lines, and made with the lock time in its link and at the address of its lock', async () => {
+        await openPanel();
+        const chip = $('.timed-chips .chip[data-quick="2h"]');
+        expect(chip.textContent).toBe(t('create.timed.q.2h'));
+        chip.click();
+        const x = Math.ceil((NOW0 + 7200) / 300) * 300;
+        expect($<HTMLInputElement>('#f-when').value).toBe(whenValue(x));
+        // Always read back: the switch is on and cannot be taken off.
+        expect($<HTMLInputElement>('#f-confirm').checked).toBe(true);
+        expect($<HTMLInputElement>('#f-confirm').disabled).toBe(true);
+        expect(shown(app!.root)).toContain(t('create.timed.forced'));
+        send();
+        await flush();
+        expect(getMade()).toBeNull();
+        const step = $('.confirm-step');
+        expect(step.querySelector('.confirm-timed')!.textContent).toBe(t('timed.certain.you', { time: fmtWhen(x - LAG_SECONDS) }));
+        expect(step.textContent).toContain(aroundLine(x - LAG_SECONDS));
+        await hold();
+        const made = getMade()!;
+        const link = decodeFragment(made.link.slice(made.link.indexOf('#')))!;
+        expect(link.opensAt).toBe(x - LAG_SECONDS);
+        expect(link.opensAt! % 60).toBe(0);
+        expect(made.place.address.startsWith('ecash:p')).toBe(true);
+        expect(made.place.address).toBe(lockedPlace(made.key, x - LAG_SECONDS).address);
+        // The funding screen: the time lines, nobody before the lock time, fund ten minutes before it.
+        await until(() => app!.root.querySelector('.screen-created') !== null);
+        const note = $('.timed-note');
+        expect(note.textContent).toContain(t('timed.certain.you', { time: fmtWhen(x - LAG_SECONDS) }));
+        expect(note.textContent).toContain(aroundLine(x - LAG_SECONDS));
+        expect(note.textContent).toContain(t('created.timed.fundby', { time: fmtWhen(x - LAG_SECONDS - 600) }));
+        // Nothing new in storage, and nothing of the link.
+        expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
+    });
+
+    it('the time is changed under the read-back: nothing is made from what was not read back', async () => {
+        await openPanel();
+        pick(whenValue(NOW0 + 7200));
+        send();
+        await flush();
+        const b = buttonByText(app!.root, t('create.confirm.hold'));
+        pick(whenValue(NOW0 + 9000));
+        b.click();
+        b.click();
+        await flush(12);
+        expect(getMade()).toBeNull();
+        expect(app!.root.querySelector('.confirm-step')).toBeNull();
+    });
+
+    it('with a riddle: two positions, "any time" first; the choice rides in the link as its own mark and changes no address', async () => {
+        await openPanel();
+        expect($('.timed-riddle').hidden).toBe(true);
+        $('.opt-btn[data-opt="riddle"]').click();
+        type($('#f-riddle-q') as HTMLInputElement, 'What says meow?');
+        type($('#f-riddle-a') as HTMLInputElement, 'cat');
+        type($('#f-riddle-a2') as HTMLInputElement, 'cat');
+        expect($('.timed-riddle').hidden).toBe(false);
+        expect($<HTMLInputElement>('#f-when-any').checked).toBe(true);
+        expect($<HTMLInputElement>('#f-when-wait').checked).toBe(false);
+        $<HTMLInputElement>('#f-when-wait').click();
+        const x = NOW0 + 86400;
+        pick(whenValue(x));
+        send();
+        await flush();
+        expect($('.confirm-step').textContent).toContain(t('create.timed.riddle.wait'));
+        await hold();
+        const made = getMade()!;
+        const link = decodeFragment(made.link.slice(made.link.indexOf('#')))!;
+        expect(link.riddleWaits).toBe(true);
+        expect(link.opensAt).toBe(x - LAG_SECONDS);
+        // The spot the link names is the hash of the lock's address.
+        expect([...link.spot!]).toEqual([...made.place.hash]);
+        expect(made.place.address).toBe(lockedPlace(made.key, x - LAG_SECONDS).address);
+    }, 40000);
+
+    it('several people share one time: a link each, and one link for all, every gift at the address of its own lock', async () => {
+        for (const one of [false, true]) {
+            resetPage('en');
+            setTimedGiftsForTests(true);
+            await openPanel();
+            $('.opt-btn[data-opt="people"]').click();
+            await flush();
+            if (one) $('.people-mode [data-mode="one"]').click();
+            const x = NOW0 + 86400;
+            pick(whenValue(x));
+            send();
+            await flush();
+            expect($('.confirm-step').textContent).toContain(t('timed.certain.you', { time: fmtWhen(x - LAG_SECONDS) }));
+            await hold();
+            const batch = getBatch()!;
+            expect(batch.gifts.length).toBeGreaterThanOrEqual(2);
+            for (const g of batch.gifts) {
+                expect(g.place.opensAt).toBe(x - LAG_SECONDS);
+                expect(g.place.address).toBe(lockedPlace(g.key, x - LAG_SECONDS).address);
+                if (!one) expect(decodeFragment(g.link!.slice(g.link!.indexOf('#')))!.opensAt).toBe(x - LAG_SECONDS);
+            }
+            if (one) {
+                const link = decodeFragment(batch.link!.slice(batch.link!.indexOf('#')))!;
+                expect(link.many).toBe(true);
+                expect(link.opensAt).toBe(x - LAG_SECONDS);
+            }
+            await until(() => app!.root.querySelector('.screen-batch') !== null);
+            expect($('.timed-note').textContent).toContain(t('created.timed.fundby', { time: fmtWhen(x - LAG_SECONDS - 600) }));
+            app!.stop();
+            app = null;
+        }
+    }, 40000);
+
+    it('a token gift with a time: the token step says the token waits too', async () => {
+        await openPanel();
+        $('.opt-btn[data-opt="token"]').click();
+        pick(whenValue(NOW0 + 86400));
+        send();
+        await flush();
+        await hold();
+        await until(() => app!.root.querySelector('.screen-created') !== null);
+        expect(app!.root.textContent).toContain(t('created.timed.token'));
+    });
+});
+
+describe('funding a timed gift: the time is held against the trusted clock again at the press', () => {
+    const opened: string[] = [];
+    const ctx = (chain: DemoChain = createDemoChain()): Ctx => ({ chain, nav: { toHome() {}, toCreate() {}, toCreated() {} } });
+    const timedLink = encodeLink({ version: 1, secret: SECRET, wrapper: 'snowbox', opensAt: T }, ORIGIN);
+    function mount(): HTMLElement {
+        opened.length = 0;
+        vi.spyOn(window, 'open').mockImplementation(((url: string) => {
+            opened.push(url);
+            return null;
+        }) as typeof window.open);
+        setMade({ secret: SECRET, key, place: timed, link: timedLink, sats: 8_888n, wrapper: 'snowbox', saved: true });
+        const root = document.createElement('div');
+        document.body.append(root);
+        stop = mountCreated(root, ctx());
+        return root;
+    }
+    const fund = (root: HTMLElement): HTMLButtonElement => [...root.querySelectorAll('button')].find(b => b.textContent === t('created.fund.web')) as HTMLButtonElement;
+
+    it('more than ten minutes to the lock time: funded; the margin runs out while the screen stands: the same press sends nothing', async () => {
+        setClockSource(async () => T - 11 * 60);
+        const root = mount();
+        // Until the clock has answered, nothing can be pressed.
+        expect(fund(root).disabled).toBe(true);
+        await flush();
+        expect(fund(root).disabled).toBe(false);
+        expect((root.querySelector('.timed-warn') as HTMLElement).hidden).toBe(true);
+        fund(root).click();
+        expect(opened.length).toBe(1);
+        expect(opened[0]).toContain('ecash:pzzd86xy5rks5vfqz2p9ehum5fu7gam48cff9dea0s');
+        // Two minutes later, by the page's own steady time: under ten minutes to the lock.
+        const real = performance.now.bind(performance);
+        vi.spyOn(performance, 'now').mockImplementation(() => real() + 2 * 60 * 1000);
+        fund(root).click();
+        expect(opened.length).toBe(1);
+    });
+
+    it('under ten minutes to the lock time, or past it: not funded as a timed gift; the screen says to pick again and offers no request', async () => {
+        for (const now of [T - 9 * 60, T + 60, T + 86400]) {
+            setClockSource(async () => now);
+            const root = mount();
+            await flush();
+            expect(fund(root).disabled, String(now)).toBe(true);
+            fund(root).click();
+            expect(opened).toEqual([]);
+            const warn = root.querySelector('.timed-warn') as HTMLElement;
+            expect(warn.hidden).toBe(false);
+            expect(shown(warn)).toContain(t('created.timed.late'));
+            // Every way to pay is shut, the QR too.
+            const qr = [...root.querySelectorAll('button')].find(b => b.textContent === t('created.fund.qr')) as HTMLButtonElement;
+            expect(qr.disabled).toBe(true);
+            expect(root.querySelector('.qr-panel')).toBeNull();
+            stop?.();
+            stop = null;
+            root.remove();
+        }
+    });
+
+    it('no trusted time: nothing is funded, said plainly, and a retry asks again', async () => {
+        setClockSource(async () => null);
+        const root = mount();
+        await flush();
+        expect(fund(root).disabled).toBe(true);
+        expect(shown(root.querySelector('.timed-warn') as HTMLElement)).toContain(t('created.timed.noclock'));
+        setClockSource(async () => T - 3600);
+        buttonByText(root.querySelector('.timed-warn') as HTMLElement, t('common.retry')).click();
+        await flush();
+        expect(fund(root).disabled).toBe(false);
+        expect((root.querySelector('.timed-warn') as HTMLElement).hidden).toBe(true);
+    });
+
+    it('a gift with no time is funded as ever: no clock is asked, nothing is held back', () => {
+        let asked = 0;
+        setClockSource(async () => {
+            asked++;
+            return null;
+        });
+        const plain = plainPlace(key);
+        setMade({ secret: SECRET, key, place: plain, link: encodeLink({ version: 1, secret: SECRET, wrapper: 'snowbox' }, ORIGIN), sats: 8_888n, wrapper: 'snowbox', saved: true });
+        const root = document.createElement('div');
+        document.body.append(root);
+        stop = mountCreated(root, ctx());
+        expect(fund(root).disabled).toBe(false);
+        expect(root.querySelector('.timed-note, .timed-warn')).toBeNull();
+        expect(asked).toBe(0);
+    });
+
+    it('several timed gifts: one clock for the whole request', async () => {
+        const secret = new Uint8Array(16).fill(5);
+        const gifts = [0, 1, 2].map(i => ({ name: '', key: deriveKey(secret, i), place: lockedPlace(deriveKey(secret, i), T), sats: 2_000n }));
+        const link = encodeLink({ version: 1, secret, wrapper: 'snowbox', many: true, opensAt: T }, ORIGIN);
+        for (const [now, ok] of [[T - 3600, true], [T - 300, false]] as const) {
+            opened.length = 0;
+            vi.spyOn(window, 'open').mockImplementation(((url: string) => {
+                opened.push(url);
+                return null;
+            }) as typeof window.open);
+            setClockSource(async () => now);
+            setBatch({ kind: 'open', gifts, link, wrapper: 'snowbox', at: 1, saved: true, opened: false });
+            const root = document.createElement('div');
+            document.body.append(root);
+            stop = mountCreated(root, ctx());
+            expect(root.querySelector('.screen-batch')).not.toBeNull();
+            await flush();
+            expect(fund(root).disabled).toBe(!ok);
+            fund(root).click();
+            expect(opened.length).toBe(ok ? 1 : 0);
+            if (ok) for (const g of gifts) expect(opened[0]).toContain(g.place.address.slice('ecash:'.length));
+            expect((root.querySelector('.timed-warn') as HTMLElement).hidden).toBe(ok);
+            stop?.();
+            stop = null;
+            root.remove();
+        }
+    });
+
+    it('the same gate holds the token controls, the address copy and the warning while a token is still due', async () => {
+        // The gate looks again twice a minute: the test turns that beat by hand.
+        const beats: (() => void)[] = [];
+        const realInterval = globalThis.setInterval;
+        vi.spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+            if (ms === 30_000) {
+                beats.push(fn);
+                return 0 as unknown as ReturnType<typeof setInterval>;
+            }
+            return realInterval(fn, ms, ...(rest as []));
+        }) as typeof setInterval);
+        for (const withToken of [true, false]) {
+            setClockSource(async () => T - 11 * 60);
+            opened.length = 0;
+            vi.spyOn(window, 'open').mockImplementation(((url: string) => {
+                opened.push(url);
+                return null;
+            }) as typeof window.open);
+            setMade({ secret: SECRET, key, place: timed, link: timedLink, sats: 8_888n, wrapper: 'snowbox', saved: true, ...(withToken ? { withToken: true } : {}) });
+            const chain = createDemoChain({ delayMs: 2 });
+            chain.fund(timed.address, 8_888n);
+            const root = document.createElement('div');
+            document.body.append(root);
+            stop = mountCreated(root, ctx(chain));
+            const byText = (key: Parameters<typeof t>[0]): HTMLButtonElement => [...root.querySelectorAll('button')].find(b => b.textContent === t(key)) as HTMLButtonElement;
+            await until(() => root.textContent!.includes(t('created.status.funded')));
+            await flush(8);
+            const held = [byText('created.tok.open'), byText('created.tok.copy'), byText('created.tok.qr'), root.querySelector('.ref-copy') as HTMLButtonElement];
+            expect(held.every(b => b !== undefined && b !== null && !b.disabled), String(withToken)).toBe(true);
+            expect((root.querySelector('.timed-warn') as HTMLElement).hidden).toBe(true);
+            // Two minutes on: under ten minutes to the lock.
+            const real = performance.now.bind(performance);
+            const skew = vi.spyOn(performance, 'now').mockImplementation(() => real() + 2 * 60 * 1000);
+            beats.forEach(fn => fn());
+            expect(held.every(b => b.disabled), String(withToken)).toBe(true);
+            held[0]!.click();
+            held[2]!.click();
+            expect(opened).toEqual([]);
+            expect(root.querySelector('.qr-panel')).toBeNull();
+            // The warning stays while the token the giver promised has not come; with nothing more due it is not shown.
+            expect((root.querySelector('.timed-warn') as HTMLElement).hidden).toBe(!withToken);
+            if (withToken) expect(shown(root.querySelector('.timed-warn') as HTMLElement)).toContain(t('created.timed.late'));
+            skew.mockRestore();
+            stop?.();
+            stop = null;
+            root.remove();
+            beats.length = 0;
+        }
+    });
+
+    it('several timed gifts: the QR put away by the gate is closed as its button would close it, and the token request is held too', async () => {
+        const beats: (() => void)[] = [];
+        const realInterval = globalThis.setInterval;
+        vi.spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+            if (ms === 30_000) {
+                beats.push(fn);
+                return 0 as unknown as ReturnType<typeof setInterval>;
+            }
+            return realInterval(fn, ms, ...(rest as []));
+        }) as typeof setInterval);
+        const secret = new Uint8Array(16).fill(5);
+        const gifts = [0, 1].map(i => ({ name: '', key: deriveKey(secret, i), place: lockedPlace(deriveKey(secret, i), T), sats: 2_000n }));
+        const link = encodeLink({ version: 1, secret, wrapper: 'snowbox', many: true, opensAt: T }, ORIGIN);
+        setClockSource(async () => T - 11 * 60);
+        setBatch({ kind: 'open', gifts, link, wrapper: 'snowbox', at: 1, saved: true, opened: false });
+        const root = document.createElement('div');
+        document.body.append(root);
+        stop = mountCreated(root, ctx());
+        await flush();
+        const qr = [...root.querySelectorAll('button')].find(b => b.textContent === t('created.fund.qr')) as HTMLButtonElement;
+        qr.click();
+        expect(qr.getAttribute('aria-expanded')).toBe('true');
+        expect(root.querySelector('.qr-panel')).not.toBeNull();
+        const real = performance.now.bind(performance);
+        vi.spyOn(performance, 'now').mockImplementation(() => real() + 2 * 60 * 1000);
+        beats.forEach(fn => fn());
+        expect(root.querySelector('.qr-panel')).toBeNull();
+        expect(qr.getAttribute('aria-expanded')).toBe('false');
+        expect(qr.disabled).toBe(true);
+        // The clock is right again (a retry): one press shows the QR, not two.
+        vi.spyOn(performance, 'now').mockImplementation(() => real());
+        beats.forEach(fn => fn());
+        expect(qr.disabled).toBe(false);
+        qr.click();
+        expect(root.querySelector('.qr-panel')).not.toBeNull();
+        expect(qr.getAttribute('aria-expanded')).toBe('true');
+        // The token request of the batch stays shut while the gate is shut.
+        const tok = [...root.querySelectorAll('button')].find(b => b.textContent === t('batch.tok.open', { n: 2 })) as HTMLButtonElement;
+        expect(tok.disabled).toBe(true);
+    });
+
+    it('the recovery file: one quiet fold on the funding step with a download, for every kind of gift; never a warning, never a link on the page', () => {
+        setClockSource(async () => T - 3600);
+        const root = mount();
+        const box = root.querySelector('.recover-box') as HTMLElement;
+        expect(box.querySelector('details')).not.toBeNull();
+        expect(box.querySelector('summary')!.textContent).toBe(t('recover.sum'));
+        expect(box.querySelector('.warning')).toBeNull();
+        expect(root.querySelector('a')).toBeNull();
+        const clicked: string[] = [];
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+            clicked.push(`${this.getAttribute('href')}|${this.download}`);
+        });
+        buttonByText(box, t('recover.get')).click();
+        expect(clicked).toEqual(['/egift-recover.html|egift-recover.html']);
+        expect(document.querySelector('a')).toBeNull();
+        expect(box.textContent).toContain(t('recover.done'));
+    });
+});

@@ -50,6 +50,12 @@ export interface PackageLink {
      * is another address. With it, `spot` and `spots` hold script hashes instead of public key hashes.
      */
     readonly opensAt?: number;
+    /**
+     * Only with a riddle and `opensAt`: the question is shown only once the time has come (absent: it may be answered
+     * at any time, and the gift then waits, answered). The page's manner only: it changes no key and no address, and
+     * whoever has the link can still try answers without the page.
+     */
+    readonly riddleWaits?: true;
 }
 
 /**

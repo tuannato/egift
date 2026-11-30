@@ -6,6 +6,7 @@
  * The picture is never shown through an `<img>`: the page's own rules let pictures come from the page's address
  * only, not from a `blob:` or `data:` one. It goes straight to the share sheet or to a download.
  */
+import { aroundOf, fmtWhen } from './timedText';
 import { DEFAULT_WRAPPER, decodeFragment } from '../core';
 import { wrapperById } from '../wrappers';
 import { dressed } from '../wrappers/looks';
@@ -109,6 +110,8 @@ export async function drawQrCard(o: CardAsk): Promise<HTMLCanvasElement> {
     const name = cleanUserText(o.name ?? '').replace(/\s+/g, ' ');
     const to = name === '' ? '' : t('link.card.to', { name });
     const scan = t('qr.scan');
+    // A timed gift's card says when it opens: read from the link itself, like everything else on the card.
+    const opens = link?.opensAt !== undefined ? t('timed.opens', { time: fmtWhen(aroundOf(link.opensAt)) }) : '';
 
     const face = faces();
     const font = (f: { size: number; weight: number }, family: string): string => `${f.weight} ${f.size}px ${family}`;
@@ -117,6 +120,7 @@ export async function drawQrCard(o: CardAsk): Promise<HTMLCanvasElement> {
         fontsReady([
             [font(NAME, face.text), to],
             [font(SCAN, face.text), scan],
+            [font(MARK, face.text), opens],
             [font(MARK, face.mono), SITE],
         ]),
     ]);
@@ -144,7 +148,7 @@ export async function drawQrCard(o: CardAsk): Promise<HTMLCanvasElement> {
 
     // Under it, one column, centred in the white: the name (when there is one), the code, the line, the address.
     const total = qr.n + QR_QUIET * 2;
-    const words = (to === '' ? 0 : NAME.line + GAP) + GAP + SCAN.line + MARK.line;
+    const words = (to === '' ? 0 : NAME.line + GAP) + GAP + SCAN.line + (opens === '' ? 0 : MARK.line) + MARK.line;
     const px = squarePx(total, CARD_H - BAND_H - PAD_TOP - PAD_BOTTOM - words);
     const side = px * total;
     let y = BAND_H + PAD_TOP + Math.round((CARD_H - BAND_H - PAD_TOP - PAD_BOTTOM - words - side) / 2);
@@ -176,6 +180,7 @@ export async function drawQrCard(o: CardAsk): Promise<HTMLCanvasElement> {
     }
     y += side + GAP;
     line(scan, SCAN, face.text, INK);
+    if (opens !== '') line(opens, MARK, face.text, INK);
     try {
         // Spaced out, as the page writes its small labels. A browser without this draws it unspaced.
         (ctx as { letterSpacing?: string }).letterSpacing = '4px';

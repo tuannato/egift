@@ -516,6 +516,26 @@ describe('the card, drawn', () => {
         expect(text[2]!.font).toContain('33px');
     });
 
+    it('the card of a timed gift prints when it opens, read from the link itself; a gift with no time prints no such line', async () => {
+        const { drawQrCard } = await import('./qrCard');
+        const { fmtWhen, aroundOf } = await import('./timedText');
+        const drawn = fakeCanvas();
+        fakeStill(true);
+        const T = 1_798_761_600;
+        await drawQrCard({ link: encodeLink({ version: 1, secret: SECRET, wrapper: 'signal', opensAt: T }, ORIGIN), name: 'Minh' });
+        const lines = drawn.calls.filter(c => c.op === 'fillText').map(c => c.args[0]);
+        expect(lines).toEqual([t('link.card.to', { name: 'Minh' }), t('qr.scan'), t('timed.opens', { time: fmtWhen(aroundOf(T)) }), 'egift.cash']);
+        // The time the gift is said to open around: fifty minutes after its lock time, with the year.
+        expect(aroundOf(T)).toBe(T + 3000);
+        expect(lines[2]).toContain('2027');
+        // Everything still stands on the card.
+        const at = drawn.calls.filter(c => c.op === 'fillText').map(c => c.args[2] as number);
+        expect(Math.max(...at)).toBeLessThan(1350);
+        drawn.calls.length = 0;
+        await drawQrCard({ link: bareLink(), name: 'Minh' });
+        expect(drawn.calls.filter(c => c.op === 'fillText').map(c => c.args[0])).toEqual([t('link.card.to', { name: 'Minh' }), t('qr.scan'), 'egift.cash']);
+    });
+
     it('speaks the page\'s language, leaves the name line out when there is no name, and cuts a name too long for the card', async () => {
         const { drawQrCard } = await import('./qrCard');
         const drawn = fakeCanvas();

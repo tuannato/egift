@@ -1,4 +1,5 @@
 import { shortId } from '../amount';
+import { aroundOf, fmtWhen } from '../timedText';
 import { explorerRef } from '../explorer';
 import { rich } from '../ecash';
 import { downloadKeepsake, forgetSent, keptRef, keptTokenText, keptWhen, loadKept, loadSent, removeKept } from '../kept';
@@ -665,6 +666,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             }
             return p;
         };
+        /** A timed gift's time, from its record: why it is "not taken" until then. */
+        const opens = (k: Sent): HTMLElement | null => (k.opensAt === undefined ? null : h('p', { class: 'note sent-opens' }, t('timed.opens', { time: fmtWhen(aroundOf(k.opensAt)) })));
         /** Gifts made together, as one card: how many are still there, and a line for each. */
         const group = (ks: readonly Sent[]): HTMLElement => {
             const sorted = [...ks].sort((a, b) => Number(a.part![0]) - Number(b.part![0]));
@@ -717,6 +720,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             ask(false);
             item.append(
                 h('p', { class: 'kept-line' }, t('sent.group.title', { n: sorted.length === n ? n : sorted.length })),
+                opens(sorted[0]!) ?? '',
                 status,
                 readBtn,
                 h('ul', { class: 'sent-rows' }, ...rows.map(r => r.el)),
@@ -783,6 +787,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             ask(false);
             item.append(
                 h('p', { class: 'kept-line' }, h('span', { class: 'kept-amount' }, k.tokenOnly ? t('create.tokenonly') : `${formatXec(BigInt(k.sats), lang)} XEC`)),
+                opens(k) ?? '',
                 status,
                 readBtn,
                 // The giver's own name for it and its place in a batch come first: they are what tells nine gifts apart.

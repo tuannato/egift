@@ -184,9 +184,13 @@ describe('fundingPlaces: where the written link says the gifts are', () => {
 });
 
 describe('the switch for timed gifts', () => {
-    it('ships off', () => {
-        expect(TIMED_GIFTS).toBe(false);
+    it('ships on, now that the screens of a timed gift are built; the switch still turns everything off', () => {
+        expect(TIMED_GIFTS).toBe(true);
+        expect(timedGifts()).toBe(true);
+        setTimedGiftsForTests(false);
         expect(timedGifts()).toBe(false);
+        setTimedGiftsForTests(null);
+        expect(timedGifts()).toBe(true);
     });
 
     it('off: a timed link funds nothing, whatever kind it is; a plain link is not touched by the switch', async () => {

@@ -1,0 +1,168 @@
+/**
+ * The recovery tool is held to the same fixed vectors as the page's core: for one link of each kind, the address it
+ * finds is the pinned one, and the transaction it signs is, byte for byte, the one the core signs.
+ *
+ * - plain, riddle and shared links: against `before-timed.fixture.json`, written by the code as it stood before
+ *   timed gifts (addresses, and the sweep `one`);
+ * - a timed link: against the first timed link's address and lock script (`forever.test.ts`, `lock.test.ts`), and
+ *   a sweep pinned here.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import before from '../core/before-timed.fixture.json';
+import { buildGiftSweep, buildSweep, deriveKey, lockedPlace, plainPlace } from '../core';
+import type { Coin } from '../core';
+import { T_2027, readRawTx } from '../core/testkit';
+import { findGifts, namedByLink, parseCoins, summaryOf, sweepOf, toHex } from './recover';
+import type { Found } from './recover';
+
+const s0 = Uint8Array.from({ length: 16 }, (_, i) => i);
+const home = plainPlace(deriveKey(new Uint8Array(16).fill(7))).address;
+const coin = (sats: bigint, n: number, extra: Partial<Coin> = {}): Coin => ({ txid: n.toString(16).padStart(2, '0').repeat(32), outIdx: n % 3, sats, token: false, final: true, ...extra });
+const TIMED = 'https://egift.cash/snowbox/#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA';
+/** The timed link's sweep of one coin of 10,000 sats to `home`: written by this code on 30 Nov 2026, and held here. */
+const TIMED_SWEEP_TXID = '59526a937810a6c1b89dceddbb68c2f33197dd3ecd98c88b5834f96a64a74770';
+const TIMED_SWEEP_RAW = '02000000011111111111111111111111111111111111111111111111111111111111111111020000006d41cb98eaa4965594d3f3baa3ce8e70531f61d33336376dcc4c3a69bcf618d1430934d91d3f2c25e5fad8894abfe1fda8e562d6ddc5488871b7a1c842cf86ac03e8412a0480ec366bb1752102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5acfeffffff014e260000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac80ec366b';
+
+async function gifts(link: string, answer?: string): Promise<readonly Found[]> {
+    const r = await findGifts(link, answer);
+    if (r.kind !== 'gifts') throw new Error('no gifts: ' + r.kind);
+    return r.found;
+}
+
+describe('the recovery tool, against the fixed vectors', () => {
+    it('a plain link: the pinned address, and the very bytes of the core\'s sweep', async () => {
+        const found = await gifts(before.links.plain);
+        expect(found.map(f => [f.kind, f.place.address])).toEqual([['plain', 'ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e']]);
+        const s = sweepOf(found[0]!, [coin(10000n, 0x11)], home);
+        expect(toHex(s.raw)).toBe(before.sweeps.one.raw);
+        expect(s.txid).toBe(before.sweeps.one.txid);
+        // With a token beside the XEC: the core's token sweep, as the page would send it.
+        const tok = coin(546n, 0x14, { token: true, tokenInfo: { tokenId: 'a1'.repeat(32), kind: 'alp', atoms: 12550n, baton: false } });
+        expect(toHex(sweepOf(found[0]!, [coin(10000n, 0x11), tok], home).raw)).toBe(before.sweeps.alp.raw);
+        // The link pasted with or without its address, or as the fragment alone.
+        for (const form of [before.links.plain.slice(before.links.plain.indexOf('#')), ' ' + before.links.plain + '\n', before.links.plain.slice(before.links.plain.indexOf('#') + 1)]) {
+            expect((await gifts(form))[0]!.place.address).toBe('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e');
+        }
+    });
+
+    it('a timed link: the pinned address and lock script, its plain address beside it, and a sweep that carries the lock time', async () => {
+        const found = await gifts(TIMED);
+        expect(found.map(f => [f.kind, f.place.address])).toEqual([
+            ['timed', 'ecash:pzzd86xy5rks5vfqz2p9ehum5fu7gam48cff9dea0s'],
+            ['plain', 'ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e'],
+        ]);
+        expect(toHex(found[0]!.place.redeem!)).toBe('0480ec366bb1752102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ac');
+        const s = sweepOf(found[0]!, [coin(10000n, 0x11)], home);
+        // The core's own bytes for the same place, coin and destination.
+        const key = deriveKey(s0);
+        expect(toHex(s.raw)).toBe(toHex(buildSweep({ key, place: lockedPlace(key, T_2027), coins: [coin(10000n, 0x11)], to: home, marker: null }).raw));
+        expect(s.txid).toBe(TIMED_SWEEP_TXID);
+        expect(toHex(s.raw)).toBe(TIMED_SWEEP_RAW);
+        const tx = readRawTx(s.raw);
+        expect(tx.locktime).toBe(T_2027);
+        expect(tx.inputs.every(i => i.sequence === 0xfffffffe)).toBe(true);
+        expect(s.raw.length).toBe(194);
+        // Money at the plain address of the same key is swept as a plain gift: the fixture's sweep.
+        expect(toHex(sweepOf(found[1]!, [coin(10000n, 0x11)], home).raw)).toBe(before.sweeps.one.raw);
+        // It refuses nothing on account of time: the transaction is made long before the lock time, and the network decides.
+        expect(Date.now() / 1000).toBeLessThan(T_2027 + 20 * 365 * 86400);
+    });
+
+    it('a riddle link: no place without the answer; with it, the pinned address; a wrong answer is told from the link alone when it names its gift', async () => {
+        expect((await findGifts(before.links.riddle)).kind).toBe('answer');
+        expect((await findGifts(before.links.riddle, '  ')).kind).toBe('answer');
+        const found = await gifts(before.links.riddle, 'Mèo');
+        expect(found.map(f => f.place.address)).toEqual([before.riddle.keys[0]!.address]);
+        // The answer is folded as the page folds it.
+        expect((await gifts(before.links.riddle, ' MEO '))[0]!.place.address).toBe(before.riddle.keys[0]!.address);
+        const key = deriveKey(Uint8Array.from(before.riddle.root.match(/../g)!.map(h => parseInt(h, 16))));
+        expect(toHex(sweepOf(found[0]!, [coin(10000n, 0x11)], home).raw)).toBe(toHex(buildSweep({ key, place: plainPlace(key), coins: [coin(10000n, 0x11)], to: home, marker: null }).raw));
+        const spot = await findGifts(before.links.riddleSpot, 'Mèo');
+        const wrong = await findGifts(before.links.riddleSpot, 'dog');
+        if (spot.kind !== 'gifts' || wrong.kind !== 'gifts') throw new Error('no gifts');
+        expect(spot.found.filter(f => namedByLink(spot.link, f)).map(f => f.place.address)).toEqual([before.riddle.keys[0]!.address]);
+        expect(wrong.found.filter(f => namedByLink(wrong.link, f))).toEqual([]);
+    }, 60000);
+
+    it('one link for several: every place the link may use, in order, with and without a riddle', async () => {
+        const open = await gifts(before.links.manyOpen);
+        expect(open.length).toBe(9);
+        expect(open.slice(0, 3).map(f => f.place.address)).toEqual(before.keys[0]!.map(k => k.address));
+        expect(open.map(f => f.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        expect(toHex(sweepOf(open[0]!, [coin(10000n, 0x11)], home).raw)).toBe(before.sweeps.one.raw);
+        const locked = await findGifts(before.links.manySpots, 'Mèo');
+        if (locked.kind !== 'gifts') throw new Error('no gifts');
+        expect(locked.found.filter(f => namedByLink(locked.link, f)).map(f => f.place.address)).toEqual(before.riddle.keys.map(k => k.address));
+    }, 60000);
+
+    it('never to a place of the same link: the timed address when the plain one is swept, the reverse, and another gift of a shared link', async () => {
+        const found = await gifts(TIMED);
+        const code = (run: () => unknown): string => {
+            try {
+                run();
+                return 'signed';
+            } catch (e) {
+                return (e as { code?: string }).code ?? 'threw';
+            }
+        };
+        const c = [coin(10000n, 0x11)];
+        // The plain place swept to the timed address of the same key: the money would go back behind the lock.
+        expect(code(() => sweepOf(found[1]!, c, found[0]!.place.address, found))).toBe('bad-address');
+        expect(code(() => sweepOf(found[0]!, c, found[1]!.place.address, found))).toBe('bad-address');
+        expect(code(() => sweepOf(found[0]!, c, found[0]!.place.address, found))).toBe('bad-address');
+        // However the address is spelled.
+        expect(code(() => sweepOf(found[1]!, c, found[0]!.place.address.toUpperCase().replace('ECASH:', ''), found))).toBe('bad-address');
+        const many = await gifts(before.links.manyOpen);
+        expect(code(() => sweepOf(many[0]!, c, many[4]!.place.address, many))).toBe('bad-address');
+        expect(code(() => sweepOf(many[0]!, c, home, many))).toBe('signed');
+    });
+
+    it('what a signed transaction does is said in figures: XEC, fee, the token it carries; a token coin typed as a plain one shows as "no token"', async () => {
+        const [f] = await gifts(before.links.plain);
+        const id = 'a1'.repeat(32);
+        const whole = parseCoins(`${'11'.repeat(32)}:2:10000\n${'14'.repeat(32)}:2:546:${id}:alp:12550`)!;
+        const s = sweepOf(f!, whole, home);
+        expect(summaryOf(s, whole, home)).toEqual({ sentSats: s.sentSats, feeSats: s.feeSats, to: home, token: { tokenId: id, atoms: 12550n }, coins: 2, tokenCoins: 1 });
+        // The same token coin typed without its token data: spent as XEC, and the summary carries no token.
+        const slip = parseCoins(`${'11'.repeat(32)}:2:10000\n${'14'.repeat(32)}:2:546`)!;
+        const burnt = summaryOf(sweepOf(f!, slip, home), slip, home);
+        expect(burnt.token).toBeUndefined();
+        expect(burnt.tokenCoins).toBe(0);
+        expect(burnt.coins).toBe(2);
+        expect(burnt.sentSats + burnt.feeSats).toBe(10546n);
+        // The tool says so in both languages, in the offline note and beside the hex.
+        const page = readFileSync(join(__dirname, 'main.ts'), 'utf8');
+        expect(page.match(/say\('burn'\)/g)?.length).toBe(2);
+        expect(page).toContain('DESTROYED');
+        expect(page).toContain('HUỶ vĩnh viễn');
+        expect(page).toContain("code === 'bad-address' ? say('toSelf')");
+    });
+
+    it('what is not a link, and a link a newer page made, are said as that', async () => {
+        expect((await findGifts('hello')).kind).toBe('none');
+        expect((await findGifts('')).kind).toBe('none');
+        expect((await findGifts('https://egift.cash/snowbox/#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA')).kind).toBe('newer');
+    });
+
+    it('coins typed by hand: one to a line, XEC or token; anything else is refused whole', () => {
+        const id = '11'.repeat(32);
+        expect(parseCoins(`${id}:2:10000`)).toEqual([{ txid: id, outIdx: 2, sats: 10000n, token: false, final: true }]);
+        expect(parseCoins(`\n ${id.toUpperCase()} 2 10000 \n${id}:0:546:${'a1'.repeat(32)}:alp:12550\n`)).toEqual([
+            { txid: id, outIdx: 2, sats: 10000n, token: false, final: true },
+            { txid: id, outIdx: 0, sats: 546n, token: true, final: true, tokenInfo: { tokenId: 'a1'.repeat(32), kind: 'alp', atoms: 12550n, baton: false } },
+        ]);
+        for (const bad of ['', 'abc', `${id}:2`, `${id}:2:0`, `${id}:2:1.5`, `${id}:-1:10`, `${id.slice(2)}:2:10`, `${id}:2:10:${id}:xyz:5`, `${id}:2:10:${id}:alp`, `${id}:2:10\nnonsense`]) {
+            expect(parseCoins(bad), bad).toBeNull();
+        }
+        // Typed coins sign the same transaction as coins read from the chain.
+        const typed = parseCoins(`${'11'.repeat(32)}:2:10000`)!;
+        const key = deriveKey(s0);
+        expect(toHex(sweepOf({ index: 0, kind: 'plain', place: plainPlace(key), key }, typed, home).raw)).toBe(before.sweeps.one.raw);
+        // A token coin alone cannot pay its way: nothing is signed.
+        const tok = parseCoins(`${id}:0:546:${'a1'.repeat(32)}:alp:12550`)!;
+        expect(() => sweepOf({ index: 0, kind: 'plain', place: plainPlace(key), key }, tok, home)).toThrow();
+        expect(() => buildGiftSweep({ key, place: plainPlace(key), coins: tok, to: home, marker: null, tokenId: 'a1'.repeat(32) })).toThrow();
+    });
+});

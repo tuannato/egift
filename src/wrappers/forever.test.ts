@@ -90,8 +90,8 @@ describe('links are forever', () => {
         const cut = decodeFragment('#1.0.AAECAwQFBgcICQoLDA0ODw.snowbox');
         expect(placeOf(cut!, await unlockKey(cut!)).address).toBe('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e');
         // A link that carries something only a later page knows is refused as such, never read as far as it goes.
-        expect(readFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAgEA')).toEqual({ kind: 'newer' });
-        expect(decodeFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAgEA')).toBeNull();
+        expect(readFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA')).toEqual({ kind: 'newer' });
+        expect(decodeFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA')).toBeNull();
     });
 
     // The shared accents, as they went out on 15 November 2026. A recipe names an accent by its place here

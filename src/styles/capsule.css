@@ -1121,3 +1121,42 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 /* ---------- A wrong answer: a red edge on the box (also under the focus ring) and one line right under it ---------- */
 .riddle-form .input.input--bad, .riddle-form .input.input--bad:focus-visible { box-shadow: inset 0 0 0 1.5px var(--danger); }
 .riddle-wrong { margin-top: 8px; font-size: 14px; font-weight: 500; }
+
+/* ---------- A gift that waits for a time ---------- */
+/* The receiver's block: a small label, the time left in the amount's own type (an estimate, so no seconds), then the
+   one certain line, the usual range, the block figures in the mono face, and the safety sentence. */
+.timed > * + * { margin-top: 10px; }
+.timed-label { margin: 0; color: var(--accent); }
+.timed { container-type: inline-size; }
+/* On one line whatever its length (`--chars`, set with the text), as the amount is: never larger than the amount's own small size. */
+.timed .timed-count {
+    margin: 2px 0 6px; font-family: var(--display); font-weight: var(--fig-weight); letter-spacing: var(--fig-track); line-height: 1.08;
+    font-size: clamp(20px, calc(100cqi / (var(--chars, 12) * 0.6)), 44px); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap;
+}
+:root[data-material="wire"] .timed-count { text-shadow: var(--glow); }
+/* The estimate has run out and the network is not open yet: words, not a figure. */
+.timed .timed-count--soon { font-size: 22px; line-height: 1.25; letter-spacing: 0; white-space: normal; }
+.timed-certain { font-size: 16px; line-height: 1.4; }
+.timed-need { font-size: 16px; line-height: 1.45; }
+.timed-around { font-size: 14px; line-height: 1.45; }
+.timed-blocks { font-size: 12px; line-height: 1.6; letter-spacing: 0.02em; }
+.timed .timed-safety { margin-top: 16px; font-size: 15px; }
+.timed-dots { margin: 4px 0 2px; }
+.screen-timed .cap-inner > h1 + .timed { margin-top: 14px; }
+.timed-wrap { margin-bottom: 18px; }
+.timed-state > .state-title { margin-top: 6px; }
+/* The create step: the fourth option on a row of its own, and its panel. */
+.opt-btn--row { flex-basis: 100%; }
+.timed-panel > * + * { margin-top: 12px; }
+.timed-chips { display: flex; flex-wrap: wrap; }
+.timed-when { font-family: var(--mono); min-height: 52px; }
+.timed-summary > * + * { margin-top: 6px; }
+.timed-summary .strong { font-size: 16px; line-height: 1.4; }
+.timed-riddle > * + * { margin-top: 8px; }
+/* The read-back: the certain line stands out with an edge in the accent, as the amount does above it. */
+.confirm-timed { padding: 2px 0 2px 12px; box-shadow: inset 2px 0 0 var(--accent); font-size: 16px; line-height: 1.4; }
+.timed-note > * + * { margin-top: 6px; }
+.timed-warn > * + * { margin-top: 10px; }
+.sent-opens { margin: 2px 0 0; }
+.timed-state:empty { display: none; }
+.timed-note { margin-bottom: 18px; }

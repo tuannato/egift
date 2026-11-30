@@ -1,7 +1,8 @@
 /**
- * What the screens do with a timed gift in the first phase: nothing new is shown, but nothing may go wrong either.
+ * What the screens do with a timed gift, as far as money goes: nothing may go wrong. (The screens themselves, the
+ * countdown and the create panel are held in `timedScreens.test.ts`.)
  *
- * - While timed gifts are switched off (as shipped), a timed link is refused like a link that cannot be read, and a
+ * - While timed gifts are switched off, a timed link is refused like a link that cannot be read, and a
  *   timed gift cannot be funded from the created screens.
  * - Switched on (through the test seam), every screen works with the gift's own place, the `ecash:p…` address of
  *   its lock, and never with the plain address of its key.
@@ -18,6 +19,7 @@ import { mountCreated } from './screens/all';
 import { qrPanel } from './screens/qr';
 import { getBatch, getMade, setBatch, setMade } from './session';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
+import { setClockSource } from './timed';
 
 const T = T_2027;
 const SECRET = Uint8Array.from({ length: 16 }, (_, i) => i);
@@ -54,6 +56,7 @@ afterEach(() => {
     stop?.();
     stop = null;
     setTimedGiftsForTests(null);
+    setClockSource(null);
     vi.restoreAllMocks();
 });
 
@@ -72,7 +75,8 @@ function openAt(frag: string, chain: DemoChain): Booted {
 }
 
 describe('opening a timed link', () => {
-    it('switched off, as shipped: refused with the screen of a link that cannot be read, and the network is asked nothing', async () => {
+    it('switched off: refused with the screen of a link that cannot be read, and the network is asked nothing', async () => {
+        setTimedGiftsForTests(false);
         const chain = createDemoChain({ delayMs: 5 });
         chain.setClock(AFTER);
         chain.fund(timed.address, 8_888n);
@@ -93,6 +97,7 @@ describe('opening a timed link', () => {
     });
 
     it('switched off: the same link without its time is a plain link, and opens as one', async () => {
+        setTimedGiftsForTests(false);
         const chain = createDemoChain({ delayMs: 5 });
         chain.fund(plain.address, 8_888n);
         const a = openAt(PLAIN_FRAG, chain);
@@ -138,22 +143,38 @@ describe('opening a timed link', () => {
         expect((await chain.read(timed.address)).kind).toBe('taken');
     });
 
-    it('switched on: money at the plain address of the same key is not this gift', async () => {
-        setTimedGiftsForTests(true);
-        const chain = createDemoChain({ delayMs: 5 });
-        chain.fund(plain.address, 8_888n);
-        const a = openAt(TIMED_FRAG, chain);
-        await flush(12);
-        expect(a.root.querySelector('.screen-package')).not.toBeNull();
-        // Nothing to open: the timed place has never held anything.
-        expect(main(a).querySelector('.tap')).toBeNull();
-        expect(main(a).textContent).toContain(t('pkg.empty'));
-    });
-
-    it('switched on, before the time: the take is not sent, nothing is lost, and the gift is still there', async () => {
+    it('switched on: money at the plain address of the same key is not behind the lock; the safety net finds it, says so plainly, and it can be taken', async () => {
         setTimedGiftsForTests(true);
         const chain = createDemoChain({ delayMs: 5 });
         chain.setClock(BEFORE);
+        chain.fund(plain.address, 8_888n);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => main(a).textContent!.includes(t('pkg.timed.plain')));
+        expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+        // Nothing to open at the timed place: it has never held anything. The money is at the key's plain address.
+        expect(main(a).querySelector('.tap')).toBeNull();
+        expect(main(a).textContent).toContain(t('pkg.timed.plain'));
+        expect(main(a).textContent).not.toContain('88.88');
+        buttonByText(main(a), t('pkg.open')).click();
+        await flush(12);
+        // An ordinary gift from here on, at the plain address, though the chain's clock has not passed the time.
+        expect(a.root.querySelector('.screen-timed')).toBeNull();
+        await reveal(a);
+        expect(main(a).textContent).toContain('qqw8…ym4e');
+        const home = plainPlace(deriveKey(new Uint8Array(16).fill(7))).address;
+        buttonByText(main(a), t('pkg.take')).click();
+        await flush();
+        type(main(a).querySelector('#th-addr') as HTMLInputElement, home);
+        buttonByText(main(a).querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => main(a).textContent!.includes(t('take.done.title')));
+        expect((await chain.read(home)).xecSats).toBe(8_888n - 185n);
+    });
+
+    it('switched on: a take the network refuses as too early reads "not open yet", keeps the screen, loses nothing, and goes through when tried again later', async () => {
+        setTimedGiftsForTests(true);
+        const chain = createDemoChain({ delayMs: 5 });
+        // Open by the clock this page read.
+        chain.setClock(AFTER);
         chain.fund(timed.address, 8_888n);
         const a = openAt(TIMED_FRAG, chain);
         await flush(12);
@@ -161,17 +182,25 @@ describe('opening a timed link', () => {
         const home = plainPlace(deriveKey(new Uint8Array(16).fill(7))).address;
         buttonByText(main(a), t('pkg.take')).click();
         await flush();
+        // The node that is asked to send it sees an older clock (a node behind, or a block undone): it refuses.
+        chain.setClock(BEFORE);
         type(main(a).querySelector('#th-addr') as HTMLInputElement, home);
         buttonByText(main(a).querySelector('.panel-take') as HTMLElement, t('take.go')).click();
-        await until(() => main(a).textContent!.includes(t('take.err.generic')));
-        // The screens of a timed gift are not built yet: until they are, "not open yet" has no words of its own and
-        // falls to the general sentence. (When it gets its own, this line changes with it.)
-        expect(main(a).textContent).toContain(t('take.err.generic'));
-        // Never "taken home", never "someone else took it".
+        await until(() => main(a).textContent!.includes(t('take.err.early')));
+        expect(main(a).textContent).toContain(t('take.err.early'));
+        // Never the general error, never "taken home", never "someone else took it".
+        expect(main(a).textContent).not.toContain(t('take.err.generic'));
         expect(main(a).textContent).not.toContain(t('take.done.title'));
         expect(main(a).textContent).not.toContain(t('take.lost'));
         expect((await chain.read(timed.address)).xecSats).toBe(8_888n);
         expect((await chain.read(home)).kind).toBe('empty');
+        // The screen is kept: the gift, the panel and its address are where they were, and the same press works later.
+        expect(a.root.querySelector('.screen-timed')).toBeNull();
+        expect((main(a).querySelector('#th-addr') as HTMLInputElement).value).toBe(home);
+        chain.setClock(AFTER);
+        buttonByText(main(a).querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => main(a).textContent!.includes(t('take.done.title')));
+        expect((await chain.read(home)).xecSats).toBe(8_888n - 194n);
     });
 });
 
@@ -218,7 +247,8 @@ describe('the created screens fund only where the written link says the gift is'
     });
 
     it('a timed gift: let go while timed gifts are switched off; switched on, every request names the address of the lock', async () => {
-        // Off, as shipped: even a timed gift whose link and place agree is not offered for funding.
+        // Off: even a timed gift whose link and place agree is not offered for funding.
+        setTimedGiftsForTests(false);
         one(timedLink, timed);
         let root = mount();
         expect(root.querySelector('.screen-created')).toBeNull();
@@ -239,11 +269,14 @@ describe('the created screens fund only where the written link says the gift is'
         stop?.();
 
         // Link and place agree: funded at the `p` address, read and watched there, and remembered with its time.
+        // (A timed gift is funded only by a clock the giver did not set: here it says five hours before the time.)
+        setClockSource(async () => T - 5 * 3600);
         one(timedLink, timed);
         const chain = createDemoChain({ delayMs: 5 });
         const reads = vi.spyOn(chain, 'read');
         root = mount(ctx(chain));
         expect(root.querySelector('.screen-created')).not.toBeNull();
+        await flush();
         fundButton(root)!.click();
         expect(opened).toEqual([fundLinks(timed, 8_888n).web]);
         expect(opened[0]).toContain('ecash:pzzd86xy5rks5vfqz2p9ehum5fu7gam48cff9dea0s?amount=88.88');

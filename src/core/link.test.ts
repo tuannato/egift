@@ -486,15 +486,16 @@ describe('the last field, and the lock time of a timed gift', () => {
     it('a tag this page does not know: the link is refused as one made by a newer page, never read as far as it goes', () => {
         const t = be(T);
         const newer: string[] = [
-            withMore([2, 1, 0]), // an unknown tag alone
+            withMore([3, 1, 0]), // an unknown tag alone
             withMore([0, 0]),
-            withMore([1, 4, ...t, 2, 1, 0]), // after the time
-            withMore([1, 4, ...t, 2]), // whatever shape it has: it is not skipped, so its shape is not this page's business
+            withMore([1, 4, ...t, 3, 1, 0]), // after the time
+            withMore([1, 4, ...t, 3]), // whatever shape it has: it is not skipped, so its shape is not this page's business
             withMore([1, 4, ...t, 0x80, 0]), // no class of tags that may be passed over
             withMore([0x80, 2, 9, 9]),
             withMore([0xff]),
-            withMore([2, 200]),
-            withMore([1, 4, ...t, 2, 1, 0], '1.76.AAECAwQFBgcICQoLDA0ODw.snowbox.aGk.cQ'), // with a wish and a riddle
+            withMore([3, 200]),
+            withMore([1, 4, ...t, 3, 1, 0], '1.76.AAECAwQFBgcICQoLDA0ODw.snowbox.aGk.cQ'), // with a wish and a riddle
+            withMore([1, 4, ...t, 2, 0, 3, 0], '1.72.AAECAwQFBgcICQoLDA0ODw.snowbox.cQ'), // after the two tags this page knows
         ];
         for (const n of newer) {
             expect(readFragment(n), n).toEqual({ kind: 'newer' });
@@ -503,19 +504,57 @@ describe('the last field, and the lock time of a timed gift', () => {
         }
         // "Newer" is only said of what is otherwise a link: with anything else wrong, it is simply not one.
         for (const n of [
-            withMore([2, 1, 0], '1.64.AAECAwQFBgcICQoLDA0OD.snowbox'), // a short secret
-            withMore([2, 1, 0], '1.64.AAECAwQFBgcICQoLDA0ODw.SNOWBOX'),
-            withMore([2, 1, 0], '2.64.AAECAwQFBgcICQoLDA0ODw.snowbox'),
-            withMore([2, 1, 0], '1.68.AAECAwQFBgcICQoLDA0ODw.snowbox'), // a wish announced and missing
-            withMore([2, 1, 0], '1.0.AAECAwQFBgcICQoLDA0ODw.snowbox'),
-            withMore([1, 4, ...be(T + 1), 2, 1, 0]), // a bad time before the unknown tag
-            withMore([2, 1, 0, 1, 4, ...t]).replace(/.$/, '='),
+            withMore([3, 1, 0], '1.64.AAECAwQFBgcICQoLDA0OD.snowbox'), // a short secret
+            withMore([3, 1, 0], '1.64.AAECAwQFBgcICQoLDA0ODw.SNOWBOX'),
+            withMore([3, 1, 0], '2.64.AAECAwQFBgcICQoLDA0ODw.snowbox'),
+            withMore([3, 1, 0], '1.68.AAECAwQFBgcICQoLDA0ODw.snowbox'), // a wish announced and missing
+            withMore([3, 1, 0], '1.0.AAECAwQFBgcICQoLDA0ODw.snowbox'),
+            withMore([1, 4, ...be(T + 1), 3, 1, 0]), // a bad time before the unknown tag
+            withMore([3, 1, 0, 1, 4, ...t]).replace(/.$/, '='),
         ]) {
             expect(readFragment(n), n).toEqual({ kind: 'none' });
         }
         // What readFragment says of the ordinary cases.
         expect(readFragment('#1.0.AAAAAAAAAAAAAAAAAAAAAA.lixi')).toEqual({ kind: 'link', link: { version: 1, secret: new Uint8Array(16), wrapper: 'lixi' } });
         for (const g of ['', '#', 'hello', '#1.0.AAAA.lixi', undefined, null, 42, {}]) expect(readFragment(g as unknown as string)).toEqual({ kind: 'none' });
+    });
+
+    it('tag 0x02, the riddle that waits for the time: no value, and only beside a lock time and a riddle', () => {
+        const t = be(T);
+        const riddled = '1.72.AAECAwQFBgcICQoLDA0ODw.snowbox.cQ';
+        const link: PackageLink = { ...base, riddle: 'q', opensAt: T, riddleWaits: true };
+        const f = fragOf(link);
+        // The same link as without it, with two bytes more in the last field.
+        expect('#' + f).toBe(withMore([1, 4, ...t, 2, 0], riddled));
+        expect(decodeFragment(f)).toEqual(link);
+        expect(fragOf(decodeFragment(f)!)).toBe(f);
+        // Absent: no such field at all, and the text a timed riddle link always had.
+        const any = decodeFragment(withMore([1, 4, ...t], riddled))!;
+        expect('riddleWaits' in any).toBe(false);
+        expect('#' + fragOf(any)).toBe(withMore([1, 4, ...t], riddled));
+        // With a spot, and behind one link for several: it rides along and changes nothing else.
+        const spot = new Uint8Array(20).fill(7);
+        for (const extra of [{ spot }, { many: true as const }, { many: true as const, spots: [spot, new Uint8Array(20).fill(8)] }]) {
+            const l: PackageLink = { ...base, riddle: 'q', opensAt: T, riddleWaits: true, ...extra };
+            expect(decodeFragment(fragOf(l))).toEqual(l);
+        }
+        // It changes no address: the two links name the same time, and nothing else of a place is in a link.
+        expect(decodeFragment(f)!.opensAt).toBe(any.opensAt);
+        for (const bad of [
+            withMore([1, 4, ...t, 2, 0]), // a time and no riddle
+            withMore([2, 0], riddled), // a riddle and no time
+            withMore([2, 0]),
+            withMore([2, 0, 1, 4, ...t], riddled), // out of order
+            withMore([1, 4, ...t, 2, 1, 0], riddled), // a value
+            withMore([1, 4, ...t, 2], riddled), // no length
+            withMore([1, 4, ...t, 2, 0, 2, 0], riddled), // twice
+            withMore([1, 4, ...t, 2, 200], riddled),
+        ]) {
+            expect(readFragment(bad), bad).toEqual({ kind: 'none' });
+        }
+        expect(() => encodeLink({ ...base, opensAt: T, riddleWaits: true }, origin)).toThrow();
+        expect(() => encodeLink({ ...base, riddle: 'q', riddleWaits: true }, origin)).toThrow();
+        expect(() => encodeLink({ ...base, riddle: 'q', opensAt: T, riddleWaits: false as unknown as true }, origin)).toThrow();
     });
 
     it('decode(encode(x)) = x and encode(decode(s)) = s, with and without a time, and no mutated link ever throws', () => {
@@ -539,6 +578,8 @@ describe('the last field, and the lock time of a timed gift', () => {
                 ...(riddle && many && r() < 0.6 ? { spots: Array.from({ length: 2 + Math.floor(r() * 8) }, () => bytes(20)) } : {}),
                 ...(r() < 0.6 ? { opensAt: T_FIRST + 60 * Math.floor(r() * ((T_LAST - T_FIRST) / 60 + 1)) } : {}),
             };
+            // Half of the timed riddles wait for the time.
+            if (link.riddle !== undefined && link.opensAt !== undefined && r() < 0.5) (link as { riddleWaits?: true }).riddleWaits = true;
             const f = fragOf(link);
             const back = decodeFragment(f);
             expect(back, f).toEqual(link);

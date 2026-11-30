@@ -29,7 +29,7 @@ async function toCreate(): Promise<void> {
 }
 
 describe('the three options on the create step', () => {
-    it('are three buttons, each closed; a press opens its panel in the button\'s place, and the others stay below', async () => {
+    it('are buttons, each closed (a fourth sets a time); a press opens its panel in the button\'s place, and the others stay below', async () => {
         await toCreate();
         for (const id of ['people', 'token', 'riddle']) {
             expect(btn(id).hidden).toBe(false);
@@ -47,6 +47,10 @@ describe('the three options on the create step', () => {
         expect(order.indexOf(panel('riddle'))).toBeLessThan(order.indexOf($('.opt-btns')));
         btn('people').click();
         btn('token').click();
+        // The fourth option, a time, is still closed: its button is the one left.
+        expect($('.opt-btns').hidden).toBe(false);
+        expect(btn('timed').hidden).toBe(false);
+        btn('timed').click();
         expect($('.opt-btns').hidden).toBe(true);
         // Nothing here has made a key.
         expect(getMade()).toBeNull();

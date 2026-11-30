@@ -31,6 +31,9 @@ export function errorText(code: SweepErrorCode | ChainErrorCode): string {
             return t('take.lost');
         case 'disagree':
             return t('take.err.disagree');
+        case 'early':
+            // A timed gift the network does not let go yet: never an error to be alarmed by, never "lost".
+            return t('take.err.early');
         default:
             return t('take.err.generic');
     }
@@ -67,6 +70,8 @@ export interface TakeHomeOpts {
     state: PackageState;
     /** The token that goes home with the XEC, in the same transaction; null or absent: XEC only. */
     tokenId?: string | null;
+    /** The other places of the same link (a timed gift's plain address, or the reverse): never a destination. */
+    avoid?: readonly string[];
     /** True while a send is in flight or unsettled: the screen stops re-reading and hides the other actions. */
     onBusy(busy: boolean): void;
     /** The gift arrived and the network settled it. `left` > 0: coins remain for another round. `tokenLeft`: a token is still at the package. */
@@ -133,6 +138,11 @@ export function takeHolds(address: string): boolean {
     return !!s && (s.phase === 'working' || s.phase === 'pending' || s.phase === 'done');
 }
 
+/** This tab pressed take-home for this package, and another transaction won. Memory only: a reload does not know. */
+export function takeLost(address: string): boolean {
+    return takes.get(address)?.phase === 'lost';
+}
+
 function session(address: string): TakeSession {
     let s = takes.get(address);
     if (!s) {
@@ -196,7 +206,7 @@ function run(s: TakeSession, o: TakeHomeOpts, timed: boolean): void {
         s.view?.paint();
     };
     const onSent = s.onSent;
-    track(takeHome({ chain: o.chain, key: o.key, place: o.place, to: s.sweptTo, marker: null, tokenId: wanted, onSent })).then(settle, () =>
+    track(takeHome({ chain: o.chain, key: o.key, place: o.place, to: s.sweptTo, marker: null, tokenId: wanted, onSent, ...(o.avoid ? { avoid: o.avoid } : {}) })).then(settle, () =>
         settle({ kind: 'error', code: 'offline', message: '' }),
     );
 }
@@ -270,8 +280,12 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
         } catch {
             ok = false;
         }
+        // One of the gift's own addresses: it would only move from one of its places to another.
+        const spell = (a: string): string => (a.trim().toLowerCase().includes(':') ? a.trim().toLowerCase() : 'ecash:' + a.trim().toLowerCase());
+        const own = ok && [o.place.address, ...(o.avoid ?? [])].some(a => spell(a) === spell(to));
+        if (own) ok = false;
         if (!ok) {
-            msg.textContent = t('take.addr.bad');
+            msg.textContent = t(own ? 'take.addr.own' : 'take.addr.bad');
             msg.classList.add('field-msg--bad');
             return;
         }

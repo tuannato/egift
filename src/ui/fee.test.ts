@@ -207,7 +207,8 @@ describe('the network fee, for whoever opens the gift', () => {
         chain.steal(key.address);
         await flush(12);
         const text = main(app!).textContent!;
-        expect(text).toContain(t('pkg.taken'));
+        // Seen there by this tab and then gone without a press here: said as taken from somewhere else just now.
+        expect(text).toContain(t('pkg.taken.elsewhere'));
         expect(text).toContain(WISH);
         expect(text).toContain(t('gift.ref.label'));
     });

@@ -82,6 +82,8 @@ export const SAFETY_KEYS: readonly Key[] = [
     'link.card.warn',
     'link.manual',
     'created.startover.unsaved',
+    'pkg.timed.safety',
+    'create.timed.warn',
 ];
 
 /** The languages whose tables carry every safety key, in switch order. */

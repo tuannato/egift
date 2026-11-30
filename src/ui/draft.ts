@@ -31,7 +31,11 @@ export const draft = {
     /** The rows' amounts as they stood when "token only" fixed them at the least amount, to put back when it is switched off. */
     peopleWas: null as { amounts: string[]; split: 'even' | 'random' | null } | null,
     /** The options open on the create step, in the order they were opened: their panels stand in that order. */
-    optOrder: [] as ('people' | 'token' | 'riddle')[],
+    optOrder: [] as ('people' | 'token' | 'riddle' | 'timed')[],
+    /** "Open at a set time" is on; `when` is what stands in its date-and-time field; `riddleWaits` the giver's choice that a riddle is asked only once the time has come. */
+    timedOn: false,
+    when: '',
+    riddleWaits: false,
 };
 
 /** The wrapper the shop handed over (or the last one picked on the create step). */

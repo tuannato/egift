@@ -11,7 +11,7 @@ import { prefersReducedMotion } from './stageCard';
 import { isBusy, onBusyChange } from './busy';
 import { mountHome } from './screens/home';
 import { timedGifts } from '../core/gate';
-import { decodeFragment } from '../core/link';
+import { readFragment } from '../core/link';
 import { ambientLayer } from './ambient';
 import { destroyCapsules } from './capsule';
 import { startLight } from './light';
@@ -20,7 +20,8 @@ import { applyTheme } from './theme';
 import { svg } from './dom';
 import type { PackageLink } from '../core';
 
-type Route = { kind: 'home' } | { kind: 'create' } | { kind: 'created' } | { kind: 'package'; link: PackageLink | null };
+/** `newer`: a gift link that carries something only a later page knows (`readFragment`). */
+type Route = { kind: 'home' } | { kind: 'create' } | { kind: 'created' } | { kind: 'package'; link: PackageLink | null | 'newer' };
 
 function hasFragment(): boolean {
     return location.hash.length > 1;
@@ -45,16 +46,18 @@ async function copyText(text: string): Promise<boolean> {
 export interface Screens {
     mountCreate(root: HTMLElement, ctx: Ctx): Dispose;
     mountCreated(root: HTMLElement, ctx: Ctx): Dispose;
-    mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | null): Dispose;
+    mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | null | 'newer'): Dispose;
 }
 export type ScreenSource = Screens | (() => Promise<Screens>);
 
-function linkFromHash(hash: string): PackageLink | null {
+function linkFromHash(hash: string): PackageLink | null | 'newer' {
     try {
-        const link = decodeFragment(hash);
-        // A timed gift while timed gifts are switched off (`core/gate.ts`): the page has no screen for it yet, so
-        // it is refused here, before any screen is fetched, like a link that cannot be read.
-        return link !== null && link.opensAt !== undefined && !timedGifts() ? null : link;
+        const r = readFragment(hash);
+        // Made by a newer page: said as that, and never read as far as this page can.
+        if (r.kind !== 'link') return r.kind === 'newer' ? 'newer' : null;
+        // A timed gift while timed gifts are switched off (`core/gate.ts`): refused here, before any screen is
+        // fetched, like a link that cannot be read.
+        return r.link.opensAt !== undefined && !timedGifts() ? null : r.link;
     } catch {
         return null;
     }

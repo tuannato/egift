@@ -63,6 +63,25 @@ const heavyAll = heavyOwn + signingFiles.reduce((s, f) => s + gzFile(f), 0);
 // The signing core must stay out of what the shop fetches, and must not lean on a file that changes with the page.
 if (eager.some(f => /\/(?:heavy|signing)-/.test(f))) fail.push('the shop fetches the heavy piece at once');
 for (const f of signingFiles) if (/import\s*(?:[^"']*from\s*)?["']\.\//.test(readFileSync(`dist/assets/${f}`, 'utf8').slice(0, 2000))) fail.push('signing core: it imports another file, so it changes when that file does');
+// The recovery tool is one file of its own (`scripts/recover-page.mjs`): a download, never part of what a page
+// fetches, so it is weighed with none of the pieces above. It must stand alone, and the app must name it in one
+// place only: the funding step's download button, which is in the heavy piece. Anything else that names it (a page
+// that links or fetches it, the shop, a share page) fails the build.
+const RECOVER = 'egift-recover.html';
+if (!existsSync(`dist/${RECOVER}`)) fail.push('recovery tool: dist/egift-recover.html is missing');
+else {
+    const tool = readFileSync(`dist/${RECOVER}`, 'utf8');
+    // Everything of the page but its script: no second file is asked for.
+    const page = tool.slice(0, tool.indexOf('<script type="module">'));
+    if (/<script[^>]*\bsrc=|<link\b|<img\b|<iframe\b|\burl\(|@import/i.test(page) || /<script[^>]*\bsrc=/i.test(tool.slice(tool.lastIndexOf('</script>')))) fail.push('recovery tool: it asks for another file');
+    if (!/<script type="module">[\s\S]{100000,}<\/script>/.test(tool)) fail.push('recovery tool: its script is not inside it');
+    const naming = walk('dist')
+        .filter(f => /\.(?:html|js|css|json|txt|webmanifest)$/.test(f) && !f.endsWith(RECOVER))
+        .map(f => [f, readFileSync(f, 'utf8').split('egift-recover').length - 1])
+        .filter(([, n]) => n > 0);
+    const ok = naming.length === 1 && /[\\/]assets[\\/]heavy-[^\\/]+\.js$/.test(naming[0][0]) && naming[0][1] === 1;
+    if (!ok) fail.push(`recovery tool: named outside the one download button (${naming.map(([f, n]) => `${f} x${n}`).join(', ') || 'nowhere'})`);
+}
 const rules = readFileSync('dist/_headers', 'utf8').split('\n').filter(l => /^\/\S*$/.test(l)).length;
 const files = walk('dist');
 const lines = [
