@@ -40,6 +40,7 @@ export const de: Record<keyof typeof vi, string> = {
     'create.fee.on': "Du zahlst {total} XEC ein. Der Empfänger bekommt etwa {amount} XEC ins Wallet; die übrigen {fee} XEC sind die Netzwerkgebühr, die du für ihn zahlst.",
     'create.fee.toggle': "Ich zahle die Netzwerkgebühr für den Empfänger (+{fee} XEC)",
     'create.fee.token': "Das Geschenk enthält auch einen Token oder ein NFT (die Netzwerkgebühr beim Holen ins Wallet ist dann höher)",
+    'create.token.next': "Den Token schickst du im nächsten Schritt in das Geschenk, nachdem es erstellt ist.",
     'created.step2.body.fee': "Zahle genau {amount} XEC aus deinem Cashtab-Wallet in das Geschenk ein: {gift} XEC sind das Geschenk, etwa {fee} XEC sind die Netzwerkgebühr, die du für den Empfänger zahlst. Zahle alles auf einmal ein: Mehrere Einzahlungen machen die Gebühr höher.",
     'created.tok.feenote': "Mit einem Token steigt die Netzwerkgebühr beim Holen ins Wallet auf etwa {fee} XEC. Der Empfänger bekommt also weniger XEC als oben berechnet.",
     'pkg.net': "Ins Wallet geholt sind das etwa {net} XEC (nach {fee} XEC Netzwerkgebühr).",

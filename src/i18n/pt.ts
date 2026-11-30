@@ -40,6 +40,7 @@ export const pt: Record<keyof typeof vi, string> = {
     'create.fee.on': "Você vai depositar {total} XEC. Quem recebe vai ficar com cerca de {amount} XEC na carteira; os outros {fee} XEC são a taxa de rede que você paga por essa pessoa.",
     'create.fee.toggle': "Eu pago a taxa de rede por quem recebe (+{fee} XEC)",
     'create.fee.token': "O presente também vai levar um token ou um NFT (a taxa de rede para levar para a carteira é maior)",
+    'create.token.next': "Você envia o token para o presente no próximo passo, depois de criá-lo.",
     'created.step2.body.fee': "Envie exatamente {amount} XEC ao presente a partir da sua carteira Cashtab: {gift} XEC são o presente, cerca de {fee} XEC são a taxa de rede que você paga por quem recebe. Deposite de uma vez só: depositar em vários pagamentos deixa a taxa mais alta.",
     'created.tok.feenote': "Com um token, a taxa de rede para levar para a carteira sobe para cerca de {fee} XEC, então quem recebe fica com menos XEC do que o calculado acima.",
     'pkg.net': "Levado para uma carteira, isto dá cerca de {net} XEC (depois de {fee} XEC de taxa de rede).",

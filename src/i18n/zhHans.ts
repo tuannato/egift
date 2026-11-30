@@ -40,6 +40,7 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'create.fee.on': "你将存入 {total} XEC。收礼人的钱包将得到约 {amount} XEC；其余 {fee} XEC 是你替对方付的网络手续费。",
     'create.fee.toggle': "我替收礼人付网络手续费（+{fee} XEC）",
     'create.fee.token': "礼物还会带一个代币或 NFT（领到钱包时的网络手续费更高）",
+    'create.token.next': "创建之后，你在下一步把代币发送到礼物里。",
     'created.step2.body.fee': "从你的 Cashtab 钱包向礼物存入正好 {amount} XEC：{gift} XEC 是礼物，约 {fee} XEC 是你替收礼人付的网络手续费。请一次存够：分几次存，手续费会更高。",
     'created.tok.feenote': "带上代币后，领到钱包时的网络手续费会升到约 {fee} XEC，所以收礼人得到的 XEC 会比上面算的少。",
     'pkg.net': "领到钱包后约为 {net} XEC（已扣 {fee} XEC 网络手续费）。",

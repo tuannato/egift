@@ -170,6 +170,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     });
     /** What the giver funds: the gift, plus the recipient's fee when the giver pays it. */
     const funded = (sats: bigint): bigint => (draft.coverFee && !draft.tokenOnly ? sats + fee() : sats);
+    // Where the token comes from is said in the panel itself. (The "token only" note says it too, so this one steps aside for it.)
+    const tokenNext = h('p', { class: 'note' }, t('create.token.next'));
     const tokenOnlyNote = h('p', { class: 'note', hidden: true }, t('create.tokenonly.note', { min: formatXec(FLOOR_SATS, lang) }));
 
     // ---- Wish ----
@@ -284,6 +286,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         },
         tokRow,
         tokenOnlyRow,
+        tokenNext,
         tokenOnlyNote,
     );
     const riddlePanel = optPanel(
@@ -472,6 +475,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         amountMsg.hidden = multi;
         tokenOnlyBtn.setAttribute('aria-pressed', String(draft.tokenOnly));
         tokenOnlyNote.hidden = !draft.tokenOnly;
+        tokenNext.hidden = draft.tokenOnly;
         // An ordinary gift says what arrives. (A token-only gift's XEC is all fee; its own note says so.)
         const showFee = !draft.tokenOnly && (multi ? rowSats !== null : sats !== null);
         // Several gifts always say what they come to, token only or not: the giver funds them in one payment.
@@ -1271,6 +1275,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 { class: 'confirm-step', role: 'group', 'aria-label': t('create.confirm.title') },
                 label(t('create.confirm.title')),
                 h('p', { class: 'confirm-body' }, t('create.confirm.body', { amount: formatXec(sats, lang), wrapper: name })),
+                // The figure is what will be paid in: when the giver covers the fee it is more than what was typed, and says why.
+                covered > 0n ? h('p', { class: 'confirm-ans' }, t('people.confirm.fee', { fee: formatXec(covered, lang) })) : null,
                 hold,
                 back,
             ),

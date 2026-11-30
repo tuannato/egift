@@ -229,7 +229,8 @@ describe('package screen', () => {
             await flush();
             expect(main(app!).textContent).toContain(t('pkg.empty.scam'));
             expect(main(app!).textContent).toContain(t('pkg.empty'));
-            expect(main(app!).querySelectorAll('button')).toHaveLength(0);
+            // The one thing to press looks at the gift again; nothing here pays, funds or sends.
+            expect([...main(app!).querySelectorAll('button')].map(b => b.textContent)).toEqual([t('take.check')]);
             expect(main(app!).querySelectorAll('a')).toHaveLength(0);
             app!.stop();
         }

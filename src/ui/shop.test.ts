@@ -543,7 +543,7 @@ describe('a riddle link that names where the gift is', () => {
         expect(app.root.querySelector<HTMLElement>('.many-left')?.hidden ?? true).toBe(true);
     });
 
-    it('a gift already taken, or not funded yet, says so before any answer: no field, no button, the warning', async () => {
+    it('a gift already taken, or not funded yet, says so before any answer: no field, no way to pay, the warning', async () => {
         for (const [state, title, next] of [['taken', 'pkg.taken', 'pkg.taken.next'], ['unfunded', 'pkg.empty', 'pkg.empty.next']] as const) {
             resetPage('en');
             const chain = createDemoChain();
@@ -558,7 +558,9 @@ describe('a riddle link that names where the gift is', () => {
             expect(main(app).querySelector('h1')?.textContent).toBe(t(title));
             expect(main(app).textContent).not.toContain(t('pkg.riddle.title'));
             expect(main(app).textContent?.split(t(title))).toHaveLength(2);
-            expect(main(app).querySelector('.riddle-form, input, button, a')).toBeNull();
+            expect(main(app).querySelector('.riddle-form, input, a')).toBeNull();
+            // Taken: nothing to press. Not funded yet: one press that looks again, and nothing that pays or sends.
+            expect([...main(app).querySelectorAll('button')].map(b => b.textContent)).toEqual(state === 'unfunded' ? [t('take.check')] : []);
             expect(main(app).querySelectorAll('.scam')).toHaveLength(1);
             expect(main(app).textContent).toContain(t('pkg.recovery'));
             expect(main(app).textContent).not.toContain('What says meow?');

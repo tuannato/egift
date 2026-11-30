@@ -40,6 +40,7 @@ export const en: Record<keyof typeof vi, string> = {
     'create.fee.on': 'You will fund {total} XEC. The recipient will get about {amount} XEC in their wallet; the other {fee} XEC is the network fee you pay for them.',
     'create.fee.toggle': 'I pay the network fee for the recipient (+{fee} XEC)',
     'create.fee.token': 'The gift will also carry a token or an NFT (the network fee for taking it home is higher)',
+    'create.token.next': "You send the token into the gift at the next step, after it is created.",
     'created.step2.body.fee': 'Send exactly {amount} XEC to the gift from your Cashtab wallet: {gift} XEC is the gift, about {fee} XEC is the network fee you pay for the recipient. Fund it in one go: funding in several payments makes the fee higher.',
     'created.tok.feenote': 'With a token the network fee for taking it home rises to about {fee} XEC, so the recipient gets less XEC than worked out above.',
     'pkg.net': 'Taken to a wallet, this comes to about {net} XEC (after {fee} XEC of network fee).',

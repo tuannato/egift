@@ -458,10 +458,11 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             return;
         }
         // The form is taken off the page, not hidden: there is nothing here to press.
-        slot.replaceChildren(
-            h('p', { class: 'riddle-gone', role: 'status' }, t(kind === 'taken' ? 'pkg.taken.next' : 'pkg.empty.next')),
-            h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')),
-        );
+        const gone: HTMLElement[] = [h('p', { class: 'riddle-gone', role: 'status' }, t(kind === 'taken' ? 'pkg.taken.next' : 'pkg.empty.next'))];
+        // Not funded yet: the page looks again by itself for a while and then stops. A press looks at once, any time.
+        if (kind === 'empty') gone.push(h('div', null, h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => void (link.many === true ? countLeft() : lookAhead()) }, t('take.check'))));
+        gone.push(h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')));
+        slot.replaceChildren(...gone);
     };
     /** The wrapper's pictures, asked for ahead of the answer and held so that the browser keeps them. */
     const warmed: HTMLImageElement[] = [];
@@ -1267,6 +1268,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                     onclick: () => {
                         setPanel(panel === kind ? null : kind);
                         renderBelow();
+                        // The pressed button is drawn again, so the focus would fall to the top of the page. It goes to
+                        // the panel's title, not to a field: no keyboard comes up on a phone.
+                        if (panel === kind) (below.querySelector('.panel-title[tabindex]') as HTMLElement | null)?.focus({ preventScroll: true });
                     },
                 },
                 label,
@@ -1337,7 +1341,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             'button',
             {
                 type: 'button',
-                class: 'btn btn-secondary',
+                class: 'btn btn-quiet btn-small btn-back',
                 onclick: () => {
                     removeKept(rec.ref);
                     paintKept();
@@ -1364,7 +1368,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         return h('div', { class: 'stack keep-box' }, h('p', { class: 'label' }, t('kept.title')), h('p', null, t('kept.body')),
             // Said plainly when the words are left out of the record.
             link.wish && rec.wish === undefined ? h('p', { class: 'note' }, t('kept.wish.left')) : null,
-            h('div', { class: 'btn-col' }, file, here, undo), said, h('label', { class: 'check' }, auto, h('span', null, t('keep.auto'))),
+            // What was done comes first; the way to undo it follows, quietly.
+            said, h('div', { class: 'btn-col' }, file, here, undo), h('label', { class: 'check' }, auto, h('span', null, t('keep.auto'))),
             fold(t('kept.warn.sum'), { id: 'pkg.kept.warn' }, h('p', { class: 'note' }, t('kept.warn'))));
     }
 
@@ -1527,6 +1532,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             below.append(
                 h('p', { class: 'state-title' }, t('pkg.empty')),
                 h('p', { class: 'state-next' }, t('pkg.empty.next')),
+                // The giver may be funding it this minute: a press looks again, without a reload of the page.
+                h('div', null, h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => { loading = true; renderBelow(); void load(true); } }, t('take.check'))),
                 h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')),
             );
             if (state.hasToken) below.append(h('p', { class: 'note token' }, t('pkg.token')));

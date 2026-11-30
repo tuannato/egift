@@ -40,6 +40,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'create.fee.on': "{total} XEC를 입금하게 돼요. 받는 사람의 지갑에는 약 {amount} XEC가 들어가고, 나머지 {fee} XEC는 받는 사람 대신 내는 네트워크 수수료예요.",
     'create.fee.toggle': "받는 사람의 네트워크 수수료를 내가 낼게요 (+{fee} XEC)",
     'create.fee.token': "선물에 토큰 또는 NFT도 함께 넣어요 (지갑으로 가져갈 때 네트워크 수수료가 더 높아요)",
+    'create.token.next': "토큰은 선물을 만든 뒤 다음 단계에서 선물에 보내요.",
     'created.step2.body.fee': "Cashtab 지갑에서 선물에 정확히 {amount} XEC를 보내 주세요. {gift} XEC는 선물이고, 약 {fee} XEC는 받는 사람 대신 내는 네트워크 수수료예요. 한 번에 입금해 주세요. 여러 번에 나눠 입금하면 수수료가 더 높아져요.",
     'created.tok.feenote': "토큰이 있으면 지갑으로 가져갈 때 네트워크 수수료가 약 {fee} XEC로 올라서, 받는 사람이 받는 XEC는 위에서 계산한 것보다 적어져요.",
     'pkg.net': "지갑으로 가져가면 약 {net} XEC가 돼요 (네트워크 수수료 {fee} XEC를 뺀 금액).",

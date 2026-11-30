@@ -40,6 +40,7 @@ export const fr: Record<keyof typeof vi, string> = {
     'create.fee.on': "Vous verserez {total} XEC. Le destinataire recevra environ {amount} XEC dans son portefeuille ; les {fee} XEC restants sont les frais de réseau que vous payez pour lui.",
     'create.fee.toggle': "Je paie les frais de réseau pour le destinataire (+{fee} XEC)",
     'create.fee.token': "Le cadeau contiendra aussi un jeton ou un NFT (les frais de réseau pour le récupérer sont plus élevés)",
+    'create.token.next': "Tu envoies le jeton dans le cadeau à l'étape suivante, une fois le cadeau créé.",
     'created.step2.body.fee': "Envoyez exactement {amount} XEC au cadeau depuis votre portefeuille Cashtab : {gift} XEC sont le cadeau, environ {fee} XEC sont les frais de réseau que vous payez pour le destinataire. Alimentez-le en une seule fois : en plusieurs versements, les frais sont plus élevés.",
     'created.tok.feenote': "Avec un jeton, les frais de réseau pour le récupérer montent à environ {fee} XEC ; le destinataire reçoit donc moins de XEC que le calcul ci-dessus.",
     'pkg.net': "Récupéré dans un portefeuille, cela fait environ {net} XEC (après {fee} XEC de frais de réseau).",

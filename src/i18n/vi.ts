@@ -38,6 +38,7 @@ export const vi = {
     'create.fee.on': 'Bạn sẽ nạp {total} XEC. Người nhận sẽ được khoảng {amount} XEC khi mang về ví; {fee} XEC còn lại là phí mạng lưới bạn trả thay họ.',
     'create.fee.toggle': 'Tôi trả luôn phí mạng lưới cho người nhận (+{fee} XEC)',
     'create.fee.token': 'Quà sẽ kèm token hoặc NFT (phí mạng lưới khi mang về cao hơn)',
+    'create.token.next': "Bạn gửi token vào quà ở bước sau, sau khi tạo.",
     'created.step2.body.fee': 'Nạp đúng {amount} XEC vào gói quà từ ví Cashtab của bạn: {gift} XEC là quà, khoảng {fee} XEC là phí mạng lưới bạn trả thay người nhận. Nạp một lần cho đủ: nạp làm nhiều lần thì phí cao hơn.',
     'created.tok.feenote': 'Thêm token thì phí mạng lưới khi mang về tăng lên khoảng {fee} XEC, nên người nhận sẽ được ít XEC hơn số đã tính ở trên.',
     'pkg.net': 'Mang về ví sẽ được khoảng {net} XEC (đã trừ {fee} XEC phí mạng lưới).',

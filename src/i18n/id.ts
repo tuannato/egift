@@ -40,6 +40,7 @@ export const id: Record<keyof typeof vi, string> = {
     'create.fee.on': "Anda akan mengisi {total} XEC. Penerima akan mendapat sekitar {amount} XEC di dompetnya; {fee} XEC sisanya adalah biaya jaringan yang Anda bayarkan untuknya.",
     'create.fee.toggle': "Saya yang membayar biaya jaringan untuk penerima (+{fee} XEC)",
     'create.fee.token': "Hadiah ini juga akan membawa token atau NFT (biaya jaringan untuk membawanya ke dompet lebih tinggi)",
+    'create.token.next': "Kamu mengirim token ke hadiah di langkah berikutnya, setelah hadiah dibuat.",
     'created.step2.body.fee': "Kirim tepat {amount} XEC ke hadiah dari dompet Cashtab Anda: {gift} XEC adalah hadiahnya, sekitar {fee} XEC adalah biaya jaringan yang Anda bayarkan untuk penerima. Isi sekaligus: mengisi dalam beberapa kali pembayaran membuat biayanya lebih tinggi.",
     'created.tok.feenote': "Dengan token, biaya jaringan untuk membawanya ke dompet naik menjadi sekitar {fee} XEC, sehingga penerima mendapat XEC lebih sedikit daripada hitungan di atas.",
     'pkg.net': "Jika dibawa ke dompet, jumlahnya menjadi sekitar {net} XEC (setelah dipotong biaya jaringan {fee} XEC).",

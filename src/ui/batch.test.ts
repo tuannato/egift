@@ -566,7 +566,9 @@ describe('a shared link whose gifts are not there', () => {
         expect(text()).not.toContain(t('pkg.many.none.short'));
         expect(pill().hidden).toBe(true);
         expect(pill().dataset.none).not.toBe('yes');
-        expect(app.root.querySelector('main')!.querySelector('.riddle-form, input, button')).toBeNull();
+        expect(app.root.querySelector('main')!.querySelector('.riddle-form, input')).toBeNull();
+        // Only a press that looks again.
+        expect([...app.root.querySelector('main')!.querySelectorAll('button')].map(b => b.textContent)).toEqual([t('take.check')]);
         expect(app.root.querySelectorAll('main .scam')).toHaveLength(1);
         // A later look shows nothing while it asks.
         const read = vi.fn(chain.read.bind(chain));

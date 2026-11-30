@@ -40,6 +40,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'create.fee.on': "あなたが入金するのは {total} XEC です。受け取る人のウォレットには約 {amount} XEC が届き、残りの {fee} XEC はあなたが代わりに払うネットワーク手数料です。",
     'create.fee.toggle': "受け取る人の分のネットワーク手数料も払う(+{fee} XEC)",
     'create.fee.token': "ギフトにトークンまたは NFT も付ける(ウォレットに移すときのネットワーク手数料が高くなります)",
+    'create.token.next': "トークンは、ギフトを作成したあと、次のステップでギフトに送ります。",
     'created.step2.body.fee': "Cashtab ウォレットからギフトにちょうど {amount} XEC を送ってください。{gift} XEC がギフトで、約 {fee} XEC は受け取る人の代わりに払うネットワーク手数料です。1 回でまとめて入金してください。何回かに分けると手数料が高くなります。",
     'created.tok.feenote': "トークンを付けると、ウォレットに移すときのネットワーク手数料が約 {fee} XEC に上がるため、受け取る人に届く XEC は上の計算より少なくなります。",
     'pkg.net': "ウォレットに移すと約 {net} XEC になります(ネットワーク手数料 {fee} XEC を引いた後)。",

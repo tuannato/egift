@@ -224,6 +224,8 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
     const go = h('button', { type: 'button', class: 'btn btn-primary', disabled: true }, t('take.go'));
     // Why the button cannot be pressed yet, in one short line under it.
     const goWhy = h('p', { class: 'btn-reason' }, t('take.need.addr'));
+    // The title can take the focus (not the tab order): the panel opens on it, so a screen reader starts here.
+    const title = h('h2', { class: 'panel-title', tabindex: '-1' }, t('take.title'));
     const result = h('div', { class: 'result', role: 'status', 'aria-live': 'polite', tabindex: '-1' });
     const form = h('div', { class: 'stack' });
 
@@ -395,6 +397,8 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
                 result.focus({ preventScroll: true });
             }, 0);
         const busy = s.phase === 'working';
+        // "Take it home" is something to do: once it is done the heading would read as a task still open.
+        title.hidden = s.phase === 'done';
         form.hidden = !(s.phase === 'form' || s.phase === 'error');
         input.disabled = busy;
         paste.disabled = busy;
@@ -489,5 +493,5 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
     s.view = { o, paint };
     if (s.phase === 'form' && s.draft.trim() !== '') validate();
     paint();
-    return h('div', { class: 'panel stack panel-take' }, h('h2', { class: 'panel-title' }, t('take.title')), form, result);
+    return h('div', { class: 'panel stack panel-take' }, title, form, result);
 }

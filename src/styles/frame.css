@@ -467,6 +467,8 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 .result > * + * { margin-top: var(--s4); }
 /* The result takes the focus when a take fails, to be read out; it is not a control and draws no ring. */
 .result:focus { outline: none; }
+/* A panel's title takes the focus when the panel opens, for a screen reader's sake: nothing to show for it. */
+.panel-title:focus { outline: none; }
 .done > * + * { margin-top: var(--s4); }
 .done-head { display: flex; align-items: center; gap: var(--s3); }
 .done-mark { color: var(--ok); font: 700 var(--t22) / 1 var(--display); }
