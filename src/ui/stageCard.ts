@@ -22,13 +22,7 @@ export function prefersReducedMotion(): boolean {
     }
 }
 
-/**
- * How much of a wrapper's parallax a gift screen plays. There the pointer is at work in the capsule beside the scene
- * (an address, a button), and a scene that followed it all the way pulled the eye from what was being read.
- */
-export const CALM_PARALLAX = 0.3;
-
-export function stageCard(def: WrapperDef | undefined, opts: { onReveal?: () => void; still?: boolean; calm?: boolean } = {}): StageCard {
+export function stageCard(def: WrapperDef | undefined, opts: { onReveal?: () => void; still?: boolean } = {}): StageCard {
     const host = h('div', { class: 'stage', 'aria-hidden': 'true' });
     const overlay = h('div', { class: 'stage-overlay' });
     const el = h('div', { class: 'stage-card' }, host, overlay);
@@ -42,7 +36,6 @@ export function stageCard(def: WrapperDef | undefined, opts: { onReveal?: () => 
                 assetQuery: artQuery(def.id),
                 reducedMotion: opts.still === true || prefersReducedMotion(),
                 onReveal: opts.onReveal,
-                ...(opts.calm === true ? { parallax: CALM_PARALLAX } : {}),
             });
         } catch {
             handle = null;

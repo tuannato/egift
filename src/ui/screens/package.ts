@@ -168,7 +168,7 @@ function invalidPage(root: HTMLElement, ctx: Ctx): Dispose {
 function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: (key: PackageKey) => void): Dispose {
     // Every locked gift wears the same wrapper before the answer, a lock: the giver's own comes after it.
     const def = LOCK_WRAPPER;
-    const card = stageCard(def, { calm: true });
+    const card = stageCard(def);
     let disposed = false;
     let working = false;
     // Where the gift is, when the link says. Nobody signs a link: this is only ever used to look, and an answer's
@@ -590,7 +590,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
     if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part);
     if (ENTITLED.has(paidFor(key.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part);
     const fallback = wrapperById(DEFAULT_WRAPPER);
-    const card = stageCard(fallback, { calm: true });
+    const card = stageCard(fallback);
     root.append(
         h(
             'section',
@@ -841,7 +841,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         destroyCapsules();
         clear(root);
         screen = kind;
-        const card = stageCard(free, { calm: true });
+        const card = stageCard(free);
         root.append(h('section', { class: 'screen screen-package' }, layout({ kind: 'package', plate: plate(card, free), body })));
         inner = () => card.destroy();
     };
@@ -1067,7 +1067,6 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     }
 
     const card = stageCard(def, {
-        calm: true,
         onReveal: () => {
             revealed = true;
             if (state) renderBelow();

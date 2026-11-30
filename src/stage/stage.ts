@@ -60,9 +60,7 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
             return false;
         }
     })();
-    // The share of the parallax this screen asked for; anything that is not a number from 0 to 1 is the whole of it.
-    const sway = typeof opts.parallax === 'number' && opts.parallax >= 0 && opts.parallax <= 1 ? opts.parallax : 1;
-    const hasDepth = !reduced && !touch && sway > 0 && def.layers.some(l => (l.depth ?? 0) > 0);
+    const hasDepth = !reduced && !touch && def.layers.some(l => (l.depth ?? 0) > 0);
 
     const root = doc.createElement('div');
     root.className = 'stage';
@@ -173,7 +171,7 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
             const o = idle[layer.id];
             const el = els.get(layer.id)!;
             const d = hasDepth ? (layer.depth ?? 0) : 0;
-            const base: Pose = d > 0 ? { ...p, x: p.x - look.x * d * PARALLAX_UNITS * sway, y: p.y - look.y * d * PARALLAX_UNITS * sway } : p;
+            const base: Pose = d > 0 ? { ...p, x: p.x - look.x * d * PARALLAX_UNITS, y: p.y - look.y * d * PARALLAX_UNITS } : p;
             const shown: Pose = o
                 ? { ...base, x: base.x + (o.x ?? 0), y: base.y + (o.y ?? 0), turn: p.turn + (o.turn ?? 0), sx: p.sx + (o.sx ?? 0), sy: p.sy + (o.sy ?? 0), opacity: p.opacity + (o.opacity ?? 0) }
                 : base;
