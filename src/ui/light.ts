@@ -3,6 +3,12 @@
  * 0..1 written to `--lx` and `--ly` on the root. The foil of the amount
  * catches its light from them. One listener for the page; nothing is read
  * from layout in the handler; off when the viewer asks for reduced motion.
+ *
+ * A third number, `--py`, is the pointer's height while it is over the wrapper's
+ * picture (`.plate`), and stays where it was once the pointer leaves it. The
+ * wide layout slides the picture by it: a hand at work in the capsule beside
+ * the picture (an address, a button) no longer drags the picture about, and
+ * the whole of it is still looked over by moving the pointer across it.
  */
 let started = false;
 
@@ -26,11 +32,18 @@ export function startLight(): void {
     const root = document.documentElement;
     let x = 0.32;
     let y = 0.4;
+    /** The pointer's height over the picture; null until it has been there (the styles then use their own start). */
+    let py: number | null = null;
+    let pyWritten: number | null = null;
     let raf = 0;
     const flush = (): void => {
         raf = 0;
         root.style.setProperty('--lx', x.toFixed(3));
         root.style.setProperty('--ly', y.toFixed(3));
+        if (py !== null && py !== pyWritten) {
+            pyWritten = py;
+            root.style.setProperty('--py', py.toFixed(3));
+        }
     };
     const set = (nx: number, ny: number, coarse = false): void => {
         // A phone held in the hand trembles all the time: a change too small to see is not written.
@@ -44,6 +57,9 @@ export function startLight(): void {
         e => {
             const w = window.innerWidth || 1;
             const hgt = window.innerHeight || 1;
+            // Over the picture: its slide follows. Anywhere else the picture rests where it was left.
+            const at = e.target;
+            if (typeof Element !== 'undefined' && at instanceof Element && at.closest('.plate') !== null) py = clamp01(e.clientY / hgt);
             set(e.clientX / w, e.clientY / hgt);
         },
         { passive: true },
