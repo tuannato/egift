@@ -1,5 +1,5 @@
-import { DEFAULT_WRAPPER, batchFundLinks, batchTokenFundLinks, entitlement, formatXec, fundLinks, stampedFundLinks, takeFeeEstimate } from '../../core';
-import type { FundLinks, PackageState, TokenMeta } from '../../core';
+import { DEFAULT_WRAPPER, batchFundLinks, batchTokenFundLinks, entitlement, formatXec, fundLinks, fundingPlaces, sameFunding, stampedFundLinks, takeFeeEstimate } from '../../core';
+import type { FundLinks, PackageState, Place, TokenMeta } from '../../core';
 import { cutTokenText, tokenIcon, tokenIdRef } from '../tokens';
 import { autoKeep, dressOf, rememberSent } from '../kept';
 import { offerOf, wrapperById } from '../../wrappers';
@@ -42,6 +42,21 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         ctx.nav.toCreate();
         return () => {};
     }
+    /** One link for all the gifts: locked with a riddle (`answers`) or not (`open`). */
+    const one = batch.kind !== 'links';
+    // Money is only ever asked to go where the LINKS say the gifts are. Each written link is read back, as a
+    // receiver's page will read it (the one link of all, or each gift's own), and the places it gives are held against
+    // the ones the create step meant, gift for gift. They cannot differ; if they ever do, the batch is let go
+    // before there is anything to press: no request to pay, no address to copy.
+    const each = one ? null : batch.gifts.map(g => fundingPlaces(g.link ?? '', [g.key]));
+    const named: readonly Place[] | null = one ? fundingPlaces(batch.link ?? '', batch.gifts.map(g => g.key)) : each!.every(x => x !== null) ? each!.map(x => x![0]!) : null;
+    if (!sameFunding(named, batch.gifts.map(g => g.place))) {
+        clearBatch();
+        ctx.nav.toCreate();
+        return () => {};
+    }
+    /** Where a gift is: every address this screen shows, reads or funds is the place its written link gives. */
+    const placeOfGift = (g: BatchGift): Place => named![batch.gifts.indexOf(g)]!;
     const lang = getLang();
     const n = batch.gifts.length;
     const chosen = wrapperById(batch.wrapper);
@@ -51,13 +66,11 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     const giftSum = batch.gifts.reduce((s, g) => s + g.sats, 0n);
     const total = giftSum + (offer.kind === 'paid' ? offer.sats : 0n);
     const label = (g: BatchGift, i: number): string => (g.name !== '' ? g.name : t('people.nth', { n: i + 1 }));
-    /** One link for all the gifts: locked with a riddle (`answers`) or not (`open`). */
-    const one = batch.kind !== 'links';
 
     /** The one request that funds every gift, and pays the wrapper once when it has a price. */
     const fundAll = (gifts: readonly BatchGift[]): FundLinks => {
-        const list = gifts.map(g => ({ address: g.key.address, sats: g.sats }));
-        if (gifts.length === 1) return offer.kind === 'paid' && def ? stampedFundLinks({ address: list[0]!.address, sats: list[0]!.sats, wrapper: def.id, offer }) : fundLinks(list[0]!.address, list[0]!.sats);
+        const list = gifts.map(g => ({ place: placeOfGift(g), sats: g.sats }));
+        if (gifts.length === 1) return offer.kind === 'paid' && def ? stampedFundLinks({ place: list[0]!.place, sats: list[0]!.sats, wrapper: def.id, offer }) : fundLinks(list[0]!.place, list[0]!.sats);
         return batchFundLinks({ gifts: list, ...(offer.kind === 'paid' && def ? { paid: { wrapper: def.id, offer } } : {}) });
     };
 
@@ -256,7 +269,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                 class: 'btn btn-demo',
                 disabled: !batch.saved,
                 onclick: () => {
-                    if (batch.saved) for (const g of batch.gifts) demo.chain.fund(g.key.address, g.sats);
+                    if (batch.saved) for (const g of batch.gifts) demo.chain.fund(placeOfGift(g).address, g.sats);
                 },
             },
             t('created.fund.demo'),
@@ -284,7 +297,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         const qty = tokQty.value.trim();
         if (tokMeta !== undefined && (qty.split('.')[1] ?? '').length > tokMeta.decimals) return null;
         try {
-            return batchTokenFundLinks({ gifts: batch.gifts.map(g => ({ address: g.key.address, qty })), tokenId: id });
+            return batchTokenFundLinks({ gifts: batch.gifts.map(g => ({ place: placeOfGift(g), qty })), tokenId: id });
         } catch {
             return null;
         }
@@ -407,8 +420,8 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             if (missing.length === 0) watchMissing([]);
             return;
         }
-        if (topUpHost.dataset.sig === missing.map(g => g.key.address).join(',')) return;
-        topUpHost.dataset.sig = missing.map(g => g.key.address).join(',');
+        if (topUpHost.dataset.sig === missing.map(g => placeOfGift(g).address).join(',')) return;
+        topUpHost.dataset.sig = missing.map(g => placeOfGift(g).address).join(',');
         // The gifts left out are funded by a request of their own: each is watched, so its arrival is seen at once.
         watchMissing(missing);
         const more = fundAll(missing);
@@ -447,7 +460,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         unwatchMissing = [];
         for (const g of missing) {
             try {
-                unwatchMissing.push(ctx.chain.watch(g.key.address, () => void refresh()));
+                unwatchMissing.push(ctx.chain.watch(placeOfGift(g).address, () => void refresh()));
             } catch {
                 /* the timer still asks */
             }
@@ -494,7 +507,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             body.append(h('p', { class: 'note' }, t(batch.kind === 'open' ? 'batch.row.open' : g.own === true ? 'batch.row.answer' : 'batch.row.common')));
         }
         // Where this gift is on the chain: public, and a press copies it.
-        body.append(h('p', { class: 'note batch-ref' }, `${t('gift.ref.label')} `, copyRef(g.key.address, shortId(g.key.address))));
+        body.append(h('p', { class: 'note batch-ref' }, `${t('gift.ref.label')} `, copyRef(placeOfGift(g).address, shortId(placeOfGift(g).address))));
         // Which answer opens it, never the answer itself: the page does not keep answers.
         if (batch.riddle !== undefined && batch.kind === 'links') body.append(h('p', { class: 'note' }, t(g.own === true ? 'batch.row.own' : 'batch.row.shared')));
         const el = h('details', { class: 'batch-row' }, head, body);
@@ -539,7 +552,9 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         recorded[i] = true;
         const g = batch!.gifts[i]!;
         rememberSent({
-            address: g.key.address,
+            address: placeOfGift(g).address,
+            // A timed gift's record keeps its time, so that the list can say why it is not taken yet.
+            ...(placeOfGift(g).opensAt !== undefined ? { opensAt: placeOfGift(g).opensAt! } : {}),
             at: batch!.at + i,
             wrapper: batch!.wrapper,
             ...(dressOf(batch!.recipe) !== undefined ? { dress: dressOf(batch!.recipe)! } : {}),
@@ -570,7 +585,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             for (let i = 0; i < n; i++) {
                 if (disposed) return;
                 try {
-                    const s = await ctx.chain.read(batch!.gifts[i]!.key.address);
+                    const s = await ctx.chain.read(named![i]!.address);
                     states[i] = s;
                     if (s.kind === 'funded' || s.kind === 'taken') {
                         seenFunded[i] = true;
@@ -593,7 +608,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             const first = states[0];
             if (!stampAsked && offer.kind === 'paid' && def && first && first.kind === 'funded') {
                 stampAsked = true;
-                const e = await entitlement({ chain: ctx.chain, coins: first.coins, wrapper: def.id, pkh: batch!.gifts[0]!.key.pkh, offer, budgetMs: 8000 }).catch(() => 'unknown' as const);
+                const e = await entitlement({ chain: ctx.chain, coins: first.coins, wrapper: def.id, place: named![0]!, offer, budgetMs: 8000 }).catch(() => 'unknown' as const);
                 if (disposed) return;
                 if (e === 'unknown') stampAsked = false;
                 stampNote.hidden = e === 'unknown';
@@ -610,7 +625,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     let unwatch: () => void = () => {};
     try {
         // One request funds all of them, so the first gift's address tells of the whole batch.
-        unwatch = ctx.chain.watch(batch.gifts[0]!.key.address, () => void refresh());
+        unwatch = ctx.chain.watch(named![0]!.address, () => void refresh());
     } catch {
         /* the list then updates on the timer only */
     }

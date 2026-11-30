@@ -1,0 +1,199 @@
+{
+ "keys": [
+  [
+   {
+    "sk": "8f3199a9d1f1103d59d1c4ba7e8f91c4d7fc0298ef2b0659e7109e7abf76f0bf",
+    "pk": "02dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5",
+    "pkh": "1c725e84a8a04f9ddf4a3dce920001cf888b0a66",
+    "address": "ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e"
+   },
+   {
+    "sk": "b22098ea3c16197f50f11672a31ff29294ba1ee8bc0a0ced31d14679c442cf69",
+    "pk": "03b298d7703f7429f510422357ae5cd9884fe3b487f551366ef41157d0ff7e8593",
+    "pkh": "921164a7eff2542ac4e0df4f5a8470e6341c7927",
+    "address": "ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4"
+   },
+   {
+    "sk": "787df4ac7d6de42a1973feeb3b322bb23b76e61b009bfb06c51bab46e2c4733c",
+    "pk": "024d03146e5737b9c5a8293664998c63d3108cd01d7bc53340000642ab5dcad64d",
+    "pkh": "3d4e6e2b6c0678f3a0bd19ab0a8477381e4a8fe9",
+    "address": "ecash:qq75um3tdsr83uaqh5v6kz5ywuupuj50ayyuknmh5d"
+   }
+  ],
+  [
+   {
+    "sk": "bf21a2fbb3344c4481b95f2e1ddb2f00d159084fa0b7bd7512926dc3488846ca",
+    "pk": "025ed76ce7556bae998610b8dfa22d0c4a93bdc3bd037212ae83f579ce18d7f7f0",
+    "pkh": "988817671bfa0524058c76d8fded22c5da60119a",
+    "address": "ecash:qzvgs9m8r0aq2fq933md3l0dytza5cq3ngpljtajhk"
+   },
+   {
+    "sk": "2d5791b9b26361295ce77997b8d6cd4892d9dda2baacd0b146a07ad4799fda5e",
+    "pk": "0320a7e12eb0d53cbac50d22c1551298ee478d744c540b5458657841a4eab73a00",
+    "pkh": "6cf0081a8a4cbef0180cdd4c6d775e77f4268daf",
+    "address": "ecash:qpk0qzq63fxtauqcpnw5cmthtemlgf5d4ugk2vmk2k"
+   },
+   {
+    "sk": "ebef2b22adea4281b2184855108b745b7e33d8389edf435a4c4bed23b85d4e47",
+    "pk": "0265e53bcabe900044e0061f4a07b737e5da0ecf2dcdc82089c0980d6728166c6f",
+    "pkh": "0e6f6850619bb90fbef5186790785bdd768edf7e",
+    "address": "ecash:qq8x76zsvxdmjra775vx0yrct0whdrkl0cd2qkvw8m"
+   }
+  ],
+  [
+   {
+    "sk": "215803d64907f6777f89505efd08c32adc9e4cc55c24b32da759c7d079d3a09f",
+    "pk": "020a8db820e33510cc349ccb2db5fe498ab13cad85d8e2883d26ebd75bdeafd004",
+    "pkh": "88b3cc3b2e591c6424c44f2ee87f7983fbe9af15",
+    "address": "ecash:qzyt8npm9ev3cepyc38ja6rl0xplh6d0z5erm05zx9"
+   },
+   {
+    "sk": "49f512c293d3926ed9b45b83a1feff7bddae9190b534ed77639f117f8bef6042",
+    "pk": "020dfc5f19e6d438df952b7e95ebfa92aa601b16c678d7b74c36cbe3ded07e2612",
+    "pkh": "f8cf87cad9e2c39bb4f76d746161cf958bbc2a8d",
+    "address": "ecash:qruvlp72m83v8xa57akhgctpe72ch0p235xx4s6yue"
+   },
+   {
+    "sk": "5f2d812d331d483c2e31e73a4e8e0ba215f6254e97bd8a89c520cfef4298c8e6",
+    "pk": "02ac2b10980142edbae89f042e215e0f000dba577e8c9eda16ed5f722c24c0a1bd",
+    "pkh": "486a7d4524e5e0a2b1f84afd575f7fc5d7722165",
+    "address": "ecash:qpyx5l29ynj7pg43lp90646l0lzawu3pv5ssgdpk5m"
+   }
+  ]
+ ],
+ "riddle": {
+  "root": "ddfa3c99666fc2bfaab089f009d1a260",
+  "keys": [
+   {
+    "pkh": "0cf95cedc792546e05621e29f003d801d80e0de6",
+    "address": "ecash:qqx0jh8dc7f9gms9vg0znuqrmqqasrsducgw8dzc45"
+   },
+   {
+    "pkh": "5c980b37d07c5655a1a3d8a07cd4b32dc47f614e",
+    "address": "ecash:qpwfszeh6p79v4dp50v2qlx5kvkuglmpfcsmc6zqpf"
+   }
+  ]
+ },
+ "addressOfPkh": "ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e",
+ "links": {
+  "plain": "https://egift.cash/snowbox/#1.0.AAECAwQFBgcICQoLDA0ODw.snowbox",
+  "wish": "https://egift.cash/snowbox/#1.4.AAECAwQFBgcICQoLDA0ODw.snowbox.SGFwcHkgYmlydGhkYXk",
+  "recipe": "https://egift.cash/snowbox/#1.2.AAECAwQFBgcICQoLDA0ODw.snowbox.1cdft",
+  "item": "https://egift.cash/snowbox/#1.1.AAECAwQFBgcICQoLDA0ODw.snowbox.abababababababababababababababababababababababababababababababab-123456",
+  "riddle": "https://egift.cash/inkwash/#1.8.AAECAwQFBgcICQoLDA0ODw.inkwash.V2hhdCBzYXlzIG1lb3c_",
+  "riddleSpot": "https://egift.cash/inkwash/#1.28.AAECAwQFBgcICQoLDA0ODw.inkwash.SGk.V2hhdCBzYXlzIG1lb3c_.DPlc7ceSVG4FYh4p8APYAdgODeY",
+  "manyOpen": "https://egift.cash/snowbox/#1.32.AAECAwQFBgcICQoLDA0ODw.snowbox",
+  "manyRiddle": "https://egift.cash/snowbox/#1.40.AAECAwQFBgcICQoLDA0ODw.snowbox.V2hhdCBzYXlzIG1lb3c_",
+  "manySpots": "https://egift.cash/snowbox/#1.56.AAECAwQFBgcICQoLDA0ODw.snowbox.V2hhdCBzYXlzIG1lb3c_.DPlc7ceSVG4FYh4p8APYAdgODeZcmAs30HxWVaGj2KB81LMtxH9hTg",
+  "all": "https://egift.cash/snowbox/#1.31.AAECAwQFBgcICQoLDA0ODw.snowbox.abababababababababababababababababababababababababababababababab-1.x.dw.cg.DPlc7ceSVG4FYh4p8APYAdgODeY"
+ },
+ "sweeps": {
+  "one": {
+   "raw": "0200000001111111111111111111111111111111111111111111111111111111111111111102000000644106f530c4535f71b6985dbb5b3f9473db7cd6d70000a2ce5b6e54eedc7d2ccbdcc9ac0f501ec7d5e589bba929bbfaa26834bae290b4c61ee6d80c3ac948e7d44f412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff0157260000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac00000000",
+   "txid": "f50e48fed69eec04f1122ad7643d0cccd4e9373ad4e549270179d241f77d4969",
+   "fee": "185",
+   "sent": "9815"
+  },
+  "oneAgain": {
+   "raw": "0200000001111111111111111111111111111111111111111111111111111111111111111102000000644106f530c4535f71b6985dbb5b3f9473db7cd6d70000a2ce5b6e54eedc7d2ccbdcc9ac0f501ec7d5e589bba929bbfaa26834bae290b4c61ee6d80c3ac948e7d44f412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff0157260000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac00000000",
+   "txid": "f50e48fed69eec04f1122ad7643d0cccd4e9373ad4e549270179d241f77d4969",
+   "fee": "185",
+   "sent": "9815"
+  },
+  "marked": {
+   "raw": "02000000011111111111111111111111111111111111111111111111111111111111111111020000006441e36f93ead0a9300ec1f1ac9666abfb2f3f2afb5d45735bf42b47e9be82dd238e8913302904a04b0d3bd1728db8086af9615537d4cc7b5a1d925f72c885f906d6412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff020000000000000000096a044547494602000145260000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac00000000",
+   "txid": "05c8b29af5c335e7333703b768899ed2f65a51d37222e3071abf4b2a3fe922ed",
+   "fee": "203",
+   "sent": "9797"
+  },
+  "three": {
+   "raw": "020000000311111111111111111111111111111111111111111111111111111111111111110200000064418d8764864c3b12db174db40dea610e93550236c864c7ed29c6d924a4ddab1f440dfb89d001a546c40c73e590db34de6b68a62264ef510e899526d24453ad33b0412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff12121212121212121212121212121212121212121212121212121212121212120000000064418076066f838965061222e119da9969d15d105accd7d4cdc5f88f970ae2d7ae95ad2de8394b31bccf34c048226fb25b49adbbc1d227f8c60bad49dcad5074022c412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff1313131313131313131313131313131313131313131313131313131313131313010000006441b776e5614562e70675668b4876d8f4784357ca8f264e501656d91c6aca7f6187da4a7ef433f9592d5f993d5806c8661345df39a7968cded0eafb995e2a478e46412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff01c92f0000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac00000000",
+   "txid": "824eb892fc61d39efead874ca63b56d6c9843acca51bcfca60057651dffde6eb",
+   "fee": "467",
+   "sent": "12233"
+  },
+  "alp": {
+   "raw": "02000000021111111111111111111111111111111111111111111111111111111111111111020000006441a88ac7e579bef8b05cc7f27da3e7398cf98705578842eb8b71a3e43e083d53be9a6f2281510335fa4bb264f087cd699f5b6ded2a7a8a18c311e368327e57de78412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff141414141414141414141414141414141414141414141414141414141414141402000000644161e6c5d1364b747258d75f4f35afa813cb99d99e1ee80b678634f62c2582bce2874847f439209a8c02a6b33d6111e9d5732facffc76c849d5b4ff62c65211a6b412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff030000000000000000346a5031534c5032000453454e44a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10106310000000022020000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac6b250000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac00000000",
+   "txid": "945dcaa03b86cc4477056f1899e1b0140c84604d31ccc3cb0fb2a50ca0af7c47",
+   "fee": "421",
+   "sent": "9579",
+   "fused": false
+  },
+  "alpMarked": {
+   "raw": "02000000021111111111111111111111111111111111111111111111111111111111111111020000006441afaef143aa82dde25a394dfa22230221fdb3b1015501326ed6b595d58a3bd1aa088a37079324a7c3c8cc1f534ba424c4e7cec5c6cbeb9ae12ba08e55fcb5874b412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff14141414141414141414141414141414141414141414141414141414141414140200000064417f9271ccb8a1814b2c73f894ac23a2653d2e64c1307b7484541c115a1e101f48e962d03ea140ba5ad65d9453c9744b350aeeefc82fbffe9e72e48e53bd149791412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff0300000000000000003b6a5031534c5032000453454e44a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1010631000000000645474946000122020000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac64250000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac00000000",
+   "txid": "05714406128b74f1c0faa5e6977a590fae8997c4087eca25b96ca4bd105279b6",
+   "fee": "428",
+   "sent": "9572",
+   "fused": false
+  },
+  "slp": {
+   "raw": "0200000002111111111111111111111111111111111111111111111111111111111111111102000000644161a94e70f5c9d4a7d34fe485e39ae4741d3ec83c7e88e75b5f25164e875f6bf6e70d7ecc6a9edf3c1b001d2fa2e5fa3889265504a2f84d3494a9fbcb49889e92412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff1414141414141414141414141414141414141414141414141414141414141414020000006441038f1a8b06a49dffbffca38e1989bbb7b0bc29ee48565bb668ba3593dc895b7baa1d247152ac0f8c53f2b74c6aaba74e36c6507d6f2c958fb57a42e908980859412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff030000000000000000376a04534c500001010453454e4420a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a108000000000000310622020000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac68250000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac00000000",
+   "txid": "625f7186053ec14bbb2a70dbdbb41c21f0b8a44899e1e6e99c83a2088b8a5cb9",
+   "fee": "424",
+   "sent": "9576",
+   "fused": false
+  },
+  "nft": {
+   "raw": "020000000211111111111111111111111111111111111111111111111111111111111111110200000064416ebe83ff2cf1cf6123582b976c1195d672fc0f951dac4b2e4b2f55c99a24c3b7d1add13a097fecc32264483249f167cc5537e414d4e25095d1d8798bd009b673412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff14141414141414141414141414141414141414141414141414141414141414140200000064410208297592093f1ff2802192e42b4796da9a12f0f2e19286575682fef51491130429646e6b126e52f9656b841595be88bba2bd5300b456bb74e5c254b80851f1412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff030000000000000000376a04534c500001410453454e4420a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a108000000000000000122020000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac68250000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac00000000",
+   "txid": "707135ca3dfbc2c939ed7467b0bf81ef19d48ffb8c75473f2ab6699387affad9",
+   "fee": "424",
+   "sent": "9576",
+   "fused": false
+  },
+  "fused": {
+   "raw": "02000000021111111111111111111111111111111111111111111111111111111111111111020000006441effb0989f92b10ef086e025d9ee3f1b14090cf1cbe45c5f9399dcd7744f3b96c30281e63c399908747156e8db54aa026e1e689c45de6dcbe84ac8e2b9cc0e93d412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff141414141414141414141414141414141414141414141414141414141414141402000000644153e2ed3ed090702ac16e47826d27278796c1567a14f21a7c2fcc87123e39e23d1ff5ec413a02d70b60446afa85cd504fd9dd07433635d8f48b01f5fdff91e1e0412102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ffffffff030000000000000000346a5031534c5032000453454e44a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10106310000000022020000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac43020000000000001976a91488b3cc3b2e591c6424c44f2ee87f7983fbe9af1588ac00000000",
+   "txid": "70df28a081f037c2970bfdfbcd61a16619707efbe4b1f8aa93a782e69afa22a1",
+   "fee": "421",
+   "sent": "579",
+   "fused": false
+  }
+ },
+ "fees": {
+  "plain": "185",
+  "token": "428"
+ },
+ "requests": {
+  "fund": {
+   "bip21": "ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88",
+   "web": "https://cashtab.com/#/send?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88",
+   "app": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88",
+   "appBack": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88&b=1"
+  },
+  "stamped": {
+   "bip21": "ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88&op_return_raw=044547494602001007736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a66&addr=ecash:qzyt8npm9ev3cepyc38ja6rl0xplh6d0z5erm05zx9&amount=500.00",
+   "web": "https://cashtab.com/#/send?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88&op_return_raw=044547494602001007736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a66&addr=ecash:qzyt8npm9ev3cepyc38ja6rl0xplh6d0z5erm05zx9&amount=500.00",
+   "app": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88&op_return_raw=044547494602001007736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a66&addr=ecash:qzyt8npm9ev3cepyc38ja6rl0xplh6d0z5erm05zx9&amount=500.00",
+   "appBack": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88&op_return_raw=044547494602001007736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a66&addr=ecash:qzyt8npm9ev3cepyc38ja6rl0xplh6d0z5erm05zx9&amount=500.00&b=1"
+  },
+  "batch": {
+   "bip21": "ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=10.00&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&amount=20.00&addr=ecash:qq75um3tdsr83uaqh5v6kz5ywuupuj50ayyuknmh5d&amount=30.00",
+   "web": "https://cashtab.com/#/send?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=10.00&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&amount=20.00&addr=ecash:qq75um3tdsr83uaqh5v6kz5ywuupuj50ayyuknmh5d&amount=30.00",
+   "app": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=10.00&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&amount=20.00&addr=ecash:qq75um3tdsr83uaqh5v6kz5ywuupuj50ayyuknmh5d&amount=30.00",
+   "appBack": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=10.00&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&amount=20.00&addr=ecash:qq75um3tdsr83uaqh5v6kz5ywuupuj50ayyuknmh5d&amount=30.00&b=1"
+  },
+  "batchPaid": {
+   "bip21": "ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=10.00&op_return_raw=044547494602001107736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a6614921164a7eff2542ac4e0df4f5a8470e6341c7927143d4e6e2b6c0678f3a0bd19ab0a8477381e4a8fe9&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&amount=20.00&addr=ecash:qq75um3tdsr83uaqh5v6kz5ywuupuj50ayyuknmh5d&amount=30.00&addr=ecash:qzyt8npm9ev3cepyc38ja6rl0xplh6d0z5erm05zx9&amount=500.00",
+   "web": "https://cashtab.com/#/send?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=10.00&op_return_raw=044547494602001107736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a6614921164a7eff2542ac4e0df4f5a8470e6341c7927143d4e6e2b6c0678f3a0bd19ab0a8477381e4a8fe9&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&amount=20.00&addr=ecash:qq75um3tdsr83uaqh5v6kz5ywuupuj50ayyuknmh5d&amount=30.00&addr=ecash:qzyt8npm9ev3cepyc38ja6rl0xplh6d0z5erm05zx9&amount=500.00",
+   "app": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=10.00&op_return_raw=044547494602001107736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a6614921164a7eff2542ac4e0df4f5a8470e6341c7927143d4e6e2b6c0678f3a0bd19ab0a8477381e4a8fe9&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&amount=20.00&addr=ecash:qq75um3tdsr83uaqh5v6kz5ywuupuj50ayyuknmh5d&amount=30.00&addr=ecash:qzyt8npm9ev3cepyc38ja6rl0xplh6d0z5erm05zx9&amount=500.00",
+   "appBack": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=10.00&op_return_raw=044547494602001107736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a6614921164a7eff2542ac4e0df4f5a8470e6341c7927143d4e6e2b6c0678f3a0bd19ab0a8477381e4a8fe9&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&amount=20.00&addr=ecash:qq75um3tdsr83uaqh5v6kz5ywuupuj50ayyuknmh5d&amount=30.00&addr=ecash:qzyt8npm9ev3cepyc38ja6rl0xplh6d0z5erm05zx9&amount=500.00&b=1"
+  },
+  "token": {
+   "bip21": "ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?token_id=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1&token_decimalized_qty=12.5",
+   "web": "https://cashtab.com/#/send?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?token_id=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1&token_decimalized_qty=12.5",
+   "app": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?token_id=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1&token_decimalized_qty=12.5",
+   "appBack": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?token_id=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1&token_decimalized_qty=12.5&b=1"
+  },
+  "batchToken": {
+   "bip21": "ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?token_id=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1&token_decimalized_qty=3&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&token_decimalized_qty=3",
+   "web": "https://cashtab.com/#/send?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?token_id=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1&token_decimalized_qty=3&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&token_decimalized_qty=3",
+   "app": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?token_id=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1&token_decimalized_qty=3&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&token_decimalized_qty=3",
+   "appBack": "https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?token_id=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1&token_decimalized_qty=3&addr=ecash:qzfpze98ale9g2kyur057k5ywrnrg8reyul9dcplq4&token_decimalized_qty=3&b=1"
+  }
+ },
+ "stamps": {
+  "script": "6a044547494602001007736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a66",
+  "raw": "044547494602001007736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a66",
+  "batch": "6a044547494602001107736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a6614921164a7eff2542ac4e0df4f5a8470e6341c7927143d4e6e2b6c0678f3a0bd19ab0a8477381e4a8fe9",
+  "batchRaw": "044547494602001107736e6f77626f78141c725e84a8a04f9ddf4a3dce920001cf888b0a6614921164a7eff2542ac4e0df4f5a8470e6341c7927143d4e6e2b6c0678f3a0bd19ab0a8477381e4a8fe9"
+ }
+}

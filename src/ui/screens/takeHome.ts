@@ -1,5 +1,5 @@
 import { buildGiftSweep, buildSweep, formatXec, holdings, isValidDestination, takeHome } from '../../core';
-import type { Chain, PackageKey, PackageState, SweepErrorCode, ChainErrorCode, TakeResult } from '../../core';
+import type { Chain, PackageKey, PackageState, Place, SweepErrorCode, ChainErrorCode, TakeResult } from '../../core';
 import { clear, h, openOut } from '../dom';
 import { explorerButton } from '../explorer';
 import { fold } from '../layout';
@@ -36,21 +36,21 @@ export function errorText(code: SweepErrorCode | ChainErrorCode): string {
     }
 }
 
-/** What would arrive and what the fee is, read from a sweep that is never broadcast. */
-export function previewSweep(key: PackageKey, state: PackageState, to: string, tokenId: string | null = null): { sentSats: bigint; feeSats: bigint; tokenLeft?: boolean; fused?: boolean } | { code: SweepErrorCode } {
+/** What would arrive and what the fee is, read from a sweep that is never broadcast. `place`: where the gift is, as for the take itself. */
+export function previewSweep(key: PackageKey, place: Place, state: PackageState, to: string, tokenId: string | null = null): { sentSats: bigint; feeSats: bigint; tokenLeft?: boolean; fused?: boolean } | { code: SweepErrorCode } {
     try {
         if (tokenId !== null) {
             try {
-                const g = buildGiftSweep({ key, coins: state.coins, to, marker: null, tokenId });
+                const g = buildGiftSweep({ key, place, coins: state.coins, to, marker: null, tokenId });
                 return { sentSats: g.sentSats, feeSats: g.feeSats, ...(g.token?.fused === true ? { fused: true } : {}) };
             } catch (e) {
                 // The package cannot pay to move the token: the XEC goes alone, exactly as `takeHome` will do.
                 if ((e as { code?: unknown }).code !== 'dust') throw e;
-                const alone = buildSweep({ key, coins: state.coins, to, marker: null });
+                const alone = buildSweep({ key, place, coins: state.coins, to, marker: null });
                 return { sentSats: alone.sentSats, feeSats: alone.feeSats, tokenLeft: true };
             }
         }
-        const s = buildSweep({ key, coins: state.coins, to, marker: null });
+        const s = buildSweep({ key, place, coins: state.coins, to, marker: null });
         return { sentSats: s.sentSats, feeSats: s.feeSats };
     } catch (e) {
         const code = (e as { code?: unknown }).code;
@@ -62,6 +62,8 @@ export function previewSweep(key: PackageKey, state: PackageState, to: string, t
 export interface TakeHomeOpts {
     chain: Chain;
     key: PackageKey;
+    /** Where the gift is (`placeOf(link, key)`): what is read, swept and remembered goes by its address. */
+    place: Place;
     state: PackageState;
     /** The token that goes home with the XEC, in the same transaction; null or absent: XEC only. */
     tokenId?: string | null;
@@ -194,7 +196,7 @@ function run(s: TakeSession, o: TakeHomeOpts, timed: boolean): void {
         s.view?.paint();
     };
     const onSent = s.onSent;
-    track(takeHome({ chain: o.chain, key: o.key, to: s.sweptTo, marker: null, tokenId: wanted, onSent })).then(settle, () =>
+    track(takeHome({ chain: o.chain, key: o.key, place: o.place, to: s.sweptTo, marker: null, tokenId: wanted, onSent })).then(settle, () =>
         settle({ kind: 'error', code: 'offline', message: '' }),
     );
 }
@@ -207,7 +209,7 @@ const shortDest = (to: string): string => {
 
 export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
     const lang = getLang();
-    const s = session(o.key.address);
+    const s = session(o.place.address);
     const input = h('input', {
         id: 'th-addr',
         class: 'input mono',
@@ -273,7 +275,7 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
             msg.classList.add('field-msg--bad');
             return;
         }
-        const p = previewSweep(o.key, o.state, to, wants());
+        const p = previewSweep(o.key, o.place, o.state, to, wants());
         if ('code' in p) {
             msg.textContent = errorText(p.code);
             msg.classList.add('field-msg--bad');

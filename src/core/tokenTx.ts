@@ -1,8 +1,7 @@
 import {
-    ALL_BIP143,
     OP_RETURN,
-    P2PKHSignatory,
     Script,
+    Tx,
     TxBuilder,
     alpSend,
     calcTxFee,
@@ -10,15 +9,15 @@ import {
     parseAlp,
     parseEmppScript,
     parseSlp,
-    shaRmd160,
     slpSend,
     strToBytes,
 } from 'ecash-lib';
 import { DUST_SATS, FEE_PER_KB, MAX_SWEEP_INPUTS, MAX_TOKEN_INPUTS } from './limits';
 import { getEcc } from './keys';
-import { parseEcashAddress } from './tx';
+import { spendOf } from './lock';
+import { lockIsSet, parseEcashAddress } from './tx';
 import { SweepError } from './types';
-import type { Coin, PackageKey, Sweep, SweepMarker, TokenKind, TokenVerdict } from './types';
+import type { Coin, PackageKey, Place, Sweep, SweepMarker, TokenKind, TokenVerdict } from './types';
 
 /*
  * Taking a gift home when it carries a token: ONE transaction moves the token
@@ -62,8 +61,6 @@ export function isMovableToken(c: Coin, tokenId: string): boolean {
 function varSize(n: number): number {
     return n < 0xfd ? 1 : n <= 0xffff ? 3 : 5;
 }
-/** A P2PKH input signed with Schnorr (see `tx.ts`). A token coin at the package is an ordinary P2PKH coin. */
-const P2PKH_INPUT_BYTES = 36 + 1 + 100 + 4;
 function outputBytes(script: Script): number {
     return 8 + varSize(script.bytecode.length) + script.bytecode.length;
 }
@@ -112,13 +109,23 @@ function readSend(script: Script): { kind: 'alp' | 'slp-any'; type: number; toke
  *   The caller then sweeps the XEC alone (`buildSweep`) and leaves the token;
  * - `nothing`, `bad-address`: as `buildSweep`.
  * Never signs anything it would not send.
+ *
+ * `place` is where the coins are, as for `buildSweep`. A token coin at the package is a coin like any other there:
+ * at a timed place it is spent with the same lock script, the same lock time and the same sequence number, and a
+ * token's own rules do not look at any of the three.
  */
-export function buildGiftSweep(p: { key: PackageKey; coins: readonly Coin[]; to: string; marker: SweepMarker; tokenId: string }): Sweep {
-    const { key, coins, to, marker, tokenId } = p;
+export function buildGiftSweep(p: { key: PackageKey; place: Place; coins: readonly Coin[]; to: string; marker: SweepMarker; tokenId: string }): Sweep {
+    const { key, place, coins, to, marker, tokenId } = p;
     const dest = parseEcashAddress(to);
     if (dest === null) throw new SweepError('bad-address', 'The destination is not a valid ecash: address');
-    // To the package itself is not "home": the money would still sit under the link's key.
-    if (dest.type === 'p2pkh' && sameBytes(dest.hash, key.pkh)) throw new SweepError('bad-address', 'The destination is the package itself');
+    const ecc = getEcc();
+    if (!sameBytes(ecc.derivePubkey(key.sk), key.pk)) throw new Error('Inconsistent package key');
+    // Throws unless the place is this key's own, in every byte.
+    const spend = spendOf(key, place);
+    const destScript = dest.type === 'p2pkh' ? Script.p2pkh(dest.hash) : Script.p2sh(dest.hash);
+    // To the package itself is not "home": the money would still sit under the link's key. For a timed gift that is
+    // its locked address and also the plain address of the same key.
+    if (spend.own.some(own => sameBytes(own, destScript.bytecode))) throw new SweepError('bad-address', 'The destination is the package itself');
     if (typeof tokenId !== 'string' || !TXID_RE.test(tokenId)) throw new SweepError('token', 'Not a token id');
 
     const seen = new Set<string>();
@@ -130,8 +137,6 @@ export function buildGiftSweep(p: { key: PackageKey; coins: readonly Coin[]; to:
         if (seen.has(op)) throw new Error('Duplicate coin');
         seen.add(op);
     }
-    const ecc = getEcc();
-    if (!sameBytes(ecc.derivePubkey(key.sk), key.pk) || !sameBytes(shaRmd160(key.pk), key.pkh)) throw new Error('Inconsistent package key');
 
     const byOutpoint = (a: Coin, b: Coin): number => (a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : a.outIdx - b.outIdx);
     const bySize = (v: (c: Coin) => bigint) => (a: Coin, b: Coin): number => (v(a) > v(b) ? -1 : v(a) < v(b) ? 1 : byOutpoint(a, b));
@@ -162,10 +167,9 @@ export function buildGiftSweep(p: { key: PackageKey; coins: readonly Coin[]; to:
 
     const inputs = [...tokenCoins, ...xecCoins].sort(byOutpoint);
     const inputSats = inputs.reduce((s, c) => s + c.sats, 0n);
-    const destScript = dest.type === 'p2pkh' ? Script.p2pkh(dest.hash) : Script.p2sh(dest.hash);
     const send = sendScript(kind, tokenId, amounts, marker);
     const sizeFor = (destOuts: number): number =>
-        4 + varSize(inputs.length) + inputs.length * P2PKH_INPUT_BYTES + varSize(1 + destOuts) + outputBytes(send) + destOuts * outputBytes(destScript) + 4;
+        4 + varSize(inputs.length) + inputs.length * spend.inputBytes + varSize(1 + destOuts) + outputBytes(send) + destOuts * outputBytes(destScript) + 4;
     const tokenSats = DUST_SATS * BigInt(amounts.length);
     let xecOut = true;
     let size = sizeFor(amounts.length + 1);
@@ -184,11 +188,13 @@ export function buildGiftSweep(p: { key: PackageKey; coins: readonly Coin[]; to:
     const nOut = 1 + amounts.length + (xecOut ? 1 : 0);
     const tokenOutSats = amounts.map((_, i) => DUST_SATS + (!xecOut && i === amounts.length - 1 ? sentSats : 0n));
 
-    const inputScript = Script.p2pkh(key.pkh);
-    const signatory = P2PKHSignatory(key.sk, key.pk, ALL_BIP143);
     const tx = new TxBuilder({
-        inputs: inputs.map(c => ({ input: { prevOut: { txid: c.txid, outIdx: c.outIdx }, signData: { sats: c.sats, outputScript: inputScript } }, signatory })),
+        inputs: inputs.map(c => ({
+            input: { prevOut: { txid: c.txid, outIdx: c.outIdx }, signData: spend.signData(c.sats), ...(spend.sequence === undefined ? {} : { sequence: spend.sequence }) },
+            signatory: spend.signatory,
+        })),
         outputs: [{ sats: 0n, script: send }, ...tokenOutSats.map(sats => ({ sats, script: destScript })), ...(xecOut ? [{ sats: sentSats, script: destScript }] : [])],
+        ...(spend.locktime === undefined ? {} : { locktime: spend.locktime }),
     }).sign({ ecc });
 
     // Check the signed tx against what was meant; on any mismatch it never leaves this function.
@@ -202,6 +208,7 @@ export function buildGiftSweep(p: { key: PackageKey; coins: readonly Coin[]; to:
         strangers.every(op => !allowed.has(op)) &&
         inputs.every(c => c.token !== true || isMovableToken(c, tokenId)) &&
         raw.length === size &&
+        lockIsSet(Tx.deser(raw), place) &&
         tx.inputs.length === inputs.length &&
         tx.outputs.length === nOut &&
         tx.outputs[0]!.sats === 0n &&

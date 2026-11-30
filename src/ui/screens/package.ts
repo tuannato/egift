@@ -1,5 +1,5 @@
-import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, numberMarks, addressOfPkh, deriveKey, encodeLink, entitlement, isStamp, formatXec, giftTokens, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX } from '../../core';
-import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, TokenMeta } from '../../core';
+import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, numberMarks, placeOf, placeOfHash, timedGifts, deriveKey, encodeLink, entitlement, isStamp, formatXec, giftTokens, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX } from '../../core';
+import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
 import { offerOf, wrapperById, inLang, LOCK_WRAPPER } from '../../wrappers';
 import { dressed } from '../../wrappers/looks';
@@ -173,14 +173,16 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     let working = false;
     // Where the gift is, when the link says. Nobody signs a link: this is only ever used to look, and an answer's
     // own key is held against it.
-    let spotAddress: string | undefined;
+    // (The hash a link names is spelled as the link's kind of gift spells its address: `placeOfHash`.)
+    let spotPlace: Place | undefined;
     try {
-        spotAddress = link.spot ? addressOfPkh(link.spot) : undefined;
+        spotPlace = link.spot ? placeOfHash(link, link.spot) : undefined;
     } catch {
-        spotAddress = undefined;
+        spotPlace = undefined;
     }
-    const spot = spotAddress !== undefined ? link.spot : undefined;
-    const atSpot = (pkh: Uint8Array): boolean => spot !== undefined && pkh.length === spot.length && pkh.every((b, i) => b === spot[i]);
+    const spotAddress = spotPlace?.address;
+    const spot = spotPlace !== undefined ? link.spot : undefined;
+    const atSpot = (hash: Uint8Array): boolean => spot !== undefined && hash.length === spot.length && hash.every((b, i) => b === spot[i]);
 
     // A link with several gifts may name where each of them is: used only to look, and to tell an answer of this
     // link from one that is not, without asking the network.
@@ -208,7 +210,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         try {
             // One after another: nine questions at once is nine connections on a phone.
             for (const s of link.spots) {
-                const state = await ctx.chain.read(addressOfPkh(s));
+                const state = await ctx.chain.read(placeOfHash(link, s).address);
                 if (disposed || mine !== counting) return;
                 if (state.kind === 'funded' && state.xecSats >= FLOOR_SATS) there++;
                 else if (state.kind === 'empty') never++;
@@ -281,9 +283,11 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                 outcome = 'wrong';
                 for (let slot = 0; slot < BATCH_MAX; slot++) {
                     const k = deriveKey(root, slot);
+                    // Where this key's gift is, by this link: its own lock time is part of the address.
+                    const at = placeOf(link, k);
                     // The link names its gifts: a key that is none of them is not asked about at all.
-                    if (spotsHex.size > 0 && !spotsHex.has(hexOf(k.pkh))) continue;
-                    const state = await track(ctx.chain.read(k.address));
+                    if (spotsHex.size > 0 && !spotsHex.has(hexOf(at.hash))) continue;
+                    const state = await track(ctx.chain.read(at.address));
                     if (state.kind === 'funded' && state.xecSats >= FLOOR_SATS) {
                         key = k;
                         outcome = 'right';
@@ -298,11 +302,11 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                     key = taken;
                     outcome = 'taken';
                 }
-            } else if (((key = await track(unlockKey(link, answer.value))), spot && !atSpot(key.pkh))) {
+            } else if (((key = await track(unlockKey(link, answer.value))), spot && !atSpot(placeOf(link, key).hash))) {
                 // Not the key of the address the link names: a wrong answer, and the network is not asked.
                 outcome = 'wrong';
             } else {
-                const state = await track(ctx.chain.read(key.address));
+                const state = await track(ctx.chain.read(placeOf(link, key).address));
                 // With a spot the answer is right whatever the address holds now; without one, an empty address is "not this one".
                 if (spot) outcome = state.kind === 'funded' ? 'right' : 'gone';
                 else outcome = state.kind === 'empty' ? 'wrong' : state.kind === 'taken' ? 'taken' : 'right';
@@ -354,9 +358,10 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             // (Not for a link with several gifts: "taken" there is said of the answer, not shown as one gift.)
             if (link.many !== true && wanted && offer.kind === 'paid' && ctx.chain.past) {
                 try {
-                    const txs = await ctx.chain.past(key.address);
+                    const at = placeOf(link, key);
+                    const txs = await ctx.chain.past(at.address);
                     if (disposed) return;
-                    if (txs.some(tx => isStamp(tx, wanted.id, key!.pkh, offer))) {
+                    if (txs.some(tx => isStamp(tx, wanted.id, at, offer))) {
                         unlocked.set(secretId(link.secret), key);
                         onUnlocked(key);
                         return;
@@ -469,7 +474,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     let again: ReturnType<typeof setTimeout> | undefined;
     /** Look at the address the link names: is the gift there, was its wrapper paid for. */
     async function lookAhead(n = 0): Promise<void> {
-        if (!spotAddress || !spot) return;
+        if (!spotAddress || !spot || !spotPlace) return;
         if (again !== undefined) clearTimeout(again);
         again = undefined;
         // A link to one gift that names its address: the pill says the network is being asked, then what it said.
@@ -511,7 +516,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         if (offer.kind === 'paid') {
             let paid = false;
             try {
-                const e = await entitlement({ chain: ctx.chain, coins: state.coins, wrapper: wanted.id, pkh: spot, offer, budgetMs: 8000 });
+                const e = await entitlement({ chain: ctx.chain, coins: state.coins, wrapper: wanted.id, place: spotPlace, offer, budgetMs: 8000 });
                 paid = e === 'paid' || e === 'owned';
             } catch {
                 paid = false;
@@ -588,7 +593,9 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
     // mean changes nothing.
     const worn = wanted ? dressed(wanted, link.recipe) : undefined;
     if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part);
-    if (ENTITLED.has(paidFor(key.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part);
+    // Where the gift is: the link's lock time, when it has one, is part of the address.
+    const place = placeOf(link, key);
+    if (ENTITLED.has(paidFor(place.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part);
     const fallback = wrapperById(DEFAULT_WRAPPER);
     const card = stageCard(fallback);
     root.append(
@@ -604,17 +611,17 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
     /** `paid`, `unpaid` (a verdict: stop asking), or `unknown` (the chain could not say in time). */
     const ask = async (budgetMs: number): Promise<'paid' | 'unpaid' | 'unknown'> => {
         try {
-            const s = await ctx.chain.read(key.address);
+            const s = await ctx.chain.read(place.address);
             // A gift already taken home has no coins to read a payment from, but its history still holds the
             // funding: a wrapper that was paid for stays on the gift after it is gone.
             if (s.kind === 'taken' && ctx.chain.past) {
-                const txs = await Promise.race([ctx.chain.past(key.address), new Promise<null>(res => setTimeout(() => res(null), budgetMs))]);
+                const txs = await Promise.race([ctx.chain.past(place.address), new Promise<null>(res => setTimeout(() => res(null), budgetMs))]);
                 if (txs === null) return 'unknown';
-                return txs.some(tx => isStamp(tx, wanted.id, key.pkh, offer)) ? 'paid' : 'unpaid';
+                return txs.some(tx => isStamp(tx, wanted.id, place, offer)) ? 'paid' : 'unpaid';
             }
             // An empty package has nothing to learn from.
             if (s.kind !== 'funded') return 'unpaid';
-            const e = await entitlement({ chain: ctx.chain, coins: s.coins, wrapper: wanted.id, pkh: key.pkh, offer, budgetMs });
+            const e = await entitlement({ chain: ctx.chain, coins: s.coins, wrapper: wanted.id, place, offer, budgetMs });
             return e === 'paid' || e === 'owned' ? 'paid' : e === 'unpaid' ? 'unpaid' : 'unknown';
         } catch {
             return 'unknown';
@@ -635,7 +642,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
             void ask(12000).then(v => {
                 if (gone) return;
                 if (v === 'paid') {
-                    ENTITLED.add(paidFor(key.address, wanted.id));
+                    ENTITLED.add(paidFor(place.address, wanted.id));
                     // Shown at once while the gift is still closed; otherwise from the next time this screen is drawn.
                     if (untouched()) show(worn);
                 } else if (v === 'unknown') again(n + 1);
@@ -646,7 +653,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
         // Four seconds at most before something is shown: the gift never waits long on a wrapper.
         const v = await ask(4000);
         if (gone) return;
-        if (v === 'paid') ENTITLED.add(paidFor(key.address, wanted.id));
+        if (v === 'paid') ENTITLED.add(paidFor(place.address, wanted.id));
         show(v === 'paid' ? worn : fallback);
         // A slow network is not a verdict: the page looks again a few times, quietly.
         if (v === 'unknown') again(0);
@@ -664,6 +671,8 @@ const nameOf = (def: { readonly name: Readonly<Record<'vi' | 'en', string>> } | 
 
 export function mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | null): Dispose {
     if (!link) return invalidPage(root, ctx);
+    // A timed gift while timed gifts are switched off (`core/gate.ts`): refused like a link that cannot be read.
+    if (link.opensAt !== undefined && !timedGifts()) return invalidPage(root, ctx);
     if (link.riddle !== undefined) {
         // One link shared by several: the secret names no one gift, so an answer given here is not remembered for it.
         // (The next person to open the same link in this tab must not land in the first person's gift.)
@@ -683,6 +692,8 @@ export function mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | nu
     let key: PackageKey;
     try {
         key = deriveKey(link.secret);
+        // Made here once, so that a link whose place cannot be made is refused whole rather than part-way in.
+        placeOf(link, key);
     } catch {
         return invalidPage(root, ctx);
     }
@@ -726,14 +737,14 @@ const PARTS_AT_ONCE = 3;
  * Ask about every gift a shared link may hold, a few at a time. A question that fails is asked once more; if that
  * fails too its answer is "not known" (null), which is never read as "nothing there".
  */
-async function readParts(chain: Chain, keys: readonly PackageKey[]): Promise<(PackageState | null)[]> {
-    const out: (PackageState | null)[] = keys.map(() => null);
+async function readParts(chain: Chain, places: readonly Place[]): Promise<(PackageState | null)[]> {
+    const out: (PackageState | null)[] = places.map(() => null);
     let next = 0;
     const ask = (address: string): Promise<PackageState> => Promise.resolve().then(() => chain.read(address));
     const worker = async (): Promise<void> => {
-        while (next < keys.length) {
+        while (next < places.length) {
             const i = next++;
-            const address = keys[i]!.address;
+            const address = places[i]!.address;
             out[i] = await ask(address)
                 .catch(() => ask(address))
                 .catch(() => null);
@@ -794,8 +805,11 @@ function sharedView(states: readonly (PackageState | null)[]): SharedView {
  */
 function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     let keys: PackageKey[];
+    /** Where each gift is, by this link: looked at here, and the same places the gifts' own screens work with. */
+    let places: Place[];
     try {
         keys = Array.from({ length: BATCH_MAX }, (_, i) => deriveKey(link.secret, i));
+        places = keys.map(k => placeOf(link, k));
     } catch {
         return invalidPage(root, ctx);
     }
@@ -820,7 +834,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     /** Ask about every gift. What comes back is said in the pill. Null: the screen has gone, or a later look is under way. */
     async function look(): Promise<SharedView | null> {
         const mine = ++seq;
-        const states = await readParts(ctx.chain, keys);
+        const states = await readParts(ctx.chain, places);
         if (gone || mine !== seq) return null;
         const v = sharedView(states);
         if (v.unknown === 0) {
@@ -980,15 +994,18 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
 
 function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, def: WrapperDef | undefined, part?: SharedPart): Dispose {
     const lang = getLang();
+    // Where the gift is. Everything this screen reads, watches, remembers, shows as a reference or takes home goes
+    // by this place, never by the key alone: a timed gift is not at its key's plain address.
+    const place = placeOf(link, key);
 
     /** The fragment this screen was opened with: the only one it may ever remove from the address bar. */
     const mountedHash = location.hash;
     /** The sweeps already counted into the receipt. */
     const counted = new Set<string>();
-    const mem: PkgMemory = memory.get(key.address) ?? { panel: null, finished: false, lastFunded: null };
-    memory.set(key.address, mem);
-    const holds = takeHolds(key.address);
-    let opened = openedFor === key.address;
+    const mem: PkgMemory = memory.get(place.address) ?? { panel: null, finished: false, lastFunded: null };
+    memory.set(place.address, mem);
+    const holds = takeHolds(place.address);
+    let opened = openedFor === place.address;
     let revealed = opened;
     let locked = holds; // a send is in flight or unsettled
     let frozen = holds; // ignore chain updates
@@ -1001,7 +1018,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     const setPanel = (p: PanelKind | null) => {
         // Closing the take panel ends a "XEC only" choice made in it: opened again, it carries the token again.
         if (panel === 'take' && p !== 'take' && !locked) {
-            resetTakeChoice(key.address);
+            resetTakeChoice(place.address);
             delete cache.take;
         }
         panel = p;
@@ -1038,7 +1055,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 timer = setTimeout(() => res(null), 4000);
             });
             const look = (async (): Promise<GiftToken[]> => {
-                const list = await giftTokens({ chain: ctx.chain, coins: s.coins, pkh: key.pkh, address: key.address });
+                const list = await giftTokens({ chain: ctx.chain, coins: s.coins, place });
                 // Only the giver's token is ever named, so only its name is asked for.
                 for (const tk of list.filter(x => x.origin === 'giver').slice(0, 3)) {
                     if (metas.has(tk.tokenId)) continue;
@@ -1136,7 +1153,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         // The opening plays on from where the scene stands, not from where the thumb got to.
         stopFollow();
         opened = true;
-        openedFor = key.address;
+        openedFor = place.address;
         // Heard only if a touch on the capsule has woken sound: the slide is one.
         cue.scrubEnd();
         cue.open();
@@ -1194,6 +1211,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             el = takeHomePanel({
                 chain: ctx.chain,
                 key,
+                place,
                 state: s,
                 tokenId: chosen(),
                 onBusy: busy,
@@ -1201,7 +1219,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                     finished = true;
                     mem.finished = true;
                     // Several rounds ("take the rest") add up to one gift; the same round is never counted twice.
-                    const ref = keptId(key.address);
+                    const ref = keptId(place.address);
                     if (ref !== null && !(more.txid !== undefined && counted.has(more.txid))) {
                         if (more.txid !== undefined) counted.add(more.txid);
                         const before = mem.receipt;
@@ -1297,7 +1315,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     /** What stays readable once the gift is gone: the words, and the package's reference. */
     function keepsake(): HTMLElement[] {
         const w = wishBlock();
-        const ref = h('p', { class: 'note keepsake-ref' }, `${t('gift.ref.label')} `, explorerRef('address', key.address, shortId(key.address)));
+        const ref = h('p', { class: 'note keepsake-ref' }, `${t('gift.ref.label')} `, explorerRef('address', place.address, shortId(place.address)));
         return w ? [w, ref] : [ref];
     }
 
@@ -1375,7 +1393,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
 
     function renderFunded(s: PackageState): void {
         if (!revealed) {
-            below.append(sealedBlock({ label: t('gift.amount.label'), address: key.address, refLabel: t('gift.ref.label'), mark: numberMarks(lang)[1] }));
+            below.append(sealedBlock({ label: t('gift.amount.label'), address: place.address, refLabel: t('gift.ref.label'), mark: numberMarks(lang)[1] }));
             // One of several gifts behind the link: said, with how many are left, between the invitation and the slide.
             if (!opened) below.append(h('div', { class: 'invite' }, guide('bow', t('pkg.invite')), part ? h('div', { class: 'many-head' }, part.lead, part.pill) : null, openBtn()));
             else if (card.handle) below.append(h('div', { class: 'invite' }, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => {
@@ -1408,8 +1426,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         const lead = s.hasToken && s.xecSats <= FLOOR_SATS ? (tokensReady ? tokens.find(tk => tk.tokenId === chosen() && tk.origin === 'giver') : null) : undefined;
         const amt =
             lead === undefined
-                ? amountBlock({ text: formatXec(s.xecSats, lang), label: t('gift.amount.label'), address: key.address, refLabel: t('gift.ref.label'), reveal: animate })
-                : amountBlock({ text: formatXec(s.xecSats, lang), label: t('gift.amount.fee'), address: key.address, refLabel: t('gift.ref.label'), size: 'small' });
+                ? amountBlock({ text: formatXec(s.xecSats, lang), label: t('gift.amount.label'), address: place.address, refLabel: t('gift.ref.label'), reveal: animate })
+                : amountBlock({ text: formatXec(s.xecSats, lang), label: t('gift.amount.fee'), address: place.address, refLabel: t('gift.ref.label'), size: 'small' });
         gift.append(amt);
         if (!s.allFinal) gift.append(h('p', { class: 'note unfinal' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', null, t('pkg.unfinal'))));
         if (s.hasToken && !tokensReady) gift.append(h('p', { class: 'note token' }, t('pkg.tok.loading')));
@@ -1429,7 +1447,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 onPick: next => {
                     if (locked) return;
                     pick = next;
-                    resetTakeChoice(key.address);
+                    resetTakeChoice(place.address);
                     cache = {};
                     renderBelow();
                 },
@@ -1466,7 +1484,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             const sig = `${lastSig}|${want}`;
             if (netFor !== sig) {
                 netFor = sig;
-                net = previewSweep(key, s, PREVIEW_TO, want);
+                net = previewSweep(key, place, s, PREVIEW_TO, want);
             }
             if (net && !('code' in net) && net.fused !== true && net.tokenLeft !== true)
                 gift.append(h('p', { class: 'note net' }, t('pkg.net', { net: formatXec(net.sentSats, lang), fee: formatXec(net.feeSats, lang) })));
@@ -1483,7 +1501,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         const shown: PanelKind[] = [];
         if (panel) shown.push(panel);
         if (locked) {
-            if (takeHolds(key.address) && !shown.includes('take')) shown.unshift('take');
+            if (takeHolds(place.address) && !shown.includes('take')) shown.unshift('take');
             for (const k of shown) if (k !== 'qr') below.append(panelEl(k));
             return;
         }
@@ -1604,7 +1622,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         if (state?.kind !== 'funded') return;
         if (p === 'take' || p === 'qr') {
             opened = true;
-            openedFor = key.address;
+            openedFor = place.address;
             revealed = true;
             setPanel(p);
             card.handle?.seek(Infinity);
@@ -1633,12 +1651,12 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             renderBelow();
         }
         try {
-            let s = await ctx.chain.read(key.address);
+            let s = await ctx.chain.read(place.address);
             // "Empty" or "taken" on one node's word is not shown: someone might throw away a link that is still
             // good. When the answer is that, and it is news, the nodes are asked together.
             if (s.kind !== 'funded' && state?.kind !== s.kind && ctx.chain.readChecked) {
                 try {
-                    s = await ctx.chain.readChecked(key.address);
+                    s = await ctx.chain.readChecked(place.address);
                 } catch {
                     /* no agreement to be had: the one answer there is */
                 }
@@ -1656,7 +1674,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
 
     let unwatch: () => void = () => {};
     try {
-        unwatch = ctx.chain.watch(key.address, () => {
+        unwatch = ctx.chain.watch(place.address, () => {
             if (!frozen) void load(true);
         });
     } catch {

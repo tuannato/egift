@@ -18,6 +18,7 @@ import { getLang, setLang, t, tables_forTest } from '../i18n';
 import type { Key } from '../i18n';
 import { getMade, clearMade } from './session';
 import { boot, buttonByText, createGift, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
+import { plainGift } from '../core/testkit';
 
 let app: Booted | null = null;
 const opened: unknown[][] = [];
@@ -43,7 +44,7 @@ const fundLabels = () => [t('created.fund.web'), t('created.fund.app'), t('creat
 
 function linkFor(wish?: string, wrapper = 'lixi') {
     const secret = newSecret();
-    const key = deriveKey(secret);
+    const key = plainGift(secret);
     const link = encodeLink({ version: 1, secret, wrapper, wish }, location.origin);
     vi.mocked(newSecret).mockClear();
     vi.mocked(deriveKey).mockClear();
@@ -338,7 +339,7 @@ describe('package screen', () => {
         const made = getMade()!;
         const frag = made.link.slice(made.link.indexOf('#'));
         const chain = app.chain;
-        chain.fund(made.key.address, made.sats);
+        chain.fund(made.place.address, made.sats);
         app.stop();
         history.replaceState(null, '', '/' + frag);
         app = boot(chain);
@@ -398,7 +399,7 @@ describe('take home', () => {
         await flush();
         return a;
     }
-    const dest = () => deriveKey(newSecret()).address;
+    const dest = () => plainGift(newSecret()).address;
 
     it('the-newcomer-is-told-to-take-the-faucet-first', async () => {
         for (const lang of ['en', 'vi'] as const) {
@@ -690,13 +691,13 @@ describe('created safety', () => {
         app = boot();
         await createGift(app.root);
         // Funded, but the link was never saved: the only copy of the key is this page.
-        app.chain.fund(getMade()!.key.address, getMade()!.sats);
+        app.chain.fund(getMade()!.place.address, getMade()!.sats);
         await flush();
         expect(app.root.querySelector('.status--ok')).toBeTruthy();
         // Funded: the title says the gift is ready, and the way out is named for what comes next, not for undoing.
         expect(app.root.querySelector('h1')!.textContent).toBe(t('created.title'));
         // Taken while the screen is up: the title no longer says ready, and never says "no money yet" either.
-        app.chain.steal(getMade()!.key.address);
+        app.chain.steal(getMade()!.place.address);
         await flush();
         expect(app.root.querySelector('h1')!.textContent).toBe(t('pkg.taken'));
         const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
@@ -731,7 +732,7 @@ describe('closing the tab on the funding step', () => {
         await flush();
         expect(asksBeforeLeaving()).toBe(true);
         // Funded: the copy made before may no longer be on the clipboard.
-        app.chain.fund(getMade()!.key.address, getMade()!.sats);
+        app.chain.fund(getMade()!.place.address, getMade()!.sats);
         await flush();
         expect(asksBeforeLeaving()).toBe(true);
         // Saved once more, now that the gift is funded: nothing is lost by leaving.
@@ -751,7 +752,7 @@ describe('closing the tab on the funding step', () => {
         ref.click();
         await flush();
         // The address: where the gift is. Never the link, which is its key.
-        expect(clip.written).toEqual([getMade()!.key.address]);
+        expect(clip.written).toEqual([getMade()!.place.address]);
         expect(clip.written[0]).not.toContain('#');
         expect(app.root.querySelector('.amount-ref .ref-said')!.textContent).toBe(t('link.copied'));
         expect(opened).toEqual([]);
@@ -760,7 +761,7 @@ describe('closing the tab on the funding step', () => {
         ref.click();
         await flush();
         expect(app.root.querySelector('.amount-ref .ref-said')!.textContent).toBe(t('ref.copyfail'));
-        expect(app.root.querySelector('.amount-ref')!.textContent).not.toContain(getMade()!.key.address.slice(6));
+        expect(app.root.querySelector('.amount-ref')!.textContent).not.toContain(getMade()!.place.address.slice(6));
         // Copying an address is not saving the link: leaving still asks.
         expect(getMade()!.saved).toBe(false);
     });
@@ -771,7 +772,7 @@ describe('closing the tab on the funding step', () => {
         await createGift(app.root);
         const step = app.root.querySelector('.step--send') as HTMLElement;
         expect(step.hidden).toBe(true);
-        app.chain.fund(getMade()!.key.address, getMade()!.sats);
+        app.chain.fund(getMade()!.place.address, getMade()!.sats);
         await flush();
         expect(step.hidden).toBe(false);
         expect(step.textContent).toContain(t('home.how.3.t'));
@@ -789,7 +790,7 @@ describe('closing the tab on the funding step', () => {
         (app.root.querySelector('.opt-btn[data-opt="token"]') as HTMLButtonElement).click();
         await createGift(app.root);
         expect(getMade()!.withToken).toBe(true);
-        app.chain.fund(getMade()!.key.address, getMade()!.sats);
+        app.chain.fund(getMade()!.place.address, getMade()!.sats);
         await flush();
         const step = app.root.querySelector('.step--send') as HTMLElement;
         expect(step.hidden).toBe(false);
@@ -818,7 +819,7 @@ describe('start over always asks', () => {
         await createGift(app.root);
         buttonByText(app.root, t('link.copy')).click();
         await flush();
-        app.chain.fund(getMade()!.key.address, getMade()!.sats);
+        app.chain.fund(getMade()!.place.address, getMade()!.sats);
         await flush();
         const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
         buttonByText(app.root, t('created.startover.next')).click();
@@ -848,7 +849,7 @@ describe('the guide', () => {
             buttonByText(main(a), t('pkg.take')).click();
             await flush();
             vi.mocked(takeHome).mockResolvedValueOnce({ kind: 'done', txid: 'ab'.repeat(32), sentSats: 8000n, leftCoins: 0 });
-            type(main(a).querySelector('#th-addr') as HTMLInputElement, deriveKey(newSecret()).address);
+            type(main(a).querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
             goBtn(a).click();
             await flush();
             collect(a);
@@ -882,12 +883,12 @@ describe('a gift that is funded again before anyone takes it', () => {
         const made = getMade()!;
         buttonByText(app.root, t('link.copy')).click();
         await flush();
-        app.chain.fund(made.key.address, made.sats);
+        app.chain.fund(made.place.address, made.sats);
         await flush();
         const meant = formatXec(made.sats, 'en');
         expect(app.root.textContent).toContain(`${t('created.status.funded')} ${t('created.status.holds', { got: meant, want: meant })}`);
         // Funded a second time: the total, not the first amount.
-        app.chain.fund(made.key.address, 111_100n);
+        app.chain.fund(made.place.address, 111_100n);
         await flush();
         const total = formatXec(made.sats + 111_100n, 'en');
         expect(app.root.textContent).toContain(t('created.status.more', { got: total, want: meant }));
@@ -904,7 +905,7 @@ describe('a gift that is funded again before anyone takes it', () => {
         expect(main(a).querySelector('.amount')?.textContent).toContain('100');
         buttonByText(main(a), t('pkg.take')).click();
         await flush();
-        const home = deriveKey(newSecret()).address;
+        const home = plainGift(newSecret()).address;
         type(main(a).querySelector('#th-addr') as HTMLInputElement, home);
         goBtn(a).click();
         await flush(40);

@@ -1,6 +1,6 @@
 import { copyRef } from '../copyRef';
 import { shortId } from '../amount';
-import { DEFAULT_WRAPPER, DUST_SATS, takeFeeEstimate, entitlement, formatAtoms, giftTokens, licenceOf, formatXec, fundLinks, stampedFundLinks, tokenFundLinks } from '../../core';
+import { DEFAULT_WRAPPER, DUST_SATS, takeFeeEstimate, entitlement, formatAtoms, fundingPlaces, giftTokens, licenceOf, formatXec, fundLinks, sameFunding, stampedFundLinks, tokenFundLinks } from '../../core';
 import type { FundLinks, GiftToken, PackageState, TokenMeta } from '../../core';
 import { cutTokenText, tokenIcon, tokenIdRef } from '../tokens';
 import { autoKeep, dressOf, forgetSent, isSentRemembered, rememberSent, setAutoKeep } from '../kept';
@@ -28,6 +28,18 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         ctx.nav.toCreate();
         return () => {};
     }
+    // Money is only ever asked to go where the LINK says the gift is. The link is read back from its written form,
+    // as a receiver's page will read it, and the place it gives is held against the one the create step meant. They
+    // cannot differ; if they ever do, this gift is let go before there is anything to press: no request to pay, no
+    // address to copy, no link to save that names another place than the one that would be funded.
+    const named = fundingPlaces(made.link, [made.key], made.secret);
+    if (!sameFunding(named, [made.place])) {
+        clearMade();
+        ctx.nav.toCreate();
+        return () => {};
+    }
+    // Every address this screen shows, reads or funds is this one: the place the written link gives.
+    const place = named![0]!;
     const lang = getLang();
     // The giver sees the gift as it will open: in the look they chose for this wrapper.
     const chosen = wrapperById(made.wrapper);
@@ -37,11 +49,11 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     // A wrapper with a price is paid for inside the transaction that funds the gift (a stamp, `core/stamp.ts`).
     const offer = def ? offerOf(def) : ({ kind: 'free' } as const);
     const stamped = (sats: bigint): FundLinks =>
-        offer.kind === 'paid' && def ? stampedFundLinks({ address: made.key.address, sats, wrapper: def.id, offer }) : fundLinks(made.key.address, sats);
+        offer.kind === 'paid' && def ? stampedFundLinks({ place, sats, wrapper: def.id, offer }) : fundLinks(place, sats);
     // A giver who owns the wrapper (its licence token is in their wallet) funds with the plain link and pays nothing more.
     const canOwn = offer.kind === 'paid' && licenceOf(offer) !== null;
     let owns = false;
-    const links = (sats: bigint): FundLinks => (owns ? fundLinks(made.key.address, sats) : stamped(sats));
+    const links = (sats: bigint): FundLinks => (owns ? fundLinks(place, sats) : stamped(sats));
 
     // Step 2 controls
     const fundHint = h('p', { class: 'btn-reason' }, t('created.step2.locked'));
@@ -102,7 +114,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
                 class: 'btn btn-demo',
                 disabled: !made.saved,
                 onclick: () => {
-                    if (made.saved) demo.chain.fund(made.key.address, made.sats);
+                    if (made.saved) demo.chain.fund(place.address, made.sats);
                 },
             },
             t('created.fund.demo'),
@@ -248,7 +260,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         if (tokMeta !== undefined && (qty.split('.')[1] ?? '').length > tokMeta.decimals) return null;
         try {
             // Nothing but a token id and a plain number ever reaches the link (`tokenFundLinks`).
-            return tokenFundLinks({ address: made.key.address, tokenId: id, qty: tokQty.value.trim() });
+            return tokenFundLinks({ place, tokenId: id, qty: tokQty.value.trim() });
         } catch {
             return null;
         }
@@ -290,7 +302,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         tokQrBtn.setAttribute('aria-expanded', String(tokQrOpen));
         clear(tokQrHost);
         if (!tokQrOpen || !made!.saved) return;
-        tokQrHost.append(qrPanel({ text: made!.key.address, title: t('created.tok.qr.addr') }));
+        tokQrHost.append(qrPanel({ text: place.address, title: t('created.tok.qr.addr') }));
     }
     const tokQrBtn = h(
         'button',
@@ -359,7 +371,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             class: 'btn btn-secondary btn-small',
             onclick: () => {
                 if (!made.saved) return;
-                void navigator.clipboard?.writeText(made.key.address).then(
+                void navigator.clipboard?.writeText(place.address).then(
                     () => {
                         tokCopy.textContent = t('created.tok.copied');
                     },
@@ -385,7 +397,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         h('div', { class: 'btn-row btn-row--equal' }, tokCopy, tokQrBtn),
         tokSeen,
     ];
-    const tokFold = tokMain ? null : fold(t('created.tok.title'), { id: 'created.tok:' + made.key.address }, ...tokParts);
+    const tokFold = tokMain ? null : fold(t('created.tok.title'), { id: 'created.tok:' + place.address }, ...tokParts);
     // `hidden` stays on the box itself, folded or not: nothing of the step shows before the gift holds XEC.
     const tokenBox = tokFold
         ? h('div', { class: 'token-box fold-box', hidden: true }, tokFold)
@@ -460,7 +472,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         };
         let found: Awaited<ReturnType<typeof giftTokens>>;
         try {
-            found = await giftTokens({ chain: ctx.chain, coins: s.coins, pkh: made!.key.pkh, address: made!.key.address });
+            found = await giftTokens({ chain: ctx.chain, coins: s.coins, place });
         } catch {
             if (!disposed && mine === tokSeq) {
                 saySeen('');
@@ -567,7 +579,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             stampLaterApp.hidden = true;
             return;
         }
-        const e = await entitlement({ chain: ctx.chain, coins: s.coins, wrapper: def.id, pkh: made!.key.pkh, offer });
+        const e = await entitlement({ chain: ctx.chain, coins: s.coins, wrapper: def.id, place, offer });
         if (disposed || mine !== stampSeq) return;
         stampText.textContent = e === 'paid' ? t('created.stamp.paid') : e === 'owned' ? t('created.stamp.owned') : e === 'unpaid' ? t(owns ? 'created.stamp.notowned' : 'created.stamp.unpaid') : '';
         stampLater.hidden = e !== 'unpaid';
@@ -579,7 +591,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     let paintedSig: string | null = null;
     const refresh = () => {
         const mine = ++seq;
-        ctx.chain.read(made.key.address).then(
+        ctx.chain.read(place.address).then(
             s => {
                 if (disposed || mine !== seq) return;
                 // The same package as last time (a follow-up read, most often): nothing to repaint or look up again.
@@ -596,7 +608,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     };
     let unwatch: () => void = () => {};
     try {
-        unwatch = ctx.chain.watch(made.key.address, refresh);
+        unwatch = ctx.chain.watch(place.address, refresh);
     } catch {
         /* the status then updates only on the first read */
     }
@@ -628,7 +640,9 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     const remembered = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
     const writeSent = (): boolean =>
         rememberSent({
-            address: made.key.address,
+            address: place.address,
+            // A timed gift's record keeps its time, so that the list can say why it is not taken yet.
+            ...(place.opensAt !== undefined ? { opensAt: place.opensAt } : {}),
             at: Date.now(),
             wrapper: made.wrapper,
             ...(dressOf(made.recipe) !== undefined ? { dress: dressOf(made.recipe)! } : {}),
@@ -657,16 +671,16 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             type: 'button',
             class: 'btn btn-secondary btn-small',
             onclick: () => {
-                forgetSent(made.key.address);
+                forgetSent(place.address);
                 paintRemembered();
-                if (!isSentRemembered(made.key.address)) remembered.textContent = t('keep.undone');
+                if (!isSentRemembered(place.address)) remembered.textContent = t('keep.undone');
                 if (!remember.hidden) remember.focus();
             },
         },
         t('keep.undo'),
     );
     function paintRemembered(): void {
-        const has = isSentRemembered(made!.key.address);
+        const has = isSentRemembered(place.address);
         remembered.textContent = has ? t('sent.remembered') : '';
         remember.hidden = has;
         forget.hidden = !has;
@@ -678,7 +692,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         { class: 'keep-box fold-box' },
         fold(
             t('sent.title'),
-            { id: 'created.remember:' + made.key.address },
+            { id: 'created.remember:' + place.address },
             // First thing in the fold: a remembered gift is not a saved link.
             h('p', { class: 'strong' }, t('sent.nolink')),
             h('p', { class: 'note' }, t('sent.body')),
@@ -711,7 +725,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
                 body: [
                     hold,
                     // The giver's own gift: a press on its reference copies where it is.
-                    amountBlock({ text: amountText, label: t('gift.amount.label'), address: made.key.address, refLabel: t('gift.ref.label'), size: 'small', ref: copyRef(made.key.address, shortId(made.key.address)) }),
+                    amountBlock({ text: amountText, label: t('gift.amount.label'), address: place.address, refLabel: t('gift.ref.label'), size: 'small', ref: copyRef(place.address, shortId(place.address)) }),
                     // The state of the package, near the top: once funded, what to do next is in view without scrolling.
                     h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), tokenNext),
                     stepRow(1, t('created.step1.title'), h('p', null, t('created.step1.body')), linkBox({ link: made.link, onSaved: unlock, primary: !made.saved }), riddleNote),

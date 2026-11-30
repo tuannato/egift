@@ -23,6 +23,7 @@
  */
 import { formatAtoms, formatXec } from '../core/money';
 import { formatRecipe, parseRecipe } from '../core/recipe';
+import { isLockTime } from '../core/limits';
 import { localeOf, t } from '../i18n';
 import type { Lang } from '../i18n';
 import { cleanUserText } from './text';
@@ -210,6 +211,8 @@ export interface Sent {
     readonly name?: string;
     /** Its place in a batch made by one press, as "3/9". */
     readonly part?: string;
+    /** A timed gift: the time before which nobody can take it, unix seconds. Public: it is in the gift's own script once the gift is taken. */
+    readonly opensAt?: number;
 }
 
 /** A name for a gift, fit to keep: short, plain text, and nothing that looks like a link or a key. */
@@ -244,6 +247,8 @@ function cleanSent(x: unknown): Sent | null {
         ...(typeof r.name === 'string' && keepableName(r.name) !== undefined ? { name: keepableName(r.name)! } : {}),
         // A place in a batch is "k/n" with k no greater than n: anything else is dropped.
         ...(typeof r.part === 'string' && PART.test(r.part) && Number(r.part[0]) <= Number(r.part[2]) ? { part: r.part } : {}),
+        // Only a time a link could carry: anything else is dropped.
+        ...(isLockTime(r.opensAt) ? { opensAt: r.opensAt } : {}),
     };
 }
 

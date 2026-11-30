@@ -10,7 +10,7 @@ vi.mock('../core', async orig => {
     return { ...real, newSecret: vi.fn(real.newSecret), shuffled: vi.fn(real.shuffled) };
 });
 
-import { FLOOR_SATS, batchFundLinks, decodeFragment, deriveKey, formatXec, newSecret, parseXec, riddleRoot, shuffled, takeFeeEstimate } from '../core';
+import { FLOOR_SATS, batchFundLinks, decodeFragment, formatXec, newSecret, parseXec, riddleRoot, shuffled, takeFeeEstimate } from '../core';
 import { SAFETY_KEYS, t } from '../i18n';
 import { WRAPPERS, inLang, offerOf, setOfferForDev } from '../wrappers';
 import { thumbUrl } from '../wrappers/artUrl';
@@ -18,6 +18,7 @@ import { draft } from './draft';
 import { loadSent } from './kept';
 import { getBatch, getMade } from './session';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
+import { plainGift } from '../core/testkit';
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -182,7 +183,7 @@ describe('the wrapper picker folded into one line', () => {
     });
 
     it('the line follows the choice however it is made: a stage arrow while folded, a case, the arrow keys; and says a price', async () => {
-        const maker = deriveKey(new Uint8Array(16).fill(9));
+        const maker = plainGift(new Uint8Array(16).fill(9));
         const start = WRAPPERS.findIndex(w => w.id === 'signal');
         const next = WRAPPERS[(start + 1) % WRAPPERS.length]!;
         const after = WRAPPERS[(start + 2) % WRAPPERS.length]!;
@@ -451,8 +452,8 @@ describe('a link each, or one link for all', () => {
         expect(link.spots).toBeUndefined();
         expect(link.wish).toBe('Happy new year');
         // The gifts are the secret's own keys: the first, the second, the third.
-        b.gifts.forEach((g, i) => expect(g.key.address).toBe(deriveKey(link.secret, i).address));
-        expect(new Set(b.gifts.map(g => g.key.address)).size).toBe(3);
+        b.gifts.forEach((g, i) => expect(g.place.address).toBe(plainGift(link.secret, i).address));
+        expect(new Set(b.gifts.map(g => g.place.address)).size).toBe(3);
         // The names are the giver's own: none is in the link.
         expect(b.link).not.toContain('Binh');
 
@@ -474,12 +475,12 @@ describe('a link each, or one link for all', () => {
         // One request for all of them, naming every address with its amount.
         buttonByText(app!.root, t('batch.skip')).click();
         buttonByText(app!.root, t('batch.skip.yes')).click();
-        const want = batchFundLinks({ gifts: b.gifts.map(g => ({ address: g.key.address, sats: g.sats })) });
+        const want = batchFundLinks({ gifts: b.gifts.map(g => ({ place: g.place, sats: g.sats })) });
         buttonByText(app!.root, t('created.fund.web')).click();
         expect(opened).toEqual([want.web]);
-        for (const g of b.gifts) expect(want.bip21).toContain(g.key.address.replace(/^ecash:/, ''));
+        for (const g of b.gifts) expect(want.bip21).toContain(g.place.address.replace(/^ecash:/, ''));
         // Funded: the title says ready, and what is left is to send the link. No answer is spoken of.
-        for (const g of b.gifts) app!.chain.fund(g.key.address, g.sats);
+        for (const g of b.gifts) app!.chain.fund(g.place.address, g.sats);
         await until(() => text().includes(t('batch.status.all', { n: 3 })));
         expect(app!.root.querySelector('h1')!.textContent).toBe(t('batch.title.one', { n: 3 }));
         expect($('.batch-next').hidden).toBe(false);
@@ -487,7 +488,7 @@ describe('a link each, or one link for all', () => {
         // The giver's record of each gift: where it is and its place. Never the link, the secret or a key.
         const sent = loadSent();
         expect(sent.map(s => s.part).sort()).toEqual(['1/3', '2/3', '3/3']);
-        expect(sent.map(s => s.address).sort()).toEqual(b.gifts.map(g => g.key.address).sort());
+        expect(sent.map(s => s.address).sort()).toEqual(b.gifts.map(g => g.place.address).sort());
         const kept = stored();
         const fragment = b.link!.slice(b.link!.indexOf('#') + 1);
         expect(kept).not.toContain(fragment.slice(4, 24));
@@ -545,11 +546,11 @@ describe('a link each, or one link for all', () => {
         const link = decodeFragment(b.link!.slice(b.link!.indexOf('#')))!;
         expect(link.many).toBe(true);
         expect(link.riddle).toBe('Our cat?');
-        expect(link.spots!.map(x => [...x])).toEqual(b.gifts.map(g => [...g.key.pkh]));
+        expect(link.spots!.map(x => [...x])).toEqual(b.gifts.map(g => [...g.place.hash]));
         const shared = await riddleRoot(link.secret, 'Miu Miu');
         const own = await riddleRoot(link.secret, 'bong');
-        expect(b.gifts.map(g => g.key.address)).toEqual([deriveKey(shared, 0).address, deriveKey(own, 0).address, deriveKey(shared, 1).address, deriveKey(shared, 2).address]);
-        expect(new Set(b.gifts.map(g => g.key.address)).size).toBe(4);
+        expect(b.gifts.map(g => g.place.address)).toEqual([plainGift(shared, 0).address, plainGift(own, 0).address, plainGift(shared, 1).address, plainGift(shared, 2).address]);
+        expect(new Set(b.gifts.map(g => g.place.address)).size).toBe(4);
         // The created step says which answer opens each row, never the answer.
         const rows = all('.batch-row').map(r => r.textContent ?? '');
         expect(rows[0]).toContain(t('batch.row.common'));
@@ -566,7 +567,7 @@ describe('a link each, or one link for all', () => {
         // (As typed, or as the page reads it: without accents, capitals or extra spaces.)
         const ANSWERS = /miu miu|MIU {2}miu|bông|bong/;
         expect(JSON.stringify(b, (_k, v) => (typeof v === 'bigint' ? String(v) : v))).not.toMatch(ANSWERS);
-        for (const g of b.gifts) app!.chain.fund(g.key.address, g.sats);
+        for (const g of b.gifts) app!.chain.fund(g.place.address, g.sats);
         await until(() => (app!.root.textContent ?? '').includes(t('batch.status.all', { n: 4 })));
         expect(stored()).not.toMatch(ANSWERS);
         expect(stored()).not.toContain(b.link!.slice(b.link!.indexOf('#') + 5, b.link!.indexOf('#') + 25));
@@ -593,8 +594,8 @@ describe('a link each, or one link for all', () => {
         await confirmBatch();
         const b = getBatch()!;
         const link = decodeFragment(b.link!.slice(b.link!.indexOf('#')))!;
-        expect(b.gifts[0]!.key.address).toBe(deriveKey(await riddleRoot(link.secret, 'Red Kite'), 0).address);
-        expect(b.gifts[1]!.key.address).toBe(deriveKey(await riddleRoot(link.secret, 'green hill'), 0).address);
+        expect(b.gifts[0]!.place.address).toBe(plainGift(await riddleRoot(link.secret, 'Red Kite'), 0).address);
+        expect(b.gifts[1]!.place.address).toBe(plainGift(await riddleRoot(link.secret, 'green hill'), 0).address);
         expect(all('.batch-row').every(r => (r.textContent ?? '').includes(t('batch.row.answer')))).toBe(true);
     });
 });
@@ -933,7 +934,7 @@ describe('a total and a split', () => {
         // The XEC of every gift arrives: funded, but not ready. No word of sending a link; what to do now is said in view.
         buttonByText(app!.root, t('batch.skip')).click();
         buttonByText(app!.root, t('batch.skip.yes')).click();
-        for (const g of b.gifts) app!.chain.fund(g.key.address, g.sats);
+        for (const g of b.gifts) app!.chain.fund(g.place.address, g.sats);
         await until(() => text().includes(t('batch.status.all', { n: 2 })));
         expect(h1()).not.toBe(t('batch.title', { n: 2 }));
         expect(h1()).toBe(t('created.many.some', { k: 2, n: 2 }));
@@ -943,13 +944,13 @@ describe('a total and a split', () => {
         expect(next.textContent).toBe(t('batch.tokenonly.next'));
         expect(next.closest('details')).toBeNull();
         // One gift has its token, the other not yet: still not ready.
-        app!.chain.fund(b.gifts[0]!.key.address, 546n, token(ID));
+        app!.chain.fund(b.gifts[0]!.place.address, 546n, token(ID));
         await until(() => all('.batch-row')[0]!.textContent!.includes(t('batch.row.token')));
         expect(h1()).toBe(t('created.many.some', { k: 2, n: 2 }));
         expect($('.batch-next').hidden).toBe(true);
         expect(next.hidden).toBe(false);
         // Every gift holds its token: now they are ready, and the next thing is to send the links.
-        app!.chain.fund(b.gifts[1]!.key.address, 546n, token(ID));
+        app!.chain.fund(b.gifts[1]!.place.address, 546n, token(ID));
         await until(() => h1() === t('batch.title', { n: 2 }), 30_000);
         expect($('.batch-next').hidden).toBe(false);
         expect(next.hidden).toBe(true);
@@ -965,7 +966,7 @@ describe('a total and a split', () => {
         const b = getBatch()!;
         expect(b.tokenOnly).toBeUndefined();
         expect(app!.root.textContent).toContain(t('batch.tok.title'));
-        for (const g of b.gifts) app!.chain.fund(g.key.address, g.sats);
+        for (const g of b.gifts) app!.chain.fund(g.place.address, g.sats);
         await until(() => app!.root.querySelector('h1')!.textContent === t('batch.title', { n: 2 }));
         expect($('.batch-next').hidden).toBe(false);
         expect($('.batch-token-next').hidden).toBe(true);

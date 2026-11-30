@@ -6,9 +6,10 @@ vi.mock('../stage', async orig => {
     return { ...real, mountStage: fakeMountStage };
 });
 
-import { deriveKey, encodeLink, formatXec, newSecret, riddleRoot, takeFeeEstimate } from '../core';
+import { encodeLink, formatXec, newSecret, riddleRoot, takeFeeEstimate } from '../core';
 import { t } from '../i18n';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
+import { plainGift } from '../core/testkit';
 
 let app: Booted | null = null;
 beforeEach(() => resetPage('en'));
@@ -26,7 +27,7 @@ function openAt(frag: string): Booted {
 }
 function plainLink() {
     const secret = newSecret();
-    const key = deriveKey(secret);
+    const key = plainGift(secret);
     const link = encodeLink({ version: 1, secret, wrapper: 'lixi', wish: 'hi' }, location.origin);
     return { key, frag: link.slice(link.indexOf('#')) };
 }
@@ -85,7 +86,7 @@ describe('small things said or put right', () => {
 
     it('a locked gift that is not funded yet has the same press', async () => {
         const secret = newSecret();
-        const key = deriveKey(await riddleRoot(secret, 'cat'));
+        const key = plainGift(await riddleRoot(secret, 'cat'));
         const link = encodeLink({ version: 1, secret, wrapper: 'lixi', riddle: 'q?', spot: key.pkh }, location.origin);
         const a = openAt(link.slice(link.indexOf('#')));
         await until(() => main(a).textContent!.includes(t('pkg.empty.next')));
@@ -115,7 +116,7 @@ describe('small things said or put right', () => {
         // No field has the focus: no keyboard comes up.
         expect(document.activeElement).not.toBe(main(a).querySelector('#th-addr'));
 
-        type(main(a).querySelector('#th-addr') as HTMLInputElement, deriveKey(newSecret()).address);
+        type(main(a).querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
         buttonByText(main(a).querySelector('.panel-take') as HTMLElement, t('take.go')).click();
         await until(() => main(a).querySelector('.done-mark') !== null);
         expect((main(a).querySelector('.panel-take .panel-title') as HTMLElement).hidden).toBe(true);

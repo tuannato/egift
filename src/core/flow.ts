@@ -1,7 +1,7 @@
 import { buildSweep, parseEcashAddress } from './tx';
 import { buildGiftSweep, isCleanSend } from './tokenTx';
 import { ChainError, SweepError } from './types';
-import type { Chain, ChainErrorCode, OutPointRef, PackageKey, PackageState, Settlement, Sweep, SweepMarker, TakeResult, TakenToken, TokenVerdict, TxLookup } from './types';
+import type { Chain, ChainErrorCode, OutPointRef, PackageKey, PackageState, Place, Settlement, Sweep, SweepMarker, TakeResult, TakenToken, TokenVerdict, TxLookup } from './types';
 
 /**
  * The last sweep this page signed for a package, kept in memory (never in
@@ -134,6 +134,13 @@ async function send(chain: Chain, address: string, r: Remembered, onSent?: () =>
         // for missing inputs). Ask before saying anything.
         const res = await resolve(chain, address, r);
         if (res.kind === 'result') return res.result;
+        if (code === 'early') {
+            // A timed gift whose time has not come by the chain's clock. Nothing was sent and nothing is lost: the
+            // coins are where they were. It stays remembered unless a node said the transaction is nowhere, and
+            // either way a later try sends these same bytes, which are good once the clock has passed the time.
+            if (res.kind === 'absent') memory.delete(address);
+            return NOT_OPEN;
+        }
         if (res.kind === 'unspent') {
             // A node refused it outright ("conflict" with our coins still
             // unspent: it lacked the parent). Retrying is safe, but stay
@@ -158,10 +165,14 @@ async function send(chain: Chain, address: string, r: Remembered, onSent?: () =>
     return settleRemembered(chain, address, r);
 }
 
-async function takeHomeOnce(p: { chain: Chain; key: PackageKey; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void }): Promise<TakeResult> {
-    const { chain, key, to, marker } = p;
+/** What a take says when the network refused it because the gift's time has not come. Never "lost", never "rejected". */
+const NOT_OPEN: TakeResult = { kind: 'error', code: 'early', message: 'The gift is not open yet; nothing was sent and nothing is lost' };
+
+async function takeHomeOnce(p: { chain: Chain; key: PackageKey; place: Place; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void }): Promise<TakeResult> {
+    const { chain, key, place, to, marker } = p;
     const wanted = p.tokenId ?? null;
-    const address = key.address;
+    // Everything about a gift is asked and remembered under the address of its place: a timed gift's own, not its key's plain one.
+    const address = place.address;
     const dest = parseEcashAddress(to);
     if (dest === null) return { kind: 'error', code: 'bad-address', message: 'The destination is not a valid ecash: address' };
 
@@ -205,7 +216,7 @@ async function takeHomeOnce(p: { chain: Chain; key: PackageKey; to: string; mark
     if (wanted !== null) {
         // The token and the XEC in ONE transaction. Only when the package cannot pay to move the token does the XEC go alone.
         try {
-            sweep = buildGiftSweep({ key, coins: state.coins, to: dest.address, marker, tokenId: wanted });
+            sweep = buildGiftSweep({ key, place, coins: state.coins, to: dest.address, marker, tokenId: wanted });
         } catch (e) {
             if (!(e instanceof SweepError)) return { kind: 'error', code: 'rejected', message: 'The package could not be read correctly' };
             if (e.code !== 'dust') return { kind: 'error', code: e.code, message: e.message };
@@ -219,14 +230,16 @@ async function takeHomeOnce(p: { chain: Chain; key: PackageKey; to: string; mark
             let verdict: TokenVerdict;
             try {
                 verdict = await chain.validate(sweep.raw);
-            } catch {
+            } catch (e) {
+                // A node that will not even look at a transaction whose time has not come says the same as one that refuses to send it.
+                if (e instanceof ChainError && e.code === 'early') return NOT_OPEN;
                 return { kind: 'error', code: 'offline', message: 'No node could check the transaction; nothing was sent' };
             }
             if (!isCleanSend(verdict, sweep)) return { kind: 'error', code: 'token', message: 'A node would not carry the token safely; nothing was sent' };
         }
     }
     try {
-        sweep ??= buildSweep({ key, coins: state.coins, to: dest.address, marker });
+        sweep ??= buildSweep({ key, place, coins: state.coins, to: dest.address, marker });
     } catch (e) {
         if (e instanceof SweepError) return { kind: 'error', code: e.code, message: e.message };
         // Malformed data from the chain: nothing was signed.
@@ -275,9 +288,12 @@ async function takeHomeOnce(p: { chain: Chain; key: PackageKey; to: string; mark
  *   the token does the XEC go alone, and the result says `tokenLeft`. Before a token leaves, a node is asked what the
  *   transaction would do to it; without a clean answer nothing is sent.
  * - `onSent`: see `send`. Not called when nothing is broadcast in this call.
+ * - `place`: where the gift is (`placeOf(link, key)`). Reads, the settlement and the one remembered sweep all go by
+ *   its address. From a timed place, a take the network refuses because the time has not come ends as an `error`
+ *   with code `early`: the gift is untouched, and calling again later is all there is to do.
  */
-export function takeHome(p: { chain: Chain; key: PackageKey; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void }): Promise<TakeResult> {
-    const address = p.key.address;
+export function takeHome(p: { chain: Chain; key: PackageKey; place: Place; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void }): Promise<TakeResult> {
+    const address = p.place.address;
     const asked = `${p.to}|${p.marker}|${p.tokenId ?? ''}`;
     const running = inFlight.get(address);
     if (running !== undefined) {

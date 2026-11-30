@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Address, Ecc, shaRmd160, toHex } from 'ecash-lib';
 import { deriveKey } from './keys';
+import { plainPlace } from './lock';
 
 const seq = Uint8Array.from({ length: 16 }, (_, i) => i);
 
@@ -46,8 +47,11 @@ describe('deriveKey', () => {
             const k = deriveKey(v.secret, v.index);
             expect(toHex(k.sk)).toBe(v.sk);
             expect(toHex(k.pk)).toBe(v.pk);
-            expect(toHex(k.pkh)).toBe(v.pkh);
-            expect(k.address).toBe(v.address);
+            // A key carries no address: the plain place of a key is where a gift without a lock time is.
+            expect(Object.keys(k).sort()).toEqual(['pk', 'sk']);
+            expect(toHex(plainPlace(k).hash)).toBe(v.pkh);
+            expect(plainPlace(k).address).toBe(v.address);
+            expect(plainPlace(k).script).toBe(`76a914${v.pkh}88ac`);
         }
     });
 
@@ -59,12 +63,12 @@ describe('deriveKey', () => {
         const pk = new Ecc().derivePubkey(sk);
         expect(toHex(k.pk)).toBe(toHex(pk));
         expect(k.pk.length).toBe(33);
-        expect(Address.p2pkh(shaRmd160(pk)).toString()).toBe(k.address);
+        expect(Address.p2pkh(shaRmd160(pk)).toString()).toBe(plainPlace(k).address);
     });
 
     it('is deterministic, defaults to index 0, and separates indexes', () => {
         expect(toHex(deriveKey(seq).sk)).toBe(toHex(deriveKey(seq, 0).sk));
-        expect(deriveKey(seq, 0).address).not.toBe(deriveKey(seq, 1).address);
+        expect(plainPlace(deriveKey(seq, 0)).address).not.toBe(plainPlace(deriveKey(seq, 1)).address);
     });
 
     it('refuses a secret that is not 16 bytes and a bad index', () => {

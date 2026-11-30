@@ -9,7 +9,7 @@
  * expected values here.
  */
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WRAPPER, decodeFragment, encodeLink, unlockKey } from '../core';
+import { DEFAULT_WRAPPER, decodeFragment, encodeLink, placeOf, readFragment, unlockKey } from '../core';
 import { wrapperProblems as problems } from '../stage';
 import { WRAPPERS, wrapperById } from './index';
 import { ACCENTS, dressed } from './looks';
@@ -60,7 +60,7 @@ describe('links are forever', () => {
         const link = decodeFragment('#1.0.AwoRGB8mLTQ7QklQV15lbA.snowbox');
         expect(link).not.toBeNull();
         expect(link!.wrapper).toBe('snowbox');
-        expect((await unlockKey(link!)).address).toBe('ecash:qrftx36cgunlvaggpvlcq727sul092l9eusnplqk07');
+        expect(placeOf(link!, await unlockKey(link!)).address).toBe('ecash:qrftx36cgunlvaggpvlcq727sul092l9eusnplqk07');
     });
 
     it('a link with a wish and a riddle still reads the same, and the same answer still opens it', async () => {
@@ -70,9 +70,29 @@ describe('links are forever', () => {
         expect(link!.wish).toBe('Chúc mừng!');
         expect(link!.riddle).toBe('Con gì kêu meo meo?');
         // The answer is folded the way it always was: marks and case do not matter.
-        expect((await unlockKey(link!, 'Mèo')).address).toBe('ecash:qqtfwlhe3eevf9xpzx9j4tfezzwkcx78dqvv853ujj');
-        expect((await unlockKey(link!, ' MEO ')).address).toBe('ecash:qqtfwlhe3eevf9xpzx9j4tfezzwkcx78dqvv853ujj');
+        expect(placeOf(link!, await unlockKey(link!, 'Mèo')).address).toBe('ecash:qqtfwlhe3eevf9xpzx9j4tfezzwkcx78dqvv853ujj');
+        expect(placeOf(link!, await unlockKey(link!, ' MEO ')).address).toBe('ecash:qqtfwlhe3eevf9xpzx9j4tfezzwkcx78dqvv853ujj');
     }, 30000);
+
+    // The first timed link: the secret 00 01 … 0f, locked until 1 Jan 2027, 00:00 UTC. Its time is part of its
+    // address: the same key with no time, or with another, is another address, and this one must stay this one.
+    it('a timed link written in November 2026 still names the same address, and the same lock', async () => {
+        const link = decodeFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA');
+        expect(link).not.toBeNull();
+        expect(link!.wrapper).toBe('snowbox');
+        expect(link!.opensAt).toBe(1798761600);
+        const place = placeOf(link!, await unlockKey(link!));
+        expect(place.address).toBe('ecash:pzzd86xy5rks5vfqz2p9ehum5fu7gam48cff9dea0s');
+        expect([...place.redeem!].map(b => b.toString(16).padStart(2, '0')).join('')).toBe('0480ec366bb1752102dbee19bce4d087a38c108cb8565cfc392795cf3c8b06ecfa08e85dde2995b5a5ac');
+        // Written again, it is the same link: the time is never dropped on the way.
+        expect(encodeLink(link!, 'https://egift.cash')).toBe('https://egift.cash/snowbox/#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA');
+        // The same link with its time cut off is a plain link to another address, which this gift was never at.
+        const cut = decodeFragment('#1.0.AAECAwQFBgcICQoLDA0ODw.snowbox');
+        expect(placeOf(cut!, await unlockKey(cut!)).address).toBe('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e');
+        // A link that carries something only a later page knows is refused as such, never read as far as it goes.
+        expect(readFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAgEA')).toEqual({ kind: 'newer' });
+        expect(decodeFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAgEA')).toBeNull();
+    });
 
     // The shared accents, as they went out on 15 November 2026. A recipe names an accent by its place here
     // (`ca` the first): add new ones after the last line, never move one, never change a shade.

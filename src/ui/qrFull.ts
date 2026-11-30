@@ -1,6 +1,10 @@
 /**
  * The QR on the whole screen, for holding the phone up to the person opposite. Only a giver who presses for it
  * needs this: the link box fetches the file then (`lazy.full` in `linkBox.ts`).
+ *
+ * It opens in a tab of its own (`fillQrTab`), so that the gift's own page stays as it was behind it. Where the
+ * browser gives no new tab (a pop-up blocker, a chat app's built-in browser), it is laid over this page instead
+ * (`openQrFull`).
  */
 import { h } from './dom';
 import { t } from '../i18n';
@@ -13,12 +17,48 @@ interface Sentinel {
     release(): Promise<void>;
 }
 
+/**
+ * Draw the QR page into a tab the link box has just opened (blank, of this origin). Nothing of the link goes into
+ * the tab's address or its history: the page is built in place. The app's own style sheets are brought along, so
+ * the tab looks as the page laid over the screen does.
+ */
+export function fillQrTab(win: Window, text: string): void {
+    const doc = win.document;
+    doc.title = t('link.qr.full');
+    doc.documentElement.lang = document.documentElement.lang;
+    doc.documentElement.classList.add('qr-full-on');
+    for (const sheet of document.querySelectorAll('link[rel="stylesheet"], style')) {
+        const copy = doc.importNode(sheet, true) as HTMLElement;
+        // A blank tab has no address of its own to read a relative one against.
+        if (sheet instanceof HTMLLinkElement) copy.setAttribute('href', sheet.href);
+        doc.head.append(copy);
+    }
+    const mid = h('div', { class: 'qr-full-mid' });
+    try {
+        const qr = qrMatrix(text);
+        mid.append(h('div', { class: 'qr-full-code' }, qrSvg(qr)), h('p', { class: 'qr-full-line' }, t('qr.scan')));
+        const dense = qrDenseNote(qr);
+        if (dense) mid.append(dense);
+    } catch {
+        mid.append(h('p', { class: 'qr-full-line' }, t('qr.fail')));
+    }
+    const page = doc.importNode(h('main', { class: 'qr-full', 'aria-label': t('link.qr.full') }, h('button', { type: 'button', class: 'qr-full-close' }, t('qr.close')), mid), true) as HTMLElement;
+    doc.body.replaceChildren(page);
+    const close = page.querySelector('.qr-full-close') as HTMLButtonElement;
+    const shut = (): void => win.close();
+    close.addEventListener('click', shut);
+    doc.addEventListener('keydown', e => {
+        if (e.key === 'Escape') shut();
+    });
+    close.focus({ preventScroll: true });
+}
+
 /** The page that is open now: there is one at a time. */
 let open: { layer: HTMLElement; shut: () => void } | null = null;
 
 /**
- * Lay a white page with the QR of `text` over everything. `from` gets the focus back when it closes. Returns the
- * way to close it. Not a navigation and not a new window: an element of this page, announced as a dialog.
+ * Lay a white page with the QR of `text` over everything (the way taken when no new tab could be opened). `from`
+ * gets the focus back when it closes. Returns the way to close it. An element of this page, announced as a dialog.
  */
 export function openQrFull(text: string, from: HTMLElement | null = null): () => void {
     // A second press while it is open (two quick taps on a slow connection) changes nothing.

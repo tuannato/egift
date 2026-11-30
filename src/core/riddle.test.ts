@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { RIDDLE_MAX_BYTES, RIDDLE_ROUNDS, decodeFragment, deriveKey, encodeLink, normaliseAnswer, riddleBytes, riddleRoot, unlockKey } from './index';
+import { RIDDLE_MAX_BYTES, RIDDLE_ROUNDS, decodeFragment, encodeLink, normaliseAnswer, riddleBytes, riddleRoot, unlockKey } from './index';
 import type { PackageLink } from './index';
+import { plainGift, plainOf } from './testkit';
 
 const SECRET = new Uint8Array(16).map((_, i) => i * 7 + 3);
 const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -51,8 +52,8 @@ describe('the riddle lock', () => {
         const url = encodeLink(link, 'https://egift.cash');
         const back = decodeFragment(url.slice(url.indexOf('#')))!;
         expect(back.riddle).toBe('Con gì kêu meo meo?');
-        const right = await unlockKey(back, 'mèo');
-        const plain = deriveKey(back.secret);
+        const right = plainOf(await unlockKey(back, 'mèo'));
+        const plain = plainGift(back.secret);
         // The secret alone gives a different key: the link does not name the gift's address.
         expect(right.address).not.toBe(plain.address);
         expect(url).not.toContain(right.address);
@@ -66,8 +67,8 @@ describe('the riddle lock', () => {
 
     it('a wrong answer gives a valid key to another address', async () => {
         const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'lixi', riddle: 'q' };
-        const right = await unlockKey(link, 'mèo');
-        const wrong = await unlockKey(link, 'chó');
+        const right = plainOf(await unlockKey(link, 'mèo'));
+        const wrong = plainOf(await unlockKey(link, 'chó'));
         expect(wrong.address).toMatch(/^ecash:q/);
         expect(wrong.address).not.toBe(right.address);
         await expect(unlockKey(link, '   ')).rejects.toThrow();
@@ -75,8 +76,8 @@ describe('the riddle lock', () => {
 
     it('a plain link needs no answer and is unchanged', async () => {
         const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'lixi' };
-        expect((await unlockKey(link)).address).toBe(deriveKey(SECRET).address);
-        expect((await unlockKey(link, 'ignored')).address).toBe(deriveKey(SECRET).address);
+        expect(plainOf(await unlockKey(link)).address).toBe(plainGift(SECRET).address);
+        expect(plainOf(await unlockKey(link, 'ignored')).address).toBe(plainGift(SECRET).address);
     });
 
     it('the question round-trips beside a wish, and old flags still decode', () => {

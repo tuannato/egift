@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { Address } from 'ecash-lib';
 import { batchTokenFundLinks, bip21Amount, fundLinks } from './bip21';
-import { deriveKey } from './keys';
 import { CAP_SATS, FLOOR_SATS } from './limits';
+import { T_2027, placeAt, plainGift } from './testkit';
+import { tokenFundLinks } from './bip21';
+import { lockedPlace, placeOfHash } from './lock';
 
-const address = deriveKey(new Uint8Array(16)).address;
+const gift = plainGift(new Uint8Array(16));
+const address = gift.address;
+const place = gift.place;
 
 describe('bip21Amount', () => {
     it('bip21-amounts-are-xec-with-two-decimals-and-no-grouping', () => {
@@ -34,7 +38,7 @@ describe('bip21Amount', () => {
 describe('fundLinks', () => {
     it('every-fund-link-has-a-cashtab-web-road-without-b', () => {
         for (const sats of [FLOOR_SATS, 1234n * 100n + 56n, CAP_SATS]) {
-            const l = fundLinks(address, sats);
+            const l = fundLinks(place, sats);
             expect(l.bip21).toBe(`${address}?amount=${bip21Amount(sats)}`);
             expect(l.web).toBe(`https://cashtab.com/#/send?bip21=${l.bip21}`);
             expect(l.web).not.toMatch(/[?&]b=/);
@@ -63,25 +67,26 @@ describe('fundLinks', () => {
     });
 
     it('adds the ecash: prefix to a prefixless address', () => {
-        expect(fundLinks(address.slice(6), 5000n).bip21).toBe(`${address}?amount=50.00`);
+        // A request names a place, and a place spells its address one way: with the prefix.
+        expect(() => fundLinks({ ...place, address: address.slice(6) }, 5000n)).toThrow();
     });
 
     it('a-link-over-the-cap-cannot-be-written', () => {
-        expect(() => fundLinks(address, CAP_SATS)).not.toThrow();
-        expect(() => fundLinks(address, CAP_SATS + 1n)).toThrow();
-        expect(() => fundLinks(address, 10n ** 18n)).toThrow();
+        expect(() => fundLinks(place, CAP_SATS)).not.toThrow();
+        expect(() => fundLinks(place, CAP_SATS + 1n)).toThrow();
+        expect(() => fundLinks(place, 10n ** 18n)).toThrow();
     });
 
     it('a-package-under-the-floor-cannot-be-created', () => {
-        expect(() => fundLinks(address, FLOOR_SATS)).not.toThrow();
-        expect(() => fundLinks(address, FLOOR_SATS - 1n)).toThrow();
-        expect(() => fundLinks(address, 546n)).toThrow();
-        expect(() => fundLinks(address, 0n)).toThrow();
-        expect(() => fundLinks(address, -1000n)).toThrow();
+        expect(() => fundLinks(place, FLOOR_SATS)).not.toThrow();
+        expect(() => fundLinks(place, FLOOR_SATS - 1n)).toThrow();
+        expect(() => fundLinks(place, 546n)).toThrow();
+        expect(() => fundLinks(place, 0n)).toThrow();
+        expect(() => fundLinks(place, -1000n)).toThrow();
     });
 
-    it('refuses anything but a mainnet P2PKH ecash: address', () => {
-        const pkh = deriveKey(new Uint8Array(16)).pkh;
+    it('refuses anything but a mainnet P2PKH ecash: address for a plain place', () => {
+        const pkh = plainGift(new Uint8Array(16)).pkh;
         for (const bad of [
             '',
             Address.p2sh(pkh).toString(),
@@ -90,22 +95,23 @@ describe('fundLinks', () => {
             Address.p2pkh(pkh).legacy().toString(),
             address + '?amount=1',
         ]) {
-            expect(() => fundLinks(bad, 5000n), bad).toThrow();
+            expect(() => fundLinks(placeAt(bad), 5000n), bad).toThrow();
         }
     });
 });
 
 describe('batchTokenFundLinks', () => {
     const ID = 'e56c4d69b81ebeceadfef40ca9617cb6772ee2e22e0ead00922d5c418e86053c';
-    const a = (n: number) => deriveKey(new Uint8Array(16).fill(n)).address;
+    const a = (n: number) => plainGift(new Uint8Array(16).fill(n)).address;
+    const at = (n: number) => plainGift(new Uint8Array(16).fill(n)).place;
 
     it('one token to several gifts: the first with its quantity, then each address followed at once by its own', () => {
         // The request a real Cashtab wallet sent on 24 November 2026: two addresses, 1 and 2 of the token.
         const real = ['ecash:qrsuvctwx7jp8n2sm52p0trc7x9779phlsx82ut6uy', 'ecash:qq4g4taxf8ghm36450m05ejk04fyjm9z9q4dnau4px'];
-        expect(batchTokenFundLinks({ gifts: [{ address: real[0]!, qty: '1' }, { address: real[1]!, qty: '2' }], tokenId: ID }).bip21).toBe(
+        expect(batchTokenFundLinks({ gifts: [{ place: placeAt(real[0]!), qty: '1' }, { place: placeAt(real[1]!), qty: '2' }], tokenId: ID }).bip21).toBe(
             `${real[0]}?token_id=${ID}&token_decimalized_qty=1&addr=${real[1]}&token_decimalized_qty=2`,
         );
-        const l = batchTokenFundLinks({ gifts: [1, 2, 3].map(n => ({ address: a(n), qty: '12.5' })), tokenId: ID });
+        const l = batchTokenFundLinks({ gifts: [1, 2, 3].map(n => ({ place: at(n), qty: '12.5' })), tokenId: ID });
         expect(l.bip21).toBe(`${a(1)}?token_id=${ID}&token_decimalized_qty=12.5&addr=${a(2)}&token_decimalized_qty=12.5&addr=${a(3)}&token_decimalized_qty=12.5`);
         expect(l.web).toBe(`https://cashtab.com/#/send?bip21=${l.bip21}`);
         expect(l.app).toBe(`https://pay.e.cash/?bip21=${l.bip21}`);
@@ -116,17 +122,78 @@ describe('batchTokenFundLinks', () => {
     });
 
     it('nothing but a token id, addresses and plain numbers reaches the link', () => {
-        const two = [1, 2].map(n => ({ address: a(n), qty: '1' }));
+        const two = [1, 2].map(n => ({ place: at(n), qty: '1' }));
         const bad = (p: Parameters<typeof batchTokenFundLinks>[0]) => expect(() => batchTokenFundLinks(p)).toThrow();
         bad({ gifts: two.slice(0, 1), tokenId: ID });
-        bad({ gifts: Array.from({ length: 10 }, (_, i) => ({ address: a(i + 1), qty: '1' })), tokenId: ID });
+        bad({ gifts: Array.from({ length: 10 }, (_, i) => ({ place: at(i + 1), qty: '1' })), tokenId: ID });
         bad({ gifts: [two[0]!, two[0]!], tokenId: ID });
-        bad({ gifts: [two[0]!, { address: a(1).slice(6), qty: '1' }], tokenId: ID });
+        bad({ gifts: [two[0]!, { place: { ...at(1), address: a(1).slice(6) }, qty: '1' }], tokenId: ID });
         bad({ gifts: two, tokenId: ID.slice(1) });
         bad({ gifts: two, tokenId: ID.toUpperCase() });
         bad({ gifts: two, tokenId: ID + '&addr=' + a(3) });
-        for (const qty of ['', '0', '0.00', '1e3', '-1', '1,5', '1.', '.5', ' 1', '1&addr=' + a(3), '9'.repeat(31)]) bad({ gifts: [two[0]!, { address: a(2), qty }], tokenId: ID });
-        bad({ gifts: [two[0]!, { address: 'ecash:nope', qty: '1' }], tokenId: ID });
-        bad({ gifts: [two[0]!, { address: 'ecash:prfhcnyqnl5cgrnmlfmms675w93ld7mvvqd0y8lz07', qty: '1' }], tokenId: ID });
+        for (const qty of ['', '0', '0.00', '1e3', '-1', '1,5', '1.', '.5', ' 1', '1&addr=' + a(3), '9'.repeat(31)]) bad({ gifts: [two[0]!, { place: at(2), qty }], tokenId: ID });
+        bad({ gifts: [two[0]!, { place: placeAt('ecash:nope'), qty: '1' }], tokenId: ID });
+        bad({ gifts: [two[0]!, { place: placeAt('ecash:prfhcnyqnl5cgrnmlfmms675w93ld7mvvqd0y8lz07'), qty: '1' }], tokenId: ID });
+    });
+});
+
+describe('a request for a timed gift', () => {
+    const ID = 'e56c4d69b81ebeceadfef40ca9617cb6772ee2e22e0ead00922d5c418e86053c';
+    // The fixed vector: the secret 00 01 … 0f, locked until 1 Jan 2027.
+    const k = plainGift(Uint8Array.from({ length: 16 }, (_, i) => i));
+    const timed = lockedPlace(k, T_2027);
+    const P = 'ecash:pzzd86xy5rks5vfqz2p9ehum5fu7gam48cff9dea0s';
+
+    it('names the `ecash:p…` address of the lock, in every kind of request, and never the plain address of the key', () => {
+        expect(timed.address).toBe(P);
+        expect(fundLinks(timed, 8_888n).bip21).toBe(`${P}?amount=88.88`);
+        expect(fundLinks(timed, 8_888n).web).toBe(`https://cashtab.com/#/send?bip21=${P}?amount=88.88`);
+        expect(tokenFundLinks({ place: timed, tokenId: ID, qty: '12.5' }).bip21).toBe(`${P}?token_id=${ID}&token_decimalized_qty=12.5`);
+        const second = lockedPlace(plainGift(Uint8Array.from({ length: 16 }, (_, i) => i), 1), T_2027);
+        expect(batchTokenFundLinks({ gifts: [timed, second].map(place => ({ place, qty: '3' })), tokenId: ID }).bip21).toBe(
+            `${P}?token_id=${ID}&token_decimalized_qty=3&addr=${second.address}&token_decimalized_qty=3`,
+        );
+        for (const l of [fundLinks(timed, 8_888n), tokenFundLinks({ place: timed, tokenId: ID, qty: '1' })]) {
+            expect(l.bip21).not.toContain(k.address);
+            // Still nothing but what is safe raw in a hash and a query string.
+            expect(l.bip21).toMatch(/^[a-z0-9:?=.&_]+$/);
+        }
+    });
+
+    it('a plain request is, to the letter, what it was', () => {
+        // The key of the fixed vector, as a plain gift: pinned from the code as it stood before timed gifts.
+        expect(fundLinks(k.place, 8_888n)).toEqual({
+            bip21: 'ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88',
+            web: 'https://cashtab.com/#/send?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88',
+            app: 'https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88',
+            appBack: 'https://pay.e.cash/?bip21=ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?amount=88.88&b=1',
+        });
+        expect(tokenFundLinks({ place: k.place, tokenId: 'a1'.repeat(32), qty: '12.5' }).bip21).toBe(`ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e?token_id=${'a1'.repeat(32)}&token_decimalized_qty=12.5`);
+    });
+
+    it('nothing is asked for a place that does not hold together: a request is paid as it is written', () => {
+        const later = lockedPlace(k, T_2027 + 60);
+        for (const bad of [
+            { ...timed, address: k.address }, // the plain address under a timed place
+            { ...k.place, address: timed.address }, // the timed address under a plain place
+            { ...timed, opensAt: T_2027 + 60 }, // a time that is not the script's
+            { ...timed, redeem: later.redeem },
+            { ...timed, hash: later.hash },
+            { ...timed, script: k.place.script },
+            { ...timed, opensAt: undefined },
+            { ...timed, redeem: undefined },
+            placeOfHash({ opensAt: T_2027 }, timed.hash), // a place known by its hash alone cannot be spent from: never funded
+            placeAt(timed.address), // an address with nothing known of its script
+            { ...timed, address: timed.address.slice(6) },
+            { ...timed, address: timed.address.toUpperCase() },
+        ]) {
+            const why = JSON.stringify(Object.keys(bad));
+            expect(() => fundLinks(bad as never, 8_888n), why).toThrow();
+            expect(() => tokenFundLinks({ place: bad as never, tokenId: ID, qty: '1' }), why).toThrow();
+            expect(() => batchTokenFundLinks({ gifts: [{ place: k.place, qty: '1' }, { place: bad as never, qty: '1' }], tokenId: ID }), why).toThrow();
+        }
+        // A plain and a timed place of the same key are two places: both may be named, each by its own address.
+        expect(() => batchTokenFundLinks({ gifts: [{ place: k.place, qty: '1' }, { place: timed, qty: '1' }], tokenId: ID })).not.toThrow();
+        expect(() => batchTokenFundLinks({ gifts: [{ place: timed, qty: '1' }, { place: timed, qty: '1' }], tokenId: ID })).toThrow();
     });
 });

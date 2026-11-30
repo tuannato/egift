@@ -1,12 +1,12 @@
 import type { PackageLink } from './types';
-import { RIDDLE_MAX_BYTES, WISH_MAX_BYTES } from './limits';
+import { RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } from './limits';
 
 /*
  * Fragment grammar (everything after `#`):
  *
- *   1.<flags>.<secret>.<wrapper>[.<item>][.<recipe>][.<wish>][.<riddle>][.<spot>]
+ *   1.<flags>.<secret>.<wrapper>[.<item>][.<recipe>][.<wish>][.<riddle>][.<spot>][.<more>]
  *
- * flags: a decimal number 0..63 with no leading zero; bit0 item, bit1 recipe,
+ * flags: a decimal number 0..127 with no leading zero; bit0 item, bit1 recipe,
  * bit2 wish, bit3 riddle, bit4 spot (only together with a riddle), bit5 "shared by several" (no field of its own;
  * with a riddle, the spot field then holds the hashes of all the gifts, two to nine of them, end to end, instead of
  * one; without a riddle there is no spot field, and the gifts are the keys the secret gives at index 0, 1, 2 …,
@@ -20,6 +20,17 @@ import { RIDDLE_MAX_BYTES, WISH_MAX_BYTES } from './limits';
  * address, so that a page can tell whether the gift is still there before it
  * is answered. A link without a riddle never carries one: its secret already
  * names the address.
+ *
+ * bit6 "more": one more field, always the last: base64url of a list of records, each `tag (1 byte) | length
+ * (1 byte) | value`, at least one, tags strictly rising. It is where everything added after the first six bits goes,
+ * so that every link written before stays exactly as it was. A page refuses a link with a tag it does not know
+ * (`readFragment` says "newer"): it never guesses, and never skips what it cannot read, so the shape of a tag yet to
+ * come is not fixed by anything here.
+ *
+ * Tag 0x01, the lock time of a timed gift (`lock.ts`): exactly four bytes, big-endian unix seconds, from
+ * `LOCK_MIN_TIME` to `LOCK_MAX_TIME`, a whole minute. The time is part of the gift's address, so a link with its
+ * time changed or cut off names another, empty address. With it the spot field holds script hashes. A decoder never
+ * holds the time against the present: a link that opened yesterday must still decode in ten years.
  */
 
 // The longest link: every field at its limit, and the nine addresses a shared link may name.
@@ -33,7 +44,7 @@ const WRAPPER_RE = /^[a-z0-9-]{1,24}$/;
 const RECIPE_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const TOKEN_ID_RE = /^[0-9a-f]{64}$/;
 const SATS_RE = /^[1-9][0-9]{0,15}$/;
-const FLAGS_RE = /^(?:[0-9]|[1-5][0-9]|6[0-3])$/;
+const FLAGS_RE = /^(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])$/;
 const PKH_BYTES = 20;
 const B64URL_RE = /^[A-Za-z0-9_-]*$/;
 
@@ -44,6 +55,10 @@ const FLAG_RIDDLE = 8;
 const FLAG_SPOT = 16;
 /** No field of its own: the link holds several gifts, opened one at a time (with a riddle: one for each right answer). */
 const FLAG_MANY = 32;
+/** One more field, the last: tagged records (see the grammar above). */
+const FLAG_MORE = 64;
+/** The record that holds a timed gift's lock time. */
+const TAG_OPENS_AT = 0x01;
 
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
@@ -110,7 +125,7 @@ export function wishBytes(wish: string): number {
 }
 
 /**
- * The full link: `<origin>/<wrapper>/#1.<flags>.<secret>.<wrapper>[.<item>][.<recipe>][.<wish>][.<riddle>][.<spot>]`.
+ * The full link: `<origin>/<wrapper>/#1.<flags>.<secret>.<wrapper>[.<item>][.<recipe>][.<wish>][.<riddle>][.<spot>][.<more>]`.
  *
  * The wrapper's id is also the page's path, so that the host can serve that
  * wrapper's own share card (a chat app never sees what follows `#`). The path
@@ -185,20 +200,72 @@ export function encodeLink(link: PackageLink, origin: string): string {
         flags |= FLAG_SPOT;
         tail.push(b64urlEncode(all));
     }
+    if (link.opensAt !== undefined) {
+        // Refused here, not rounded: the time in the link must be the very number the address was made from.
+        if (!isLockTime(link.opensAt)) throw new Error('Invalid lock time');
+        const t = link.opensAt;
+        flags |= FLAG_MORE;
+        // Division, not shifts: a shift works on 32 signed bits and would turn a large time negative.
+        tail.push(b64urlEncode(new Uint8Array([TAG_OPENS_AT, 4, Math.floor(t / 0x1000000) % 256, Math.floor(t / 0x10000) % 256, Math.floor(t / 0x100) % 256, t % 256])));
+    }
     const fragment = ['1', String(flags), b64urlEncode(link.secret), link.wrapper, ...tail].join('.');
     return `${origin.replace(/\/+$/, '')}/${link.wrapper}/#${fragment}`;
 }
 
-/** Parse `location.hash` (with or without the leading `#`). `null` for anything that is not a well-formed Gift link. Never throws. */
+/**
+ * Parse `location.hash` (with or without the leading `#`). `null` for anything that is not a well-formed Gift link
+ * this page can read (`readFragment` tells the two apart). Never throws.
+ */
 export function decodeFragment(hash: string): PackageLink | null {
+    const r = readFragment(hash);
+    return r.kind === 'link' ? r.link : null;
+}
+
+/**
+ * What a fragment is: a gift link (`link`); a gift link that carries something this page does not know, made by a
+ * newer page (`newer`: it must be refused, and the person told to open it with an up-to-date page, never read as far
+ * as it goes); or not a gift link at all (`none`).
+ */
+export type LinkReading = { readonly kind: 'link'; readonly link: PackageLink } | { readonly kind: 'newer' } | { readonly kind: 'none' };
+
+/** The same parse as `decodeFragment`, with the reason when there is no link. Never throws. */
+export function readFragment(hash: string): LinkReading {
     try {
-        return decodeStrict(hash);
+        const r = decodeStrict(hash);
+        return r === null ? { kind: 'none' } : r === 'newer' ? { kind: 'newer' } : { kind: 'link', link: r };
     } catch {
-        return null;
+        return { kind: 'none' };
     }
 }
 
-function decodeStrict(hash: string): PackageLink | null {
+/**
+ * The records of the last field. `null`: not what any page writes. `newer`: well-formed as far as this page can
+ * read, then a tag it does not know.
+ */
+function readMore(bytes: Uint8Array): { opensAt?: number } | null | 'newer' {
+    const out: { opensAt?: number } = {};
+    // At least one record: an empty field would be a second spelling of the link without it.
+    if (bytes.length === 0) return null;
+    let last = -1;
+    for (let i = 0; i < bytes.length; ) {
+        const tag = bytes[i]!;
+        // Strictly rising: each tag at most once, and one order only.
+        if (tag <= last) return null;
+        last = tag;
+        // Not skipped, whatever its length byte says: what a later page means by it is not known here.
+        if (tag !== TAG_OPENS_AT) return 'newer';
+        if (i + 2 > bytes.length || bytes[i + 1] !== 4 || i + 6 > bytes.length) return null;
+        // Multiplication, not shifts: `b << 24` is negative for a first byte of 128 and more.
+        const t = bytes[i + 2]! * 0x1000000 + bytes[i + 3]! * 0x10000 + bytes[i + 4]! * 0x100 + bytes[i + 5]!;
+        // Held against the fixed limits only, never against today's date.
+        if (!isLockTime(t)) return null;
+        out.opensAt = t;
+        i += 6;
+    }
+    return out;
+}
+
+function decodeStrict(hash: string): PackageLink | null | 'newer' {
     if (typeof hash !== 'string') return null;
     const frag = hash.startsWith('#') ? hash.slice(1) : hash;
     if (frag.length === 0 || frag.length > MAX_FRAGMENT_CHARS) return null;
@@ -210,7 +277,7 @@ function decodeStrict(hash: string): PackageLink | null {
     if (flags & FLAG_SPOT && !(flags & FLAG_RIDDLE)) return null;
     // Shared by several, with or without a riddle. (With a riddle and the spot bit, the spot field names all the
     // gifts, not one; without a riddle there is no spot field, by the rule above.)
-    const optionalCount = (flags & 1) + ((flags >> 1) & 1) + ((flags >> 2) & 1) + ((flags >> 3) & 1) + ((flags >> 4) & 1);
+    const optionalCount = (flags & 1) + ((flags >> 1) & 1) + ((flags >> 2) & 1) + ((flags >> 3) & 1) + ((flags >> 4) & 1) + ((flags >> 6) & 1);
     if (parts.length !== 4 + optionalCount) return null;
 
     const secret = b64urlDecode(parts[2]!);
@@ -271,6 +338,15 @@ function decodeStrict(hash: string): PackageLink | null {
             spot = bytes;
         }
     }
+    // Read last, after everything else has passed: "made by a newer page" is only said of what is otherwise a link.
+    let opensAt: number | undefined;
+    if (flags & FLAG_MORE) {
+        const bytes = b64urlDecode(parts[next++]!);
+        if (bytes === null) return null;
+        const more = readMore(bytes);
+        if (more === null || more === 'newer') return more;
+        opensAt = more.opensAt;
+    }
 
     const link: { -readonly [K in keyof PackageLink]: PackageLink[K] } = { version: 1, secret, wrapper };
     if (item !== undefined) link.item = item;
@@ -280,5 +356,6 @@ function decodeStrict(hash: string): PackageLink | null {
     if (spot !== undefined) link.spot = spot;
     if (flags & FLAG_MANY) link.many = true;
     if (spots !== undefined) link.spots = spots;
+    if (opensAt !== undefined) link.opensAt = opensAt;
     return link;
 }

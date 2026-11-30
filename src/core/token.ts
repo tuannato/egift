@@ -1,6 +1,5 @@
-import { toHex } from 'ecash-lib';
 import { isMovableToken } from './tokenTx';
-import type { Chain, Coin, TokenKind } from './types';
+import type { Chain, Coin, Place, TokenKind } from './types';
 
 /*
  * The tokens a gift carries, and whose they are.
@@ -68,7 +67,7 @@ const REKEY_PUSH = '06454749460002';
  * the caller must then say so, rather than quietly treat the giver's token
  * as a stranger's and leave it behind.
  */
-export async function giftTokens(p: { chain: Pick<Chain, 'detail' | 'everSpent'>; coins: readonly Coin[]; pkh: Uint8Array; address: string }): Promise<GiftToken[]> {
+export async function giftTokens(p: { chain: Pick<Chain, 'detail' | 'everSpent'>; coins: readonly Coin[]; place: Place }): Promise<GiftToken[]> {
     const held = holdings(p.coins);
     if (held.length === 0) return [];
     const strip = (h: (typeof held)[number], origin: GiftToken['origin']): GiftToken => ({ tokenId: h.tokenId, kind: h.kind, atoms: h.atoms, coins: h.coins, final: h.final, origin });
@@ -80,9 +79,10 @@ export async function giftTokens(p: { chain: Pick<Chain, 'detail' | 'everSpent'>
     // Two fundings of the same age: which is the giver's cannot be known.
     if (xec.some(c => c.txid !== funding.txid && age(c) === age(funding))) return strangers();
     // Opened once already: whatever is here now may be anyone's.
-    if (await p.chain.everSpent(p.address)) return strangers();
+    if (await p.chain.everSpent(p.place.address)) return strangers();
 
-    const own = `76a914${toHex(p.pkh)}88ac`;
+    // The gift's own script, as its kind of address spells it: never counted among the giver's.
+    const own = p.place.script.toLowerCase();
     const lower = (s: unknown): string => (typeof s === 'string' ? s.toLowerCase() : '');
     const tx = await detail.call(p.chain, funding.txid);
     if (tx === null) throw new Error('The funding is not known to this node yet');

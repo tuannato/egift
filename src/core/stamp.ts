@@ -1,7 +1,7 @@
 import { OP_RETURN, Script, pushBytesOp, strToBytes, toHex } from 'ecash-lib';
 import { FLOOR_SATS } from './limits';
 import { parseEcashAddress } from './tx';
-import type { Chain, Coin, TxDetail } from './types';
+import type { Chain, Coin, Place, TxDetail } from './types';
 
 /*
  * The stamp: how a wrapper is paid for.
@@ -14,6 +14,10 @@ import type { Chain, Coin, TxDetail } from './types';
  *   output: the gift             -> the package address
  *   output: the price            -> the wrapper maker's address
  *   output: OP_RETURN "EGIF" <0x00 0x10> <wrapper id> <20-byte hash of the package address>
+ *
+ * The 20 bytes are the hash the gift's address spells: of its public key for a plain gift, of its lock script for
+ * a timed one (`Place.hash`). The marker does not say which; the page that reads a stamp knows the gift's place,
+ * and looks for the output script of that place.
  *
  * The marker names the package, and a transaction carries one OP_RETURN, so
  * one payment stamps exactly one package. On opening, the page reads the
@@ -172,16 +176,20 @@ export { isValidOffer };
  * payment at an old price cannot be made after the fact.
  * Never throws: anything malformed is simply not a stamp.
  */
-export function isStamp(tx: TxDetail | null | undefined, wrapper: string, pkh: Uint8Array, offer: WrapperOffer): boolean {
-    return stampOf(tx, wrapper, pkh, offer) === 'yes';
+export function isStamp(tx: TxDetail | null | undefined, wrapper: string, place: Place, offer: WrapperOffer): boolean {
+    return stampOf(tx, wrapper, place, offer) === 'yes';
 }
+
+/** The output script of a 20-byte hash (40 hex digits), spelled as the kind of `place` spells its own. */
+const scriptLike = (place: Place, hashHex: string): string => (place.opensAt === undefined ? `76a914${hashHex}88ac` : `a914${hashHex}87`);
 
 /**
  * `yes`: a stamp. `waiting`: it would be one under an earlier price, but it
  * is in no block yet, so whether it counts is not known. `no`: neither.
  */
-function stampOf(tx: TxDetail | null | undefined, wrapper: string, pkh: Uint8Array, offer: WrapperOffer): 'yes' | 'waiting' | 'no' {
+function stampOf(tx: TxDetail | null | undefined, wrapper: string, place: Place, offer: WrapperOffer): 'yes' | 'waiting' | 'no' {
     try {
+        const pkh = place.hash;
         if (!tx || !Array.isArray(tx.outputs) || !Array.isArray(tx.inputs) || tx.inputs.length === 0 || !isValidOffer(offer)) return 'no';
         const marker = toHex(stampScript(wrapper, pkh).bytecode);
         const lower = (v: unknown): string => (typeof v === 'string' ? v.toLowerCase() : '');
@@ -189,7 +197,8 @@ function stampOf(tx: TxDetail | null | undefined, wrapper: string, pkh: Uint8Arr
         // miner includes it) must not stamp several gifts with one payment.
         const data = tx.outputs.filter(o => lower(o.script).startsWith('6a'));
         if (data.length !== 1) return 'no';
-        const pkg = `76a914${toHex(pkh)}88ac`;
+        const pkg = scriptLike(place, toHex(pkh));
+        if (pkg !== place.script.toLowerCase()) return 'no';
         // The plain stamp, or a batch stamp that names this package and whose transaction funds it.
         let named: readonly string[] = [toHex(pkh)];
         if (lower(data[0]!.script) !== marker) {
@@ -198,7 +207,8 @@ function stampOf(tx: TxDetail | null | undefined, wrapper: string, pkh: Uint8Arr
             if (!tx.outputs.some(o => lower(o.script) === pkg && typeof o.sats === 'bigint' && o.sats >= FLOOR_SATS)) return 'no';
             named = members;
         }
-        const gifts = new Set(named.map(m => `76a914${m}88ac`));
+        // The gifts of one batch are all of one kind (a batch has one lock time, or none), so each is spelled as this one is.
+        const gifts = new Set(named.map(m => scriptLike(place, m)));
         const pays = (terms: { readonly sats: bigint; readonly payTo: string }): boolean => {
             const pay = scriptHexOf(terms.payTo);
             // Paying a package the stamp names is no payment: that money comes straight back to whoever opens the gift.
@@ -227,11 +237,13 @@ function stampOf(tx: TxDetail | null | undefined, wrapper: string, pkh: Uint8Arr
  * licence sold on takes the wrapper off the gifts not opened yet.
  * Never throws.
  */
-export function isOwnedFunding(tx: TxDetail | null | undefined, pkh: Uint8Array, holders: readonly string[]): boolean {
+export function isOwnedFunding(tx: TxDetail | null | undefined, place: Place, holders: readonly string[]): boolean {
     try {
+        const pkh = place.hash;
         if (!tx || !Array.isArray(tx.outputs) || !Array.isArray(tx.inputs) || !(pkh instanceof Uint8Array) || pkh.length !== 20) return false;
         const lower = (v: unknown): string => (typeof v === 'string' ? v.toLowerCase() : '');
-        const pkg = `76a914${toHex(pkh)}88ac`;
+        const pkg = scriptLike(place, toHex(pkh));
+        if (pkg !== place.script.toLowerCase()) return false;
         const got = tx.outputs.reduce((s, o) => (lower(o.script) === pkg && typeof o.sats === 'bigint' ? s + o.sats : s), 0n);
         if (got < FLOOR_SATS) return false;
         const held = new Set(holders.map(lower).filter(s => s !== '' && s !== pkg));
@@ -270,7 +282,8 @@ export async function entitlement(p: {
     chain: Pick<Chain, 'detail' | 'holders'>;
     coins: readonly Coin[];
     wrapper: string;
-    pkh: Uint8Array;
+    /** Where the gift is: its hash is what a stamp names, its script what a funding pays. */
+    place: Place;
     offer: WrapperOffer;
     budgetMs?: number;
 }): Promise<Entitlement> {
@@ -292,7 +305,7 @@ export async function entitlement(p: {
     }
 }
 
-async function look(p: { chain: Pick<Chain, 'detail' | 'holders'>; coins: readonly Coin[]; wrapper: string; pkh: Uint8Array; offer: WrapperOffer }, alive: () => boolean): Promise<Entitlement> {
+async function look(p: { chain: Pick<Chain, 'detail' | 'holders'>; coins: readonly Coin[]; wrapper: string; place: Place; offer: WrapperOffer }, alive: () => boolean): Promise<Entitlement> {
     const detail = p.chain.detail;
     if (detail === undefined) return 'unknown';
     const order = [...p.coins].sort((a, b) => (a.height ?? Infinity) - (b.height ?? Infinity) || (a.sats === b.sats ? 0 : a.sats > b.sats ? -1 : 1));
@@ -319,13 +332,13 @@ async function look(p: { chain: Pick<Chain, 'detail' | 'holders'>; coins: readon
     if (first !== undefined) {
         const tx = await read(first);
         if (tx !== undefined) {
-            const stamp = stampOf(tx, p.wrapper, p.pkh, p.offer);
+            const stamp = stampOf(tx, p.wrapper, p.place, p.offer);
             if (stamp === 'yes') return 'paid';
             // Paid at an earlier price and in no block yet: not a verdict either way, so the page asks again.
             if (stamp === 'waiting') failed = true;
             if (first === funding && licence !== null && p.chain.holders !== undefined && tx !== null) {
                 try {
-                    if (isOwnedFunding(tx, p.pkh, await p.chain.holders(licence))) return 'owned';
+                    if (isOwnedFunding(tx, p.place, await p.chain.holders(licence))) return 'owned';
                 } catch {
                     failed = true;
                 }
@@ -336,7 +349,7 @@ async function look(p: { chain: Pick<Chain, 'detail' | 'holders'>; coins: readon
     // coins in the same block must not be able to push it out of sight cheaply.
     for (let i = 1; i < list.length; i += STAMP_BATCH) {
         if (!alive()) return 'unknown';
-        const stamps = (await Promise.all(list.slice(i, i + STAMP_BATCH).map(read))).map(tx => (tx === undefined ? 'no' : stampOf(tx, p.wrapper, p.pkh, p.offer)));
+        const stamps = (await Promise.all(list.slice(i, i + STAMP_BATCH).map(read))).map(tx => (tx === undefined ? 'no' : stampOf(tx, p.wrapper, p.place, p.offer)));
         if (stamps.includes('yes')) return 'paid';
         if (stamps.includes('waiting')) failed = true;
     }

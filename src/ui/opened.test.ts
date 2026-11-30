@@ -25,13 +25,14 @@ vi.mock('../core', async orig => {
     return { ...real, takeHome: vi.fn(real.takeHome) };
 });
 
-import { BATCH_MAX, createDemoChain, deriveKey, encodeLink, formatXec, newSecret, stampOpReturnRaw, takeHome, unlockKey } from '../core';
+import { BATCH_MAX, createDemoChain, encodeLink, formatXec, newSecret, stampOpReturnRaw, takeHome, unlockKey } from '../core';
 import type { DemoChain, PackageState, TakeResult } from '../core';
 import { setLang, t } from '../i18n';
 import { WRAPPERS, setOfferForDev } from '../wrappers';
 import { destroyCapsules, fitLimit, makeCapsule } from './capsule';
 import { h } from './dom';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
+import { plainGift, plainOf } from '../core/testkit';
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -157,7 +158,7 @@ describe('the capsule rises just far enough for one element', () => {
         const chain = createDemoChain();
         const secret = newSecret();
         const plain = { version: 1 as const, secret, wrapper: 'lixi', riddle: 'What says meow?' };
-        const key = await unlockKey(plain, 'cat');
+        const key = plainOf(await unlockKey(plain, 'cat'));
         chain.fund(key.address, 8888n);
         history.replaceState(null, '', '/' + fragOf(encodeLink({ ...plain, spot: key.pkh }, location.origin)));
         const asked: EventTarget[] = [];
@@ -185,7 +186,7 @@ describe('a wrong answer is said right under the answer box', () => {
     async function oneGift(chain: DemoChain, spot = true) {
         const secret = newSecret();
         const plain = { version: 1 as const, secret, wrapper: 'lixi', riddle: 'What says meow?' };
-        const key = await unlockKey(plain, 'cat');
+        const key = plainOf(await unlockKey(plain, 'cat'));
         chain.fund(key.address, 8888n);
         return fragOf(encodeLink(spot ? { ...plain, spot: key.pkh } : plain, location.origin));
     }
@@ -254,9 +255,9 @@ describe('a wrong answer is said right under the answer box', () => {
             const chain = createDemoChain();
             const secret = newSecret();
             const plain = { version: 1 as const, secret, wrapper: 'signal', riddle: 'Your word?', many: true as const };
-            const first = await unlockKey(plain, 'red kite');
-            const second = await unlockKey(plain, 'green hill');
-            const gone = await unlockKey(plain, 'old oak');
+            const first = plainOf(await unlockKey(plain, 'red kite'));
+            const second = plainOf(await unlockKey(plain, 'green hill'));
+            const gone = plainOf(await unlockKey(plain, 'old oak'));
             chain.fund(first.address, 5_000n);
             chain.fund(second.address, 5_000n);
             chain.fund(gone.address, 5_000n);
@@ -300,7 +301,7 @@ describe('a link with several gifts and no question', () => {
     /** A link whose gifts are the keys its secret gives at 0, 1, 2 …, funded with the amounts given (0: not funded). */
     function shared(chain: DemoChain, sats: readonly bigint[], opts: { wrapper?: string; wish?: string } = {}) {
         const secret = newSecret();
-        const keys = Array.from({ length: BATCH_MAX }, (_, i) => deriveKey(secret, i));
+        const keys = Array.from({ length: BATCH_MAX }, (_, i) => plainGift(secret, i));
         sats.forEach((s, i) => s > 0n && chain.fund(keys[i]!.address, s));
         const url = encodeLink({ version: 1, secret, wrapper: opts.wrapper ?? 'signal', many: true, ...(opts.wish !== undefined ? { wish: opts.wish } : {}) }, location.origin);
         return { secret, keys, url, frag: fragOf(url) };
@@ -324,7 +325,7 @@ describe('a link with several gifts and no question', () => {
         (a.root.querySelector('.tap') as HTMLButtonElement).click();
         await flush();
     }
-    const dest = (): string => deriveKey(newSecret()).address;
+    const dest = (): string => plainGift(newSecret()).address;
     /** Press "take home" on the open gift and send it to a fresh address. */
     async function take(a: Booted): Promise<void> {
         buttonByText(main(a), t('pkg.take')).click();
@@ -743,7 +744,7 @@ describe('a link with several gifts and no question', () => {
     });
 
     it('a paid wrapper is checked for the gift that is opened, exactly as for a link to one gift', async () => {
-        const maker = deriveKey(new Uint8Array(16).fill(0x33));
+        const maker = plainGift(new Uint8Array(16).fill(0x33));
         const offer = { sats: 50_000n, payTo: maker.address };
         const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
         const p2pkh = (pkh: Uint8Array) => `76a914${hex(pkh)}88ac`;

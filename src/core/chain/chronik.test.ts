@@ -3,16 +3,18 @@ import type { WsMsgClient } from 'chronik-client';
 import { CHRONIK_HOSTS, CHRONIK_OPERATORS, createChronikChain, mapBroadcastError, nextHostFirst } from './chronik';
 import type { ChronikLike, ChronikTxLike, ChronikUtxoLike, ChronikWsConfigLike } from './chronik';
 import { toHex } from 'ecash-lib';
-import { deriveKey } from '../keys';
 import { encodeLink } from '../link';
 import { buildSweep } from '../tx';
 import { ChainError } from '../types';
+import { T_2027, plainGift } from '../testkit';
+import { lockedPlace } from '../lock';
 
-const key = deriveKey(new Uint8Array(16).fill(5));
-const dest = deriveKey(new Uint8Array(16).fill(6));
+const key = plainGift(new Uint8Array(16).fill(5));
+const dest = plainGift(new Uint8Array(16).fill(6));
 const parentTxid = 'aa'.repeat(32);
 const sweep = buildSweep({
     key,
+    place: key.place,
     coins: [{ txid: parentTxid, outIdx: 1, sats: 10000n, token: false, final: true }],
     to: dest.address,
     marker: 'home',
@@ -516,11 +518,10 @@ describe('watch', () => {
         }
     });
 
-    it('a bad address watches nothing', () => {
+    it('a bad address watches nothing, and says so: a watch that could never fire is not handed out', () => {
         const f = fake();
-        const stop = f.chain.watch('nope', () => {});
+        expect(() => f.chain.watch('nope', () => {})).toThrow(ChainError);
         expect(f.sockets).toEqual([]);
-        stop();
     });
 });
 
@@ -769,3 +770,190 @@ describe('a second opinion before anything is signed', () => {
     });
 });
 
+
+describe('a timed gift\'s address (P2SH)', () => {
+    const place = lockedPlace(key, T_2027);
+
+    it('is read, checked, looked back on, settled and watched like any package address', async () => {
+        const f = fake();
+        expect(place.address.startsWith('ecash:p')).toBe(true);
+        f.st.utxos = [{ outpoint: { txid: '01'.repeat(32), outIdx: 0 }, sats: 5000n, isFinal: true }];
+        expect((await f.chain.read(place.address)).xecSats).toBe(5000n);
+        expect((await f.chain.readChecked!(place.address)).xecSats).toBe(5000n);
+        f.st.history = { txs: [chronikTx(otherTxid, true, { inputs: [{ prevOut: { txid: parentTxid, outIdx: 0 }, outputScript: '76a914' + '11'.repeat(20) + '88ac' }], outputs: [{ sats: 5000n, outputScript: place.script }] })], numTxs: 1 };
+        expect(await f.chain.past!(place.address)).toEqual([{ inputs: ['76a914' + '11'.repeat(20) + '88ac'], outputs: [{ sats: 5000n, script: place.script }] }]);
+        // Only ever under its one spelling, and never the plain address of the same key.
+        expect(new Set(f.calls.address)).toEqual(new Set([place.address]));
+        expect(f.calls.address).not.toContain(key.address);
+        // Settled by its own address.
+        f.st.txs.set(txid, chronikTx(txid, true));
+        expect(await f.chain.settle(txid, place.address, { timeoutMs: 200 })).toBe('final');
+        // Watched: a socket is opened and subscribed to that address, and a message there is heard.
+        let heard = 0;
+        const stop = f.chain.watch(place.address, () => heard++);
+        await tick();
+        const sock = f.sockets[f.sockets.length - 1]!;
+        expect(sock.subs).toEqual([place.address]);
+        sock.emit(txMsg(otherTxid, 'TX_ADDED_TO_MEMPOOL'));
+        expect(heard).toBe(1);
+        stop();
+        expect(sock.closed).toBe(true);
+    });
+
+    it('everSpent: the script an input spent from is spelled as a timed gift\'s is', async () => {
+        const f = fake();
+        const tx = (script: string): ChronikTxLike => ({ txid, isFinal: true, timeFirstSeen: 1, inputs: [{ prevOut: { txid, outIdx: 0 }, outputScript: script }], outputs: [] });
+        expect(place.script).toBe('a914' + toHex(place.hash) + '87');
+        // The plain script of the same hash, or of the same key, is not this gift's.
+        f.st.history = { txs: [tx('76a914' + toHex(place.hash) + '88ac'), tx('76a914' + toHex(key.pkh) + '88ac')], numTxs: 2 };
+        expect(await f.chain.everSpent!(place.address)).toBe(false);
+        f.st.history = { txs: [tx('76a914' + '11'.repeat(20) + '88ac'), tx(place.script.toUpperCase())], numTxs: 2 };
+        expect(await f.chain.everSpent!(place.address)).toBe(true);
+        // And a plain gift's history is not spent by a P2SH script of its hash.
+        f.st.history = { txs: [tx('a914' + toHex(key.pkh) + '87')], numTxs: 1 };
+        expect(await f.chain.everSpent!(key.address)).toBe(false);
+    });
+});
+
+describe('a transaction whose lock time has not come', () => {
+    it('is its own refusal: "early", by the node\'s reject reason or its message, in any case, and never "rejected" or "conflict"', () => {
+        for (const said of [
+            'bad-txns-nonfinal',
+            'non-final transaction',
+            'Non-Final Transaction',
+            'BAD-TXNS-NONFINAL',
+            'Failed getting /broadcast-tx (): 400: Broadcast failed: Transaction rejected by mempool: bad-txns-nonfinal, non-final transaction',
+            '400: Broadcast failed: Transaction rejected by mempool: non-final transaction (code 64)',
+        ]) {
+            expect(mapBroadcastError(new Error(said)).code, said).toBe('early');
+            expect(mapBroadcastError(said).code, said).toBe('early');
+        }
+        // An error that also carries a code (as a network error does) is still the node's refusal when the node put it into words.
+        expect(mapBroadcastError(Object.assign(new Error('bad-txns-nonfinal'), { code: 'ERR_BAD_REQUEST' })).code).toBe('early');
+        // The other refusals are what they were.
+        expect(mapBroadcastError(new Error('txn-mempool-conflict')).code).toBe('conflict');
+        expect(mapBroadcastError(new Error('bad-txns-inputs-missingorspent')).code).toBe('conflict');
+        expect(mapBroadcastError(new Error('min relay fee not met')).code).toBe('rejected');
+        expect(mapBroadcastError(new Error('mandatory-script-verify-flag-failed (Locktime requirement not satisfied)')).code).toBe('rejected');
+        expect(mapBroadcastError(new Error('Error connecting to known Chronik instances')).code).toBe('offline');
+    });
+
+    it('broadcast and validate both say so', async () => {
+        const f = fake();
+        f.st.broadcastError = new Error('Failed getting /broadcast-tx (): 400: Broadcast failed: Transaction rejected by mempool: bad-txns-nonfinal, non-final transaction');
+        await expect(f.chain.broadcast(sweep.raw)).rejects.toMatchObject({ code: 'early' });
+        f.client.validateRawTx = async () => {
+            throw new Error('400: non-final transaction');
+        };
+        await expect(createChronikChain({ client: f.client }).validate!(sweep.raw)).rejects.toMatchObject({ code: 'early' });
+    });
+});
+
+describe('the chain\'s clock', () => {
+    const TIP = 900_000;
+    const block = (i: number, over: Partial<{ hash: string; prevHash: string; height: number; timestamp: number }> = {}) => ({
+        hash: 'b' + String(TIP - 10 + i).padStart(63, '0'),
+        prevHash: 'b' + String(TIP - 11 + i).padStart(63, '0'),
+        height: TIP - 10 + i,
+        timestamp: T_2027 + i * 600,
+        ...over,
+    });
+    function clocked(blocks: ReturnType<typeof block>[], tipHeight = TIP) {
+        const f = fake();
+        const asked: [number, number][] = [];
+        f.client.blockchainInfo = async () => ({ tipHash: 'x', tipHeight });
+        f.client.blocks = async (a, b) => {
+            asked.push([a, b]);
+            return blocks;
+        };
+        return { ...f, asked, chain: createChronikChain({ client: f.client }) };
+    }
+    const eleven = (): ReturnType<typeof block>[] => Array.from({ length: 11 }, (_, i) => block(i));
+
+    it('chainTime: the tip\'s height and time, and the newest eleven stamps, oldest first', async () => {
+        const c = clocked(eleven());
+        const t = await c.chain.chainTime!();
+        expect(c.asked).toEqual([[TIP - 10, TIP]]);
+        expect(t.height).toBe(TIP);
+        expect(t.time).toBe(T_2027 + 6000);
+        expect(t.times).toEqual(Array.from({ length: 11 }, (_, i) => T_2027 + i * 600));
+        // In whatever order the node lists them; and stamps that do not rise are given as they are.
+        const odd = eleven().map((b, i) => (i === 4 ? { ...b, timestamp: T_2027 - 999 } : b));
+        expect((await clocked([...odd].reverse()).chain.chainTime!()).times[4]).toBe(T_2027 - 999);
+        // A node that does not name hashes is believed on heights alone.
+        const bare = eleven().map(b => ({ height: b.height, timestamp: b.timestamp })) as ReturnType<typeof block>[];
+        expect((await clocked(bare).chain.chainTime!()).time).toBe(T_2027 + 6000);
+    });
+
+    it('an answer that does not hold together is no answer', async () => {
+        const all = eleven();
+        for (const [why, blocks, tip] of [
+            ['ten blocks', all.slice(1), TIP],
+            ['twelve', [block(-1), ...all], TIP],
+            ['a height twice', all.map((b, i) => (i === 3 ? { ...b, height: b.height + 1 } : b)), TIP],
+            ['not up to the tip', all, TIP + 1],
+            ['a block that is not its parent\'s child', all.map((b, i) => (i === 6 ? { ...b, prevHash: 'f'.repeat(64) } : b)), TIP],
+            ['a stamp of zero', all.map((b, i) => (i === 10 ? { ...b, timestamp: 0 } : b)), TIP],
+            ['a stamp that is no number', all.map((b, i) => (i === 2 ? { ...b, timestamp: Number.NaN } : b)), TIP],
+            ['a tip too low to have eleven blocks', all, 5],
+        ] as const) {
+            await expect(clocked([...blocks], tip).chain.chainTime!(), why).rejects.toBeInstanceOf(ChainError);
+        }
+        // A node that cannot be asked, or does not answer.
+        await expect(fake().chain.chainTime!()).rejects.toMatchObject({ code: 'offline' });
+        const down = clocked(all);
+        down.client.blocks = async () => {
+            throw new Error('Error connecting to known Chronik instances');
+        };
+        await expect(createChronikChain({ client: down.client }).chainTime!()).rejects.toMatchObject({ code: 'offline' });
+    });
+
+    it('onBlock: told at each block message where the client can ask for them, and on the slow beat in any case', async () => {
+        vi.useFakeTimers();
+        try {
+            // A client whose socket can subscribe to blocks.
+            const f = fake();
+            const subscribed: number[] = [];
+            const plainWs = f.client.ws.bind(f.client);
+            f.client.ws = config => Object.assign(plainWs(config), { subscribeToBlocks: () => void subscribed.push(1) });
+            let n = 0;
+            const stop = createChronikChain({ client: f.client }).onBlock!(() => n++);
+            expect(subscribed).toEqual([1]);
+            const sock = f.sockets[0]!;
+            // It asks for blocks, not for any address.
+            expect(sock.subs).toEqual([]);
+            sock.emit({ type: 'Block', msgType: 'BLK_CONNECTED', blockHash: 'x', blockHeight: 1, blockTimestamp: 1 } as WsMsgClient);
+            expect(n).toBe(1);
+            sock.emit({ type: 'Block', msgType: 'BLK_FINALIZED', blockHash: 'x', blockHeight: 1, blockTimestamp: 1 } as WsMsgClient);
+            expect(n).toBe(2);
+            // A transaction somewhere is not a block.
+            sock.emit(txMsg(otherTxid, 'TX_ADDED_TO_MEMPOOL'));
+            expect(n).toBe(2);
+            // The beat: every 25 seconds, socket or no socket.
+            vi.advanceTimersByTime(25_000);
+            expect(n).toBe(3);
+            sock.config.onReconnect?.(undefined as never);
+            expect(n).toBe(4);
+            stop();
+            expect(sock.closed).toBe(true);
+            sock.emit({ type: 'Block', msgType: 'BLK_CONNECTED', blockHash: 'x', blockHeight: 2, blockTimestamp: 2 } as WsMsgClient);
+            vi.advanceTimersByTime(60_000);
+            expect(n).toBe(4);
+
+            // A client that cannot: no socket is kept, and the beat does the work.
+            const g = fake();
+            let m = 0;
+            const stop2 = g.chain.onBlock!(() => m++);
+            expect(g.sockets[0]!.closed).toBe(true);
+            vi.advanceTimersByTime(25_000);
+            expect(m).toBe(1);
+            vi.advanceTimersByTime(50_000);
+            expect(m).toBe(3);
+            stop2();
+            vi.advanceTimersByTime(50_000);
+            expect(m).toBe(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

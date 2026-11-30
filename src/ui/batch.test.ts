@@ -12,7 +12,7 @@ vi.mock('../core', async orig => {
     return { ...real, newSecret: vi.fn(real.newSecret) };
 });
 
-import { FLOOR_SATS, batchFundLinks, batchTokenFundLinks, createDemoChain, decodeFragment, deriveKey, encodeLink, formatXec, newSecret, riddleRoot, takeFeeEstimate, unlockKey } from '../core';
+import { FLOOR_SATS, batchFundLinks, batchTokenFundLinks, createDemoChain, decodeFragment, encodeLink, formatXec, newSecret, riddleRoot, takeFeeEstimate, unlockKey } from '../core';
 import { t } from '../i18n';
 import { WRAPPERS, setOfferForDev } from '../wrappers';
 import { getBatch, getMade } from './session';
@@ -20,6 +20,7 @@ import { chooseWrapper } from './draft';
 import { loadSent, rememberSent } from './kept';
 import { FUND_QR_MAX_CHARS } from './screens/createdBatch';
 import { boot, buttonByText, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
+import { plainGift, plainOf } from '../core/testkit';
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -147,10 +148,10 @@ describe('several people on the create step', () => {
         const fee = b.feeCovered!;
         expect(fee > 0n).toBe(true);
         expect(b.gifts.map(g => g.sats)).toEqual([20_000n + fee, 30_000n + fee, 8_850n + fee]);
-        expect(new Set(b.gifts.map(g => g.key.address)).size).toBe(3);
+        expect(new Set(b.gifts.map(g => g.place.address)).size).toBe(3);
         for (const g of b.gifts) {
             const link = decodeFragment(g.link!.slice(g.link!.indexOf('#')))!;
-            expect(deriveKey(link.secret).address).toBe(g.key.address);
+            expect(plainGift(link.secret).address).toBe(g.place.address);
             expect(link.wish).toBe('Happy new year');
         }
         // The names are the giver's own: none is in any link.
@@ -196,9 +197,9 @@ describe('several people on the create step', () => {
         const b = getBatch()!;
         expect(b.kind).toBe('links');
         const links = b.gifts.map(g => decodeFragment(g.link!.slice(g.link!.indexOf('#')))!);
-        expect((await unlockKey(links[0]!, 'hanoi')).address).toBe(b.gifts[0]!.key.address);
-        expect((await unlockKey(links[1]!, 'Blue Door')).address).toBe(b.gifts[1]!.key.address);
-        expect((await unlockKey(links[1]!, 'hanoi')).address).not.toBe(b.gifts[1]!.key.address);
+        expect(plainOf(await unlockKey(links[0]!, 'hanoi')).address).toBe(b.gifts[0]!.place.address);
+        expect(plainOf(await unlockKey(links[1]!, 'Blue Door')).address).toBe(b.gifts[1]!.place.address);
+        expect(plainOf(await unlockKey(links[1]!, 'hanoi')).address).not.toBe(b.gifts[1]!.place.address);
         // No answer is anywhere in what the page holds.
         expect(JSON.stringify(b, (_k, v) => (typeof v === 'bigint' ? String(v) : v))).not.toMatch(/blue door|hanoi/i);
     });
@@ -332,15 +333,15 @@ describe('several people on the create step', () => {
         // And says that it is shared, so the page can tell whoever opens it.
         expect(link.many).toBe(true);
         // Unless the giver hid it, the link names where each gift is: a page can then say how many are left.
-        expect(link.spots!.map(x => [...x])).toEqual(b.gifts.map(g => [...g.key.pkh]));
+        expect(link.spots!.map(x => [...x])).toEqual(b.gifts.map(g => [...g.place.hash]));
         // The first row of an answer is what the answer alone gives; the next row with it is its second slot.
-        expect((await unlockKey(link, 'red kite')).address).toBe(b.gifts[0]!.key.address);
-        expect(deriveKey(await riddleRoot(link.secret, 'Red Kite'), 1).address).toBe(b.gifts[1]!.key.address);
-        expect((await unlockKey(link, 'Green Hill')).address).toBe(b.gifts[2]!.key.address);
-        expect(new Set(b.gifts.map(g => g.key.address)).size).toBe(3);
+        expect(plainOf(await unlockKey(link, 'red kite')).address).toBe(b.gifts[0]!.place.address);
+        expect(plainGift(await riddleRoot(link.secret, 'Red Kite'), 1).address).toBe(b.gifts[1]!.place.address);
+        expect(plainOf(await unlockKey(link, 'Green Hill')).address).toBe(b.gifts[2]!.place.address);
+        expect(new Set(b.gifts.map(g => g.place.address)).size).toBe(3);
         expect(b.gifts.map(g => g.sats)).toEqual([2_000n, 3_000n, 4_000n]);
         // A wrong answer is a key to an address that holds nothing.
-        expect(b.gifts.map(g => g.key.address)).not.toContain((await unlockKey(link, 'red kit')).address);
+        expect(b.gifts.map(g => g.place.address)).not.toContain(plainOf(await unlockKey(link, 'red kit')).address);
         expect(app.root.querySelector('h1')!.textContent).toBe(t('created.many.one.empty', { n: 3 }));
         expect(app.root.textContent).toContain(t('batch.riddle.one'));
     });
@@ -351,10 +352,10 @@ describe('opening one link shared by several', () => {
         const chain = createDemoChain();
         const secret = newSecret();
         const link = { version: 1 as const, secret, wrapper: 'signal', riddle: 'Your word?', many: true as const };
-        const mine = await unlockKey(link, 'red kite');
-        const gone = await unlockKey(link, 'blue sea');
+        const mine = plainOf(await unlockKey(link, 'red kite'));
+        const gone = plainOf(await unlockKey(link, 'blue sea'));
         // "red kite" has two gifts behind it: the first was taken, the second is still there.
-        const second = deriveKey(await riddleRoot(secret, 'red kite'), 1);
+        const second = plainGift(await riddleRoot(secret, 'red kite'), 1);
         chain.fund(mine.address, 5_000n);
         chain.steal(mine.address);
         chain.fund(second.address, 7_000n);
@@ -413,7 +414,7 @@ describe('several gifts behind one answer', () => {
     };
     const slotsOf = async (secret: Uint8Array, answer: string, n: number) => {
         const root = await riddleRoot(secret, answer);
-        return Array.from({ length: n }, (_, i) => deriveKey(root, i));
+        return Array.from({ length: n }, (_, i) => plainGift(root, i));
     };
 
     it('a gift whose first slot was left out is still found', async () => {
@@ -497,7 +498,7 @@ describe('a shared link that names its gifts', () => {
         const chain = createDemoChain();
         const secret = newSecret();
         const root = await riddleRoot(secret, 'kite');
-        const s = [deriveKey(root, 0), deriveKey(root, 1), deriveKey(await riddleRoot(secret, 'hill'), 0)];
+        const s = [plainGift(root, 0), plainGift(root, 1), plainGift(await riddleRoot(secret, 'hill'), 0)];
         for (const k of s) chain.fund(k.address, 5_000n);
         chain.steal(s[0]!.address);
         const url = encodeLink({ version: 1, secret, wrapper: 'signal', riddle: 'Your word?', many: true, spots: s.map(k => k.pkh) }, location.origin);
@@ -528,7 +529,7 @@ describe('a shared link whose gifts are not there', () => {
     async function shared(chain: ReturnType<typeof createDemoChain>, state: 'unfunded' | 'taken') {
         const secret = newSecret();
         const root = await riddleRoot(secret, 'kite');
-        const s = [deriveKey(root, 0), deriveKey(root, 1), deriveKey(await riddleRoot(secret, 'hill'), 0)];
+        const s = [plainGift(root, 0), plainGift(root, 1), plainGift(await riddleRoot(secret, 'hill'), 0)];
         if (state === 'taken')
             for (const k of s) {
                 chain.fund(k.address, 5_000n);
@@ -637,9 +638,9 @@ describe('gifts made together on the sent page', () => {
     it('stand as one card that says how many are still there, with a line for each; the others stay one by one', async () => {
         const chain = createDemoChain();
         const at = Date.now() - 60_000;
-        const keys = [1, 2, 3].map(i => deriveKey(new Uint8Array(16).fill(i)));
+        const keys = [1, 2, 3].map(i => plainGift(new Uint8Array(16).fill(i)));
         keys.forEach((k, i) => expect(rememberSent({ address: k.address, at: at + i, wrapper: 'lixi', sats: '2000', part: `${i + 1}/3`, ...(i === 0 ? { name: 'Anh Hai' } : {}) })).toBe(true));
-        const alone = deriveKey(new Uint8Array(16).fill(9));
+        const alone = plainGift(new Uint8Array(16).fill(9));
         expect(rememberSent({ address: alone.address, at: at - 5_000, wrapper: 'lixi', sats: '3000' })).toBe(true);
         for (const k of keys) chain.fund(k.address, 2_000n);
         chain.steal(keys[1]!.address);
@@ -663,7 +664,7 @@ describe('gifts made together on the sent page', () => {
     it('a long list is shown a page at a time, and only the page in view is asked about', async () => {
         const chain = createDemoChain();
         const at = Date.now() - 60_000;
-        const keys = Array.from({ length: 14 }, (_, i) => deriveKey(new Uint8Array(16).fill(100 + i)));
+        const keys = Array.from({ length: 14 }, (_, i) => plainGift(new Uint8Array(16).fill(100 + i)));
         // The newest first: the fourteenth is at the top of the list.
         keys.forEach((k, i) => expect(rememberSent({ address: k.address, at: at + i * 2_000, wrapper: 'lixi', sats: '2000' })).toBe(true));
         const read = vi.spyOn(chain, 'read');
@@ -745,7 +746,7 @@ describe('several gifts on the created step', () => {
             await vi.advanceTimersByTimeAsync(100);
             expect(read.mock.calls.length).toBe(2);
             // Every gift funded: the next reads are a minute, then two, then five apart.
-            for (const g of b.gifts) app!.chain.fund(g.key.address, g.sats);
+            for (const g of b.gifts) app!.chain.fund(g.place.address, g.sats);
             await vi.advanceTimersByTimeAsync(25_000);
             expect(app!.root.textContent).toContain(t('batch.status.all', { n: 2 }));
             read.mockClear();
@@ -809,7 +810,7 @@ describe('several gifts on the created step', () => {
         const b = getBatch()!;
         buttonByText(app!.root, t('batch.save.copy')).click();
         await flush();
-        const want = batchFundLinks({ gifts: b.gifts.map(g => ({ address: g.key.address, sats: g.sats })) });
+        const want = batchFundLinks({ gifts: b.gifts.map(g => ({ place: g.place, sats: g.sats })) });
         const web = buttonByText(app!.root, t('created.fund.web'));
         web.click();
         expect(opened).toEqual([want.web]);
@@ -822,8 +823,8 @@ describe('several gifts on the created step', () => {
         web.click();
         expect(opened.length).toBe(2);
         // Two of three arrive (a wallet that left one out).
-        app!.chain.fund(b.gifts[0]!.key.address, b.gifts[0]!.sats);
-        app!.chain.fund(b.gifts[2]!.key.address, b.gifts[2]!.sats);
+        app!.chain.fund(b.gifts[0]!.place.address, b.gifts[0]!.sats);
+        app!.chain.fund(b.gifts[2]!.place.address, b.gifts[2]!.sats);
         await until(() => app!.root.textContent!.includes(t('batch.status.some', { k: 2, n: 3 })));
         expect(web.disabled).toBe(true);
         expect(all('.batch-row').map(r => r.dataset.state)).toEqual(['funded', 'waiting', 'funded']);
@@ -837,13 +838,13 @@ describe('several gifts on the created step', () => {
         const top = $('.batch-topup');
         const topWeb = buttonByText(top, t('created.fund.web'));
         topWeb.click();
-        expect(opened[2]).toContain(b.gifts[1]!.key.address);
-        expect(opened[2]).not.toContain(b.gifts[0]!.key.address);
+        expect(opened[2]).toContain(b.gifts[1]!.place.address);
+        expect(opened[2]).not.toContain(b.gifts[0]!.place.address);
         // The same care as the main request: a second press asks first.
         topWeb.click();
         expect(opened.length).toBe(3);
         expect(top.textContent).toContain(t('batch.fund.again'));
-        app!.chain.fund(b.gifts[1]!.key.address, b.gifts[1]!.sats);
+        app!.chain.fund(b.gifts[1]!.place.address, b.gifts[1]!.sats);
         await until(() => app!.root.textContent!.includes(t('batch.status.all', { n: 3 })));
         expect(app!.root.querySelector('h1')!.textContent).toBe(t('batch.title', { n: 3 }));
         expect($('.batch-topup').hidden).toBe(true);
@@ -864,7 +865,7 @@ describe('several gifts on the created step', () => {
         stubClipboard();
         const opened: string[] = [];
         vi.spyOn(window, 'open').mockImplementation(((u: string) => void opened.push(u)) as unknown as typeof window.open);
-        const maker = deriveKey(new Uint8Array(16).fill(9));
+        const maker = plainGift(new Uint8Array(16).fill(9));
         const offer = { sats: 50_000n, payTo: maker.address };
         // Not the default wrapper: that one is free whatever the table says.
         setOfferForDev('mecha', offer);
@@ -877,7 +878,7 @@ describe('several gifts on the created step', () => {
         buttonByText(app!.root, t('batch.save.copy')).click();
         await flush();
         buttonByText(app!.root, t('created.fund.web')).click();
-        const want = batchFundLinks({ gifts: b.gifts.map(g => ({ address: g.key.address, sats: g.sats })), paid: { wrapper: 'mecha', offer } });
+        const want = batchFundLinks({ gifts: b.gifts.map(g => ({ place: g.place, sats: g.sats })), paid: { wrapper: 'mecha', offer } });
         expect(opened).toEqual([want.web]);
         expect(want.bip21.match(/op_return_raw=/g)!.length).toBe(1);
         expect(want.bip21.match(new RegExp(maker.address, 'g'))!.length).toBe(1);
@@ -889,7 +890,7 @@ describe('several gifts on the created step', () => {
         const b = getBatch()!;
         // The three arrive one after another while the page is reading them.
         for (const g of b.gifts) {
-            app!.chain.fund(g.key.address, g.sats);
+            app!.chain.fund(g.place.address, g.sats);
             await flush(1);
         }
         await until(() => app!.root.textContent!.includes(t('batch.status.all', { n: 3 })));
@@ -935,14 +936,14 @@ describe('several gifts on the created step', () => {
         buttonByText(app!.root, t('batch.save.copy')).click();
         await flush();
         expect(web.disabled).toBe(true);
-        for (const g of b.gifts) app!.chain.fund(g.key.address, g.sats);
+        for (const g of b.gifts) app!.chain.fund(g.place.address, g.sats);
         await until(() => !web.disabled);
         // More decimals than the token has: no request.
         type($<HTMLInputElement>('#f-btok-qty'), '5.255');
         expect(web.disabled).toBe(true);
         type($<HTMLInputElement>('#f-btok-qty'), '5.25');
         web.click();
-        expect(opened).toEqual([batchTokenFundLinks({ gifts: b.gifts.map(g => ({ address: g.key.address, qty: '5.25' })), tokenId: ID }).web]);
+        expect(opened).toEqual([batchTokenFundLinks({ gifts: b.gifts.map(g => ({ place: g.place, qty: '5.25' })), tokenId: ID }).web]);
         web.click();
         expect(opened.length).toBe(1);
         expect(step.textContent).toContain(t('batch.fund.again'));
@@ -959,12 +960,12 @@ describe('several gifts on the created step', () => {
         expect(opened.length).toBe(3);
         // A gift that holds a token says so in its row.
         const tok = (tokenId: string) => ({ token: true, tokenInfo: { tokenId, kind: 'alp' as const, atoms: 525n, baton: false } });
-        app!.chain.fund(b.gifts[0]!.key.address, 546n, tok(ID));
+        app!.chain.fund(b.gifts[0]!.place.address, 546n, tok(ID));
         await until(() => all('.batch-row')[0]!.textContent!.includes(t('batch.row.token')));
         expect(all('.batch-row')[1]!.textContent).not.toContain(t('batch.row.token'));
         expect($('.batch-two').hidden).toBe(true);
         // A second kind of token in the same gift: one of them will be stuck, said in view and by name.
-        app!.chain.fund(b.gifts[0]!.key.address, 546n, tok('cd'.repeat(32)));
+        app!.chain.fund(b.gifts[0]!.place.address, 546n, tok('cd'.repeat(32)));
         await until(() => !$('.batch-two').hidden);
         expect($('.batch-two').textContent).toBe(t('batch.tok.two', { who: t('people.nth', { n: 1 }) }));
         expect($('.batch-two').closest('details')).toBeNull();
@@ -994,7 +995,7 @@ describe('several gifts on the created step', () => {
     it('a request too long to scan is not offered as a QR', async () => {
         await made(Array.from({ length: 9 }, () => ({ amount: '20' })));
         const b = getBatch()!;
-        expect(batchFundLinks({ gifts: b.gifts.map(g => ({ address: g.key.address, sats: g.sats })) }).bip21.length).toBeGreaterThan(FUND_QR_MAX_CHARS);
+        expect(batchFundLinks({ gifts: b.gifts.map(g => ({ place: g.place, sats: g.sats })) }).bip21.length).toBeGreaterThan(FUND_QR_MAX_CHARS);
         expect([...app!.root.querySelectorAll('button')].some(x => x.textContent === t('created.fund.qr'))).toBe(false);
         expect(FLOOR_SATS).toBe(1000n);
     });

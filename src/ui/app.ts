@@ -10,6 +10,7 @@ import { hasMade } from './session';
 import { prefersReducedMotion } from './stageCard';
 import { isBusy, onBusyChange } from './busy';
 import { mountHome } from './screens/home';
+import { timedGifts } from '../core/gate';
 import { decodeFragment } from '../core/link';
 import { ambientLayer } from './ambient';
 import { destroyCapsules } from './capsule';
@@ -50,7 +51,10 @@ export type ScreenSource = Screens | (() => Promise<Screens>);
 
 function linkFromHash(hash: string): PackageLink | null {
     try {
-        return decodeFragment(hash);
+        const link = decodeFragment(hash);
+        // A timed gift while timed gifts are switched off (`core/gate.ts`): the page has no screen for it yet, so
+        // it is refused here, before any screen is fetched, like a link that cannot be read.
+        return link !== null && link.opensAt !== undefined && !timedGifts() ? null : link;
     } catch {
         return null;
     }

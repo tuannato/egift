@@ -1,10 +1,9 @@
 import { parseEcashAddress } from './address';
 export { parseEcashAddress };
 import {
-    ALL_BIP143,
     OP_RETURN,
-    P2PKHSignatory,
     Script,
+    Tx,
     TxBuilder,
     calcTxFee,
     pushBytesOp,
@@ -13,8 +12,9 @@ import {
 } from 'ecash-lib';
 import { DUST_SATS, FEE_PER_KB, MAX_SWEEP_INPUTS } from './limits';
 import { getEcc } from './keys';
+import { LOCK_REDEEM_BYTES, LOCK_SEQUENCE, P2PKH_INPUT_BYTES, lockedInputBytes, spendOf } from './lock';
 import { SweepError } from './types';
-import type { Coin, PackageKey, Sweep, SweepMarker } from './types';
+import type { Coin, PackageKey, Place, Sweep, SweepMarker } from './types';
 
 const TXID_RE = /^[0-9a-f]{64}$/;
 
@@ -38,8 +38,8 @@ function varSize(n: number): number {
     return n < 0xfd ? 1 : n <= 0xffff ? 3 : 5;
 }
 
-/** A P2PKH input signed with Schnorr: outpoint 36 + scriptSig (1 + 65 + 1 + 33 = 100, length byte 1) + sequence 4. */
-const P2PKH_INPUT_BYTES = 36 + 1 + 100 + 4;
+/** What each input of a timed gift adds to that: its lock script goes where the key was. */
+const TIMED_INPUT_EXTRA = lockedInputBytes(LOCK_REDEEM_BYTES) - P2PKH_INPUT_BYTES;
 
 function outputBytes(script: Script): number {
     return 8 + varSize(script.bytecode.length) + script.bytecode.length;
@@ -50,8 +50,8 @@ function outputBytes(script: Script): number {
  * byte), so the signed size is known before signing; the result is checked
  * against the real serialization afterwards.
  */
-function sweepSize(nInputs: number, outputs: readonly Script[]): number {
-    let size = 4 + varSize(nInputs) + nInputs * P2PKH_INPUT_BYTES + varSize(outputs.length) + 4;
+function sweepSize(nInputs: number, outputs: readonly Script[], inputBytes: number = P2PKH_INPUT_BYTES): number {
+    let size = 4 + varSize(nInputs) + nInputs * inputBytes + varSize(outputs.length) + 4;
     for (const s of outputs) size += outputBytes(s);
     return size;
 }
@@ -67,10 +67,13 @@ function sweepSize(nInputs: number, outputs: readonly Script[]): number {
  * without), 424 for SLP and NFTs (both
  * measured: ALP by `tokenTx.test.ts`, SLP on the real network, 12 Nov 2026).
  * The larger is said, so the recipient is never short.
+ *
+ * `timed`: the gift has a lock time. Each of its inputs carries the lock script instead of the key, nine bytes
+ * more: 194 sats for the one coin, and 446 with a token (two inputs; measured by `tokenTx.test.ts`).
  */
-export function takeFeeEstimate(withToken = false): bigint {
-    if (withToken) return TOKEN_TAKE_FEE_SATS;
-    return calcTxFee(sweepSize(1, [Script.p2pkh(new Uint8Array(20))]), FEE_PER_KB);
+export function takeFeeEstimate(withToken = false, timed = false): bigint {
+    if (withToken) return TOKEN_TAKE_FEE_SATS + (timed ? BigInt(2 * TIMED_INPUT_EXTRA) : 0n);
+    return calcTxFee(sweepSize(1, [Script.p2pkh(new Uint8Array(20))], P2PKH_INPUT_BYTES + (timed ? TIMED_INPUT_EXTRA : 0)), FEE_PER_KB);
 }
 const TOKEN_TAKE_FEE_SATS = 428n;
 
@@ -78,6 +81,31 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
+}
+
+/**
+ * Does a signed sweep carry what its place needs? A timed place: the transaction's lock time is the place's time,
+ * every input has the sequence number that keeps the lock time in force, every unlocking script ends with the lock
+ * script, and that script hashes to the place. A plain place: no lock time, and every input final, as ever.
+ * One of these wrong and the network would refuse the transaction for good, so it is refused here first.
+ * Asked of the transaction as read back from its signed bytes, not of what the builder was told.
+ */
+export function lockIsSet(tx: { readonly locktime: number; readonly inputs: readonly { readonly sequence?: number; readonly script?: Script }[] }, place: Place): boolean {
+    const FINAL = 0xffffffff;
+    if (place.opensAt === undefined || place.redeem === undefined) {
+        return place.opensAt === undefined && place.redeem === undefined && tx.locktime === 0 && tx.inputs.every(i => (i.sequence ?? FINAL) === FINAL);
+    }
+    const redeem = place.redeem;
+    return (
+        tx.locktime === place.opensAt &&
+        redeem.length === LOCK_REDEEM_BYTES &&
+        sameBytes(shaRmd160(redeem), place.hash) &&
+        tx.inputs.every(i => {
+            const sig = i.script?.bytecode;
+            // `<65-byte signature> <lock script>`, each behind its one length byte.
+            return i.sequence === LOCK_SEQUENCE && sig !== undefined && sig.length === 1 + 65 + 1 + redeem.length && sig[0] === 65 && sig[66] === redeem.length && sameBytes(sig.subarray(67), redeem);
+        })
+    );
 }
 
 /**
@@ -95,13 +123,23 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
  * The destination gets a FIXED amount (balance - fee) computed here, never a
  * TxBuilder "leftover" output: the builder silently drops a leftover under
  * dust and burns the whole balance as fee.
+ *
+ * `place` is where the coins are (`lock.ts`). From a timed place the transaction carries the lock time and every
+ * input the sequence number the lock needs; the network refuses it until the chain's clock has passed that time,
+ * and the same bytes are good from then on.
  */
-export function buildSweep(p: { key: PackageKey; coins: readonly Coin[]; to: string; marker: SweepMarker }): Sweep {
-    const { key, coins, to, marker } = p;
+export function buildSweep(p: { key: PackageKey; place: Place; coins: readonly Coin[]; to: string; marker: SweepMarker }): Sweep {
+    const { key, place, coins, to, marker } = p;
     const dest = parseEcashAddress(to);
     if (dest === null) throw new SweepError('bad-address', 'The destination is not a valid ecash: address');
-    // To the package itself is not "home": the money would still sit under the link's key.
-    if (dest.type === 'p2pkh' && sameBytes(dest.hash, key.pkh)) throw new SweepError('bad-address', 'The destination is the package itself');
+    const ecc = getEcc();
+    if (!sameBytes(ecc.derivePubkey(key.sk), key.pk)) throw new Error('Inconsistent package key');
+    // Throws unless the place is this key's own, in every byte.
+    const spend = spendOf(key, place);
+    const destScript = dest.type === 'p2pkh' ? Script.p2pkh(dest.hash) : Script.p2sh(dest.hash);
+    // To the package itself is not "home": the money would still sit under the link's key. For a timed gift that is
+    // its locked address and also the plain address of the same key.
+    if (spend.own.some(own => sameBytes(own, destScript.bytecode))) throw new SweepError('bad-address', 'The destination is the package itself');
     const xecCoins = coins.filter(c => c.token !== true);
     if (xecCoins.length === 0) throw new SweepError('nothing', 'The package holds no XEC to take');
 
@@ -114,10 +152,6 @@ export function buildSweep(p: { key: PackageKey; coins: readonly Coin[]; to: str
         if (seen.has(op)) throw new Error('Duplicate coin');
         seen.add(op);
     }
-    const ecc = getEcc();
-    if (!sameBytes(ecc.derivePubkey(key.sk), key.pk) || !sameBytes(shaRmd160(key.pk), key.pkh)) {
-        throw new Error('Inconsistent package key');
-    }
 
     const byOutpoint = (a: Coin, b: Coin): number => (a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : a.outIdx - b.outIdx);
     const chosen =
@@ -127,27 +161,25 @@ export function buildSweep(p: { key: PackageKey; coins: readonly Coin[]; to: str
     const leftCoins = xecCoins.length - chosen.length;
     const sorted = [...chosen].sort(byOutpoint);
     const inputSats = sorted.reduce((s, c) => s + c.sats, 0n);
-    const destScript = dest.type === 'p2pkh' ? Script.p2pkh(dest.hash) : Script.p2sh(dest.hash);
     const outScripts = marker === null ? [destScript] : [markerScript(marker), destScript];
 
-    const size = sweepSize(sorted.length, outScripts);
+    const size = sweepSize(sorted.length, outScripts, spend.inputBytes);
     const fee = calcTxFee(size, FEE_PER_KB);
     const sentSats = inputSats - fee;
     if (sentSats < DUST_SATS) {
         throw new SweepError('dust', 'After the fee, less than the dust limit would arrive');
     }
 
-    const inputScript = Script.p2pkh(key.pkh);
-    const signatory = P2PKHSignatory(key.sk, key.pk, ALL_BIP143);
     const builder = new TxBuilder({
         inputs: sorted.map(c => ({
-            input: { prevOut: { txid: c.txid, outIdx: c.outIdx }, signData: { sats: c.sats, outputScript: inputScript } },
-            signatory,
+            input: { prevOut: { txid: c.txid, outIdx: c.outIdx }, signData: spend.signData(c.sats), ...(spend.sequence === undefined ? {} : { sequence: spend.sequence }) },
+            signatory: spend.signatory,
         })),
         outputs: [
             ...(marker === null ? [] : [{ sats: 0n, script: outScripts[0]! }]),
             { sats: sentSats, script: destScript },
         ],
+        ...(spend.locktime === undefined ? {} : { locktime: spend.locktime }),
     });
     const tx = builder.sign({ ecc });
 
@@ -161,6 +193,7 @@ export function buildSweep(p: { key: PackageKey; coins: readonly Coin[]; to: str
     const ok =
         sorted.every(c => !tokenOutpoints.has(`${c.txid}:${c.outIdx}`)) &&
         raw.length === size &&
+        lockIsSet(Tx.deser(raw), place) &&
         tx.inputs.length === sorted.length &&
         tx.outputs.length === outScripts.length &&
         destOutputs.length === 1 &&

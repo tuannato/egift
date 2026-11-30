@@ -3,12 +3,14 @@
  * and what goes home.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDemoChain, deriveKey, encodeLink, holdings, newSecret, tokenFundLinks } from '../core';
-import type { CoinToken, DemoChain, PackageKey } from '../core';
+import { createDemoChain, encodeLink, holdings, newSecret, tokenFundLinks } from '../core';
+import type { CoinToken, DemoChain } from '../core';
+import type { PlainGift as PackageKey } from '../core/testkit';
 import { t } from '../i18n';
 import { getMade } from './session';
 import { looksLikeXec } from './tokens';
 import { boot, buttonByText, createGift, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
+import { plainGift } from '../core/testkit';
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -26,13 +28,13 @@ const GIVER = '76a914' + '11'.repeat(20) + '88ac';
 const STRANGER = '76a914' + '99'.repeat(20) + '88ac';
 const ID = 'a1'.repeat(32);
 const SPAM = 'b2'.repeat(32);
-const home = deriveKey(new Uint8Array(16).fill(7));
+const home = plainGift(new Uint8Array(16).fill(7));
 const info = (tokenId: string, atoms: bigint, kind: CoinToken['kind'] = 'alp'): CoinToken => ({ tokenId, kind, atoms, baton: false });
 const SCAM_NAME = 'FREE 1000000 XEC claim-now.example';
 
 function open(fill: (chain: DemoChain, key: PackageKey) => void): { chain: DemoChain; key: PackageKey } {
     const secret = newSecret();
-    const key = deriveKey(secret);
+    const key = plainGift(secret);
     const url = encodeLink({ version: 1, secret, wrapper: 'lixi' }, location.origin);
     const chain = createDemoChain({ delayMs: 5 });
     fill(chain, key);
@@ -378,8 +380,8 @@ describe('a gift with a token, when things go wrong', () => {
 
 describe('adding a token to a gift', () => {
     it('the-token-link-carries-a-token-id-and-a-number-and-nothing-else', () => {
-        const key = deriveKey(new Uint8Array(16).fill(1));
-        const ok = tokenFundLinks({ address: key.address, tokenId: ID, qty: '12.5' });
+        const key = plainGift(new Uint8Array(16).fill(1));
+        const ok = tokenFundLinks({ place: key.place, tokenId: ID, qty: '12.5' });
         expect(ok.bip21).toBe(`${key.address}?token_id=${ID}&token_decimalized_qty=12.5`);
         expect(ok.web).toBe(`https://cashtab.com/#/send?bip21=${ok.bip21}`);
         const evil = 'ecash:qz2708636snqhsxu8wnlka78h6fdp77ar59jrf5035';
@@ -399,8 +401,8 @@ describe('adding a token to a gift', () => {
             [ID, '1,5'],
             [ID, '9'.repeat(31)],
         ];
-        for (const [id, qty] of bad) expect(() => tokenFundLinks({ address: key.address, tokenId: id, qty })).toThrow();
-        expect(() => tokenFundLinks({ address: 'etoken:qq', tokenId: ID, qty: '1' })).toThrow();
+        for (const [id, qty] of bad) expect(() => tokenFundLinks({ place: key.place, tokenId: id, qty })).toThrow();
+        expect(() => tokenFundLinks({ place: { ...key.place, address: 'etoken:qq' }, tokenId: ID, qty: '1' })).toThrow();
     });
 
     it('the token box appears once the gift holds XEC, and says whether the token will be recognised', async () => {
@@ -415,7 +417,7 @@ describe('adding a token to a gift', () => {
         expect(box.hidden).toBe(true);
         buttonByText(main(app), t('link.copy')).click();
         await flush();
-        app.chain.fund(made.key.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
+        app.chain.fund(made.place.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
         await flush(12);
         expect(box.hidden).toBe(false);
         // For an ordinary gift the step is one closed line; the giver opens it to add a token.
@@ -438,15 +440,15 @@ describe('adding a token to a gift', () => {
         expect(opened).toEqual([]);
         type(box.querySelector('#f-tok-qty') as HTMLInputElement, '12.5');
         buttonByText(box, t('created.tok.open')).click();
-        expect(opened).toEqual([tokenFundLinks({ address: made.key.address, tokenId: ID, qty: '12.5' }).web]);
+        expect(opened).toEqual([tokenFundLinks({ place: made.place, tokenId: ID, qty: '12.5' }).web]);
         // The same request for the Cashtab app: the same link, on the app's road; a bad id opens nothing there either.
         buttonByText(box, t('created.fund.app')).click();
-        expect(opened[1]).toBe(tokenFundLinks({ address: made.key.address, tokenId: ID, qty: '12.5' }).app);
+        expect(opened[1]).toBe(tokenFundLinks({ place: made.place, tokenId: ID, qty: '12.5' }).app);
         opened.length = 1;
         // The token arrives from the wallet that funded the XEC: recognised. Said in view even if the step was closed.
         tokSum.click();
         expect(tokFold.open).toBe(false);
-        app.chain.fund(made.key.address, 546n, { tokenInfo: info(ID, 1_250n), tx: { inputs: [GIVER], outputs: [] }, height: 2 });
+        app.chain.fund(made.place.address, 546n, { tokenInfo: info(ID, 1_250n), tx: { inputs: [GIVER], outputs: [] }, height: 2 });
         await flush(12);
         expect(box.textContent).toContain(t('created.tok.seen'));
         expect(tokFold.open).toBe(true);
@@ -456,7 +458,7 @@ describe('adding a token to a gift', () => {
         // A second kind of token: said plainly, and again in view though the giver had closed the step.
         tokSum.click();
         expect(tokFold.open).toBe(false);
-        app.chain.fund(made.key.address, 546n, { tokenInfo: info(SPAM, 9n), tx: { inputs: [STRANGER], outputs: [] }, height: 3 });
+        app.chain.fund(made.place.address, 546n, { tokenInfo: info(SPAM, 9n), tx: { inputs: [STRANGER], outputs: [] }, height: 3 });
         await flush(12);
         expect(box.textContent).toContain(t('created.tok.two'));
         expect(tokFold.open).toBe(true);
@@ -474,7 +476,7 @@ describe('adding a token to a gift', () => {
         await flush();
         // Paying by QR: the token step shows its QR from then on, without another press.
         buttonByText(main(app), t('created.fund.qr')).click();
-        app.chain.fund(made.key.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
+        app.chain.fund(made.place.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
         await flush(12);
         expect(hold.textContent).toContain('88.88 XEC');
         expect(box.querySelector('.qr-svg')).not.toBeNull();
@@ -503,7 +505,7 @@ describe('adding a token to a gift', () => {
         expect(found.hidden).toBe(true);
         expect(box.textContent).toContain(t('created.tok.qr.addr'));
         // The token arrives: the bar names it beside the XEC.
-        app.chain.fund(made.key.address, 546n, { tokenInfo: info(ID, 1_250n), tx: { inputs: [GIVER], outputs: [] }, height: 2 });
+        app.chain.fund(made.place.address, 546n, { tokenInfo: info(ID, 1_250n), tx: { inputs: [GIVER], outputs: [] }, height: 2 });
         await flush(16);
         expect(hold.textContent).toContain('88.88 XEC');
         expect(hold.textContent).toContain('12.5 CAFE');
@@ -523,14 +525,14 @@ describe('adding a token to a gift', () => {
         expect(main(app).textContent).toContain(t('created.step2.tokenonly', { amount: '10' }));
         buttonByText(main(app), t('link.copy')).click();
         await flush();
-        app.chain.fund(made.key.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
+        app.chain.fund(made.place.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
         await flush(12);
         // Funded, but the gift is the token: not ready to send yet.
         const next = [...main(app).querySelectorAll('p')].find(p => p.textContent === t('created.tokenonly.next')) as HTMLElement;
         expect(next.hidden).toBe(false);
         expect((main(app).querySelector('.after-funded') as HTMLElement).hidden).toBe(true);
         app.chain.describe(ID, { name: 'Cafe Points', ticker: 'CAFE', decimals: 2 });
-        app.chain.fund(made.key.address, 546n, { tokenInfo: info(ID, 1_250n), tx: { inputs: [GIVER], outputs: [] }, height: 2 });
+        app.chain.fund(made.place.address, 546n, { tokenInfo: info(ID, 1_250n), tx: { inputs: [GIVER], outputs: [] }, height: 2 });
         await flush(16);
         expect(next.hidden).toBe(true);
         expect((main(app).querySelector('.after-funded') as HTMLElement).hidden).toBe(false);
@@ -550,8 +552,8 @@ describe('adding a token to a gift', () => {
         const made = getMade()!;
         buttonByText(main(app), t('link.copy')).click();
         await flush();
-        app.chain.fund(made.key.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
-        app.chain.fund(made.key.address, 546n, { tokenInfo: info(ID, 5n), tx: { inputs: [STRANGER], outputs: [] }, height: 2 });
+        app.chain.fund(made.place.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
+        app.chain.fund(made.place.address, 546n, { tokenInfo: info(ID, 5n), tx: { inputs: [STRANGER], outputs: [] }, height: 2 });
         await flush(12);
         expect(main(app).querySelector('.token-box')!.textContent).toContain(t('created.tok.seen.other'));
         // A warning-like word about a token is never left behind a closed line.

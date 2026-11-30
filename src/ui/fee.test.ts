@@ -3,8 +3,9 @@
  * once a gift has been taken.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDemoChain, deriveKey, encodeLink, newSecret, takeFeeEstimate } from '../core';
-import type { DemoChain, PackageKey } from '../core';
+import { createDemoChain, encodeLink, newSecret, takeFeeEstimate } from '../core';
+import type { DemoChain } from '../core';
+import type { PlainGift as PackageKey } from '../core/testkit';
 import { setLang, t } from '../i18n';
 import { clearMade, getMade } from './session';
 import { draft } from './draft';
@@ -15,6 +16,7 @@ import { holdButton } from './hold';
 import { keepsakeLook } from './keepsakeArt';
 import { wrapperById } from '../wrappers';
 import { boot, buttonByText, createGift, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
+import { plainGift } from '../core/testkit';
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -28,12 +30,12 @@ afterEach(() => {
 });
 
 const main = (a: Booted) => a.root.querySelector('main') as HTMLElement;
-const home = deriveKey(new Uint8Array(16).fill(7));
+const home = plainGift(new Uint8Array(16).fill(7));
 const WISH = 'Happy birthday, see you Sunday';
 
 function open(sats: bigint, wish: string | undefined = WISH): { chain: DemoChain; key: PackageKey; url: string } {
     const secret = newSecret();
-    const key = deriveKey(secret);
+    const key = plainGift(secret);
     const url = encodeLink({ version: 1, secret, wrapper: 'lixi', wish }, location.origin);
     const chain = createDemoChain({ delayMs: 5 });
     chain.fund(key.address, sats);
@@ -214,7 +216,7 @@ describe('the network fee, for whoever opens the gift', () => {
 describe('keeping a record of a gift that was taken home', () => {
     async function takeIt(wish: string) {
         const secret = newSecret();
-        const key = deriveKey(secret);
+        const key = plainGift(secret);
         const url = encodeLink({ version: 1, secret, wrapper: 'lixi', wish }, location.origin);
         const chain = createDemoChain({ delayMs: 5 });
         chain.fund(key.address, 2_000n);
@@ -423,7 +425,7 @@ describe('the page\'s own word eCash, and its name', () => {
 describe('"taken" on one node\'s word', () => {
     it('is not shown: the nodes are asked together first', async () => {
         const secret = newSecret();
-        const key = deriveKey(secret);
+        const key = plainGift(secret);
         const url = encodeLink({ version: 1, secret, wrapper: 'lixi' }, location.origin);
         const chain = createDemoChain({ delayMs: 5 });
         chain.fund(key.address, 2_000n);
@@ -447,9 +449,9 @@ describe('remembering a gift that was sent', () => {
         const made = getMade()!;
         // Made but not funded: nothing yet.
         expect(localStorage.getItem('gift.sent')).toBeNull();
-        app.chain.fund(made.key.address, made.sats);
+        app.chain.fund(made.place.address, made.sats);
         await flush();
-        expect(loadSent()[0]).toMatchObject({ address: made.key.address, sats: '2000', wish: 'For you' });
+        expect(loadSent()[0]).toMatchObject({ address: made.place.address, sats: '2000', wish: 'For you' });
         // Said inside the fold only, under the reminder that the link is not saved; nothing of it on the closed line.
         const box = app.root.querySelector('.keep-box') as HTMLElement;
         expect(box.querySelector('summary')!.textContent).toBe(t('sent.title'));
@@ -459,7 +461,7 @@ describe('remembering a gift that was sent', () => {
         buttonByText(app.root, t('keep.undo')).click();
         expect(loadSent()).toEqual([]);
         // A later change at the package does not write it again; nor does the screen being built again.
-        app.chain.fund(made.key.address, 600n);
+        app.chain.fund(made.place.address, 600n);
         await flush();
         expect(loadSent()).toEqual([]);
         await setLang('vi');
@@ -473,10 +475,10 @@ describe('remembering a gift that was sent', () => {
         app = boot();
         await createGift(app.root, '20', 'For you');
         const made = getMade()!;
-        app.chain.fund(made.key.address, 600n);
+        app.chain.fund(made.place.address, 600n);
         await flush();
         expect(localStorage.getItem('gift.sent')).toBeNull();
-        app.chain.fund(made.key.address, made.sats);
+        app.chain.fund(made.place.address, made.sats);
         await flush();
         expect(loadSent().length).toBe(1);
     });
@@ -487,12 +489,12 @@ describe('remembering a gift that was sent', () => {
         app = boot();
         await createGift(app.root, '20', 'For you');
         const made = getMade()!;
-        app.chain.fund(made.key.address, made.sats);
+        app.chain.fund(made.place.address, made.sats);
         await flush();
         const box = app.root.querySelector('.keep-box .check-box') as HTMLInputElement;
         box.checked = true;
         box.dispatchEvent(new Event('change'));
-        app.chain.fund(made.key.address, 600n);
+        app.chain.fund(made.place.address, 600n);
         await flush();
         expect(localStorage.getItem('gift.sent')).toBeNull();
     });
@@ -503,7 +505,7 @@ describe('remembering a gift that was sent', () => {
         app = boot();
         await createGift(app.root, '20', 'For you');
         const made = getMade()!;
-        app.chain.fund(made.key.address, made.sats);
+        app.chain.fund(made.place.address, made.sats);
         await flush();
         expect(localStorage.getItem('gift.sent')).toBeNull();
         buttonByText(app.root, t('sent.remember')).click();
@@ -513,11 +515,11 @@ describe('remembering a gift that was sent', () => {
         const b64 = btoa(String.fromCharCode(...made.secret));
         for (const f of [hex(made.secret), hex(made.key.sk), b64, b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), ...made.link.slice(made.link.indexOf('#') + 1).split('.').filter(p => p.length >= 16)]) expect(raw.includes(f), f).toBe(false);
         expect(raw).not.toContain('#');
-        expect(loadSent()[0]).toMatchObject({ address: made.key.address, sats: '2000', wrapper: made.wrapper, wish: 'For you' });
+        expect(loadSent()[0]).toMatchObject({ address: made.place.address, sats: '2000', wrapper: made.wrapper, wish: 'For you' });
     });
 
     it('the home page shows a remembered gift with what the network says of it now, and can drop it', async () => {
-        const key = deriveKey(newSecret());
+        const key = plainGift(newSecret());
         const chain = createDemoChain({ delayMs: 1 });
         rememberSent({ address: key.address, at: Date.now(), wrapper: 'lixi', sats: '2000', wish: 'For you' });
         chain.fund(key.address, 2_000n);
@@ -536,7 +538,7 @@ describe('remembering a gift that was sent', () => {
     });
 
     it('what storage holds is not trusted', () => {
-        const key = deriveKey(newSecret());
+        const key = plainGift(newSecret());
         localStorage.setItem('gift.sent', JSON.stringify([{ address: 'x', at: 1, sats: '1' }, { address: key.address, at: 3, sats: '500', link: 'https://x/#1.0.aaaa', wish: 'see #1.zz' }]));
         expect(loadSent()).toEqual([{ address: key.address, at: 3, wrapper: '', sats: '500' }]);
     });
@@ -576,7 +578,7 @@ describe('the wrapper as a still picture for the keepsake file', () => {
 
 describe('what the sent list says of a gift', () => {
     const remember = (over: Partial<Parameters<typeof rememberSent>[0]> = {}) => {
-        const key = deriveKey(newSecret());
+        const key = plainGift(newSecret());
         rememberSent({ address: key.address, at: Date.now(), wrapper: 'lixi', sats: '2000', ...over });
         return key;
     };

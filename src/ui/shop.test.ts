@@ -25,6 +25,7 @@ import { fundLinks, stampOpReturnRaw, stampedFundLinks } from '../core';
 import { createGift, stubClipboard } from './testkit';
 import { getMade } from './session';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
+import { plainGift, plainOf } from '../core/testkit';
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -53,7 +54,7 @@ async function until(fn: () => boolean, ms = 8000): Promise<void> {
 describe('the road to the Cashtab app', () => {
     it('asks the app to come back to the browser only on Android; anywhere else the link carries no b', async () => {
         const { appRoad } = await import('./inapp');
-        const l = fundLinks(deriveKey(newSecret()).address, 8_888n);
+        const l = fundLinks(plainGift(newSecret()).place, 8_888n);
         const android = appRoad(l, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36');
         expect(android).toBe(l.appBack);
         expect(android.endsWith('&b=1')).toBe(true);
@@ -336,11 +337,11 @@ describe('the riddle lock', () => {
         const link = decodeFragment(made.link.slice(made.link.indexOf('#')))!;
         expect(link.riddle).toBe('Our café?');
         // The address the giver funds is the one the right answer opens — not the one the secret alone would give.
-        expect(made.key.address).toBe((await unlockKey(link, ' giang ')).address);
-        expect(made.key.address).not.toBe(deriveKey(link.secret).address);
-        expect(made.link).not.toContain(made.key.address.replace('ecash:', ''));
+        expect(made.place.address).toBe(plainOf(await unlockKey(link, ' giang ')).address);
+        expect(made.place.address).not.toBe(plainGift(link.secret).address);
+        expect(made.link).not.toContain(made.place.address.replace('ecash:', ''));
         // By default it names where the gift is (its spot), so that a page can tell whether it is still there.
-        expect(link.spot).toEqual(made.key.pkh);
+        expect(link.spot).toEqual(made.place.hash);
         expect(made.link.toLowerCase()).not.toContain('giang');
         // The created screen shows the question and where the answer must not travel.
         expect(app.root.querySelector('.screen-created .riddle-q')!.textContent).toBe('Our café?');
@@ -350,7 +351,7 @@ describe('the riddle lock', () => {
     async function lockedGift(chain: DemoChain, state: 'funded' | 'taken' | 'unfunded') {
         const secret = newSecret();
         const link = { version: 1 as const, secret, wrapper: 'lixi', wish: 'chuc mung nam moi', riddle: 'What says meow?' };
-        const key = await unlockKey(link, 'cat');
+        const key = plainOf(await unlockKey(link, 'cat'));
         if (state !== 'unfunded') chain.fund(key.address, 8888n);
         if (state === 'taken') chain.steal(key.address);
         const url = encodeLink(link, location.origin);
@@ -457,7 +458,7 @@ describe('a riddle link that names where the gift is', () => {
     async function spotGift(chain: DemoChain, state: 'funded' | 'taken' | 'unfunded', wrapper = 'lixi', extra?: Parameters<DemoChain['fund']>[2] | ((pkh: Uint8Array) => Parameters<DemoChain['fund']>[2])) {
         const secret = newSecret();
         const plain = { version: 1 as const, secret, wrapper, wish: 'chuc mung nam moi', riddle: 'What says meow?' };
-        const key = await unlockKey(plain, 'cat');
+        const key = plainOf(await unlockKey(plain, 'cat'));
         if (state !== 'unfunded') chain.fund(key.address, 8888n, typeof extra === 'function' ? extra(key.pkh) : extra);
         if (state === 'taken') chain.steal(key.address);
         const url = encodeLink({ ...plain, spot: key.pkh }, location.origin);
@@ -634,10 +635,10 @@ describe('a riddle link that names where the gift is', () => {
         const chain = createDemoChain();
         const secret = newSecret();
         const plain = { version: 1 as const, secret, wrapper: 'lixi', riddle: 'What says meow?' };
-        const real = await unlockKey(plain, 'cat');
+        const real = plainOf(await unlockKey(plain, 'cat'));
         chain.fund(real.address, 8888n);
         // Someone rewrote the link to name another address, one that holds money.
-        const other = deriveKey(new Uint8Array(16).fill(9));
+        const other = plainGift(new Uint8Array(16).fill(9));
         chain.fund(other.address, 500n);
         const url = encodeLink({ ...plain, spot: other.pkh }, location.origin);
         history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));
@@ -650,7 +651,7 @@ describe('a riddle link that names where the gift is', () => {
     });
 
     it('a paid wrapper is learned before the answer: the right answer leads straight to it, never to the default', async () => {
-        const maker = deriveKey(new Uint8Array(16).fill(0x33));
+        const maker = plainGift(new Uint8Array(16).fill(0x33));
         const offer = { sats: 50_000n, payTo: maker.address };
         const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
         const p2pkh = (pkh: Uint8Array) => `76a914${hex(pkh)}88ac`;
@@ -675,7 +676,7 @@ describe('a riddle link that names where the gift is', () => {
 });
 
 describe('buying a wrapper', () => {
-    const maker = deriveKey(new Uint8Array(16).fill(0x33));
+    const maker = plainGift(new Uint8Array(16).fill(0x33));
     const offer = { sats: 50_000n, payTo: maker.address };
     const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
     const p2pkh = (pkh: Uint8Array) => `76a914${hex(pkh)}88ac`;
@@ -691,7 +692,7 @@ describe('buying a wrapper', () => {
     });
     function mechaLink() {
         const secret = newSecret();
-        const key = deriveKey(secret);
+        const key = plainGift(secret);
         const url = encodeLink({ version: 1, secret, wrapper: 'mecha', wish: 'chuc mung' }, location.origin);
         return { key, frag: url.slice(url.indexOf('#')) };
     }
@@ -787,7 +788,7 @@ describe('buying a wrapper', () => {
     });
 
     it('the shelf filter: holiday wrappers, free or paid, each narrowing on its own; nothing is stored', () => {
-        setOfferForDev('lixi', { sats: 50_000n, payTo: deriveKey(newSecret()).address });
+        setOfferForDev('lixi', { sats: 50_000n, payTo: plainGift(newSecret()).address });
         app = boot(undefined, { stay: true });
         const before = Object.keys(localStorage).sort();
         const panel = (): HTMLDetailsElement => app!.root.querySelector('details.home-filter') as HTMLDetailsElement;
@@ -873,7 +874,7 @@ describe('buying a wrapper', () => {
     it('the mark goes home: at once from the shop, after a question from a gift', async () => {
         const chain = createDemoChain();
         const secret = newSecret();
-        const key = deriveKey(secret);
+        const key = plainGift(secret);
         const url = encodeLink({ version: 1, secret, wrapper: 'snowbox' }, location.origin);
         chain.fund(key.address, 8888n);
         history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));
@@ -967,24 +968,24 @@ describe('buying a wrapper', () => {
         buttonByText(main(app), t('link.copy')).click();
         await flush();
         buttonByText(main(app), t('created.fund.web')).click();
-        const want = stampedFundLinks({ address: made.key.address, sats: made.sats, wrapper: 'mecha', offer });
+        const want = stampedFundLinks({ place: made.place, sats: made.sats, wrapper: 'mecha', offer });
         expect(opened).toEqual([want.web]);
         // Funded by a wallet that left the wrapper payment out: said plainly, with a way to pay it now.
-        app.chain.fund(made.key.address, made.sats);
+        app.chain.fund(made.place.address, made.sats);
         await flush(12);
         expect(main(app).textContent).toContain(t('created.stamp.unpaid'));
         const later = buttonByText(main(app), t('created.stamp.later'));
         expect(later.hidden).toBe(false);
         later.click();
-        expect(opened[1]).toBe(stampedFundLinks({ address: made.key.address, sats: 546n, wrapper: 'mecha', offer }).web);
+        expect(opened[1]).toBe(stampedFundLinks({ place: made.place, sats: 546n, wrapper: 'mecha', offer }).web);
         // The same small payment through the Cashtab app.
         const laterApp = later.nextElementSibling as HTMLButtonElement;
         expect(laterApp.textContent).toBe(t('created.fund.app'));
         expect(laterApp.hidden).toBe(false);
         laterApp.click();
-        expect(opened[2]).toBe(stampedFundLinks({ address: made.key.address, sats: 546n, wrapper: 'mecha', offer }).app);
+        expect(opened[2]).toBe(stampedFundLinks({ place: made.place, sats: 546n, wrapper: 'mecha', offer }).app);
         // The small stamp arrives: paid, and the extra coin is not reported as a wrong amount.
-        app.chain.fund(made.key.address, 546n, stamped(made.key.pkh));
+        app.chain.fund(made.place.address, 546n, stamped(made.place.hash));
         await flush(12);
         expect(main(app).textContent).toContain(t('created.stamp.paid'));
         expect(buttonByText(main(app), t('created.stamp.later')).hidden).toBe(true);
@@ -1015,17 +1016,17 @@ describe('buying a wrapper', () => {
         expect(mine.getAttribute('aria-pressed')).toBe('true');
         expect(main(app).textContent).toContain(t('created.own.note'));
         buttonByText(main(app), t('created.fund.web')).click();
-        expect(opened[0]).toBe(fundLinks(made.key.address, made.sats).web);
+        expect(opened[0]).toBe(fundLinks(made.place, made.sats).web);
         expect(opened[0]).not.toContain('op_return_raw');
         // Funded from a wallet that does not hold the licence: said plainly, and paying per gift is still there.
-        const p2pkh = '76a914' + [...made.key.pkh].map(b => b.toString(16).padStart(2, '0')).join('') + '88ac';
-        app.chain.fund(made.key.address, made.sats, { tx: { inputs: [wallet], outputs: [{ sats: made.sats, script: p2pkh }] } });
+        const p2pkh = '76a914' + [...made.place.hash].map(b => b.toString(16).padStart(2, '0')).join('') + '88ac';
+        app.chain.fund(made.place.address, made.sats, { tx: { inputs: [wallet], outputs: [{ sats: made.sats, script: p2pkh }] } });
         await flush(12);
         expect(main(app).textContent).toContain(t('created.stamp.notowned'));
         expect(buttonByText(main(app), t('created.stamp.later')).hidden).toBe(false);
         // The wallet holds it after all: owned, nothing more to pay.
         app.chain.grant(LICENCE, wallet);
-        app.chain.fund(made.key.address, 546n); // anything new at the address makes the page look again
+        app.chain.fund(made.place.address, 546n); // anything new at the address makes the page look again
         await flush(12);
         expect(main(app).textContent).toContain(t('created.stamp.owned'));
         expect(buttonByText(main(app), t('created.stamp.later')).hidden).toBe(true);

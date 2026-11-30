@@ -1,6 +1,6 @@
-import { Address, Tx, parseAlp, parseEmppScript, parseSlp, sha256d, strToBytes, toHexRev } from 'ecash-lib';
+import { Address, Tx, parseAlp, parseEmppScript, parseSlp, sha256d, shaRmd160, strToBytes, toHex, toHexRev } from 'ecash-lib';
 import { ChainError } from '../types';
-import type { Chain, Coin, CoinToken, PackageState, Settlement, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
+import type { Chain, ChainTime, Coin, CoinToken, PackageState, Settlement, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
 
 /**
  * - `final` / `invalid`: accepted, then settles so after the delay.
@@ -25,6 +25,15 @@ export interface DemoChain extends Chain {
     steal(address: string): void;
     /** Make the next broadcast end as given. Default: `final` after `delayMs` (default 1200). */
     nextVerdict(v: Verdict, delayMs?: number): void;
+    /**
+     * Set the chain's clock: the time stamps of the newest blocks, oldest first (eleven or more; the newest eleven
+     * count), and the height of the newest. They need not rise: a real chain's do not always.
+     */
+    setClock(times: readonly number[], height?: number): void;
+    /** Add one block stamped `time` (unix seconds; default: one second after the newest). Tells whoever listens for blocks. */
+    mine(time?: number): void;
+    chainTime(): Promise<ChainTime>;
+    onBlock(onBlock: () => void): () => void;
 }
 
 interface Box {
@@ -47,6 +56,30 @@ interface TxRecord {
 const THIEF = 'f'.repeat(64);
 
 const now = (): number => Math.floor(Date.now() / 1000);
+
+/** Under this a lock time is a block height; from it up, unix seconds (the network's own rule). */
+const LOCKTIME_THRESHOLD = 500_000_000;
+const SEQUENCE_FINAL = 0xffffffff;
+/** The chain's clock is the median of this many block times. */
+const CLOCK_BLOCKS = 11;
+
+/** The time a lock script holds its coin until, when `redeem` is exactly `<4-byte time> CHECKLOCKTIMEVERIFY DROP <33-byte key> CHECKSIG`; null otherwise. */
+function lockTimeOf(redeem: Uint8Array): number | null {
+    if (redeem.length !== 42 || redeem[0] !== 4 || redeem[5] !== 0xb1 || redeem[6] !== 0x75 || redeem[7] !== 33 || redeem[41] !== 0xac) return null;
+    return redeem[1]! + redeem[2]! * 0x100 + redeem[3]! * 0x10000 + redeem[4]! * 0x1000000;
+}
+
+/** The last push of an unlocking script made of plain pushes (each under 76 bytes); null for anything else. */
+function lastPush(script: Uint8Array): Uint8Array | null {
+    let last: Uint8Array | null = null;
+    for (let i = 0; i < script.length; ) {
+        const n = script[i]!;
+        if (n < 1 || n > 75 || i + 1 + n > script.length) return null;
+        last = script.subarray(i + 1, i + 1 + n);
+        i += 1 + n;
+    }
+    return last;
+}
 
 /**
  * `createDemoChain({ delayMs })`: `delayMs` is the default time from a
@@ -73,6 +106,47 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
         } catch {
             return '';
         }
+    };
+    // The clock: eleven blocks ten minutes apart, the newest stamped now. Tests and stills set their own.
+    let tipHeight = 900_000;
+    let blockTimes: number[] = Array.from({ length: CLOCK_BLOCKS }, (_, i) => now() - (CLOCK_BLOCKS - 1 - i) * 600);
+    const blockListeners = new Set<() => void>();
+    const tellBlock = (): void => {
+        for (const fn of [...blockListeners]) {
+            setTimeout(() => {
+                if (blockListeners.has(fn)) fn();
+            }, 0);
+        }
+    };
+    /** The median of the newest eleven block times: what a lock time is held against. */
+    const medianTime = (): number => [...blockTimes.slice(-CLOCK_BLOCKS)].sort((a, b) => a - b)[Math.floor(CLOCK_BLOCKS / 2)]!;
+    /**
+     * Why the network would not take this transaction yet or at all, as far as lock times go; null when it would.
+     * The node's own two rules: a transaction with a lock time and an input that is not final is taken only once
+     * the lock time is under the median time (or the next height); and a coin behind a lock script is spent only by
+     * a transaction whose lock time is at least the script's, of the same kind, through an input that is not final.
+     */
+    const lockRefusal = (tx: Tx): ChainError | null => {
+        const final = (i: (typeof tx.inputs)[number]): boolean => (i.sequence ?? SEQUENCE_FINAL) === SEQUENCE_FINAL;
+        for (const [n, i] of tx.inputs.entries()) {
+            const owner = utxoOwner.get(outpointsOf(tx)[n]!);
+            if (owner === undefined || !owner.startsWith('ecash:p')) continue;
+            const redeem = i.script === undefined ? null : lastPush(i.script.bytecode);
+            let hash: string;
+            try {
+                hash = Address.fromCashAddress(owner).hash;
+            } catch {
+                continue;
+            }
+            if (redeem === null || toHex(shaRmd160(redeem)) !== hash) return new ChainError('rejected', 'mandatory-script-verify-flag-failed (Script evaluated without error but finished with a false/empty top stack element)');
+            const until = lockTimeOf(redeem);
+            // A script this pretend chain cannot read is not judged.
+            if (until === null) continue;
+            if (until < LOCKTIME_THRESHOLD !== tx.locktime < LOCKTIME_THRESHOLD || until > tx.locktime || final(i)) return new ChainError('rejected', 'mandatory-script-verify-flag-failed (Locktime requirement not satisfied)');
+        }
+        if (tx.locktime === 0 || tx.inputs.every(final)) return null;
+        const limit = tx.locktime < LOCKTIME_THRESHOLD ? tipHeight + 1 : medianTime();
+        return tx.locktime < limit ? null : new ChainError('early', 'bad-txns-nonfinal, non-final transaction');
     };
     const metas = new Map<string, TokenMeta>();
     const TYPE: Record<string, number> = { alp: 0, slp: 1, nft: 65 };
@@ -242,6 +316,33 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
             queued.push({ v, delayMs: delayMs ?? defaultDelay });
         },
 
+        setClock(times, height) {
+            if (!Array.isArray(times) || times.length < CLOCK_BLOCKS || times.some(t => !Number.isSafeInteger(t) || t <= 0)) throw new Error('A clock is eleven block times or more');
+            blockTimes = [...times];
+            if (height !== undefined) tipHeight = height;
+            tellBlock();
+        },
+
+        mine(time) {
+            blockTimes.push(time ?? blockTimes[blockTimes.length - 1]! + 1);
+            tipHeight++;
+            tellBlock();
+        },
+
+        async chainTime(): Promise<ChainTime> {
+            const times = blockTimes.slice(-CLOCK_BLOCKS);
+            return { height: tipHeight, time: times[CLOCK_BLOCKS - 1]!, times };
+        },
+
+        onBlock(fn) {
+            // Wrapped, so that the same callback given twice is two subscriptions.
+            const sub = (): void => fn();
+            blockListeners.add(sub);
+            return () => {
+                blockListeners.delete(sub);
+            };
+        },
+
         async read(address): Promise<PackageState> {
             const b = boxes.get(key(address));
             if (!b || !b.touched) {
@@ -274,6 +375,10 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
             // Like the real node: a transaction that would burn a token is refused, not sent.
             const tokens = colour(tx);
             if (tokens !== null && !tokens.normal) throw new ChainError('rejected', 'The transaction would burn a token');
+            // Like the real node: a timed gift cannot be moved before the chain's clock has passed its time. Asked
+            // before the planned verdict is used up: a refusal for being early leaves the plan for the next try.
+            const refusal = lockRefusal(tx);
+            if (refusal !== null) throw refusal;
             const plan = queued.shift() ?? { v: 'final' as Verdict, delayMs: defaultDelay };
             if (plan.v === 'conflict') {
                 // Someone else got there first: their spend empties the package.

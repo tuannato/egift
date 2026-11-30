@@ -69,10 +69,40 @@ function lazyChain(): Chain {
             let closed = false;
             get().then(
                 c => {
-                    if (!closed) off = c.watch(address, onChange);
+                    if (closed) return;
+                    // The client refuses what is not an address by throwing. Here the call is already deferred, so
+                    // the screen's own try/catch cannot hear it: it is caught, and nothing is watched.
+                    try {
+                        off = c.watch(address, onChange);
+                    } catch {
+                        off = undefined;
+                    }
                 },
                 () => {
                     /* no client: nothing to watch; the screen's own reads say what is wrong */
+                },
+            );
+            return () => {
+                closed = true;
+                off?.();
+            };
+        },
+        // The chain's clock, for a gift that waits for a time: passed on like every other read.
+        chainTime: () => get().then(c => c.chainTime!()),
+        onBlock(onTick) {
+            let off: (() => void) | undefined;
+            let closed = false;
+            get().then(
+                c => {
+                    if (closed) return;
+                    try {
+                        off = c.onBlock?.(onTick);
+                    } catch {
+                        off = undefined;
+                    }
+                },
+                () => {
+                    /* no client: no ticks; the screen's own reads say what is wrong */
                 },
             );
             return () => {

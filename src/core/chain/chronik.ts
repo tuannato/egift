@@ -2,7 +2,7 @@ import { ChronikClient } from 'chronik-client';
 import type { WsMsgClient } from 'chronik-client';
 import { Tx } from 'ecash-lib';
 import { ChainError } from '../types';
-import type { Chain, Coin, CoinToken, PackageState, Settlement, SettleOptions, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
+import type { Chain, ChainTime, Coin, CoinToken, PackageState, Settlement, SettleOptions, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
 import { parseEcashAddress } from '../tx';
 
 /** The chronik hosts this app may talk to. The CSP's `connect-src` lists exactly these. */
@@ -79,6 +79,8 @@ export interface ChronikTxLike {
 export interface ChronikWsLike {
     waitForOpen(): Promise<void>;
     subscribeToAddress(address: string): void;
+    /** Ask to be told of every block. Not every client has it: without it the clock is read on the slow beat alone. */
+    subscribeToBlocks?(): void;
     close(): void;
 }
 export interface ChronikWsConfigLike {
@@ -93,6 +95,10 @@ export interface ChronikLike {
     };
     broadcastTx(rawTx: Uint8Array): Promise<{ readonly txid: string }>;
     tx(txid: string): Promise<ChronikTxLike>;
+    /** The newest block. With `blocks`, what the chain's clock is read from. */
+    blockchainInfo?(): Promise<{ readonly tipHash?: string; readonly tipHeight: number }>;
+    /** The blocks from one height to another, both included. */
+    blocks?(startHeight: number, endHeight: number): Promise<readonly { readonly hash?: string; readonly prevHash?: string; readonly height: number; readonly timestamp: number }[]>;
     token?(tokenId: string): Promise<{ readonly genesisInfo?: { readonly tokenName?: unknown; readonly tokenTicker?: unknown; readonly decimals?: unknown } }>;
     validateRawTx?(rawTx: Uint8Array): Promise<{
         readonly tokenStatus?: unknown;
@@ -122,6 +128,13 @@ const FOLLOW_UPS_MS: readonly number[] = [800, 2000, 5000, 12000];
 const EARLY_CHECKS_MS: readonly number[] = [1000, 2000, 3000, 4500, 6500, 9000, 12000];
 
 const CONFLICT_MARKERS = ['txn-mempool-conflict', 'finalized-tx-conflict', 'bad-txns-inputs-missingorspent', 'missing inputs', 'neither in the mempool nor db'];
+/**
+ * How a node says a transaction's lock time has not come: its reject reason is `bad-txns-nonfinal` and its message
+ * `non-final transaction` (Bitcoin ABC, `IsFinalTx`). Either spelling, whatever the case, whatever stands around it.
+ */
+const EARLY_MARKERS = ['nonfinal', 'non-final'];
+/** The chain's clock is the median of this many block times. */
+const CLOCK_BLOCKS = 11;
 
 function errText(e: unknown): string {
     if (e instanceof Error) return e.message;
@@ -155,8 +168,16 @@ export function readCoinToken(token: unknown): CoinToken | undefined {
 export function mapBroadcastError(e: unknown): ChainError {
     const msg = errText(e).toLowerCase();
     if (CONFLICT_MARKERS.some(m => msg.includes(m))) return new ChainError('conflict', 'Coins already spent');
+    // Before "offline": a refusal a node put into words is an answer, whatever else the error carries.
+    if (isEarly(e)) return new ChainError('early', 'The lock time of the transaction has not come');
     if (isOffline(e)) return new ChainError('offline', 'No node could be reached');
     return new ChainError('rejected', 'The node refused the transaction');
+}
+
+/** Is this a node's refusal of a transaction whose lock time has not come by the chain's clock? */
+function isEarly(e: unknown): boolean {
+    const msg = errText(e).toLowerCase();
+    return EARLY_MARKERS.some(m => msg.includes(m));
 }
 
 function isNotFound(e: unknown): boolean {
@@ -164,10 +185,13 @@ function isNotFound(e: unknown): boolean {
     return /\b404\b/.test(msg) && /not found/i.test(msg);
 }
 
-/** Only a mainnet P2PKH package address goes to chronik. */
+/**
+ * Only a mainnet address goes to chronik, in its one spelling: P2PKH, where a plain gift is, or P2SH, where a
+ * timed gift is (`lock.ts`). Anything else throws, for every caller: a read, a history, a settlement, a watch.
+ */
 function packageAddress(address: string): string {
     const parsed = parseEcashAddress(address);
-    if (parsed === null || parsed.type !== 'p2pkh') throw new ChainError('rejected', 'Not a package address');
+    if (parsed === null) throw new ChainError('rejected', 'Not a package address');
     return parsed.address;
 }
 
@@ -417,8 +441,10 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
     const SPENT_PAGE_SIZE = 200;
     async function everSpent(address: string): Promise<boolean> {
         const parsed = parseEcashAddress(address);
-        if (parsed === null || parsed.type !== 'p2pkh') throw new ChainError('rejected', 'Not a package address');
-        const own = `76a914${[...parsed.hash].map(b => b.toString(16).padStart(2, '0')).join('')}88ac`;
+        if (parsed === null) throw new ChainError('rejected', 'Not a package address');
+        // The script an input spent from is spelled by the kind of address: a timed gift's is `a914…87`.
+        const hash = [...parsed.hash].map(b => b.toString(16).padStart(2, '0')).join('');
+        const own = parsed.type === 'p2pkh' ? `76a914${hash}88ac` : `a914${hash}87`;
         const c = getClient();
         try {
             for (let page = 0; page < SPENT_PAGES; page++) {
@@ -496,6 +522,8 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
             }
         } catch (e) {
             if (e instanceof ChainError) throw e;
+            // A node may refuse to look at a transaction whose lock time has not come: that is "not open yet", said as such.
+            if (isEarly(e)) throw new ChainError('early', 'The lock time of the transaction has not come');
             throw new ChainError(isOffline(e) ? 'offline' : 'rejected', 'The node could not check the transaction');
         }
     }
@@ -671,12 +699,9 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
     function watch(address: string, onChange: () => void): () => void {
         let closed = false;
         let ws: ChronikWsLike | undefined;
-        let addr: string;
-        try {
-            addr = packageAddress(address);
-        } catch {
-            return () => {};
-        }
+        // Throws for what is not an address. A watch that does nothing and says nothing would leave a screen
+        // waiting for a funding it can never hear of.
+        const addr = packageAddress(address);
         let followUps: ReturnType<typeof setTimeout>[] = [];
         let lastCall = 0;
         let trailing: ReturnType<typeof setTimeout> | undefined;
@@ -785,5 +810,98 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
         };
     }
 
-    return { read, readChecked, broadcast, settle, lookup, detail, past, holders, everSpent, tokenMeta, validate, watch };
+    /**
+     * The chain's clock: the newest block and the ten before it. The answer is held together before it is believed:
+     * eleven blocks, one at each height up to the tip, each naming the one before it as its parent where the node
+     * says, each with a sound time. A tip that moved between the two questions fails that, and the caller asks again.
+     */
+    async function chainTime(): Promise<ChainTime> {
+        const c = getClient();
+        if (typeof c.blockchainInfo !== 'function' || typeof c.blocks !== 'function') throw new ChainError('offline', 'This node cannot tell the time');
+        try {
+            const tip = (await timed(c.blockchainInfo())).tipHeight;
+            if (!Number.isSafeInteger(tip) || tip < CLOCK_BLOCKS - 1) throw new ChainError('rejected', 'The node gave no tip');
+            const list = [...(await timed(c.blocks(tip - (CLOCK_BLOCKS - 1), tip)))].sort((a, b) => a.height - b.height);
+            const sound =
+                list.length === CLOCK_BLOCKS &&
+                list.every((b, i) => b.height === tip - (CLOCK_BLOCKS - 1) + i && Number.isSafeInteger(b.timestamp) && b.timestamp > 0) &&
+                list.every((b, i) => i === 0 || typeof b.prevHash !== 'string' || typeof list[i - 1]!.hash !== 'string' || b.prevHash === list[i - 1]!.hash);
+            if (!sound) throw new ChainError('rejected', 'The blocks do not hold together');
+            const times = list.map(b => b.timestamp);
+            return { height: tip, time: times[CLOCK_BLOCKS - 1]!, times };
+        } catch (e) {
+            if (e instanceof ChainError) throw e;
+            throw new ChainError(isOffline(e) ? 'offline' : 'rejected', 'The node could not tell the time');
+        }
+    }
+
+    /**
+     * Tell `onBlock` when the chain's clock may have moved: at every block message, where the client can ask for
+     * them, and on the same slow beat as a watched address while the page is in view (a socket can die without a
+     * word), and when the page or the network comes back.
+     */
+    function onBlock(fn: () => void): () => void {
+        let closed = false;
+        let ws: ChronikWsLike | undefined;
+        const call = (): void => {
+            if (!closed) fn();
+        };
+        const visible = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+        const open = (): void => {
+            const old = ws;
+            ws = undefined;
+            try {
+                old?.close();
+            } catch {
+                // best effort
+            }
+            try {
+                const s = getClient().ws({
+                    onMessage: msg => {
+                        if (msg.type === 'Block') call();
+                    },
+                    onReconnect: () => call(),
+                    autoReconnect: true,
+                });
+                // A client that cannot ask for blocks leaves the beat to do the work.
+                if (typeof s.subscribeToBlocks !== 'function') {
+                    s.close();
+                    return;
+                }
+                ws = s;
+                s.subscribeToBlocks();
+                s.waitForOpen().catch(() => {
+                    // no socket: the beat still asks
+                });
+            } catch {
+                // no socket: the beat still asks
+            }
+        };
+        const beat = setInterval(() => {
+            if (visible()) call();
+        }, WATCH_BEAT_MS);
+        const back = (e?: Event): void => {
+            if (!visible()) return;
+            if (e?.type === 'online') open();
+            call();
+        };
+        const target = typeof window === 'undefined' ? undefined : window;
+        target?.addEventListener('online', back);
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', back);
+        open();
+        return () => {
+            if (closed) return;
+            closed = true;
+            clearInterval(beat);
+            target?.removeEventListener('online', back);
+            if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', back);
+            try {
+                ws?.close();
+            } catch {
+                // best effort
+            }
+        };
+    }
+
+    return { read, readChecked, broadcast, settle, lookup, detail, past, holders, everSpent, tokenMeta, validate, watch, chainTime, onBlock };
 }

@@ -248,9 +248,24 @@ export function qrActions(o: { link: string; name?: string }): HTMLElement {
             type: 'button',
             class: 'btn btn-secondary',
             onclick: () => {
+                // The tab is asked for in the press itself, before anything is waited for: asked for later, a
+                // browser takes it for a pop-up and refuses. Blank and of this origin; the link never goes into
+                // its address. No tab (a blocker, a chat app's browser): the QR is laid over this page instead.
+                let tab: Window | null = null;
+                try {
+                    tab = window.open('', '_blank');
+                } catch {
+                    tab = null;
+                }
                 void lazy.full().then(
-                    m => void m.openQrFull(o.link, full),
-                    () => say(t('qr.fail')),
+                    m => {
+                        if (tab && !tab.closed) m.fillQrTab(tab, o.link);
+                        else void m.openQrFull(o.link, full);
+                    },
+                    () => {
+                        tab?.close();
+                        say(t('qr.fail'));
+                    },
                 );
             },
         },

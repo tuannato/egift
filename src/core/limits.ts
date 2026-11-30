@@ -50,3 +50,20 @@ export const MAX_SWEEP_INPUTS = 600;
 
 /** The most coins of one token that go into one sweep (the largest first). */
 export const MAX_TOKEN_INPUTS = 100;
+
+/**
+ * The earliest lock time a link may carry (14 Nov 2023, before the first timed gift was ever made): a smaller
+ * number is not a time anybody picked, and is far above 500,000,000, under which a lock time means a block height.
+ */
+export const LOCK_MIN_TIME = 1_700_000_000;
+
+/**
+ * The latest (19 Jan 2038, 03:14:07 UTC): up to here the time is four bytes in the script, so every timed gift's
+ * script has one length. A later time needs a fifth byte, and will get a link field of its own when it is needed.
+ */
+export const LOCK_MAX_TIME = 2_147_483_647;
+
+/** A lock time this page works with: a whole number of seconds within the limits, on a whole minute. */
+export function isLockTime(t: unknown): t is number {
+    return typeof t === 'number' && Number.isInteger(t) && t >= LOCK_MIN_TIME && t <= LOCK_MAX_TIME && t % 60 === 0;
+}

@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { deriveKey, newSecret } from '../core';
+import { newSecret } from '../core';
 import { noteParams, noteSvg } from './note';
+import { plainGift } from '../core/testkit';
 
 describe('the note', () => {
     it('the-note-is-deterministic-and-never-derived-from-the-secret', () => {
-        const a = deriveKey(newSecret()).address;
-        const b = deriveKey(newSecret()).address;
+        const a = plainGift(newSecret()).address;
+        const b = plainGift(newSecret()).address;
         // Same address, same note; another address, another note.
         expect(noteParams(a)).toEqual(noteParams(a));
         expect(noteParams(a)).not.toEqual(noteParams(b));

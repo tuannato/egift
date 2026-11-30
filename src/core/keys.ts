@@ -1,4 +1,4 @@
-import { Address, Ecc, shaRmd160 } from 'ecash-lib';
+import { Ecc } from 'ecash-lib';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type { PackageKey } from './types';
@@ -25,6 +25,8 @@ function bytesToBigInt(b: Uint8Array): bigint {
 /**
  * `sk = HMAC-SHA256(key = secret, msg = "gift/v1/<index>/<try>")`, first `try`
  * giving `0 < sk < n`. Deterministic: the link is the only backup of the key.
+ *
+ * The key alone, with no address: where its gift is depends on the link too (`lock.ts`, `placeOf`).
  */
 export function deriveKey(secret: Uint8Array, index = 0): PackageKey {
     if (!(secret instanceof Uint8Array) || secret.length !== 16) throw new Error('The secret must be 16 bytes');
@@ -34,15 +36,7 @@ export function deriveKey(secret: Uint8Array, index = 0): PackageKey {
         const sk = hmac(sha256, secret, enc.encode(`gift/v1/${index}/${tryNo}`));
         const n = bytesToBigInt(sk);
         if (n === 0n || n >= SECP256K1_N) continue;
-        const pk = getEcc().derivePubkey(sk);
-        const pkh = shaRmd160(pk);
-        return { sk, pk, pkh, address: Address.p2pkh(pkh).toString() };
+        return { sk, pk: getEcc().derivePubkey(sk) };
     }
     throw new Error('Key derivation failed');
-}
-
-/** The eCash address of a 20-byte public key hash. */
-export function addressOfPkh(pkh: Uint8Array): string {
-    if (!(pkh instanceof Uint8Array) || pkh.length !== 20) throw new Error('A public key hash is 20 bytes');
-    return Address.p2pkh(pkh).toString();
 }

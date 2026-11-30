@@ -11,7 +11,7 @@ vi.mock('../stage', async orig => {
     return { ...real, mountStage: fakeMountStage };
 });
 
-import { createDemoChain, decodeFragment, deriveKey, encodeLink, newSecret, stampOpReturnRaw, unlockKey } from '../core';
+import { createDemoChain, decodeFragment, encodeLink, newSecret, stampOpReturnRaw, unlockKey } from '../core';
 import type { DemoChain } from '../core';
 import { SAFETY_KEYS, t } from '../i18n';
 import { LOCK_WRAPPER, WRAPPERS, setOfferForDev, wrapperById } from '../wrappers';
@@ -20,6 +20,7 @@ import { loadLooks } from './looks';
 import { getMade } from './session';
 import { getSound } from './sound';
 import { boot, createGift, flush, resetPage, type, type Booted } from './testkit';
+import { plainGift, plainOf } from '../core/testkit';
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -52,7 +53,7 @@ async function until(fn: () => boolean, ms = 8000): Promise<void> {
 }
 /** Open a gift link on a chain where it is funded. */
 function open(link: Parameters<typeof encodeLink>[0], chain: DemoChain = createDemoChain(), extra?: Parameters<DemoChain['fund']>[2]): Booted {
-    const key = deriveKey(link.secret);
+    const key = plainGift(link.secret);
     chain.fund(key.address, 8888n, extra);
     const url = encodeLink(link, location.origin);
     history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));
@@ -376,7 +377,7 @@ describe('the gift opens dressed', () => {
     });
 
     it('the default wrapper standing in for an unpaid one is never dressed; the paid one, once its stamp is read, is', async () => {
-        const maker = deriveKey(new Uint8Array(16).fill(0x33));
+        const maker = plainGift(new Uint8Array(16).fill(0x33));
         const offer = { sats: 50000n, payTo: maker.address };
         const p2pkh = (pkh: Uint8Array): string => '76a914' + [...pkh].map(b => b.toString(16).padStart(2, '0')).join('') + '88ac';
         setOfferForDev('mecha', offer);
@@ -396,7 +397,7 @@ describe('the gift opens dressed', () => {
         resetPage('en');
         setOfferForDev('mecha', offer);
         const secret = newSecret();
-        const pkh = deriveKey(secret).pkh;
+        const pkh = plainGift(secret).pkh;
         app = open({ version: 1, secret, wrapper: 'mecha', recipe: '1cdfmsq' }, createDemoChain(), {
             tx: { inputs: ['76a914' + '11'.repeat(20) + '88ac'], outputs: [{ sats: 0n, script: '6a' + stampOpReturnRaw('mecha', pkh) }, { sats: 8888n, script: p2pkh(pkh) }, { sats: offer.sats, script: p2pkh(maker.pkh) }] },
         });
@@ -416,7 +417,7 @@ describe('the gift opens dressed', () => {
     it('the lock of a riddle gift is never dressed; the right answer leads to the dressed wrapper', async () => {
         const chain = createDemoChain();
         const link = { version: 1 as const, secret: newSecret(), wrapper: 'snowbox', recipe: '1cdftsq', riddle: 'What says meow?' };
-        const key = await unlockKey(link, 'cat');
+        const key = plainOf(await unlockKey(link, 'cat'));
         chain.fund(key.address, 8888n);
         const url = encodeLink(link, location.origin);
         history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));

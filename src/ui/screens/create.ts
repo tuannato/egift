@@ -2,7 +2,7 @@ import { applyTheme } from '../theme';
 import type { WrapperDef } from '../../stage';
 import type { Recipe, RecipeFace } from '../../core';
 import { coversFee, setCoversFee } from '../prefs';
-import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
+import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
 import { WRAPPERS, offerOf, wrapperById, inLang } from '../../wrappers';
 import { thumbUrl } from '../../wrappers/artUrl';
 import { ACCENTS, COLOURWAYS, accentFor, colourwaysOf, dressed } from '../../wrappers/looks';
@@ -1024,6 +1024,12 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         h('ul', { class: 'truths' }, h('li', null, t('create.truth.1')), h('li', null, t('create.truth.2')), h('li', null, t('create.truth.3'))),
     );
 
+    /**
+     * The lock time of what this step makes: none. The step has no way to set one yet, and until it has, every gift
+     * is a plain one. It is named here so that the link and the gift's place are written from one value.
+     */
+    const NO_LOCK_TIME: number | undefined = undefined;
+
     /** `sats` is what the package is funded with; `covered` the part of it added for the recipient's fee. */
     async function create(sats: bigint, covered: bigint): Promise<void> {
         const tokenOnly = draft.tokenOnly && sats === FLOOR_SATS;
@@ -1048,8 +1054,12 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const key = deriveKey(root);
             // The look goes into the link in its one spelling, or not at all.
             const recipe = formatRecipe(parseRecipe(draft.recipe));
-            const link = encodeLink({ version: 1, secret, wrapper, recipe, wish: text === '' ? undefined : text, riddle, ...(riddle !== undefined && !draft.riddleHide ? { spot: key.pkh } : {}) }, location.origin);
-            setMade({ secret, key, link, sats, wrapper, riddle, ...(recipe !== undefined ? { recipe } : {}), ...(text !== '' ? { wish: text } : {}), ...(tokenOnly ? { tokenOnly: true } : {}), ...(covered > 0n ? { feeCovered: covered } : {}), ...(draft.withToken && !tokenOnly ? { withToken: true } : {}), ...(name !== undefined ? { name } : {}), saved: false });
+            // Everything the link will say apart from where the gift is; the place is made from this and the key, so
+            // that what decides the address (a lock time, when there is one) is written once and used for both.
+            const body = { version: 1 as const, secret, wrapper, recipe, wish: text === '' ? undefined : text, riddle, opensAt: NO_LOCK_TIME };
+            const place = placeOf(body, key);
+            const link = encodeLink({ ...body, ...(riddle !== undefined && !draft.riddleHide ? { spot: place.hash } : {}) }, location.origin);
+            setMade({ secret, key, place, link, sats, wrapper, riddle, ...(recipe !== undefined ? { recipe } : {}), ...(text !== '' ? { wish: text } : {}), ...(tokenOnly ? { tokenOnly: true } : {}), ...(covered > 0n ? { feeCovered: covered } : {}), ...(draft.withToken && !tokenOnly ? { withToken: true } : {}), ...(name !== undefined ? { name } : {}), saved: false });
         } catch {
             working = false;
             if (disposed) return;
@@ -1098,7 +1108,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const open = one && riddle === undefined;
             const rows = open ? shuffled(typed, cryptoRandom) : typed;
             const shared = one ? newSecret() : null;
-            const common = { version: 1 as const, wrapper, recipe, wish: text === '' ? undefined : text, riddle };
+            const common = { version: 1 as const, wrapper, recipe, wish: text === '' ? undefined : text, riddle, opensAt: NO_LOCK_TIME };
             const gifts: BatchGift[] = [];
             // One link for all: the slow hash once for each different answer, and a slot for each row that uses it.
             const roots = new Map<string, Uint8Array>();
@@ -1125,18 +1135,20 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 } else if (riddle !== undefined) root = await track(riddleRoot(secret, opensWith));
                 if (disposed) return;
                 const key = deriveKey(root, slot);
-                const link = one ? undefined : encodeLink({ ...common, secret, ...(riddle !== undefined && !draft.riddleHide ? { spot: key.pkh } : {}) }, location.origin);
-                gifts.push({ name: keepableName(row.name) ?? '', key, sats: row.sats + covered, ...(link !== undefined ? { link } : {}), ...(own ? { own: true } : {}) });
+                // Where this gift is: from the same values the link is written from (`common`), and its own key.
+                const place = placeOf(common, key);
+                const link = one ? undefined : encodeLink({ ...common, secret, ...(riddle !== undefined && !draft.riddleHide ? { spot: place.hash } : {}) }, location.origin);
+                gifts.push({ name: keepableName(row.name) ?? '', key, place, sats: row.sats + covered, ...(link !== undefined ? { link } : {}), ...(own ? { own: true } : {}) });
             }
             // Two gifts at one address would be one gift: each row has its own secret, answer or slot, and it is refused if it ever happens.
-            if (new Set(gifts.map(g => g.key.address)).size !== gifts.length) throw new Error('Two gifts share a key');
+            if (new Set(gifts.map(g => g.place.address)).size !== gifts.length) throw new Error('Two gifts share a key');
             setBatch({
                 kind: open ? 'open' : one ? 'answers' : 'links',
                 gifts,
                 // One link for all carries no address: there are several.
                 // Locked, and unless the giver hides it, the link names where every gift is, so that a page can say how
                 // many are left. (With no riddle the link itself gives every gift's key: it has no need to name them.)
-                ...(one ? { link: encodeLink({ ...common, secret: shared!, many: true, ...(open || draft.riddleHide ? {} : { spots: gifts.map(g => g.key.pkh) }) }, location.origin) } : {}),
+                ...(one ? { link: encodeLink({ ...common, secret: shared!, many: true, ...(open || draft.riddleHide ? {} : { spots: gifts.map(g => g.place.hash) }) }, location.origin) } : {}),
                 wrapper,
                 ...(recipe !== undefined ? { recipe } : {}),
                 ...(text !== '' ? { wish: text } : {}),

@@ -8,7 +8,7 @@ vi.mock('../stage', async orig => {
     return { ...real, mountStage: fakeMountStage };
 });
 
-import { createDemoChain, deriveKey, encodeLink } from '../core';
+import { createDemoChain, encodeLink } from '../core';
 import { SAFETY_KEYS, setLang, t } from '../i18n';
 import { lazy, linkBox, qrActions } from './linkBox';
 import { QR_QUIET, qrMatrix, qrPanel, qrPrintCm } from './screens/qr';
@@ -16,6 +16,7 @@ import { mountCreated } from './screens/all';
 import { getBatch, getMade, setBatch, setMade } from './session';
 import type { Ctx } from './ctx';
 import { buttonByText, flush, resetPage } from './testkit';
+import { plainGift } from '../core/testkit';
 
 const SECRET = new Uint8Array(16).fill(0x2a);
 const ORIGIN = 'https://egift.cash';
@@ -35,6 +36,9 @@ const longLink = (): string =>
         },
         ORIGIN,
     );
+
+/** The longest link to ONE gift: a message and a riddle at their limits, and the gift's own place named. */
+const longOwnLink = (): string => encodeLink({ version: 1, secret: SECRET, wrapper: 'signal', wish: 'w'.repeat(180), riddle: 'r'.repeat(120), spot: plainGift(SECRET).pkh }, ORIGIN);
 
 type CardModule = Awaited<ReturnType<typeof lazy.card>>;
 /** Stand in for the card's file: nothing is drawn, and what was asked of it is kept. */
@@ -59,13 +63,15 @@ function mount(): HTMLElement {
     return root;
 }
 function oneGift(link: string): HTMLElement {
-    setMade({ secret: SECRET, key: deriveKey(SECRET), link, sats: 8888n, wrapper: 'signal', saved: false });
+    const key = plainGift(SECRET);
+    setMade({ secret: SECRET, key, place: key.place, link, sats: 8888n, wrapper: 'signal', saved: false });
     return mount();
 }
 function twoGifts(): HTMLElement {
     const gifts = ['Minh', ''].map((name, i) => {
         const secret = new Uint8Array(16).fill(i + 1);
-        return { name, key: deriveKey(secret), sats: 2000n, link: encodeLink({ version: 1, secret, wrapper: 'signal' }, ORIGIN) };
+        const key = plainGift(secret);
+        return { name, key, place: key.place, sats: 2000n, link: encodeLink({ version: 1, secret, wrapper: 'signal' }, ORIGIN) };
     });
     setBatch({ kind: 'links', gifts, wrapper: 'signal', at: 1, saved: false, opened: false });
     return mount();
@@ -74,6 +80,8 @@ const full = (): HTMLElement | null => document.body.querySelector<HTMLElement>(
 
 beforeEach(() => {
     resetPage('en');
+    // No new tab unless a test gives one: the QR is then laid over the page, which the tests below look at.
+    vi.spyOn(window, 'open').mockReturnValue(null);
 });
 afterEach(() => {
     stop?.();
@@ -367,7 +375,8 @@ describe('a dense code says so', () => {
     });
 
     it('a long link shows the line under the QR of the link box and on the full screen, with the figure of its own code', async () => {
-        const link = longLink();
+        // A link to one gift, as long as one can be: the screen of one gift shows only a link that names that gift.
+        const link = longOwnLink();
         const cm = qrPrintCm(qrMatrix(link).n)!;
         expect(cm).toBeGreaterThanOrEqual(5);
         const root = oneGift(link);
@@ -398,8 +407,10 @@ describe('a dense code says so', () => {
     it('a row of several gifts says it under its own QR', () => {
         const gifts = [0, 1].map(i => {
             const secret = new Uint8Array(16).fill(i + 1);
-            const link = encodeLink({ version: 1, secret, wrapper: 'signal', wish: 'w'.repeat(180), riddle: 'r'.repeat(120), spot: new Uint8Array(20).fill(7) }, ORIGIN);
-            return { name: '', key: deriveKey(secret), sats: 2000n, link };
+            const key = plainGift(secret);
+            // The spot is the gift's own: the screen funds nothing whose link names another place.
+            const link = encodeLink({ version: 1, secret, wrapper: 'signal', wish: 'w'.repeat(180), riddle: 'r'.repeat(120), spot: key.pkh }, ORIGIN);
+            return { name: '', key, place: key.place, sats: 2000n, link };
         });
         setBatch({ kind: 'links', gifts, wrapper: 'signal', riddle: 'r'.repeat(120), at: 1, saved: false, opened: false });
         const root = mount();
@@ -620,3 +631,47 @@ describe('the card, drawn', () => {
         expect(imports.every(p => p.startsWith('.'))).toBe(true);
     });
 });
+
+describe('the QR in a tab of its own', () => {
+    /** A blank tab as a browser would hand one over: a document of its own, and a way to close it. */
+    function fakeTab() {
+        const doc = document.implementation.createHTMLDocument('');
+        const tab = { document: doc, closed: false, close: vi.fn(() => void (tab.closed = true)) };
+        return tab;
+    }
+
+    it('is asked for in the press itself and drawn there: the page behind is left as it was, and the link is in no address', async () => {
+        const tab = fakeTab();
+        const open = vi.mocked(window.open).mockReturnValue(tab as unknown as Window);
+        const root = oneGift(riddleLink());
+        const wrap = root.querySelector('.linkbox-wrap') as HTMLElement;
+        buttonByText(wrap, t('link.qr.full')).click();
+        // Asked for before anything was waited for, blank, in a new tab; the link is not part of what was asked.
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(open.mock.calls[0]).toEqual(['', '_blank']);
+        for (let i = 0; i < 200 && tab.document.querySelector('.qr-full') === null; i++) await new Promise(r => setTimeout(r, 5));
+        const page = tab.document.querySelector('.qr-full') as HTMLElement;
+        expect(page.querySelector('svg')).not.toBeNull();
+        expect(page.textContent).toContain(t('qr.scan'));
+        expect(tab.document.title).toBe(t('link.qr.full'));
+        // Nothing is laid over the gift's own page, and nothing of it is made unreachable.
+        expect(full()).toBeNull();
+        expect(document.documentElement.classList.contains('qr-full-on')).toBe(false);
+        expect([...document.body.children].some(el => el.hasAttribute('inert'))).toBe(false);
+        expect(getMade()!.saved).toBe(false);
+        // Its one control, and Escape, close the tab.
+        (page.querySelector('.qr-full-close') as HTMLButtonElement).click();
+        expect(tab.close).toHaveBeenCalledTimes(1);
+        tab.document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(tab.close).toHaveBeenCalledTimes(2);
+    });
+
+    it('where the browser gives no tab, the QR is laid over the page as before', async () => {
+        const root = oneGift(riddleLink());
+        buttonByText(root.querySelector('.linkbox-wrap') as HTMLElement, t('link.qr.full')).click();
+        for (let i = 0; i < 200 && full() === null; i++) await new Promise(r => setTimeout(r, 5));
+        expect(full()).not.toBeNull();
+        expect(full()!.getAttribute('role')).toBe('dialog');
+    });
+});
+

@@ -44,16 +44,48 @@ export interface PackageLink {
      * nobody signs a link, so what it says is checked against the key the answer gives.
      */
     readonly spot?: Uint8Array;
+    /**
+     * A timed gift: unix seconds, a whole minute. The network itself lets nobody move the gift before this time,
+     * the giver included (`lock.ts`). It is part of where the gift is: the same key with another time, or with none,
+     * is another address. With it, `spot` and `spots` hold script hashes instead of public key hashes.
+     */
+    readonly opensAt?: number;
 }
 
-/** The one-time key of a package, derived from the link's secret. */
+/**
+ * The one-time key of a package, derived from the link's secret. It says nothing of where the gift is: the same
+ * key has a plain address and one address for every lock time, so an address is only ever taken from a `Place`.
+ */
 export interface PackageKey {
     readonly sk: Uint8Array;
     readonly pk: Uint8Array;
-    /** HASH160 of `pk`, 20 bytes. */
-    readonly pkh: Uint8Array;
-    /** `ecash:q…` P2PKH address of the package. */
+}
+
+/**
+ * Where a gift is on the chain. The only thing a read, a watch, a funding request, a stamp, a kept record or a
+ * sweep takes for "the gift's address": made by `plainPlace`, `lockedPlace`, `placeOf` or `placeOfHash` and nowhere else.
+ */
+export interface Place {
+    /** `ecash:q…` (plain) or `ecash:p…` (timed). */
     readonly address: string;
+    /** The 20 bytes the address spells: HASH160 of the public key (plain) or of the redeem script (timed). */
+    readonly hash: Uint8Array;
+    /** The output script of the address, lowercase hex: `76a914…88ac` (plain) or `a914…87` (timed). */
+    readonly script: string;
+    /** Timed only: the script the address is the hash of. Absent when only the hash is known (a link's `spot`): then the place can be looked at, never spent. */
+    readonly redeem?: Uint8Array;
+    /** Timed only: the lock time, unix seconds. */
+    readonly opensAt?: number;
+}
+
+/** The chain's clock, as the newest blocks tell it. */
+export interface ChainTime {
+    /** The height of the newest block. */
+    readonly height: number;
+    /** The time stamp of the newest block, unix seconds. A miner writes it: it may run a little ahead of or behind real time. */
+    readonly time: number;
+    /** The time stamps of the newest eleven blocks, oldest first. Not always rising. */
+    readonly times: readonly number[];
 }
 
 /**
@@ -233,7 +265,18 @@ export interface Chain {
      * gift that was already taken home still be shown in the wrapper it was paid for (`ui/screens/package.ts`).
      */
     past?(address: string): Promise<readonly TxDetail[]>;
+    /** Throws `ChainError` for anything that is not a package address: a watch that could never fire is not handed out. */
     watch(address: string, onChange: () => void): () => void;
+    /**
+     * The chain's clock right now: what decides whether a timed gift can be taken (`lock.ts`, `isOpen`). Rejects
+     * when no node answered or the answer does not hold together. Optional: without it nothing is known of the time.
+     */
+    chainTime?(): Promise<ChainTime>;
+    /**
+     * Call `onBlock` when the chain's clock may have moved: at each new block where the node tells of them, and on
+     * a slow beat in any case. Returns the unsubscribe function. The caller reads `chainTime` again each time.
+     */
+    onBlock?(onBlock: () => void): () => void;
 }
 
 export type ChainErrorCode =
@@ -243,6 +286,11 @@ export type ChainErrorCode =
     | 'conflict'
     /** Any other refusal. */
     | 'rejected'
+    /**
+     * The node refused the transaction because its lock time has not come by the chain's clock: a timed gift that
+     * is not open yet. Nothing was sent and nothing is lost; the very same transaction is good later.
+     */
+    | 'early'
     /** Independently run nodes gave different answers about the package: nothing may be signed from it. */
     | 'disagree';
 

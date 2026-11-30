@@ -3,7 +3,7 @@
  * no warning and no safety line sits inside one, on any screen.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDemoChain, deriveKey, encodeLink, newSecret } from '../core';
+import { createDemoChain, encodeLink, newSecret } from '../core';
 import type { DemoChain } from '../core';
 import { SAFETY_KEYS, t } from '../i18n';
 import { getMade } from './session';
@@ -11,6 +11,7 @@ import { rememberSent } from './kept';
 import { h } from './dom';
 import { fold, openFold } from './layout';
 import { boot, buttonByText, createGift, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
+import { plainGift } from '../core/testkit';
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -24,7 +25,7 @@ afterEach(() => {
 });
 
 const main = (a: Booted) => a.root.querySelector('main') as HTMLElement;
-const home = deriveKey(new Uint8Array(16).fill(7));
+const home = plainGift(new Uint8Array(16).fill(7));
 const GIVER = '76a914' + '11'.repeat(20) + '88ac';
 const STRANGER = '76a914' + '99'.repeat(20) + '88ac';
 const ID = 'a1'.repeat(32);
@@ -48,7 +49,7 @@ const switchTo = async (a: Booted, lang: string): Promise<void> => {
 
 function open(sats: bigint): { chain: DemoChain } {
     const secret = newSecret();
-    const key = deriveKey(secret);
+    const key = plainGift(secret);
     const url = encodeLink({ version: 1, secret, wrapper: 'lixi', wish: 'Happy birthday' }, location.origin);
     const chain = createDemoChain({ delayMs: 5 });
     if (sats > 0n) chain.fund(key.address, sats);
@@ -136,7 +137,7 @@ describe('no screen folds what must be read', () => {
         expect(box.hidden).toBe(true);
         buttonByText(main(app), t('link.copy')).click();
         await flush();
-        app.chain.fund(made.key.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
+        app.chain.fund(made.place.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
         await flush(12);
         expect(box.hidden).toBe(false);
         const tok = foldBy(box, t('created.tok.title'));
@@ -190,11 +191,11 @@ describe('no screen folds what must be read', () => {
         expect(tok.open).toBe(true);
         // Closed by the person, it does not spring back on its own…
         press(tok);
-        app.chain.fund(made.key.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
+        app.chain.fund(made.place.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
         await flush(12);
         expect(tok.open).toBe(false);
         // …until there is a word about a token to read.
-        app.chain.fund(made.key.address, 546n, { tokenInfo: { tokenId: ID, kind: 'alp', atoms: 5n, baton: false }, tx: { inputs: [STRANGER], outputs: [] }, height: 2 });
+        app.chain.fund(made.place.address, 546n, { tokenInfo: { tokenId: ID, kind: 'alp', atoms: 5n, baton: false }, tx: { inputs: [STRANGER], outputs: [] }, height: 2 });
         await flush(12);
         expect(tok.open).toBe(true);
         expect(tok.querySelector('.fold-body')!.textContent).toContain(t('created.tok.seen.other'));
@@ -273,7 +274,7 @@ describe('no screen folds what must be read', () => {
     });
 
     it('the shop and its two lists: the shelf filter on the shop, one folded note under each list, nothing else', async () => {
-        const key = deriveKey(newSecret());
+        const key = plainGift(newSecret());
         expect(rememberSent({ address: key.address, at: Date.now(), wrapper: 'lixi', sats: '2000' })).toBe(true);
         // A kept gift, by the page's own way of keeping one.
         open(2_000n);

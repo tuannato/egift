@@ -1,4 +1,4 @@
-import type { PackageKey } from '../core';
+import type { PackageKey, Place } from '../core';
 
 /**
  * The package this page made, held ONLY in memory. A reload loses it, on
@@ -8,6 +8,11 @@ import type { PackageKey } from '../core';
 export interface Made {
     readonly secret: Uint8Array;
     readonly key: PackageKey;
+    /**
+     * Where the create step means the gift to be, made from the values it held. The screen that funds the gift reads
+     * the written link back and holds its place against this one before it offers anything to fund (`core/funding.ts`).
+     */
+    readonly place: Place;
     readonly link: string;
     readonly sats: bigint;
     readonly wrapper: string;
@@ -51,6 +56,8 @@ export interface BatchGift {
     /** The giver's name for it, or '' (then its number stands for it). */
     readonly name: string;
     readonly key: PackageKey;
+    /** Where the create step means this gift to be: held against what the written link gives before anything is funded. */
+    readonly place: Place;
     /** What this gift is funded with (the fee the giver covers included). */
     readonly sats: bigint;
     /** Its own link. Absent when the whole batch shares one link (`MadeBatch.link`). */

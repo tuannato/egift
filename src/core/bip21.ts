@@ -1,8 +1,20 @@
-import type { FundLinks } from './types';
+import type { FundLinks, Place } from './types';
 import { CAP_SATS, DUST_SATS, FLOOR_SATS } from './limits';
 import { BATCH_MAX, batchOpReturnRaw, isValidOffer, stampOpReturnRaw } from './stamp';
 import type { WrapperOffer } from './stamp';
 import { parseEcashAddress } from './tx';
+import { isSoundPlace } from './lock';
+
+/**
+ * The address a request names for a gift, in its one spelling: `ecash:q…` for a plain gift, `ecash:p…` for a timed
+ * one. A request is the one thing here that cannot be taken back: a wallet pays what it is shown. So a place that
+ * does not hold together in every part (`isSoundPlace`) is refused, and nothing is drawn.
+ */
+function payable(place: Place): { address: string; hash: Uint8Array } {
+    const parsed = isSoundPlace(place) ? parseEcashAddress(place.address) : null;
+    if (parsed === null || parsed.type !== (place.opensAt === undefined ? 'p2pkh' : 'p2sh')) throw new Error('Not a place a gift can be funded at');
+    return { address: parsed.address, hash: place.hash };
+}
 
 /**
  * `sats` as a BIP21 amount: XEC, exactly two decimals, no grouping, no
@@ -23,7 +35,7 @@ function roads(bip21: string): FundLinks {
 }
 
 /**
- * The Cashtab roads for paying `sats` to `address`.
+ * The Cashtab roads for paying `sats` to the gift at `place`.
  *
  * Both roads carry the BIP21 URI raw (not percent-encoded): Cashtab Web takes
  * everything after `bip21=` in its hash as-is, and the Cashtab app splits the
@@ -31,9 +43,8 @@ function roads(bip21: string): FundLinks {
  * on an encoded `ecash%3A…`. The URI only holds `[a-z0-9:?=.]`, so it is
  * safe raw in both a hash and a query string.
  */
-export function fundLinks(address: string, sats: bigint): FundLinks {
-    const parsed = parseEcashAddress(address);
-    if (parsed === null || parsed.type !== 'p2pkh') throw new Error('Not a valid ecash: P2PKH address');
+export function fundLinks(place: Place, sats: bigint): FundLinks {
+    const parsed = payable(place);
     if (typeof sats !== 'bigint' || sats < FLOOR_SATS) throw new Error('The amount is under the floor');
     if (sats > CAP_SATS) throw new Error('The amount is over the cap');
     const bip21 = `${parsed.address}?amount=${bip21Amount(sats)}`;
@@ -49,9 +60,8 @@ export function fundLinks(address: string, sats: bigint): FundLinks {
  * `sats` may be as little as the dust limit: that is "pay for the wrapper
  * later", a stamp on a gift that is already funded.
  */
-export function stampedFundLinks(p: { address: string; sats: bigint; wrapper: string; offer: WrapperOffer }): FundLinks {
-    const parsed = parseEcashAddress(p.address);
-    if (parsed === null || parsed.type !== 'p2pkh') throw new Error('Not a valid ecash: P2PKH address');
+export function stampedFundLinks(p: { place: Place; sats: bigint; wrapper: string; offer: WrapperOffer }): FundLinks {
+    const parsed = payable(p.place);
     if (typeof p.sats !== 'bigint' || p.sats < DUST_SATS) throw new Error('The amount is under the dust limit');
     if (p.sats > CAP_SATS) throw new Error('The amount is over the cap');
     const maker = parseEcashAddress(p.offer.payTo);
@@ -69,11 +79,10 @@ export function stampedFundLinks(p: { address: string; sats: bigint; wrapper: st
  * Two to nine gifts, no address twice, each at least the floor of a gift. Without `paid` there is no marker and
  * no price: a free wrapper, or one the giver's wallet owns.
  */
-export function batchFundLinks(p: { gifts: readonly { readonly address: string; readonly sats: bigint }[]; paid?: { readonly wrapper: string; readonly offer: WrapperOffer } }): FundLinks {
+export function batchFundLinks(p: { gifts: readonly { readonly place: Place; readonly sats: bigint }[]; paid?: { readonly wrapper: string; readonly offer: WrapperOffer } }): FundLinks {
     if (!Array.isArray(p.gifts) || p.gifts.length < 2 || p.gifts.length > BATCH_MAX) throw new Error('A batch is two to nine gifts');
     const gifts = p.gifts.map(g => {
-        const parsed = parseEcashAddress(g.address);
-        if (parsed === null || parsed.type !== 'p2pkh') throw new Error('Not a valid ecash: P2PKH address');
+        const parsed = payable(g.place);
         if (typeof g.sats !== 'bigint' || g.sats < FLOOR_SATS) throw new Error('The amount is under the floor');
         if (g.sats > CAP_SATS) throw new Error('The amount is over the cap');
         return { address: parsed.address, hash: parsed.hash, sats: g.sats };
@@ -103,9 +112,8 @@ export function batchFundLinks(p: { gifts: readonly { readonly address: string; 
  * a plain decimal number may reach the link: one stray `&addr=` would add an
  * output to someone else. Throws on anything else.
  */
-export function tokenFundLinks(p: { address: string; tokenId: string; qty: string }): FundLinks {
-    const parsed = parseEcashAddress(p.address);
-    if (parsed === null || parsed.type !== 'p2pkh') throw new Error('Not a valid ecash: P2PKH address');
+export function tokenFundLinks(p: { place: Place; tokenId: string; qty: string }): FundLinks {
+    const parsed = payable(p.place);
     if (typeof p.tokenId !== 'string' || !/^[0-9a-f]{64}$/.test(p.tokenId)) throw new Error('Not a token id');
     if (typeof p.qty !== 'string' || p.qty.length > 30 || !/^\d+(\.\d+)?$/.test(p.qty) || /^[0.]+$/.test(p.qty)) throw new Error('Not a quantity');
     const bip21 = `${parsed.address}?token_id=${p.tokenId}&token_decimalized_qty=${p.qty}`;
@@ -122,12 +130,11 @@ export function tokenFundLinks(p: { address: string; tokenId: string; qty: strin
  * Two to nine packages, none twice. As with `tokenFundLinks`, nothing but a token id and plain decimal numbers
  * may reach the link. Throws on anything else.
  */
-export function batchTokenFundLinks(p: { gifts: readonly { readonly address: string; readonly qty: string }[]; tokenId: string }): FundLinks {
+export function batchTokenFundLinks(p: { gifts: readonly { readonly place: Place; readonly qty: string }[]; tokenId: string }): FundLinks {
     if (!Array.isArray(p.gifts) || p.gifts.length < 2 || p.gifts.length > BATCH_MAX) throw new Error('A batch is two to nine gifts');
     if (typeof p.tokenId !== 'string' || !/^[0-9a-f]{64}$/.test(p.tokenId)) throw new Error('Not a token id');
     const gifts = p.gifts.map(g => {
-        const parsed = parseEcashAddress(g.address);
-        if (parsed === null || parsed.type !== 'p2pkh') throw new Error('Not a valid ecash: P2PKH address');
+        const parsed = payable(g.place);
         if (typeof g.qty !== 'string' || g.qty.length > 30 || !/^\d+(\.\d+)?$/.test(g.qty) || /^[0.]+$/.test(g.qty)) throw new Error('Not a quantity');
         return { address: parsed.address, qty: g.qty };
     });
