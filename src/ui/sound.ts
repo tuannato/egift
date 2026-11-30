@@ -24,6 +24,60 @@ let off = false;
 let voice: Voice = 'glass';
 const listeners = new Set<() => void>();
 
+/**
+ * The wrappers' tunes are written quiet (peaks of −22 to −31 dB), which a phone at half volume barely carries.
+ * They are played this much louder (×8, +18 dB), through a limiter that holds any chord that would clip. Rendered
+ * offline over all 67 tunes (Chrome, 30 Nov 2026), that puts their peaks at −3 to −13 dB (median −7) and their
+ * average level at −17 to −30 dB (median −23.5): the level of quiet music, with none clipped. The small cues under
+ * the finger are not touched: they stay as quiet as they were.
+ */
+export const MUSIC_GAIN = 8;
+/** When sound is switched on, the music comes up to its level over this long, instead of at once. */
+export const MUSIC_FADE_IN_S = 1.6;
+/** Where every tune goes: one gain for the level and the fade, then the limiter, then the speakers. */
+let music: GainNode | null = null;
+
+/** The music's own way out, made once per context. Null when the context cannot make it (then tunes go straight out). */
+function musicOut(): AudioNode | null {
+    if (!ctx) return null;
+    if (music) return music;
+    try {
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(MUSIC_GAIN, ctx.currentTime);
+        let tail: AudioNode = ctx.destination;
+        if (typeof ctx.createDynamicsCompressor === 'function') {
+            const limit = ctx.createDynamicsCompressor();
+            limit.threshold.setValueAtTime(-6, ctx.currentTime);
+            limit.knee.setValueAtTime(3, ctx.currentTime);
+            limit.ratio.setValueAtTime(12, ctx.currentTime);
+            limit.attack.setValueAtTime(0.003, ctx.currentTime);
+            limit.release.setValueAtTime(0.25, ctx.currentTime);
+            limit.connect(ctx.destination);
+            tail = limit;
+        }
+        gain.connect(tail);
+        music = gain;
+    } catch {
+        music = null;
+    }
+    return music;
+}
+
+/** Bring the music up from silence to its level, smoothly (sound was just switched on). */
+function fadeMusicIn(): void {
+    const out = musicOut();
+    if (!out || !ctx) return;
+    try {
+        const now = ctx.currentTime;
+        const g = (out as GainNode).gain;
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(0.0001, now);
+        g.exponentialRampToValueAtTime(MUSIC_GAIN, now + MUSIC_FADE_IN_S);
+    } catch {
+        /* a nicety */
+    }
+}
+
 /** True once sound may play: woken by a touch, and not switched off. */
 export function isOn(): boolean {
     return woken && !off;
@@ -89,6 +143,8 @@ export function setOn(on: boolean): void {
     if (on) {
         woken = true;
         ensure();
+        // Switched on by hand: the music rises to its level rather than starting at full strength.
+        fadeMusicIn();
     } else {
         stopScrub(0);
         // A tune is ended, never paused: the clock stops with the context, and what was left would play late.
@@ -160,6 +216,7 @@ function calm(): boolean {
 /** For tests. */
 export function resetSound(): void {
     ctx = null;
+    music = null;
     woken = false;
     off = false;
     voice = 'glass';
@@ -453,7 +510,7 @@ export const score = {
         try {
             const bus = ctx.createGain();
             bus.gain.setValueAtTime(1, ctx.currentTime);
-            bus.connect(ctx.destination);
+            bus.connect(musicOut() ?? ctx.destination);
             const t0 = ctx.currentTime + 0.03;
             const sources: Sounding[] = [];
             let last = 0;

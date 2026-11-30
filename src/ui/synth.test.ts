@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cue, isOn, resetSound, score, setOn, setSound } from './sound';
+import { MUSIC_FADE_IN_S, MUSIC_GAIN, cue, isOn, resetSound, score, setOn, setSound } from './sound';
 import { INSTRUMENTS, INSTRUMENT_NAMES, hz, noteLength, notePeak, schedule, type Note } from './synth';
 
 /** A context that records what was made and when it was told to start and stop. */
@@ -126,6 +126,24 @@ describe('a tune', () => {
     afterEach(() => {
         resetSound();
         delete (globalThis as unknown as { AudioContext?: unknown }).AudioContext;
+    });
+
+    it('plays louder than written, through one gain that rises from silence when sound is switched on', () => {
+        setOn(true);
+        const before = f.log.gains.length;
+        expect(score.start(tune, 'tine')).toBe(true);
+        // The music's own gain is made once: it rose from silence at the switch, to the music's level.
+        const music = f.log.gains[0]!;
+        expect(music.ramps[0]).toEqual([MUSIC_GAIN, 10]);
+        expect(music.ramps).toContainEqual([0.0001, 10]);
+        expect(music.ramps).toContainEqual([MUSIC_GAIN, 10 + MUSIC_FADE_IN_S]);
+        expect(MUSIC_GAIN).toBeGreaterThan(1);
+        expect(MUSIC_FADE_IN_S).toBeGreaterThanOrEqual(1);
+        expect(f.log.gains.length).toBeGreaterThan(before);
+        // Switched off and on again: it rises again.
+        setOn(false);
+        setOn(true);
+        expect(music.ramps.filter(r => r[0] === 0.0001)).toHaveLength(2);
     });
 
     it('is not started before sound is on', () => {
