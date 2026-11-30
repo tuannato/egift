@@ -282,6 +282,11 @@ describe('the receiver of a timed gift', () => {
         await until(() => shown(main(a)).includes(t('pkg.many.lead')));
         expect(a.root.querySelector('.screen-timed')).not.toBeNull();
         expect(main(a).querySelector('.many-left:not(.timed-dots)')!.getAttribute('aria-label')).toBe(t('pkg.many.left', { k: 3, n: 3 }));
+        // Said right under the title, before the time and its warnings, so that a phone shows it on the first screen.
+        const inner = main(a).querySelector('.many-head')!.parentElement!;
+        const order = [...inner.children];
+        expect(order.indexOf(main(a).querySelector('.many-head')!)).toBe(1);
+        expect(order.indexOf(main(a).querySelector('.many-head')!)).toBeLessThan(order.indexOf(main(a).querySelector('.timed')!));
         expect(shown(main(a))).toContain(t('pkg.timed.safety'));
         expect(main(a).querySelector('.amount-block, .tap, .slide')).toBeNull();
         mineOpen(chain);

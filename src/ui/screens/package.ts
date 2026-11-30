@@ -869,6 +869,9 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         const card = stageCard(def);
         const said = h('div', { class: 'stack timed-state', role: 'status', 'aria-live': 'polite' });
         const pill = leftPill();
+        // A link with several gifts says so, and how many are left, right under the title: it is what such a link is
+        // about, and on a phone the time and its warnings would push it below the first screen.
+        const many = h('div', { class: 'many-head', hidden: true });
         let stopped = false;
         let again: ReturnType<typeof setTimeout> | undefined;
         let netLooked = false;
@@ -919,8 +922,10 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 if (keys.length > 1) {
                     const v = sharedView(states);
                     if (v.unknown === 0) pill.count(v.there.length, v.there.length + v.taken.length);
-                    said.replaceChildren(h('p', { class: 'lead' }, t('pkg.many.lead')), pill.el);
-                } else said.replaceChildren();
+                    many.replaceChildren(h('p', { class: 'lead' }, t('pkg.many.lead')), pill.el);
+                    many.hidden = false;
+                }
+                said.replaceChildren();
                 return;
             }
             // Not known now: nothing is said rather than something wrong.
@@ -961,6 +966,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                     plate: plate(card, def),
                     body: [
                         watch.title,
+                        many,
                         watch.el,
                         // With a riddle: answered already, or the question is still to come.
                         link.riddle === undefined ? null : h('p', { class: 'note' }, t(k !== undefined ? 'pkg.timed.answered' : 'pkg.timed.riddle.later')),
