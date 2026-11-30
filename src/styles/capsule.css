@@ -1142,7 +1142,7 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 .timed-blocks { font-size: 12px; line-height: 1.6; letter-spacing: 0.02em; }
 .timed .timed-safety { margin-top: 16px; font-size: 15px; }
 .timed-dots { margin: 4px 0 2px; }
-.screen-timed .cap-inner > h1 + .timed { margin-top: 14px; }
+.screen-timed .cap-inner > h1 ~ .timed { margin-top: 14px; }
 .timed-wrap { margin-bottom: 0; } /* the capsule's own gap stands between it and what follows */
 .timed-state > .state-title { margin-top: 6px; }
 /* The create step: the fourth option on a row of its own, and its panel. */

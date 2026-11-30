@@ -36,6 +36,8 @@ export const MUSIC_GAIN = 8;
 export const MUSIC_FADE_IN_S = 1.6;
 /** Where every tune goes: one gain for the level and the fade, then the limiter, then the speakers. */
 let music: GainNode | null = null;
+/** The level the music is brought to: MUSIC_GAIN, or less where there is no limiter. */
+let musicLevel = MUSIC_GAIN;
 
 /** The music's own way out, made once per context. Null when the context cannot make it (then tunes go straight out). */
 function musicOut(): AudioNode | null {
@@ -43,8 +45,10 @@ function musicOut(): AudioNode | null {
     if (music) return music;
     try {
         const gain = ctx.createGain();
-        gain.gain.setValueAtTime(MUSIC_GAIN, ctx.currentTime);
         let tail: AudioNode = ctx.destination;
+        // Without a limiter the loudest tune the validator allows would clip at the full level: half of it then.
+        musicLevel = typeof ctx.createDynamicsCompressor === 'function' ? MUSIC_GAIN : MUSIC_GAIN / 2;
+        gain.gain.setValueAtTime(musicLevel, ctx.currentTime);
         if (typeof ctx.createDynamicsCompressor === 'function') {
             const limit = ctx.createDynamicsCompressor();
             limit.threshold.setValueAtTime(-6, ctx.currentTime);
@@ -72,7 +76,7 @@ function fadeMusicIn(): void {
         const g = (out as GainNode).gain;
         g.cancelScheduledValues(now);
         g.setValueAtTime(0.0001, now);
-        g.exponentialRampToValueAtTime(MUSIC_GAIN, now + MUSIC_FADE_IN_S);
+        g.exponentialRampToValueAtTime(musicLevel, now + MUSIC_FADE_IN_S);
     } catch {
         /* a nicety */
     }

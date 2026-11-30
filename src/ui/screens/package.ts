@@ -873,7 +873,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         const pill = leftPill();
         // A link with several gifts says so, and how many are left, right under the title: it is what such a link is
         // about, and on a phone the time and its warnings would push it below the first screen.
-        const many = h('div', { class: 'many-head', hidden: true });
+        const many = h('div', { class: 'many-head', role: 'status', 'aria-live': 'polite', hidden: true });
         let stopped = false;
         let again: ReturnType<typeof setTimeout> | undefined;
         let netLooked = false;
@@ -924,8 +924,9 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 if (keys.length > 1) {
                     const v = sharedView(states);
                     if (v.unknown === 0) pill.count(v.there.length, v.there.length + v.taken.length);
-                    many.replaceChildren(h('p', { class: 'lead' }, t('pkg.many.lead')), pill.el);
+                    // Shown first and filled after: a live region that appears already filled is not read out.
                     many.hidden = false;
+                    many.replaceChildren(h('p', { class: 'lead' }, t('pkg.many.lead')), pill.el);
                 }
                 said.replaceChildren();
                 return;

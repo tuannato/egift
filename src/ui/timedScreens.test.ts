@@ -589,12 +589,15 @@ describe('a paid wrapper while a timed gift waits', () => {
         // The question waits for the time, and the link names where the gift is.
         const chain = chainAt(NOW);
         chain.fund(at.address, 8_888n, stamped(at.hash));
+        const looked = vi.spyOn(chain as Required<DemoChain>, 'detail');
         const a = openAt(fragOf({ ...base, riddleWaits: true, spot: at.hash }), chain);
         await until(() => text(a).includes('3 days'));
         await flush(20);
         expect(a.root.querySelector('.screen-timed')).not.toBeNull();
         // The wrapper stays hidden behind the lock until the riddle is answered, paid for or not.
         expect(wears()).toBe(LOCK_WRAPPER.id);
+        // Nothing is asked about the wrapper's payment while it is locked.
+        expect(looked).not.toHaveBeenCalled();
         a.stop();
         // The same, hiding its spot: nothing to look at, nothing asked.
         resetPage('en');

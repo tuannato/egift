@@ -41,6 +41,10 @@ function fake() {
                 disconnect() {},
             };
         }
+        createDynamicsCompressor() {
+            const p = () => ({ setValueAtTime() {}, value: 0 });
+            return { threshold: p(), knee: p(), ratio: p(), attack: p(), release: p(), connect() {} };
+        }
         createBiquadFilter() {
             log.filters++;
             return { type: 'lowpass', frequency: param(), Q: param(), connect() {} };
@@ -144,6 +148,14 @@ describe('a tune', () => {
         setOn(false);
         setOn(true);
         expect(music.ramps.filter(r => r[0] === 0.0001)).toHaveLength(2);
+    });
+
+    it('where the browser has no limiter, the music is brought to half that level, so that nothing clips', () => {
+        delete (f.Ctx.prototype as { createDynamicsCompressor?: unknown }).createDynamicsCompressor;
+        setOn(true);
+        const music = f.log.gains[0]!;
+        expect(music.ramps[0]).toEqual([MUSIC_GAIN / 2, 10]);
+        expect(music.ramps).toContainEqual([MUSIC_GAIN / 2, 10 + MUSIC_FADE_IN_S]);
     });
 
     it('is not started before sound is on', () => {
