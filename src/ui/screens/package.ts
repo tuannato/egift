@@ -865,7 +865,9 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         const wanted = wrapperById(link.wrapper);
         const offer = wanted ? offerOf(wanted) : ({ kind: 'free' } as const);
         const seenPaid = wanted !== undefined && known.some(p => ENTITLED.has(paidFor(p.address, wanted.id)));
-        const def = wanted && (offer.kind === 'free' || seenPaid) ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+        // A riddle not answered yet keeps its wrapper hidden, as every locked gift does: it wears the lock.
+        const locked = link.riddle !== undefined && k === undefined;
+        const def = locked ? LOCK_WRAPPER : wanted && (offer.kind === 'free' || seenPaid) ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
         const card = stageCard(def);
         const said = h('div', { class: 'stack timed-state', role: 'status', 'aria-live': 'polite' });
         const pill = leftPill();
@@ -883,7 +885,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
          */
         let dressAsked = !(wanted !== undefined && offer.kind === 'paid' && !seenPaid && known.length > 0);
         async function dress(at?: { place: Place; state: PackageState }): Promise<void> {
-            if (dressAsked || !wanted || offer.kind !== 'paid') return;
+            if (locked || dressAsked || !wanted || offer.kind !== 'paid') return;
             dressAsked = true;
             try {
                 let found = at;

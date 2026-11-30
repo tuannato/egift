@@ -1,3 +1,4 @@
+import { LOCK_WRAPPER } from '../wrappers';
 /**
  * The screens of a gift that waits for a time.
  *
@@ -581,7 +582,7 @@ describe('a paid wrapper while a timed gift waits', () => {
         expect(shown(main(b))).toContain(t('pkg.timed.safety'));
     });
 
-    it('a riddle that names its spot is dressed while its question waits; one that hides it keeps the default wrapper until answered, then is dressed', async () => {
+    it('a riddle not answered yet wears the lock, as every locked gift does, whether it names its spot or not; once answered it is dressed', async () => {
         const base: PackageLink = { version: 1, secret: fresh().secret, wrapper: 'mecha', riddle: 'What says meow?', opensAt: T };
         const k = await unlockKey(base, 'cat');
         const at = lockedPlace(k, T);
@@ -589,8 +590,11 @@ describe('a paid wrapper while a timed gift waits', () => {
         const chain = chainAt(NOW);
         chain.fund(at.address, 8_888n, stamped(at.hash));
         const a = openAt(fragOf({ ...base, riddleWaits: true, spot: at.hash }), chain);
-        await until(() => wears() === 'mecha');
+        await until(() => text(a).includes('3 days'));
+        await flush(20);
         expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+        // The wrapper stays hidden behind the lock until the riddle is answered, paid for or not.
+        expect(wears()).toBe(LOCK_WRAPPER.id);
         a.stop();
         // The same, hiding its spot: nothing to look at, nothing asked.
         resetPage('en');
@@ -601,7 +605,7 @@ describe('a paid wrapper while a timed gift waits', () => {
         const b = openAt(fragOf({ ...base, riddleWaits: true }), hid);
         await until(() => text(b).includes('3 days'));
         await flush(20);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(LOCK_WRAPPER.id);
         expect(asked).not.toHaveBeenCalled();
         b.stop();
         // Answered any time, hiding its spot: the lock before the answer, the paid wrapper once the key is known.
