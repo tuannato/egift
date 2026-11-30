@@ -158,6 +158,20 @@ describe('a tune', () => {
         expect(music.ramps).toContainEqual([MUSIC_GAIN / 2, 10 + MUSIC_FADE_IN_S]);
     });
 
+    it('a wrapper\'s tune is played with the gain that brings it to the standard loudness', () => {
+        setOn(true);
+        setSound({ v: 1, inst: 'tine', tonic: 72, score: tune }, 2);
+        cue.open();
+        // The tune's own bus: made after the music's gain, set to the wrapper's gain at the start.
+        expect(f.log.gains.some(g => g.ramps[0]?.[0] === 2)).toBe(true);
+        // The same tune worn without a gain plays as written.
+        setSound(null);
+        f.log.gains.length = 0;
+        setSound({ v: 1, inst: 'tine', tonic: 72, score: tune });
+        cue.open();
+        expect(f.log.gains.some(g => g.ramps[0]?.[0] === 2)).toBe(false);
+    });
+
     it('is not started before sound is on', () => {
         expect(isOn()).toBe(false);
         expect(score.start(tune, 'tine')).toBe(false);

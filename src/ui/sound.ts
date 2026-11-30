@@ -26,10 +26,11 @@ const listeners = new Set<() => void>();
 
 /**
  * The wrappers' tunes are written quiet (peaks of −22 to −31 dB), which a phone at half volume barely carries.
- * They are played this much louder (×8, +18 dB), through a limiter that holds any chord that would clip. Rendered
- * offline over all 67 tunes (Chrome, 30 Nov 2026), that puts their peaks at −3 to −13 dB (median −7) and their
- * average level at −17 to −30 dB (median −23.5): the level of quiet music, with none clipped. The small cues under
- * the finger are not touched: they stay as quiet as they were.
+ * They are played this much louder (×8, +18 dB), through a limiter that holds any chord that would clip, each
+ * after the trim that brings it to the standard loudness (src/wrappers/tuneLevel.ts). Rendered offline over all 68
+ * tunes (Chrome, 48 kHz, 30 Nov 2026), their loudest 0.4 s then sits at −17 to −18 dB and their peaks at −2 to
+ * −10 dB: the level of quiet music, the same for every wrapper, none clipped. The small cues under the finger are
+ * not touched: they stay as quiet as they were.
  */
 export const MUSIC_GAIN = 8;
 /** When sound is switched on, the music comes up to its level over this long, instead of at once. */
@@ -168,17 +169,24 @@ export function getVoice(): Voice {
 
 /** The wrapper's own sound, when it has one: its instrument, its home note, its tune. */
 let own: SoundDef | null = null;
+/** The gain that brings the worn wrapper's tune to the standard (src/wrappers/tuneLevel.ts); 1 when not measured. */
+let ownGain = 1;
 /** The tune was started with the opening and has not been cut: it carries the reveal itself. */
 let carried = false;
 /** A tune asked for before the audio clock was running: it starts when the clock does. Stopping the tune forgets it. */
 let awaited: SoundDef | null = null;
 
-/** Wear a wrapper's own sound (or none: the theme's voice is used). A tune that was sounding ends. */
-export function setSound(def: SoundDef | null | undefined): void {
+/**
+ * Wear a wrapper's own sound (or none: the theme's voice is used). A tune that was sounding ends. `gain`: what brings
+ * this tune to the standard loudness (`tuneGain` of the wrapper), 1 by default.
+ */
+export function setSound(def: SoundDef | null | undefined, gain = 1): void {
     const next = def && def.v === 1 ? def : null;
-    if (next === own) return;
+    const g = next && Number.isFinite(gain) && gain > 0 ? gain : 1;
+    if (next === own && g === ownGain) return;
     score.stop();
     own = next;
+    ownGain = next ? g : 1;
 }
 export function getSound(): SoundDef | null {
     return own;
@@ -227,6 +235,7 @@ export function resetSound(): void {
     scrubbing = null;
     playing = null;
     own = null;
+    ownGain = 1;
     carried = false;
     listeners.clear();
 }
@@ -446,7 +455,7 @@ export const cue = {
     /** The gift starts to open: the wrapper's tune if it has one (once, and not when motion is reduced), else the opening cue. */
     open(): void {
         if (own?.score?.length && !calm()) {
-            if (score.start(own.score, own.inst)) {
+            if (score.start(own.score, own.inst, ownGain)) {
                 carried = true;
                 return;
             }
@@ -460,7 +469,7 @@ export const cue = {
                 void c.resume().then(() => {
                     if (awaited !== tune) return;
                     awaited = null;
-                    if (own !== tune || !score.start(tune.score!, tune.inst)) carried = false;
+                    if (own !== tune || !score.start(tune.score!, tune.inst, ownGain)) carried = false;
                 }, () => {
                     if (awaited === tune) awaited = null, (carried = false);
                 });
@@ -508,12 +517,12 @@ function running(): boolean {
  */
 export const score = {
     /** Start `notes` now, on `inst` where a note names none. Returns whether it started. */
-    start(notes: readonly Note[], inst: Instrument): boolean {
+    start(notes: readonly Note[], inst: Instrument, gain = 1): boolean {
         score.stop();
         if (!ctx || !running() || notes.length === 0) return false;
         try {
             const bus = ctx.createGain();
-            bus.gain.setValueAtTime(1, ctx.currentTime);
+            bus.gain.setValueAtTime(Number.isFinite(gain) && gain > 0 ? gain : 1, ctx.currentTime);
             bus.connect(musicOut() ?? ctx.destination);
             const t0 = ctx.currentTime + 0.03;
             const sources: Sounding[] = [];

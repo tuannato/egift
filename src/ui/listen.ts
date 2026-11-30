@@ -11,6 +11,7 @@ import '../styles/listen.css';
 import { h } from './dom';
 import { WRAPPERS } from '../wrappers';
 import { cue, isOn, score, setOn, setSound, setVoice } from './sound';
+import { tuneGain } from '../wrappers/tuneLevel';
 import { INSTRUMENT_NAMES, type Instrument, type Note } from './synth';
 
 const LABEL: Record<Instrument, string> = {
@@ -98,14 +99,14 @@ export function mountListen(root: HTMLElement): void {
         const name = w.name.en ?? w.id;
         const wear = (what: string): boolean => {
             if (off()) return false;
-            setSound(w.sound);
+            setSound(w.sound, tuneGain(w.id));
             status.textContent = `Playing: ${name} — ${what}.`;
             return true;
         };
         return h('li', { class: 'listen-row' },
             h('h3', { class: 'listen-name' }, name),
             h('div', { class: 'listen-btns' },
-                w.sound!.score?.length ? btn('Opening tune', () => wear('opening tune') && void score.start(w.sound!.score!, w.sound!.inst)) : null,
+                w.sound!.score?.length ? btn('Opening tune', () => wear('opening tune') && void score.start(w.sound!.score!, w.sound!.inst, tuneGain(w.id))) : null,
                 btn('Touch', () => wear('touch') && cue.touch()),
                 btn('Reveal (when the tune is skipped)', () => wear('reveal') && (score.stop(), cue.reveal())),
                 btn('Taken home', () => wear('taken home') && cue.final()),

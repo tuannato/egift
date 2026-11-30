@@ -14,6 +14,7 @@
 import type { ThemeDef, WrapperDef } from '../stage';
 import { READABLE_FLOOR, SIGNALS, contrast, mix, readableOn, surfaceTone } from '../stage';
 import { setSound, setVoice } from './sound';
+import { tuneGain } from '../wrappers/tuneLevel';
 
 /** The look when no wrapper is on stage. */
 export const NEUTRAL: ThemeDef = {
@@ -102,7 +103,7 @@ export function applyTheme(def: Pick<WrapperDef, 'theme' | 'id' | 'sound'> | und
     if (el === document.documentElement) {
         el.dataset.wears = def?.theme ? (def.id ?? '') : '';
         setVoice(tk.voice);
-        setSound(def?.sound);
+        setSound(def?.sound, tuneGain(def?.id));
     }
     return tk;
 }
