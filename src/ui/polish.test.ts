@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../stage', async orig => {
     const real = await orig<typeof import('../stage')>();
     const { fakeMountStage } = await import('./fakestage');
-    return { ...real, mountStage: fakeMountStage };
+    return { ...real, mountStage: vi.fn(fakeMountStage) };
 });
 
 import { deriveKey, encodeLink, formatXec, newSecret, riddleRoot, takeFeeEstimate } from '../core';
 import { t } from '../i18n';
+import { mountStage } from '../stage';
+import { CALM_PARALLAX } from './stageCard';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
 
 let app: Booted | null = null;
@@ -35,6 +37,26 @@ const until = async (ok: () => boolean): Promise<void> => {
 };
 
 describe('small things said or put right', () => {
+    it('a gift screen plays a share of the wrapper\'s parallax; the create step plays all of it', async () => {
+        const asked = (): (number | undefined)[] => vi.mocked(mountStage).mock.calls.map(c => c[2].parallax);
+        vi.mocked(mountStage).mockClear();
+        const l = plainLink();
+        const a = openAt(l.frag);
+        a.chain.fund(l.key.address, 8888n);
+        await until(() => main(a).querySelector('.tap') !== null);
+        expect(asked().length).toBeGreaterThan(0);
+        expect(asked().every(p => p === CALM_PARALLAX)).toBe(true);
+        expect(CALM_PARALLAX).toBeGreaterThan(0);
+        expect(CALM_PARALLAX).toBeLessThan(0.5);
+        a.stop();
+        vi.mocked(mountStage).mockClear();
+        history.replaceState(null, '', '/');
+        app = boot();
+        await flush();
+        expect(asked().length).toBeGreaterThan(0);
+        expect(asked().every(p => p === undefined)).toBe(true);
+    });
+
     it('the token option says where the token comes from; "token only" says it in its own note instead', async () => {
         app = boot();
         await flush();

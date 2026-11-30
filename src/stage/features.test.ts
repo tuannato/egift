@@ -28,12 +28,12 @@ const bad = (mutate: (d: any) => void): string[] => {
     return wrapperProblems(d);
 };
 const hosts: HTMLElement[] = [];
-function setup(def: WrapperDef = GLOW, reducedMotion = false) {
+function setup(def: WrapperDef = GLOW, reducedMotion = false, parallax?: number) {
     const host = document.createElement('div');
     document.body.appendChild(host);
     hosts.push(host);
     const clock = fakeClock();
-    const stage = mountStage(host, def, { assetBase: BASE, reducedMotion, clock });
+    const stage = mountStage(host, def, { assetBase: BASE, reducedMotion, clock, ...(parallax !== undefined ? { parallax } : {}) });
     const halo = host.querySelectorAll('img.stage-layer')[1] as HTMLImageElement;
     return { host, clock, stage, halo };
 }
@@ -233,6 +233,22 @@ describe('parallax depth', () => {
         expect(tf(host, 2)).toContain('translate(0%, 0%)');
         expect(clock.pending()).toBe(false); // settled
         stage.destroy();
+    });
+    it('a screen may ask for a share of it: the layers then move that share of the way, and none of it at 0', () => {
+        spy();
+        const calm = setup(PAR, false, 0.3);
+        point(100, 50);
+        for (let i = 0; i < 100 && calm.clock.pending(); i += 1) calm.clock.step(16);
+        expect(parseFloat(tf(calm.host, 0).slice(10))).toBeCloseTo(-1.25 * 0.3, 1); // 0.5 * 9 * 0.3 / 360
+        expect(tf(calm.host, 1)).toContain('translate(0%, 0%)');
+        calm.stage.destroy();
+        // None of it: the pointer is not even listened to.
+        const add = vi.spyOn(window, 'addEventListener');
+        const none = setup(PAR, false, 0);
+        expect(add).not.toHaveBeenCalledWith('pointermove', expect.anything(), expect.anything());
+        point(100, 50);
+        expect(none.clock.pending()).toBe(false);
+        none.stage.destroy();
     });
     it('is off under reduced motion', () => {
         spy();

@@ -292,6 +292,11 @@ export interface StageOptions {
     readonly reducedMotion: boolean;
     /** Called once when the opening passes `revealAt` (also on skip and on seek past it). */
     readonly onReveal?: () => void;
+    /**
+     * How much of the wrapper's parallax is played, 0..1 (default 1). A screen where the pointer is busy elsewhere
+     * (a gift being read and taken home) asks for less, so the scene stirs under the pointer instead of following it.
+     */
+    readonly parallax?: number;
     /** Optional test seam (added by the stage builder): inject time and frames. Production code leaves it out. */
     readonly clock?: StageClock;
 }
