@@ -41,8 +41,17 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         chain.setClock(Array.from({ length: 11 }, (_, i) => (i < 11 - later ? opensAt - 300 - (10 - later - i) * 600 : opensAt + 60 + (i - (11 - later)) * 600)), 978_228);
     const timedBody = { opensAt, ...(opensAt !== undefined && params.get('riddle') === '1' && params.get('waits') === '1' ? { riddleWaits: true as const } : {}) };
     /** Where a demo gift is: behind the lock when the demo is of a timed gift. */
-    const placeFor = (k: PackageKey): Place => (opensAt === undefined ? plainPlace(k) : lockedPlace(k, opensAt));
-    const p2pkh = (pkh: Uint8Array): string => '76a914' + [...pkh].map(b => b.toString(16).padStart(2, '0')).join('') + '88ac';
+    // `&plain=1` with a time: the demo money goes to the plain address of each key, not behind its lock (the safety net).
+    const moved = new Map<string, string>();
+    const placeFor = (k: PackageKey): Place => {
+        if (opensAt === undefined) return plainPlace(k);
+        const at = lockedPlace(k, opensAt);
+        if (params.get('plain') === '1') moved.set(at.address, plainPlace(k).address);
+        return at;
+    };
+    const hexOf = (b: Uint8Array): string => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+    // The funding pays the gift's own script: behind the lock (`a914…87`) when the demo is of a timed gift.
+    const p2pkh = (pkh: Uint8Array): string => (opensAt === undefined ? '76a914' + hexOf(pkh) + '88ac' : 'a914' + hexOf(pkh) + '87');
     const stampTx = (pkh: Uint8Array) =>
         offer && params.get('stamped') === '1'
             ? { tx: { inputs: ['76a914' + '11'.repeat(20) + '88ac'], outputs: [{ sats: 0n, script: '6a' + stampOpReturnRaw(wrapper, pkh) }, { sats, script: p2pkh(pkh) }, { sats: offer.sats, script: maker.script }] } }
@@ -82,7 +91,8 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         // `&riddle=1`: a locked gift. The question is in the link; the answer is "mèo".
         const riddle = params.get('riddle') === '1' ? (lang === 'vi' ? 'Con gì kêu meo meo?' : 'What says meow?') : undefined;
         const link = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...timedBody }, location.origin);
-        const fund = (address: string, pkh: Uint8Array = key.hash): void => {
+        const fund = (to: string, pkh: Uint8Array = key.hash): void => {
+            const address = moved.get(to) ?? to;
             if (state === 'funded' || state === 'taken') chain.fund(address, sats, stampTx(pkh));
             // `&token=alp|slp|nft`: the giver's token rides along. `&spam=1`: a stranger's token too.
             const kind = params.get('token');
@@ -99,6 +109,9 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
             }
             if (state === 'unfinal') chain.fund(address, sats, { final: false });
             if (state === 'taken') chain.steal(address);
+            // `&steal=<seconds>`: the gift is taken from somewhere else that long after the page loads.
+            const after = Number(params.get('steal') ?? NaN);
+            if (state === 'funded' && Number.isFinite(after) && after >= 0) setTimeout(() => chain.steal(address), after * 1000);
         };
         // `&many=3`: one link with three gifts and no question (the keys the secret gives at 0, 1, 2), each a little
         // larger than the one before it. `&gone=1`: the first of them was already taken.

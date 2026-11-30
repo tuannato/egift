@@ -16,6 +16,8 @@ Site: <https://egift.cash> · Licence: MIT · Status: **beta — use small amoun
 - **Anyone with the link can take the gift**, including a chat app or a person the link was forwarded to. A lost link is a lost gift: nobody can recover it.
 - **A gift link is not a wallet.** Take the gift home soon.
 - A gift can be locked with a riddle: the answer is needed, together with the link, to open it.
+- A gift can wait for a time. Nobody can take it home before its lock, the giver included: the network refuses it. It opens around the time the giver chose, not to the minute (the page says the usual range). It is not a guaranteed payment: the giver still holds the link and can take the gift the moment it opens.
+- **An ordinary wallet cannot open a gift that waits for a time**: it is held by a small script, not a plain key. This site opens it, and so does the recovery file (`egift-recover.html`, offered for download on the giver's funding screen and built from this repository), which runs from your own disk when the site cannot be reached. There is no recovery page on the web, and eGift never asks anyone to paste a gift link anywhere.
 - How it is built to keep a gift safe, and what others can see, is in [`docs/security.md`](docs/security.md).
 
 ## Run it

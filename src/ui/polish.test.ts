@@ -128,3 +128,15 @@ describe('small things said or put right', () => {
         expect(undo.classList.contains('btn-secondary')).toBe(false);
     });
 });
+
+describe('a state said in two lines', () => {
+    it('the second line never lies over the first in a stack spaced by margins (the waiting screen of a timed gift)', async () => {
+        const { readFileSync } = await import('node:fs');
+        const { join } = await import('node:path');
+        const css = readFileSync(join(process.cwd(), 'src/styles/frame.css'), 'utf8');
+        // The general rule pulls the line up by the gap of a flex parent; a stack has no gap to undo.
+        expect(css).toContain('.state-next { color: var(--dim); margin-top: calc(-1 * var(--s4)); }');
+        expect(css).toContain('.stack > .state-title + .state-next { margin-top: 4px; }');
+        expect(css.indexOf('.stack > .state-title + .state-next')).toBeGreaterThan(css.indexOf('.state-next { color'));
+    });
+});

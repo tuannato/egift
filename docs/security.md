@@ -8,6 +8,22 @@ eGift is beta software: use small amounts.
   from a 16-byte random secret carried after the `#` of the link (and, for a
   riddle gift, from the answer as well: PBKDF2-SHA256, 600,000 rounds, salted
   with the secret).
+- A gift that waits for a time is held by a small script instead of a plain
+  key: `<lock time> OP_CHECKLOCKTIMEVERIFY OP_DROP <key> OP_CHECKSIG`, paid
+  to as a P2SH address. The network refuses any spend before the lock time,
+  so nobody can take the gift earlier, the giver included. The lock time is
+  written in the link, and a link with another time names another address.
+  The network compares the lock time with the median time of the last eleven
+  blocks, so a gift opens a while after its lock: about fifty minutes as a
+  rule, measured on the chain in November 2026. The page sets the lock that
+  much before the time the giver chose, and calls the opening time
+  approximate.
+- An ordinary wallet cannot take such a gift home, because it needs the
+  script. The site does it, and so does the recovery file
+  `egift-recover.html`, built from this repository and offered for download
+  on the giver's funding screen. It runs from disk, works for every kind of
+  gift, and gives a signed transaction to the address you type, never a key.
+  There is no recovery page on the web.
 - **Whoever has the link can take the gift.** That includes the giver, any
   chat app or person the link passed through, and anyone who sees a screenshot
   of it. A lost link is a lost gift.
@@ -21,7 +37,7 @@ eGift is beta software: use small amounts.
   it and a switch that stops records being written at all. Storage also
   holds the wallet address a gift was last taken home to, written once that
   gift has arrived. The page never fills it in: the take-home screen shows
-  it in full, with a button to use it, a button to forget it and a switch
+  it shortened, with a button to use it, a button to forget it and a switch
   that stops it being kept. One more word may be stored: that the giver
   switched off paying the recipient's network fee.
 - The chain is read through the public Chronik nodes listed in
@@ -70,7 +86,14 @@ was sent keeps naming the same address.
 - The list of links you download for several gifts is plain text. Whoever
   reads the file can take every gift in it.
 - With one link shared by several people, each person's answer is the only
-  thing between the others and their part.
+  thing between the others and their part. One link for several gifts
+  without a riddle has no such thing: whoever has the link can open it again
+  and take another part, as the page tells the giver.
+- Once a gift that waits for a time is taken, its script is on the chain, and
+  with it the lock time: such a gift can be recognised for what it is.
+- A gift that waits for a time shows a real balance that cannot be taken
+  yet. It is not a guaranteed payment: the giver still holds the link and can
+  take the gift the moment it opens. The page says so wherever it shows one.
 - The link of a riddle gift names the gift's address, so that the page can
   say whether the gift is still there before anyone answers. Whoever has the
   link can therefore look that address up on the chain: what it holds, and

@@ -570,6 +570,9 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 /* Package: one primary way forward; the alternative is quiet, with its reason. */
 .actions { gap: var(--s4); }
 .state-next { color: var(--dim); margin-top: calc(-1 * var(--s4)); }
+/* The pull-up above undoes a flex gap. In a stack spaced by margins there is no gap to undo, and the same pull would
+   lay the line over its title: there the line simply sits close under it. */
+.stack > .state-title + .state-next { margin-top: 4px; }
 
 /* Empty or taken: the wrapper steps back. A wash in the frame, over the stage, never inside it. */
 .plate-edge { position: relative; }

@@ -9,7 +9,8 @@
  *   again at every press.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDemoChain, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace, setTimedGiftsForTests, takeHome, unlockKey, riddleRoot } from '../core';
+import { createDemoChain, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace, setTimedGiftsForTests, stampOpReturnRaw, takeHome, unlockKey, riddleRoot } from '../core';
+import { setOfferForDev } from '../wrappers';
 import type { DemoChain, PackageLink } from '../core';
 import { T_2027 } from '../core/testkit';
 import { SAFETY_KEYS, t } from '../i18n';
@@ -506,6 +507,204 @@ describe('the receiver of a timed gift: what the review found', () => {
         const r2 = await takeHome({ chain, key, place: timed, to: plain.address, marker: null });
         expect(r2).toMatchObject({ kind: 'error', code: 'bad-address' });
         expect((await chain.read(timed.address)).xecSats).toBe(8_888n);
+    });
+});
+
+describe('a paid wrapper while a timed gift waits', () => {
+    const maker = plainPlace(deriveKey(new Uint8Array(16).fill(0x33)));
+    const offer = { sats: 50_000n, payTo: maker.address };
+    const hex = (b: Uint8Array): string => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+    /** A funding that carries the stamp of this place and pays the maker: what a giver's paid wrapper looks like on the chain. */
+    const stamped = (hash: Uint8Array) => ({
+        tx: {
+            inputs: ['76a914' + '11'.repeat(20) + '88ac'],
+            outputs: [
+                { sats: 0n, script: '6a' + stampOpReturnRaw('mecha', hash) },
+                { sats: 8_888n, script: `a914${hex(hash)}87` },
+                { sats: offer.sats, script: maker.script },
+            ],
+        },
+    });
+    const wears = (): string | undefined => document.documentElement.dataset.wears;
+    // A page remembers a wrapper it saw paid for, by address, for as long as the tab lives: each case has a gift of its own.
+    let n = 0;
+    const fresh = () => {
+        const secret = Uint8Array.from({ length: 16 }, (_, i) => (i * 7 + 0x40 + ++n) & 0xff);
+        const k = deriveKey(secret);
+        return { secret, at: lockedPlace(k, T) };
+    };
+    beforeEach(() => setOfferForDev('mecha', offer));
+    afterEach(() => setOfferForDev('mecha', null));
+
+    it('stamped: the waiting screen wears the paid wrapper, and the gift stays sealed', async () => {
+        const { secret, at } = fresh();
+        const chain = chainAt(NOW);
+        chain.fund(at.address, 8_888n, stamped(at.hash));
+        const a = openAt(fragOf({ version: 1, secret, wrapper: 'mecha', opensAt: T }), chain);
+        await until(() => wears() === 'mecha');
+        expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+        expect(main(a).querySelector('.amount-block, .tap, .slide')).toBeNull();
+        expect(shown(main(a))).toContain(t('pkg.timed.safety'));
+        // Opened, the gift keeps it without asking again.
+        mineOpen(chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        expect(wears()).toBe('mecha');
+    });
+
+    it('not stamped, or the funding cannot be read: the default wrapper, and the waiting screen as ever', async () => {
+        const one = fresh();
+        const chain = chainAt(NOW);
+        chain.fund(one.at.address, 8_888n);
+        const details = vi.spyOn(chain as Required<DemoChain>, 'detail');
+        const a = openAt(fragOf({ version: 1, secret: one.secret, wrapper: 'mecha', opensAt: T }), chain);
+        await until(() => details.mock.calls.length > 0 && text(a).includes('3 days'));
+        await flush(12);
+        expect(wears()).toBe('signal');
+        expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+        a.stop();
+        resetPage('en');
+        setOfferForDev('mecha', offer);
+        const two = fresh();
+        const down = chainAt(NOW);
+        down.fund(two.at.address, 8_888n, stamped(two.at.hash));
+        const failed = vi.spyOn(down as Required<DemoChain>, 'detail').mockRejectedValue(new Error('down'));
+        const b = openAt(fragOf({ version: 1, secret: two.secret, wrapper: 'mecha', opensAt: T }), down);
+        await until(() => failed.mock.calls.length > 0 && text(b).includes('3 days'));
+        await flush(20);
+        expect(wears()).toBe('signal');
+        expect(b.root.querySelector('.screen-timed')).not.toBeNull();
+        expect(shown(main(b))).toContain(t('pkg.timed.safety'));
+    });
+
+    it('a riddle that names its spot is dressed while its question waits; one that hides it keeps the default wrapper until answered, then is dressed', async () => {
+        const base: PackageLink = { version: 1, secret: fresh().secret, wrapper: 'mecha', riddle: 'What says meow?', opensAt: T };
+        const k = await unlockKey(base, 'cat');
+        const at = lockedPlace(k, T);
+        // The question waits for the time, and the link names where the gift is.
+        const chain = chainAt(NOW);
+        chain.fund(at.address, 8_888n, stamped(at.hash));
+        const a = openAt(fragOf({ ...base, riddleWaits: true, spot: at.hash }), chain);
+        await until(() => wears() === 'mecha');
+        expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+        a.stop();
+        // The same, hiding its spot: nothing to look at, nothing asked.
+        resetPage('en');
+        setOfferForDev('mecha', offer);
+        const hid = chainAt(NOW);
+        hid.fund(at.address, 8_888n, stamped(at.hash));
+        const asked = vi.spyOn(hid as Required<DemoChain>, 'detail');
+        const b = openAt(fragOf({ ...base, riddleWaits: true }), hid);
+        await until(() => text(b).includes('3 days'));
+        await flush(20);
+        expect(wears()).toBe('signal');
+        expect(asked).not.toHaveBeenCalled();
+        b.stop();
+        // Answered any time, hiding its spot: the lock before the answer, the paid wrapper once the key is known.
+        resetPage('en');
+        setOfferForDev('mecha', offer);
+        const any = chainAt(NOW);
+        any.fund(at.address, 8_888n, stamped(at.hash));
+        const c = openAt(fragOf(base), any);
+        await until(() => main(c).querySelector('#rd-answer') !== null);
+        expect(wears()).not.toBe('mecha');
+        type(main(c).querySelector('#rd-answer') as HTMLInputElement, 'cat');
+        buttonByText(main(c), t('pkg.riddle.submit')).click();
+        await until(() => c.root.querySelector('.screen-timed') !== null, 12000);
+        await until(() => wears() === 'mecha');
+        expect(shown(main(c))).toContain(t('pkg.timed.answered'));
+        expect(main(c).querySelector('.amount-block, .tap')).toBeNull();
+    }, 40000);
+});
+
+describe('the safety net of a riddle link, once it is answered', () => {
+    const home = plainPlace(deriveKey(new Uint8Array(16).fill(7))).address;
+    const base: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', opensAt: T };
+    async function answer(a: Booted): Promise<void> {
+        await until(() => main(a).querySelector('#rd-answer') !== null);
+        type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'cat');
+        buttonByText(main(a), t('pkg.riddle.submit')).click();
+    }
+    async function takeTo(a: Booted, forbidden: string): Promise<void> {
+        buttonByText(main(a), t('pkg.open')).click();
+        await until(() => main(a).querySelector('.tap') !== null);
+        (a.root.querySelector('.tap') as HTMLButtonElement).click();
+        await flush();
+        [...a.root.querySelectorAll('button')].find(x => x.textContent === t('common.skip'))?.click();
+        await flush(12);
+        buttonByText(main(a), t('pkg.take')).click();
+        await flush();
+        // Never to a place of the same link: behind the lock again, or another gift of it.
+        const box = main(a).querySelector('#th-addr') as HTMLInputElement;
+        type(box, forbidden);
+        await flush();
+        expect(shown(main(a))).toContain(t('take.addr.own'));
+        type(box, home);
+        buttonByText(main(a).querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => text(a).includes(t('take.done.title')));
+    }
+
+    for (const when of ['before the time', 'after the time'] as const) {
+        it(`a single riddle link, ${when}: the question stays beside "nothing here yet"; the right answer says plainly what is at the plain address, and it can be taken`, async () => {
+            const k = await unlockKey(base, 'cat');
+            const at = lockedPlace(k, T);
+            const chain = chainAt(when === 'before the time' ? NOW : T + 86400);
+            chain.fund(plainPlace(k).address, 8_888n);
+            const a = openAt(fragOf({ ...base, spot: at.hash }), chain);
+            await until(() => shown(main(a)).includes(t('pkg.empty')));
+            expect(shown(main(a))).not.toContain(t('pkg.timed.plain'));
+            await answer(a);
+            await until(() => shown(main(a)).includes(t('pkg.timed.plain')), 12000);
+            if (when === 'before the time') expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+            await takeTo(a, at.address);
+            expect((await chain.read(home)).xecSats).toBe(8_888n - 185n);
+        }, 40000);
+
+        it(`a riddle link shared by several, ${when}: every slot of the answer is looked behind, and the gift found there can be taken`, async () => {
+            const root = await riddleRoot(SECRET, 'cat');
+            const places = [0, 1].map(i => lockedPlace(deriveKey(root, i), T));
+            const chain = chainAt(when === 'before the time' ? NOW : T + 86400);
+            // The money went to the plain address of the second gift's key.
+            chain.fund(plainPlace(deriveKey(root, 1)).address, 8_888n);
+            const a = openAt(fragOf({ ...base, many: true, spots: places.map(p => p.hash) }), chain);
+            await until(() => shown(main(a)).includes(t('pkg.empty')));
+            await answer(a);
+            await until(() => shown(main(a)).includes(t('pkg.timed.plain')), 12000);
+            await takeTo(a, places[0]!.address);
+            expect((await chain.read(home)).xecSats).toBe(8_888n - 185n);
+        }, 40000);
+    }
+
+    it('a single riddle link that hides its spot: the right answer finds the money at the plain address; a wrong one is wrong', async () => {
+        const k = await unlockKey(base, 'cat');
+        const chain = chainAt(NOW);
+        chain.fund(plainPlace(k).address, 8_888n);
+        const a = openAt(fragOf(base), chain);
+        await until(() => main(a).querySelector('#rd-answer') !== null);
+        type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'dog');
+        buttonByText(main(a), t('pkg.riddle.submit')).click();
+        await until(() => main(a).querySelector('#rd-wrong')!.textContent !== '', 12000);
+        await answer(a);
+        await until(() => shown(main(a)).includes(t('pkg.timed.plain')), 12000);
+        expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+    }, 40000);
+
+    it('a riddle not answered: nothing is looked at behind it and nothing is said, whether its question is asked now or waits', async () => {
+        const k = await unlockKey(base, 'cat');
+        const at = lockedPlace(k, T);
+        const plain = plainPlace(k).address;
+        for (const link of [{ ...base, spot: at.hash }, { ...base, spot: at.hash, riddleWaits: true as const }, base]) {
+            resetPage('en');
+            const chain = chainAt(NOW);
+            chain.fund(plain, 8_888n);
+            const reads = vi.spyOn(chain, 'read');
+            const a = openAt(fragOf(link), chain);
+            await until(() => text(a).includes('3 days'));
+            await flush(20);
+            expect(shown(main(a))).not.toContain(t('pkg.timed.plain'));
+            expect(reads.mock.calls.some(c => c[0] === plain)).toBe(false);
+            a.stop();
+            app = null;
+        }
     });
 });
 

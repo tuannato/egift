@@ -85,6 +85,19 @@ function plainLinkOf(link: PackageLink): PackageLink {
     const { opensAt: _t, riddleWaits: _w, spot: _s, spots: _ss, ...rest } = link;
     return rest;
 }
+/**
+ * The keys of one answer to a link shared by several (one in each slot), as far as the link names them: what the
+ * safety net looks behind once the answer is known. Any of them may be where the giver's money went by mistake.
+ */
+function slotKeysOf(link: PackageLink, from: Uint8Array): PackageKey[] {
+    const named = new Set((link.spots ?? []).map(s => s.join(',')));
+    const out: PackageKey[] = [];
+    for (let slot = 0; slot < BATCH_MAX; slot++) {
+        const k = deriveKey(from, slot);
+        if (named.size === 0 || named.has(placeOf(link, k).hash.join(','))) out.push(k);
+    }
+    return out;
+}
 
 /** For tests. */
 export function forgetPackages(): void {
@@ -179,7 +192,8 @@ function invalidPage(root: HTMLElement, ctx: Ctx, newer = false): Dispose {
  *
  * A link that names the gift's address (its spot; the default) lets the page
  * look before anyone answers. A gift already taken, or not funded yet, says so
- * at once and asks for no answer. For a gift that is there, the page learns
+ * at once and asks for no answer (a timed gift not funded yet keeps its question:
+ * see `keepsAsking`). For a gift that is there, the page learns
  * whether its wrapper was paid for and fetches that wrapper's pictures, so the
  * right answer leads straight to the gift as it was wrapped. An answer is then
  * right exactly when its key is the key of that address: nothing is asked of
@@ -214,6 +228,10 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     const spotAddress = spotPlace?.address;
     const spot = spotPlace !== undefined ? link.spot : undefined;
     const atSpot = (hash: Uint8Array): boolean => spot !== undefined && hash.length === spot.length && hash.every((b, i) => b === spot[i]);
+    // A timed gift whose place reads empty may have been funded at the plain address of its key by mistake. Only a
+    // right answer gives that key, so the question stays on the page beside "nothing here yet": answered, the gift's
+    // screens look there once (the safety net). Without a time, an empty gift asks for no answer, as ever.
+    const keepsAsking = link.opensAt !== undefined;
 
     // A link with several gifts may name where each of them is: used only to look, and to tell an answer of this
     // link from one that is not, without asking the network.
@@ -312,6 +330,8 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                 let taken: PackageKey | null = null;
                 /** Some slot so far was funded at some time: this is an answer of the link, and every slot is looked at. */
                 let used = false;
+                /** A timed link that names its gifts: the first key of this answer that is one of them, funded or not. */
+                let matched: PackageKey | null = null;
                 outcome = 'wrong';
                 for (let slot = 0; slot < BATCH_MAX; slot++) {
                     const k = deriveKey(root, slot);
@@ -319,6 +339,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                     const at = placeOf(link, k);
                     // The link names its gifts: a key that is none of them is not asked about at all.
                     if (spotsHex.size > 0 && !spotsHex.has(hexOf(at.hash))) continue;
+                    if (keepsAsking && spotsHex.size > 0) matched = matched ?? k;
                     const state = await track(ctx.chain.read(at.address));
                     if (state.kind === 'funded' && state.xecSats >= FLOOR_SATS) {
                         key = k;
@@ -334,6 +355,18 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                     key = taken;
                     outcome = 'taken';
                 }
+                // A timed link and nothing at the places of its locks: the answer is right when the link names one of
+                // its gifts, or (a link that names none) when money stands at the plain address of its first slots.
+                // Its screen then says it waits, and the safety net looks behind every slot of the answer.
+                if (keepsAsking && outcome === 'wrong' && !used) {
+                    if (matched !== null) key = matched;
+                    else if (spotsHex.size === 0) {
+                        const plain = await track(readParts(ctx.chain, [0, 1].map(i => plainPlace(deriveKey(root, i)))));
+                        const i = plain.findIndex(x => x?.kind === 'funded');
+                        if (i >= 0) key = deriveKey(root, i);
+                    }
+                    if (key !== null) outcome = 'gone';
+                }
             } else if (((key = await track(unlockKey(link, answer.value))), spot && !atSpot(placeOf(link, key).hash))) {
                 // Not the key of the address the link names: a wrong answer, and the network is not asked.
                 outcome = 'wrong';
@@ -342,6 +375,9 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                 // With a spot the answer is right whatever the address holds now; without one, an empty address is "not this one".
                 if (spot) outcome = state.kind === 'funded' ? 'right' : 'gone';
                 else outcome = state.kind === 'empty' ? 'wrong' : state.kind === 'taken' ? 'taken' : 'right';
+                // A timed gift that names no spot, empty behind its lock: right after all when its key's plain address
+                // holds money (one more question, of a timed link only). Its screen says so (the safety net).
+                if (keepsAsking && !spot && state.kind === 'empty' && (await track(ctx.chain.read(plainPlace(key).address).catch(() => null)))?.kind === 'funded') outcome = 'gone';
             }
         } catch {
             outcome = 'offline';
@@ -355,11 +391,12 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             deferred = undefined;
             showGone(kind);
             // The gift is not there to be opened and the form is gone: a wrong answer has nothing to be told on.
-            if (kind !== null && outcome !== 'right' && outcome !== 'gone') return;
+            if ((kind === 'taken' || (kind === 'empty' && !keepsAsking)) && outcome !== 'right' && outcome !== 'gone') return;
         }
         if (outcome === 'gone' && key) {
             // The right answer to a gift that is no longer (or not yet) there: on to its own screen, which says so.
-            unlocked.set(secretId(link.secret), key);
+            // (Not for a link with several gifts: the next person to open it must be asked again.)
+            if (link.many !== true) unlocked.set(secretId(link.secret), key);
             onUnlocked(key, answerRoot);
             return;
         }
@@ -500,17 +537,22 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             }
         }
         if (kind === null) {
-            if (!slot.contains(form)) {
-                // The question comes back after the gift was away: what was said of an earlier answer is not said of this one.
-                unsay();
-                slot.replaceChildren(form);
-            }
+            // The question comes back after the gift was away: what was said of an earlier answer is not said of this one.
+            if (!slot.contains(form)) unsay();
+            // (A timed gift kept its question under "nothing here yet": only those lines go.)
+            if (slot.childNodes.length !== 1 || slot.firstChild !== form) slot.replaceChildren(form);
             return;
         }
         // The form is taken off the page, not hidden: there is nothing here to press.
         const gone: HTMLElement[] = [h('p', { class: 'riddle-gone', role: 'status' }, t(kind === 'taken' ? 'pkg.taken.next' : 'pkg.empty.next'))];
         // Not funded yet: the page looks again by itself for a while and then stops. A press looks at once, any time.
         if (kind === 'empty') gone.push(h('div', null, h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => void (link.many === true ? countLeft() : lookAhead()) }, t('take.check'))));
+        // A timed gift keeps its question (see `keepsAsking`); the form carries the same warning.
+        if (kind === 'empty' && keepsAsking) {
+            if (!slot.contains(form)) unsay();
+            slot.replaceChildren(...gone, form);
+            return;
+        }
         gone.push(h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')));
         slot.replaceChildren(...gone);
     };
@@ -632,17 +674,18 @@ const paidFor = (address: string, wrapper: string): string => `${address} ${wrap
 /** After the first answer, how long to wait before each further look when the chain could not say. */
 const ENTITLE_RETRIES_MS = [2000, 6000, 15000];
 
-function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part?: SharedPart): Dispose {
+/** `net`: the keys whose plain addresses the safety net of a timed gift looks at (by default, the gift's own key). */
+function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part?: SharedPart, net?: readonly PackageKey[]): Dispose {
     const wanted = wrapperById(link.wrapper);
     const offer = wanted ? offerOf(wanted) : ({ kind: 'free' } as const);
     // The look the giver chose (the link's recipe) dresses the wrapper the link names, and only that one: the
     // default wrapper standing in for it, below, is shown as it is. The recipe is not signed; what it cannot
     // mean changes nothing.
     const worn = wanted ? dressed(wanted, link.recipe) : undefined;
-    if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part);
+    if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part, net);
     // Where the gift is: the link's lock time, when it has one, is part of the address.
     const place = placeOf(link, key);
-    if (ENTITLED.has(paidFor(place.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part);
+    if (ENTITLED.has(paidFor(place.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part, net);
     const fallback = wrapperById(DEFAULT_WRAPPER);
     const card = stageCard(fallback);
     root.append(
@@ -678,7 +721,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
         inner();
         destroyCapsules();
         clear(root);
-        inner = openPackage(root, ctx, link, key, def, part);
+        inner = openPackage(root, ctx, link, key, def, part, net);
     };
     /** The gift is still closed and nothing has been pressed: changing its wrapper now interrupts nobody. */
     const untouched = (): boolean => root.querySelector('.slide:not(.is-done)') !== null;
@@ -732,11 +775,12 @@ function untimed(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         const known = link.many === true ? undefined : unlocked.get(secretId(link.secret));
         if (known) return entitledPackage(root, ctx, link, known);
         // The locked screen hands over to the gift's own screen in place, once the answer has opened it.
-        let inner: Dispose = lockedPage(root, ctx, link, key => {
+        let inner: Dispose = lockedPage(root, ctx, link, (key, from) => {
             inner();
             destroyCapsules();
             clear(root);
-            inner = entitledPackage(root, ctx, link, key);
+            // A timed gift found empty looks at the plain address of every key of the answer (the safety net).
+            inner = entitledPackage(root, ctx, link, key, undefined, link.opensAt !== undefined && from !== undefined ? slotKeysOf(link, from) : undefined);
         });
         return () => inner();
     }
@@ -801,19 +845,62 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         return null;
     }
 
+    /** The keys the safety net looks behind: the gift's own, or every slot of the answer to a link shared by several. */
+    const netOf = (keys: readonly PackageKey[]): readonly PackageKey[] => (answerRoot !== undefined ? slotKeysOf(link, answerRoot) : keys);
+
     /** The sealed wrapper and the time. `k`: the gift's key, when known; then the page also looks whether the gift is there. */
     const waitPage = (k: PackageKey | undefined): Dispose => {
+        const keys = k !== undefined ? [k] : link.riddle === undefined && link.many === true ? Array.from({ length: BATCH_MAX }, (_, i) => deriveKey(link.secret, i)) : [];
+        const netKeys = netOf(keys);
+        noteSameLink(link, netKeys);
+        // Where the gift is, when that is known before it opens: its key's place, the places of a shared link's
+        // gifts, or the spot(s) a riddle link names. A riddle link that hides its spot names none until answered.
+        let known: Place[] = [];
+        try {
+            known = keys.length > 0 ? keys.map(x => placeOf(link, x)) : link.spot ? [placeOfHash(link, link.spot)] : (link.spots ?? []).map(s => placeOfHash(link, s));
+        } catch {
+            known = [];
+        }
         // What nobody has to pay for: the link's wrapper when it is free (or was seen paid for), else the default one.
         const wanted = wrapperById(link.wrapper);
-        const def = wanted && (offerOf(wanted).kind === 'free' || (k !== undefined && ENTITLED.has(paidFor(placeOf(link, k).address, wanted.id)))) ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+        const offer = wanted ? offerOf(wanted) : ({ kind: 'free' } as const);
+        const seenPaid = wanted !== undefined && known.some(p => ENTITLED.has(paidFor(p.address, wanted.id)));
+        const def = wanted && (offer.kind === 'free' || seenPaid) ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
         const card = stageCard(def);
         const said = h('div', { class: 'stack timed-state', role: 'status', 'aria-live': 'polite' });
         const pill = leftPill();
         let stopped = false;
         let again: ReturnType<typeof setTimeout> | undefined;
         let netLooked = false;
-        const keys = k !== undefined ? [k] : link.riddle === undefined && link.many === true ? Array.from({ length: BATCH_MAX }, (_, i) => deriveKey(link.secret, i)) : [];
-        noteSameLink(link, keys);
+        /**
+         * A paid wrapper, waited for as the opened gift waits for it: the funding's stamp, or the owner's licence, of
+         * the first place found funded (`at`, with its coins, when a look already read it). Asked once, beside
+         * everything else, and never before anything: found, the same screen is drawn again in the paid wrapper;
+         * not found, or not read, the default wrapper stays. Nothing about the money waits on it.
+         */
+        let dressAsked = !(wanted !== undefined && offer.kind === 'paid' && !seenPaid && known.length > 0);
+        async function dress(at?: { place: Place; state: PackageState }): Promise<void> {
+            if (dressAsked || !wanted || offer.kind !== 'paid') return;
+            dressAsked = true;
+            try {
+                let found = at;
+                for (const p of at ? [] : known) {
+                    const s = await ctx.chain.read(p.address);
+                    if (stopped) return;
+                    if (s.kind === 'funded') {
+                        found = { place: p, state: s };
+                        break;
+                    }
+                }
+                if (!found || found.state.kind !== 'funded') return;
+                const e = await entitlement({ chain: ctx.chain, coins: found.state.coins, wrapper: wanted.id, place: found.place, offer, budgetMs: 8000 });
+                if (stopped || (e !== 'paid' && e !== 'owned')) return;
+                ENTITLED.add(paidFor(found.place.address, wanted.id));
+                swap(() => waitPage(k));
+            } catch {
+                /* not known: the default wrapper stays */
+            }
+        }
         // The heading may have been put away by the question's screen (a gift not there yet, then the right answer).
         watch.title.hidden = false;
         async function look(round = 0): Promise<void> {
@@ -826,6 +913,8 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 if (round < 20) again = setTimeout(() => void look(round + 1), 15000);
             };
             if (states.some(x => x?.kind === 'funded')) {
+                const i = states.findIndex(x => x?.kind === 'funded');
+                void dress({ place: placeOf(link, keys[i]!), state: states[i]! });
                 // There: nothing of it is said before its time, but how many gifts a shared link still holds.
                 if (keys.length > 1) {
                     const v = sharedView(states);
@@ -848,12 +937,14 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             // behind the lock. It is said plainly, and can be opened and taken like any gift.
             if (!netLooked) {
                 netLooked = true;
-                const plain = await readParts(ctx.chain, keys.map(plainPlace));
+                const plain = await readParts(ctx.chain, netKeys.map(plainPlace));
                 if (stopped) return;
-                if (plain.some(x => x?.kind === 'funded')) {
+                const i = plain.findIndex(x => x?.kind === 'funded');
+                if (i >= 0) {
+                    const there = netKeys[i]!;
                     const open = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
                         watch.stop();
-                        swap(() => (link.riddle !== undefined && k !== undefined ? entitledPackage(root, ctx, plainLink(), k) : untimed(root, ctx, plainLink())));
+                        swap(() => (link.riddle !== undefined && k !== undefined ? entitledPackage(root, ctx, plainLink(), there) : untimed(root, ctx, plainLink())));
                     } }, t('pkg.open'));
                     said.replaceChildren(h('p', { class: 'strong' }, t('pkg.timed.plain')), h('div', null, open));
                     return;
@@ -880,6 +971,8 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             ),
         );
         void look();
+        // No key to look with (a riddle that waits for the time and names its spot): the places it names are read for the wrapper alone.
+        if (keys.length === 0) void dress();
         return () => {
             stopped = true;
             if (again !== undefined) clearTimeout(again);
@@ -899,10 +992,10 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             (answered, from) => {
                 asking = false;
                 // Open by now: on to the gift. Else the gift waits, answered.
-                if (watch.open) swap(() => entitledPackage(root, ctx, link, answered));
+                answerRoot = link.many === true ? from : undefined;
+                if (watch.open) swap(() => entitledPackage(root, ctx, link, answered, undefined, netOf([answered])));
                 else {
                     key = answered;
-                    answerRoot = link.many === true ? from : undefined;
                     swap(() => waitPage(answered));
                 }
             },
@@ -915,7 +1008,8 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         if (gone || !watch.open || asking) return;
         // The time has come by the chain's clock: the gift's own screens take over. (An answer given before is kept.)
         const k = key;
-        const show = (with_: PackageKey | undefined): void => swap(() => (link.riddle !== undefined && with_ !== undefined ? entitledPackage(root, ctx, link, with_) : untimed(root, ctx, link)));
+        const show = (with_: PackageKey | undefined): void =>
+            swap(() => (link.riddle !== undefined && with_ !== undefined ? entitledPackage(root, ctx, link, with_, undefined, netOf([with_])) : untimed(root, ctx, link)));
         // One link for several, answered before the time: the answerer is not held to the gift that was first then.
         // The first gift of that answer still there is looked for again now, as an answer given now would find it.
         if (answerRoot !== undefined) {
@@ -1225,13 +1319,15 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     };
 }
 
-function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, def: WrapperDef | undefined, part?: SharedPart): Dispose {
+function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, def: WrapperDef | undefined, part?: SharedPart, behind?: readonly PackageKey[]): Dispose {
     const lang = getLang();
     // Where the gift is. Everything this screen reads, watches, remembers, shows as a reference or takes home goes
     // by this place, never by the key alone: a timed gift is not at its key's plain address.
     const place = placeOf(link, key);
     // A gift is never sent to another place of its own link: for a timed gift, at the least, the plain address of its key.
-    if (link.opensAt !== undefined && !sameLink.has(place.address)) noteSameLink(link, [key]);
+    // (The keys the safety net looks behind are of the same link too: every slot of a shared riddle's answer.)
+    const netKeys = behind !== undefined && behind.length > 0 ? behind : [key];
+    if (link.opensAt !== undefined && (behind !== undefined || !sameLink.has(place.address))) noteSameLink(link, netKeys);
     /** The safety net of a timed gift found empty (see where the empty state is drawn). */
     const netBox = h('div', { class: 'stack timed-state' });
     let netLooked = false;
@@ -1802,21 +1898,20 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 below.append(netBox);
                 if (!netLooked) {
                     netLooked = true;
-                    ctx.chain.read(plainPlace(key).address).then(
-                        s => {
-                            if (disposed || s.kind !== 'funded') return;
-                            const open = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
-                                leave();
-                                destroyCapsules();
-                                clear(root);
-                                onward = entitledPackage(root, ctx, plainLinkOf(link), key);
-                            } }, t('pkg.open'));
-                            netBox.replaceChildren(h('p', { class: 'strong' }, t('pkg.timed.plain')), h('div', null, open));
-                        },
-                        () => {
-                            netLooked = false;
-                        },
-                    );
+                    void readParts(ctx.chain, netKeys.map(plainPlace)).then(found => {
+                        const i = found.findIndex(s => s?.kind === 'funded');
+                        // Not read at all: looked at again the next time this state is drawn.
+                        if (i < 0 && found.every(s => s === null)) netLooked = false;
+                        if (disposed || i < 0) return;
+                        const there = netKeys[i]!;
+                        const open = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
+                            leave();
+                            destroyCapsules();
+                            clear(root);
+                            onward = entitledPackage(root, ctx, plainLinkOf(link), there);
+                        } }, t('pkg.open'));
+                        netBox.replaceChildren(h('p', { class: 'strong' }, t('pkg.timed.plain')), h('div', null, open));
+                    });
                 }
             }
         } else if (state.kind === 'taken') {

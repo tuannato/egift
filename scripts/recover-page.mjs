@@ -64,7 +64,7 @@ button:disabled{opacity:.5;cursor:default}
 .place{margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:10px}
 .addr{display:block;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .state{font-weight:600}
-.does{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+.does{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
 .note{font-size:14px;color:var(--dim);overflow-wrap:anywhere}
 .bad{color:var(--bad);font-weight:600}
 `.replace(/\n/g, '');
