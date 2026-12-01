@@ -153,8 +153,9 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     // Opened, its rows share the amount already typed (the one that stood before "token only" took the box, if it did).
     const people = peopleBlock({ firstAmount: () => (draft.tokenOnly && draft.amountWas !== null ? draft.amountWas : amount.value).trim(), onChange: () => validate() });
     // The network fee, said before the gift exists: what the recipient will get, and a way for the giver to pay it.
-    // A gift that will also carry a token costs more to take home: the giver says so here, so the figures are right.
-    const fee = (): bigint => takeFeeEstimate(draft.withToken);
+    // A gift that will also carry a token costs more to take home, and so does a gift that waits for a time (its lock
+    // goes with every coin taken out): the giver says so here, so the figures are right.
+    const fee = (): bigint => takeFeeEstimate(draft.withToken, draft.timedOn);
     const tokBox = h('input', { id: 'f-withtoken', class: 'check-box', type: 'checkbox' });
     tokBox.checked = draft.withToken;
     // The box holds the choice out of sight; the token panel being open is what shows it, with this sentence in it.
@@ -353,6 +354,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const timedBtn = optButton('timed', t('create.timed.toggle'), () => {
         draft.timedOn = true;
         loadTimed();
+        // The fee to take a timed gift home is a little higher: the figures beside the amount follow at once.
+        validate();
         reveal(timedPanelEl, timedPanelEl.querySelector<HTMLElement>('.opt-cancel'));
     });
     // On a row of its own, under the other three.
@@ -502,7 +505,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 if (why === 'ambiguous-separator') msg = t('create.err.ambiguous', { plain: raw.replace(/[.,]/, '') });
                 else if (why === 'too-many-decimals') msg = t('create.err.decimals');
                 else msg = t('create.err.nan');
-            } else if (p < FLOOR_SATS) msg = t('create.err.floor', { min: formatXec(FLOOR_SATS, lang), fee: formatXec(takeFeeEstimate(), lang) });
+            } else if (p < FLOOR_SATS) msg = t('create.err.floor', { min: formatXec(FLOOR_SATS, lang), fee: formatXec(takeFeeEstimate(false, draft.timedOn), lang) });
             else sats = p;
         }
         // "Token only" holds while the amount is the least one; any other figure is an ordinary gift again.

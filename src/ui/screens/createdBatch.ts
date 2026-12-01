@@ -398,6 +398,8 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     });
     // Open from the start when the giver said, on the create step, that the gifts would carry a token. For gifts that
     // are only a token it is not a thing one may leave out, and its title does not call it so.
+    /** All the gifts of a batch share one time, or none has one: a timed batch costs a little more to take home. */
+    const timedBatch = batch.gifts.some(g => g.place.opensAt !== undefined);
     const tokStep = fold(
         t(tokenOnly ? 'batch.tok.title.must' : 'batch.tok.title'),
         { id: 'batch.tok', open: batch.withToken === true },
@@ -407,7 +409,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         opensAt !== undefined ? h('p', { class: 'note' }, t('created.timed.token')) : null,
         // Taking a token home costs more: said when the fee the giver covered does not reach it. (Gifts that are only
         // a token hold their XEC for that fee and nothing else.)
-        batch.tokenOnly !== true && (batch.feeCovered ?? 0n) < takeFeeEstimate(true) ? h('p', { class: 'note' }, t('created.tok.feenote', { fee: formatXec(takeFeeEstimate(true), lang) })) : null,
+        batch.tokenOnly !== true && (batch.feeCovered ?? 0n) < takeFeeEstimate(true, timedBatch) ? h('p', { class: 'note' }, t('created.tok.feenote', { fee: formatXec(takeFeeEstimate(true, timedBatch), lang) })) : null,
         h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-btok-id' }, t('batch.tok.id')), tokId, tokName),
         h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-btok-qty' }, t('batch.tok.qty')), tokQty),
         tokWeb,

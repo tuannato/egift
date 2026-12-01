@@ -423,7 +423,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         place.opensAt !== undefined ? h('p', { class: 'note' }, t('created.timed.token')) : null,
         h('ul', { class: 'token-ways' }, h('li', null, t('created.tok.how1')), h('li', null, t('created.tok.how2'))),
         // A giver who paid the recipient's fee is told that a token makes that fee bigger.
-        made.feeCovered !== undefined && made.feeCovered < takeFeeEstimate(true) ? h('p', { class: 'note' }, t('created.tok.feenote', { fee: formatXec(takeFeeEstimate(true), lang) })) : null,
+        made.feeCovered !== undefined && made.feeCovered < takeFeeEstimate(true, made.place.opensAt !== undefined) ? h('p', { class: 'note' }, t('created.tok.feenote', { fee: formatXec(takeFeeEstimate(true, made.place.opensAt !== undefined), lang) })) : null,
         // The fields first, the QR right under them: what is typed changes the QR in view.
         h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-tok-id' }, t('created.tok.id')), tokId, tokName),
         h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-tok-qty' }, t('created.tok.qty')), tokQty, tokMsg),

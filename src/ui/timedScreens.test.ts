@@ -10,7 +10,7 @@ import { LOCK_WRAPPER } from '../wrappers';
  *   again at every press.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDemoChain, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace, setTimedGiftsForTests, stampOpReturnRaw, takeHome, unlockKey, riddleRoot } from '../core';
+import { createDemoChain, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace, setTimedGiftsForTests, stampOpReturnRaw, takeHome, unlockKey, riddleRoot, takeFeeEstimate, formatXec } from '../core';
 import { setOfferForDev } from '../wrappers';
 import type { DemoChain, PackageLink } from '../core';
 import { T_2027 } from '../core/testkit';
@@ -914,6 +914,22 @@ describe('the create step: open at a set time', () => {
         await until(() => getMade() !== null);
         expect(decodeFragment(getMade()!.link.slice(getMade()!.link.indexOf('#')))!.opensAt).toBeUndefined();
         expect(getMade()!.place.address.startsWith('ecash:q')).toBe(true);
+    });
+
+    it('the network fee said and paid for a timed gift is the timed one (its lock goes with every coin taken out)', async () => {
+        await openPanel();
+        const plain = takeFeeEstimate();
+        const timed = takeFeeEstimate(false, true);
+        expect(timed).toBeGreaterThan(plain);
+        const feeBox = $<HTMLInputElement>('#f-fee');
+        if (!feeBox.checked) feeBox.click();
+        expect(shown(app!.root)).toContain(t('create.fee.toggle', { fee: formatXec(timed, 'en') }));
+        expect(shown(app!.root)).toContain(t('create.fee.on', { total: formatXec(10_000n + timed, 'en'), amount: formatXec(10_000n, 'en'), fee: formatXec(timed, 'en') }));
+        pick(whenValue(NOW0 + 7200));
+        send();
+        await hold();
+        expect(getMade()!.sats).toBe(10_000n + timed);
+        expect(getMade()!.feeCovered).toBe(timed);
     });
 
     it('no trusted time, no timed gift: said plainly, the button stays shut, and a retry asks again', async () => {
