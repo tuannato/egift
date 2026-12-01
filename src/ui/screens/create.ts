@@ -1,7 +1,7 @@
 import { applyTheme } from '../theme';
 import type { WrapperDef } from '../../stage';
 import type { Recipe, RecipeFace } from '../../core';
-import { coversFee, setCoversFee } from '../prefs';
+import { coversFee, oneLinkPref, setCoversFee } from '../prefs';
 import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
 import { WRAPPERS, offerOf, wrapperById, inLang } from '../../wrappers';
 import { thumbUrl } from '../../wrappers/artUrl';
@@ -52,7 +52,7 @@ export function resetCreate(): void {
     draft.answer = '';
     draft.people = [];
     draft.peopleOpen = false;
-    draft.oneLink = false;
+    draft.oneLink = oneLinkPref();
     draft.split = null;
     draft.peopleWas = null;
     draft.timedOn = false;
@@ -1146,7 +1146,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.answer = '';
         draft.people = [];
         draft.peopleOpen = false;
-        draft.oneLink = false;
+        draft.oneLink = oneLinkPref();
         draft.split = null;
         draft.peopleWas = null;
         clearTimed();
@@ -1249,7 +1249,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.answer = '';
         draft.people = [];
         draft.peopleOpen = false;
-        draft.oneLink = false;
+        draft.oneLink = oneLinkPref();
         draft.split = null;
         draft.peopleWas = null;
         clearTimed();

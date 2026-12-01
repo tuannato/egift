@@ -2,6 +2,7 @@ import { BATCH_MAX, FLOOR_SATS, cryptoRandom, formatXec, normaliseAnswer, parseX
 import { getLang, t } from '../i18n';
 import { h } from './dom';
 import { draft } from './draft';
+import { oneLinkPref, setOneLinkPref } from './prefs';
 import { NAME_MAX } from './kept';
 
 /**
@@ -241,6 +242,8 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     function setOne(one: boolean): void {
         if (working || draft.oneLink === one) return;
         draft.oneLink = one;
+        // Kept for the next gift: what was chosen last is where the switch starts.
+        setOneLinkPref(one);
         paintState();
         opts.onChange();
     }
@@ -321,7 +324,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         },
         clear() {
             draft.people.length = 0;
-            draft.oneLink = false;
+            draft.oneLink = oneLinkPref();
             draft.split = null;
             draft.peopleWas = null;
             totalSays();

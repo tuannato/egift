@@ -12,6 +12,7 @@ vi.mock('../core', async orig => {
 
 import { FLOOR_SATS, batchFundLinks, decodeFragment, formatXec, newSecret, parseXec, riddleRoot, shuffled, takeFeeEstimate } from '../core';
 import { SAFETY_KEYS, setLang, t } from '../i18n';
+import { resetCreate } from './screens/create';
 import { WRAPPERS, inLang, offerOf, setOfferForDev } from '../wrappers';
 import { thumbUrl } from '../wrappers/artUrl';
 import { draft } from './draft';
@@ -90,7 +91,7 @@ async function confirmBatch(): Promise<void> {
 }
 /** Everything the page has put in storage, as one text. */
 const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
-const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover'];
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links'];
 
 describe('the wrapper picker folded into one line', () => {
     it('arrives folded: the chosen wrapper\'s still, name and price in one line; its control opens the strip and folds it again', async () => {
@@ -513,9 +514,9 @@ describe('a link each, or one link for all', () => {
         expect(kept).not.toContain(fragment.slice(4, 24));
         expect(kept).not.toContain(fragment.slice(-20));
         expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
-        // The form is empty again for the next batch.
+        // The form is empty again for the next batch, and starts on the giver's last choice: one link.
         expect(draft.people).toEqual([]);
-        expect(draft.oneLink).toBe(false);
+        expect(draft.oneLink).toBe(true);
         expect(draft.split).toBeNull();
     });
 
@@ -616,6 +617,71 @@ describe('a link each, or one link for all', () => {
         expect(b.gifts[0]!.place.address).toBe(plainGift(await riddleRoot(link.secret, 'Red Kite'), 0).address);
         expect(b.gifts[1]!.place.address).toBe(plainGift(await riddleRoot(link.secret, 'green hill'), 0).address);
         expect(all('.batch-row').every(r => (r.textContent ?? '').includes(t('batch.row.answer')))).toBe(true);
+    });
+});
+
+describe('the choice of one link or a link each is remembered', () => {
+    it('a new visitor starts on one link for all; a link each, once chosen, is where the next gift starts; one word is stored, and only for that', async () => {
+        localStorage.removeItem('gift.links');
+        resetCreate();
+        app = boot();
+        await flush();
+        expect(draft.oneLink).toBe(true);
+        $<HTMLButtonElement>('.opt-btn[data-opt="people"]').click();
+        await flush();
+        const mode = (m: string) => $<HTMLButtonElement>(`.people-mode [data-mode="${m}"]`);
+        expect(mode('one').getAttribute('aria-checked')).toBe('true');
+        // The default carries its warning, in view at once: whoever has the link can open it again.
+        expect($('.people-one-warn').hidden).toBe(false);
+        expect($('.people-one-warn').textContent).toBe(t('people.one.warn'));
+        expect(localStorage.getItem('gift.links')).toBeNull();
+        mode('each').click();
+        expect(draft.oneLink).toBe(false);
+        expect(localStorage.getItem('gift.links')).toBe('each');
+        // Another visit: the switch starts where it was left.
+        app.stop();
+        resetCreate();
+        app = boot();
+        await flush();
+        expect(draft.oneLink).toBe(false);
+        $<HTMLButtonElement>('.opt-btn[data-opt="people"]').click();
+        await flush();
+        mode('one').click();
+        expect(draft.oneLink).toBe(true);
+        // Back to the default: nothing is stored.
+        expect(localStorage.getItem('gift.links')).toBeNull();
+        expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
+    });
+});
+
+describe('the remembered choice, where the browser keeps nothing', () => {
+    it('storage that refuses: the page starts on one link and the switch still moves', async () => {
+        localStorage.removeItem('gift.links');
+        const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+            throw new Error('refused');
+        });
+        const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new Error('refused');
+        });
+        const rem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+            throw new Error('refused');
+        });
+        try {
+            resetCreate();
+            app = boot();
+            await flush();
+            expect(draft.oneLink).toBe(true);
+            $<HTMLButtonElement>('.opt-btn[data-opt="people"]').click();
+            await flush();
+            $<HTMLButtonElement>('.people-mode [data-mode="each"]').click();
+            expect(draft.oneLink).toBe(false);
+            $<HTMLButtonElement>('.people-mode [data-mode="one"]').click();
+            expect(draft.oneLink).toBe(true);
+        } finally {
+            get.mockRestore();
+            set.mockRestore();
+            rem.mockRestore();
+        }
     });
 });
 

@@ -1,6 +1,6 @@
 import { DEFAULT_WRAPPER } from '../core/limits';
 import { SHELF as WRAPPERS } from '../wrappers/shelf';
-import { coversFee } from './prefs';
+import { coversFee, oneLinkPref } from './prefs';
 
 /**
  * What the person has typed on the create step, kept so a language switch does not empty the form. Never the secret.
@@ -26,7 +26,7 @@ export const draft = {
     recipe: '',
     people: [] as { name: string; amount: string; answer: string }[],
     peopleOpen: false,
-    oneLink: false,
+    oneLink: oneLinkPref(),
     split: null as 'even' | 'random' | null,
     /** The rows' amounts as they stood when "token only" fixed them at the least amount, to put back when it is switched off. */
     peopleWas: null as { amounts: string[]; split: 'even' | 'random' | null } | null,

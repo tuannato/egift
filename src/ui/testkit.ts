@@ -29,6 +29,9 @@ export function resetPage(lang: Lang = 'en'): void {
     try {
         localStorage.clear();
         sessionStorage.clear();
+        // Most tests were written for a giver who makes a link each for several gifts: that is the choice remembered
+        // here. A new visitor starts on one link for all; the tests of that default clear this word themselves.
+        localStorage.setItem('gift.links', 'each');
     } catch {
         /* ignore */
     }
