@@ -505,10 +505,11 @@ describe('a shared link that names its gifts', () => {
         history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));
         app = boot(chain);
         await until(() => app!.root.textContent!.includes(t('pkg.many.left.short', { k: 2, n: 3 })));
-        expect(app!.root.querySelector('.many-left')!.getAttribute('aria-label')).toBe(t('pkg.many.left', { k: 2, n: 3 }));
-        // One dot for each gift, filled while it is there.
-        expect([...app!.root.querySelectorAll<HTMLElement>('.many-dot')].map(d => d.dataset.on)).toEqual(['yes', 'yes', 'no']);
-        expect(app!.root.querySelector<HTMLElement>('.many-left')!.dataset.none).toBe('no');
+        expect(app!.root.querySelector('.sbar .sbar-say')!.textContent).toBe(t('pkg.many.left', { k: 2, n: 3 }));
+        expect(app!.root.querySelector<HTMLElement>('.sbar')!.dataset.none).toBe('no');
+        // What the dots said (two of three filled): two there, three in all, in the bar's short words, in the accent.
+        expect(app!.root.querySelector('.sbar .sbar-words')!.textContent).toBe(t('pkg.many.left.short', { k: 2, n: 3 }));
+        expect(app!.root.querySelector<HTMLElement>('.sbar')!.dataset.tone).toBe('ok');
         let asked = 0;
         const read = chain.read.bind(chain);
         chain.read = async (a: string) => (asked++, read(a));
@@ -539,19 +540,21 @@ describe('a shared link whose gifts are not there', () => {
         history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));
         return s;
     }
-    const pill = (): HTMLElement => app!.root.querySelector<HTMLElement>('.many-left')!;
+    const pill = (): HTMLElement => app!.root.querySelector<HTMLElement>('.sbar')!;
 
     it('while it counts, the pill speaks of several gifts, not of "the gift"', async () => {
         const chain = createDemoChain({ delayMs: 30 });
         const s = await shared(chain, 'unfunded');
         chain.fund(s[0]!.address, 5_000n);
         app = boot(chain);
-        await until(() => app!.root.querySelector('.many-left[data-state="reading"]') !== null);
+        await until(() => app!.root.querySelector('.sbar[data-state="reading"]') !== null);
         expect(pill().hidden).toBe(false);
-        expect(pill().textContent).toBe(t('pkg.check.reading.many'));
-        expect(pill().textContent).not.toBe(t('pkg.check.reading'));
-        expect(pill().querySelectorAll('.many-dot')).toHaveLength(3);
-        await until(() => pill().textContent === t('pkg.many.left.short', { k: 1, n: 3 }));
+        expect(pill().querySelector('.sbar-words')!.textContent).toBe(t('pkg.check.reading.many'));
+        expect(pill().querySelector('.sbar-words')!.textContent).not.toBe(t('pkg.check.reading'));
+        // What the three grey dots said: the link names several gifts, none known yet. Grey, and no figure.
+        expect(pill().dataset.tone).toBe('wait');
+        expect(pill().querySelector('.sbar-fig')!.textContent).toBe('');
+        await until(() => pill().querySelector('.sbar-words')!.textContent === t('pkg.many.left.short', { k: 1, n: 1 }));
         expect(app.root.querySelector('#rd-answer')).not.toBeNull();
     });
 
@@ -593,13 +596,15 @@ describe('a shared link whose gifts are not there', () => {
         await until(() => app!.root.querySelector('#rd-answer') !== null);
         expect(app.root.querySelector('main h1')?.textContent).toBe(t('pkg.riddle.title'));
         expect(pill().hidden).toBe(false);
-        expect(pill().textContent).toBe(t('pkg.many.left.short', { k: 2, n: 3 }));
+        expect(pill().querySelector('.sbar-words')!.textContent).toBe(t('pkg.many.left.short', { k: 2, n: 2 }));
         expect([...app.root.querySelectorAll<HTMLElement>('main .lead')].some(p => !p.hidden && p.textContent === t('pkg.riddle.lead.many'))).toBe(true);
     });
 
     it('never funded is looked at again every fifteen seconds, without a press', async () => {
         const chain = createDemoChain();
         const s = await shared(chain, 'unfunded');
+        // The chain's own news is left out here: this is the slow beat alone.
+        chain.watch = () => () => {};
         vi.useFakeTimers();
         try {
             app = boot(chain);
@@ -610,10 +615,24 @@ describe('a shared link whose gifts are not there', () => {
             expect(app.root.querySelector('#rd-answer')).toBeNull();
             await vi.advanceTimersByTimeAsync(1_500);
             expect(app.root.querySelector('#rd-answer')).not.toBeNull();
-            expect(pill().textContent).toBe(t('pkg.many.left.short', { k: 1, n: 3 }));
+            expect(pill().querySelector('.sbar-words')!.textContent).toBe(t('pkg.many.left.short', { k: 1, n: 1 }));
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it('live: a gift funded after the page opened is shown as soon as the chain tells of it, and the count follows each change', async () => {
+        const chain = createDemoChain();
+        const s = await shared(chain, 'unfunded');
+        app = boot(chain);
+        await until(() => app!.root.querySelector('.riddle-gone') !== null);
+        chain.fund(s[1]!.address, 5_000n);
+        await until(() => app!.root.querySelector('#rd-answer') !== null);
+        await until(() => pill().querySelector('.sbar-words')!.textContent === t('pkg.many.left.short', { k: 1, n: 1 }));
+        chain.fund(s[0]!.address, 5_000n);
+        await until(() => pill().querySelector('.sbar-words')!.textContent === t('pkg.many.left.short', { k: 2, n: 2 }));
+        chain.steal(s[0]!.address);
+        await until(() => pill().querySelector('.sbar-words')!.textContent === t('pkg.many.left.short', { k: 1, n: 2 }));
     });
 
     it('all taken: the red pill stays and the question is taken off the page', async () => {
@@ -624,7 +643,7 @@ describe('a shared link whose gifts are not there', () => {
         const page = app.root.querySelector('main')!;
         expect(pill().hidden).toBe(false);
         expect(pill().dataset.none).toBe('yes');
-        expect(pill().textContent).toBe(t('pkg.many.none.short'));
+        expect(pill().querySelector('.sbar-words')!.textContent).toBe(t('pkg.many.none.short'));
         expect(page.querySelector('h1')?.textContent).toBe(t('pkg.many.none'));
         expect(page.textContent).toContain(t('pkg.taken.next'));
         // The line that invites an answer is put away with the question.

@@ -2,7 +2,7 @@
  * Development-only helpers for `?demo`. Every use in the app is guarded by
  * `import.meta.env.DEV`, so none of this reaches a production build.
  */
-import { DEFAULT_WRAPPER, deriveKey, encodeLink, lockedPlace, parseXec, plainPlace, riddleRoot, stampOpReturnRaw } from '../core';
+import { DEFAULT_WRAPPER, FLOOR_SATS, deriveKey, encodeLink, lockedPlace, parseXec, plainPlace, riddleRoot, stampOpReturnRaw } from '../core';
 import type { DemoChain, PackageKey, Place } from '../core';
 import { LAG_SECONDS, setClockSource } from './timed';
 import { whenValue } from './timedPanel';
@@ -40,6 +40,10 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
     if (opensAt !== undefined && Number.isInteger(later) && later >= 0 && later <= 11)
         chain.setClock(Array.from({ length: 11 }, (_, i) => (i < 11 - later ? opensAt - 300 - (10 - later - i) * 600 : opensAt + 60 + (i - (11 - later)) * 600)), 978_228);
     const timedBody = { opensAt, ...(opensAt !== undefined && params.get('riddle') === '1' && params.get('waits') === '1' ? { riddleWaits: true as const } : {}) };
+    // `&show=1`: the giver's opt-in to show the amount before opening (only where the link has something to hold back).
+    const shownIf = (holds: boolean): { showAmount?: true } => (params.get('show') === '1' && holds ? { showAmount: true as const } : {});
+    // `&tokenonly=1`: the package holds the least XEC and the giver's token (with `&token=alp|nft`).
+    const xecSats = params.get('tokenonly') === '1' ? FLOOR_SATS : sats;
     /** Where a demo gift is: behind the lock when the demo is of a timed gift. */
     // `&plain=1` with a time: the demo money goes to the plain address of each key, not behind its lock (the safety net).
     const moved = new Map<string, string>();
@@ -90,10 +94,10 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         const wish = params.has('wish') ? (params.get('wish') ?? '') : sample;
         // `&riddle=1`: a locked gift. The question is in the link; the answer is "mèo".
         const riddle = params.get('riddle') === '1' ? (lang === 'vi' ? 'Con gì kêu meo meo?' : 'What says meow?') : undefined;
-        const link = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...timedBody }, location.origin);
+        const link = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...timedBody, ...shownIf(riddle !== undefined || opensAt !== undefined) }, location.origin);
         const fund = (to: string, pkh: Uint8Array = key.hash): void => {
             const address = moved.get(to) ?? to;
-            if (state === 'funded' || state === 'taken') chain.fund(address, sats, stampTx(pkh));
+            if (state === 'funded' || state === 'taken') chain.fund(address, xecSats, stampTx(pkh));
             // `&token=alp|slp|nft`: the giver's token rides along. `&spam=1`: a stranger's token too.
             const kind = params.get('token');
             if (kind === 'alp' || kind === 'slp' || kind === 'nft') {
@@ -128,7 +132,7 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
                 // As a locked gift is written by default, the link names its address; `&spot=0` leaves it out.
                 if (params.get('spot') === '0') return;
                 const where = shared >= 2 ? { many: true as const, spots: ks.map(x => x.hash) } : { spot: k.hash };
-                const named = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...where, ...timedBody }, location.origin);
+                const named = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...where, ...timedBody, ...shownIf(true) }, location.origin);
                 history.replaceState(null, '', location.pathname + location.search + named.slice(named.indexOf('#')));
                 window.dispatchEvent(new HashChangeEvent('hashchange'));
             });
@@ -140,7 +144,7 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
                 if (i < Number(params.get('gone') ?? 0)) chain.steal(k.address);
             }
         else fund(key.address);
-        const shown = many >= 2 ? encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, many: true, opensAt }, location.origin) : link;
+        const shown = many >= 2 ? encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, many: true, opensAt, ...shownIf(true) }, location.origin) : link;
         history.replaceState(null, '', location.pathname + location.search + shown.slice(shown.indexOf('#')));
         return 'package';
     }

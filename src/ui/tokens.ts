@@ -37,11 +37,11 @@ let iconSrc: (tokenId: string) => string | null = id => `${TOKEN_ICON_HOST}/64/$
 export function setTokenIconSource(fn: (tokenId: string) => string | null): void {
     iconSrc = fn;
 }
-export function tokenIcon(tokenId: string): HTMLElement | null {
+export function tokenIcon(tokenId: string, size = 28): HTMLImageElement | null {
     if (!/^[0-9a-f]{64}$/.test(tokenId)) return null;
     const src = iconSrc(tokenId);
     if (src === null) return null;
-    const img = h('img', { class: 'token-icon', src, alt: '', width: '28', height: '28', decoding: 'async', referrerpolicy: 'no-referrer' });
+    const img = h('img', { class: size === 28 ? 'token-icon' : 'token-icon token-icon--small', src, alt: '', width: String(size), height: String(size), decoding: 'async', referrerpolicy: 'no-referrer' });
     // Most tokens have no icon: then there is simply none.
     img.addEventListener('error', () => img.remove());
     return img;

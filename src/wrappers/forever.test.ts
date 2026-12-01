@@ -9,7 +9,7 @@
  * expected values here.
  */
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WRAPPER, decodeFragment, encodeLink, placeOf, readFragment, unlockKey } from '../core';
+import { BATCH_MAX, DEFAULT_WRAPPER, decodeFragment, deriveKey, encodeLink, placeOf, readFragment, unlockKey } from '../core';
 import { wrapperProblems as problems } from '../stage';
 import { WRAPPERS, wrapperById } from './index';
 import { ACCENTS, dressed } from './looks';
@@ -90,9 +90,30 @@ describe('links are forever', () => {
         const cut = decodeFragment('#1.0.AAECAwQFBgcICQoLDA0ODw.snowbox');
         expect(placeOf(cut!, await unlockKey(cut!)).address).toBe('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e');
         // A link that carries something only a later page knows is refused as such, never read as far as it goes.
-        expect(readFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA')).toEqual({ kind: 'newer' });
-        expect(decodeFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA')).toBeNull();
+        expect(readFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA_wEA')).toEqual({ kind: 'newer' });
+        expect(decodeFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA_wEA')).toBeNull();
     });
+
+    // "Show the amount first" (tag 0x03, December 2026) is the page's manner, never part of a key or an address: the
+    // same link with and without it names the very same places.
+    it('a link with the mark that shows its amount first names the same address as the link without it: riddle, timed, shared', async () => {
+        // The riddle link above, with the mark (flags + 64, and the one record 03 00).
+        const riddle = decodeFragment('#1.76.AwoRGB8mLTQ7QklQV15lbA.inkwash.Q2jDumMgbeG7q25nIQ.Q29uIGfDrCBrw6p1IG1lbyBtZW8_.AwA');
+        expect(riddle!.showAmount).toBe(true);
+        expect(placeOf(riddle!, await unlockKey(riddle!, 'Mèo')).address).toBe('ecash:qqtfwlhe3eevf9xpzx9j4tfezzwkcx78dqvv853ujj');
+        // The first timed link, with the mark after its time.
+        const timed = decodeFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwA');
+        expect(timed!.showAmount).toBe(true);
+        expect(timed!.opensAt).toBe(1798761600);
+        expect(placeOf(timed!, await unlockKey(timed!)).address).toBe('ecash:pzzd86xy5rks5vfqz2p9ehum5fu7gam48cff9dea0s');
+        // A shared link without a question, with and without the mark: every one of its gifts at the same place.
+        const plainMany = decodeFragment('#1.32.AAECAwQFBgcICQoLDA0ODw.snowbox');
+        const shownMany = decodeFragment('#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.AwA');
+        expect(plainMany!.many).toBe(true);
+        expect(shownMany!.showAmount).toBe(true);
+        for (let i = 0; i < BATCH_MAX; i++) expect(placeOf(shownMany!, deriveKey(shownMany!.secret, i)).address).toBe(placeOf(plainMany!, deriveKey(plainMany!.secret, i)).address);
+        expect(placeOf(shownMany!, deriveKey(shownMany!.secret, 0)).address).toBe('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e');
+    }, 30000);
 
     // The shared accents, as they went out on 15 November 2026. A recipe names an accent by its place here
     // (`ca` the first): add new ones after the last line, never move one, never change a shade.

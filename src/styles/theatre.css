@@ -335,6 +335,9 @@ h2, .step-title, .state-title, .done-title { font-size: var(--t17); font-weight:
 .check--confirm { padding: 0; align-items: center; color: var(--dim); font-size: var(--t15); }
 /* What a switch does, said beside it: plain, since it is an explanation and not a warning. */
 .check-why { color: var(--dim); }
+/* The amount switch says what it does, and what it costs, on a line of its own under its name. */
+.check--show { color: var(--ink); }
+.check--show .check-why { display: block; margin-top: 2px; font-size: var(--t13); }
 .finish-host { display: flex; flex-direction: column; gap: var(--s2); }
 .confirm-step { display: flex; flex-direction: column; gap: var(--s4); padding-top: var(--s5); border-top: 1px solid rgba(255, 255, 255, 0.08); }
 .confirm-body { font: 600 clamp(22px, 6vw, 28px) / 1.25 var(--display); letter-spacing: -0.01em; }

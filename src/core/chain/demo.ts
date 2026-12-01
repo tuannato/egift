@@ -467,17 +467,24 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
         },
 
         watch(address, onChange) {
-            const k = key(address);
-            let set = watchers.get(k);
-            if (!set) {
-                set = new Set();
-                watchers.set(k, set);
-            }
+            // One call for all the addresses given; the callback says only that something happened at one of them.
+            const list = typeof address === 'string' ? [address] : [...address];
+            if (list.length === 0) throw new ChainError('rejected', 'Nothing to watch');
+            const mine: Set<() => void>[] = [];
             // Wrap so the same callback watched twice gets two subscriptions.
             const fn = (): void => onChange();
-            set.add(fn);
+            for (const a of list) {
+                const k = key(a);
+                let set = watchers.get(k);
+                if (!set) {
+                    set = new Set();
+                    watchers.set(k, set);
+                }
+                set.add(fn);
+                mine.push(set);
+            }
             return () => {
-                set.delete(fn);
+                for (const set of mine) set.delete(fn);
             };
         },
     };

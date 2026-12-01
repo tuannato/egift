@@ -306,10 +306,10 @@ describe('a link with several gifts and no question', () => {
         const url = encodeLink({ version: 1, secret, wrapper: opts.wrapper ?? 'signal', many: true, ...(opts.wish !== undefined ? { wish: opts.wish } : {}) }, location.origin);
         return { secret, keys, url, frag: fragOf(url) };
     }
-    const pill = (a: Booted) => main(a).querySelector('.many-left') as HTMLElement | null;
+    const pill = (a: Booted) => main(a).querySelector('.sbar') as HTMLElement | null;
     const pillSays = (a: Booted): string | null => {
         const p = pill(a);
-        return p && !p.hidden ? (p.querySelector('.many-text')!.textContent ?? '') : null;
+        return p && !p.hidden ? (p.querySelector('.sbar-words')!.textContent ?? '') : null;
     };
     const left = (k: number, n: number): string => t('pkg.many.left.short', { k, n });
     /** The slide to the next gift, when it is offered: its knob, which is a button. */
@@ -360,7 +360,12 @@ describe('a link with several gifts and no question', () => {
         expect(text(a)).toContain(t('pkg.many.lead'));
         expect(pillSays(a)).toBe(left(3, 3));
         expect(pill(a)!.dataset.state).toBe('known');
-        expect([...pill(a)!.querySelectorAll('.many-dot')].map(d => (d as HTMLElement).dataset.on)).toEqual(['yes', 'yes', 'yes']);
+        // What the dots said (all three filled): every gift there, none gone, in the accent.
+        expect(pill(a)!.querySelector('.sbar-say')!.textContent).toBe(t('pkg.many.left', { k: 3, n: 3 }));
+        expect(pill(a)!.dataset.none).toBe('no');
+        // Inside the gift's own screen, which is a live region itself: the bar is not one too (nothing said twice).
+        expect(pill(a)!.closest('.below')).not.toBeNull();
+        expect(main(a).querySelector('.below .sbar [aria-live], .below .sbar [role="status"]')).toBeNull();
         // Closed, it names no amount; opened, it is the first gift, laid out as any gift is.
         expect(text(a)).not.toContain(amount(5_000n));
         await reveal(a);
@@ -381,7 +386,8 @@ describe('a link with several gifts and no question', () => {
             const a = openAt(l.frag, chain);
             await until(() => main(a).querySelector('.tap') !== null);
             expect(pillSays(a)).toBe(left(2, 3));
-            expect([...pill(a)!.querySelectorAll('.many-dot')].map(d => (d as HTMLElement).dataset.on)).toEqual(['yes', 'yes', 'no']);
+            // What the dots said (two of three filled), in the whole sentence a screen reader hears.
+            expect(pill(a)!.querySelector('.sbar-say')!.textContent).toBe(t('pkg.many.left', { k: 2, n: 3 }));
             await reveal(a);
             expect(main(a).querySelector('.amount-block')!.textContent).toContain(amount(6_000n));
             a.stop();
@@ -401,6 +407,7 @@ describe('a link with several gifts and no question', () => {
         expect(text(a)).toContain(t('pkg.taken.next'));
         expect(pillSays(a)).toBe(t('pkg.many.none.short'));
         expect(pill(a)!.dataset.none).toBe('yes');
+        expect(main(a).querySelector('.below .sbar [aria-live], .below .sbar [role="status"]')).toBeNull();
         expect(main(a).querySelector('.tap, .actions')).toBeNull();
         expect(closed(a)).toBeNull();
         expect(more(a)).toBeNull();
@@ -603,6 +610,64 @@ describe('a link with several gifts and no question', () => {
         expect(vi.mocked(takeHome)).toHaveBeenCalledTimes(1);
     });
 
+    it('the slide to the next gift is not swallowed by a look the chain asked for meanwhile: the pressed look opens the next gift', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        const l = shared(chain, [5_000n, 6_000n, 7_000n]);
+        const a = openAt(l.frag, chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        await reveal(a);
+        chain.nextVerdict('conflict', 5);
+        await take(a);
+        await until(() => main(a).querySelector('.state-title') !== null && more(a) !== null);
+        // The reads are slow now, so the chain's news lands while the pressed look is still under way.
+        const read = chain.read.bind(chain);
+        chain.read = async (address: string) => (await new Promise(r => setTimeout(r, 30)), read(address));
+        more(a)!.click();
+        await new Promise(r => setTimeout(r, 5));
+        // Crumbs at one of the link's addresses: the watch fires, and its look must not take the press's place.
+        chain.fund(l.keys[5]!.address, 1n);
+        await until(() => main(a).querySelector('.amount-block') !== null);
+        expect(main(a).querySelector('.amount-block')!.textContent).toContain(amount(6_000n));
+        expect(stage.opens).toBe(2);
+    });
+
+    it('while a gift is open the link\'s other addresses are not read on the chain\'s news; with a watch that beats, the page sets no beat of its own and does not read twice on return', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const chain = createDemoChain();
+            (chain as { watchBeats?: boolean }).watchBeats = true;
+            const l = shared(chain, []);
+            const reads = vi.spyOn(chain, 'read');
+            const a = openAt(l.frag, chain);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.empty'));
+            // No fifteen-second look of the page's own: the watch's beat stands in for it.
+            const first = reads.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(5 * 15_000);
+            expect(reads.mock.calls.length).toBe(first);
+            // Come back to: the watch reads (this demo watch has no beat, so nothing here), the page does not as well.
+            window.dispatchEvent(new Event('online'));
+            await vi.advanceTimersByTimeAsync(200);
+            expect(reads.mock.calls.length).toBe(first);
+            // The chain's news is read at once: the gifts arrive and are shown.
+            chain.fund(l.keys[0]!.address, 5_000n);
+            chain.fund(l.keys[1]!.address, 6_000n);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(main(a).querySelector('.tap')).not.toBeNull();
+            expect(pillSays(a)).toBe(left(2, 2));
+            // Opened: the bar is off the page, and news at another of the link's addresses costs no read of the nine.
+            (a.root.querySelector('.tap') as HTMLButtonElement).click();
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(pill(a)).toBeNull();
+            const open = reads.mock.calls.length;
+            chain.fund(l.keys[6]!.address, 1n);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(reads.mock.calls.slice(open).filter(c => c[0] !== l.keys[0]!.address)).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('a place before the first gift seen cannot be read: the later gift is not opened in its stead; the page asks to try again', async () => {
         const chain = createDemoChain();
         const l = shared(chain, [5_000n, 6_000n, 7_000n]);
@@ -681,7 +746,7 @@ describe('a link with several gifts and no question', () => {
         expect(text(a)).not.toContain(t('pkg.taken'));
         a.stop();
 
-        // A gift is there and another place cannot be read: the gift opens, and no count is given that could be wrong.
+        // A gift is there and another place cannot be read: the gift opens, and the count is given as "at least".
         resetPage('en');
         chain = createDemoChain();
         l = shared(chain, [5_000n, 6_000n, 7_000n]);
@@ -689,7 +754,8 @@ describe('a link with several gifts and no question', () => {
         failing(chain, address => address === second);
         a = openAt(l.frag, chain);
         await until(() => main(a).querySelector('.tap') !== null);
-        expect(pillSays(a)).toBeNull();
+        // Some places could not be read: what is known is said as "at least", never as a count that could be wrong.
+        expect(pillSays(a)).toBe(t('pkg.bar.left.least', { k: 2 }));
         expect(text(a)).toContain(t('pkg.many.lead'));
         await reveal(a);
         expect(main(a).querySelector('.amount-block')!.textContent).toContain(amount(5_000n));

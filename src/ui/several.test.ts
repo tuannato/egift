@@ -1083,3 +1083,74 @@ describe('a total and a split', () => {
         expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
     });
 });
+
+describe('the switch that shows the amount first, for several people', () => {
+    const row = (): HTMLElement => $<HTMLElement>('.check--show');
+    const show = (): HTMLInputElement => $<HTMLInputElement>('#f-show');
+
+    it('offered for one link for all, not for a link each with no riddle and no time; a choice that stops being offered is gone for good', async () => {
+        await several('100');
+        fill([{ amount: '50' }, { amount: '50' }]);
+        mode('each').click();
+        await flush();
+        expect(row().hidden).toBe(true);
+        mode('one').click();
+        await flush();
+        expect(row().hidden).toBe(false);
+        expect(show().checked).toBe(false);
+        show().click();
+        expect(draft.showAmount).toBe(true);
+        // A link each: nothing is held back, the switch goes, and so does the choice. Back to one link, it is off.
+        mode('each').click();
+        await flush();
+        expect(row().hidden).toBe(true);
+        expect(draft.showAmount).toBe(false);
+        mode('one').click();
+        await flush();
+        expect(row().hidden).toBe(false);
+        expect(show().checked).toBe(false);
+        // A link each with a riddle holds something back: offered there.
+        mode('each').click();
+        riddle('Our café?', 'Giảng');
+        await flush();
+        expect(row().hidden).toBe(false);
+    });
+
+    it('the read-back says it; switched under the read-back, the hold makes nothing; made, the one link carries it and the next gift starts with it off; nothing is stored', async () => {
+        await several('100');
+        fill([{ amount: '50' }, { amount: '50' }]);
+        mode('one').click();
+        feeOff();
+        await flush();
+        const before = stored();
+        show().click();
+        expect(stored()).toBe(before);
+        submit();
+        expect($('.confirm-step').textContent).toContain(t('create.show.read'));
+        // Switched off under the read-back: what was read back is not what would be made.
+        show().click();
+        const hold = buttonByText(app!.root, t('create.confirm.hold'));
+        hold.click();
+        hold.click();
+        await flush();
+        expect(getBatch()).toBeNull();
+        expect(app!.root.querySelector('.confirm-step')).toBeNull();
+        // Read back again, without it: no line; on again, the line is back, and the link is made with the mark.
+        submit();
+        expect($('.confirm-step').textContent).not.toContain(t('create.show.read'));
+        show().click();
+        const again = buttonByText(app!.root, t('create.confirm.hold'));
+        again.click();
+        again.click();
+        await flush();
+        expect(getBatch()).toBeNull();
+        submit();
+        expect($('.confirm-step').textContent).toContain(t('create.show.read'));
+        await confirmBatch();
+        const b = getBatch()!;
+        expect(decodeFragment(b.link!.slice(b.link!.indexOf('#')))!.showAmount).toBe(true);
+        expect(draft.showAmount).toBe(false);
+        expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
+        expect(stored()).toBe(before);
+    });
+});

@@ -99,7 +99,7 @@ export function forgetClock(): void {
 
 /**
  * The part of a screen that says when a timed gift opens, kept true by itself: one countdown to the estimated
- * opening, the certain line, the block figures, six dots once the time has come, and the safety sentence.
+ * opening, the certain line, the block figures, the gate of six blocks once the time has come (drawn by the status bar), and the safety sentence.
  */
 export interface TimedWatch {
     /** The heading: "opens at a set time", then "the time has come". */
@@ -109,6 +109,11 @@ export interface TimedWatch {
     readonly open: boolean;
     /** Called after every repaint, and once when the gift opens. */
     listen(fn: () => void): void;
+    /**
+     * The gate of the status bar: how many of the six blocks the network has stamped past the lock time (0 to 5),
+     * once the time has come and the chain is not open yet. Null before that, and when it is open.
+     */
+    gate(): number | null;
     stop(): void;
 }
 
@@ -120,9 +125,6 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
     const title = h('h1', null, t('pkg.timed.title'));
     const label = h('p', { class: 'label timed-label' }, t('pkg.timed.left'));
     const figure = h('p', { class: 'timed-count', role: 'timer' });
-    const dots = h('span', { class: 'many-dots', 'aria-hidden': 'true' });
-    const dotsText = h('span', { class: 'many-text' });
-    const pill = h('p', { class: 'many-left timed-dots', hidden: true }, dots, dotsText);
     const need = h('p', { class: 'timed-need', role: 'status', 'aria-live': 'polite', hidden: true });
     const certain = h('p', { class: 'strong timed-certain' }, t('timed.certain', { time: fmtWhen(opensAt) }));
     const around = h('p', { class: 'note timed-around' }, aroundLine(opensAt));
@@ -133,13 +135,15 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
     const safety = h('p', { class: 'warning danger timed-safety' }, t('pkg.timed.safety'));
     // A lock further off than this page ever makes one (92 days at the most): said, and nothing is held back for it.
     const far = h('p', { class: 'warning timed-far', hidden: true }, t('pkg.timed.far', { time: fmtWhen(aroundOf(opensAt)) }));
-    const el = h('div', { class: 'stack timed' }, label, figure, pill, need, certain, around, blocks, far, unread, safety);
+    const el = h('div', { class: 'stack timed' }, label, figure, need, certain, around, blocks, far, unread, safety);
 
     let ct: ChainTime | null = lastClock;
     let now: Now | null = null;
     /** When the last clock was read (by this page's own steady time), and the estimate made from it. */
     let target: number | null = null;
     let open = false;
+    /** Blocks done while the chain is not open yet (see `gate`). */
+    let gateBlocks: number | null = null;
     let stopped = false;
     /** The first read of the chain's clock has come back, with an answer or without: only then is "could not be read" said. */
     let tried = false;
@@ -161,16 +165,14 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
         const come = (n !== null && n >= opensAt) || (k !== null && k < 6);
         title.textContent = t(come ? 'pkg.timed.title.wait' : 'pkg.timed.title');
         around.hidden = come;
-        pill.hidden = !(come && k !== null);
-        need.hidden = pill.hidden;
+        gateBlocks = come && k !== null ? Math.max(0, Math.min(5, 6 - k)) : null;
+        need.hidden = gateBlocks === null;
         unread.hidden = ct !== null || !tried;
         far.hidden = !(ct !== null && opensAt - ct.time > FAR_SECONDS);
         blocks.hidden = ct === null;
         let left: number | null = null;
         if (!come) left = n === null ? null : aroundOf(opensAt) - n;
         else if (k !== null && ct) {
-            dots.replaceChildren(...Array.from({ length: 6 }, (_, i) => h('span', { class: 'many-dot', 'data-on': i < 6 - k ? 'yes' : 'no' })));
-            dotsText.textContent = t('pkg.timed.dots', { k: 6 - k });
             need.textContent = t('pkg.timed.need', { k, min: k * 10 });
             blocks.textContent = t('timed.blocks.after', { now: fmtNum(ct.height), at: fmtNum(ct.height + k) });
             left = n !== null && target !== null ? target - n : k * BLOCK_SECONDS;
@@ -263,6 +265,7 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
             return open;
         },
         listen: fn => void listeners.push(fn),
+        gate: () => (open ? null : gateBlocks),
         stop,
     };
 }

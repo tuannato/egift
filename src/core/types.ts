@@ -56,6 +56,11 @@ export interface PackageLink {
      * whoever has the link can still try answers without the page.
      */
     readonly riddleWaits?: true;
+    /**
+     * Only with a riddle, `opensAt` or `many`: the giver chose to let the first screen say what the gift holds (the
+     * amount, a token's name) before it is opened. It changes no key and no address: it is only the page's manner.
+     */
+    readonly showAmount?: true;
 }
 
 /**
@@ -271,8 +276,18 @@ export interface Chain {
      * gift that was already taken home still be shown in the wrapper it was paid for (`ui/screens/package.ts`).
      */
     past?(address: string): Promise<readonly TxDetail[]>;
-    /** Throws `ChainError` for anything that is not a package address: a watch that could never fire is not handed out. */
-    watch(address: string, onChange: () => void): () => void;
+    /**
+     * Throws `ChainError` for anything that is not a package address: a watch that could never fire is not handed out.
+     * Several addresses share one socket and one `onChange`: it says only that something happened at one of them.
+     * `beat` true: no news, only the slow beat (`watchBeats`); a page may skip it when nothing it shows can be stale.
+     */
+    watch(address: string | readonly string[], onChange: (beat?: boolean) => void): () => void;
+    /**
+     * True when `watch` also calls `onChange` on its own slow beat while the page is in view, and when the page or the
+     * network comes back. A page that watches then sets no beat of its own and does not read again on return: one
+     * beat a page, one read on return. Absent: the page keeps its own (the demo chain).
+     */
+    readonly watchBeats?: boolean;
     /**
      * The chain's clock right now: what decides whether a timed gift can be taken (`lock.ts`, `isOpen`). Rejects
      * when no node answered or the answer does not hold together. Optional: without it nothing is known of the time.

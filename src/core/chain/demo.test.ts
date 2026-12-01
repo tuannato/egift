@@ -79,6 +79,22 @@ describe('createDemoChain', () => {
         expect(await chain.settle(u, key.address, { timeoutMs: 20 })).toBe('unknown');
     });
 
+    it('one watch over several addresses hears each of them, and one unsubscribe ends all', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        let n = 0;
+        const stop = chain.watch([key.address, dest.address], () => n++);
+        chain.fund(dest.address, 5000n);
+        await tick();
+        expect(n).toBeGreaterThan(0);
+        stop();
+        n = 0;
+        chain.fund(key.address, 5000n);
+        chain.fund(dest.address, 5000n);
+        await tick();
+        expect(n).toBe(0);
+        expect(() => chain.watch([], () => {})).toThrow();
+    });
+
     it('watch fires asynchronously on fund, steal, broadcast and settlement, and unsubscribes', async () => {
         const chain = createDemoChain({ delayMs: 5 });
         let n = 0;

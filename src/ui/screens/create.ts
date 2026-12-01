@@ -48,6 +48,7 @@ export function resetCreate(): void {
     draft.recipe = '';
     draft.riddleOn = false;
     draft.riddleHide = false;
+    draft.showAmount = false;
     draft.question = '';
     draft.answer = '';
     draft.people = [];
@@ -227,6 +228,21 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         validate();
     });
     const hideRow = h('label', { class: 'check check--riddle', for: 'f-riddle-hide' }, hideBox, h('span', null, h('span', null, t('create.riddle.hide')), h('span', { class: 'check-why' }, ' ' + t('create.riddle.hide.why'))));
+    // ---- "Show the amount before opening": the link says what the gift holds, to everyone who sees it ----
+    const showBox = h('input', { id: 'f-show', class: 'check-box', type: 'checkbox', role: 'switch' });
+    const showWhy = h('span', { class: 'check-why' });
+    const showRow = h('label', { class: 'check check--confirm check--show', for: 'f-show', hidden: true }, showBox, h('span', null, h('span', null, t('create.show.label')), showWhy));
+    showBox.addEventListener('change', () => {
+        if (showBox.disabled) return;
+        draft.showAmount = showBox.checked;
+        validate();
+    });
+    /** Something to hold back: a riddle, a time, or several gifts on one link. Without one the first screen is the open screen. */
+    const showOffered = (): boolean => draft.riddleOn || draft.timedOn || people.one();
+    /** A riddle whose status is hidden names no address, so there is nothing the page could read the amount from. */
+    const showBlocked = (): boolean => draft.riddleOn && draft.riddleHide;
+    /** What the link will carry: the switch, where it stands and is not blocked. */
+    const showsAmount = (): boolean => draft.showAmount && showOffered() && !showBlocked();
     // For several gifts the answer typed here is the one all share: a row may have its own instead.
     const answerLabel = h('label', { class: 'label', for: 'f-riddle-a' }, t('create.riddle.a.label'));
     const answer2Label = h('label', { class: 'label', for: 'f-riddle-a2' }, t('create.riddle.a2.label'));
@@ -307,6 +323,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             for (const row of draft.people) row.answer = '';
             people.redraw();
             draft.riddleHide = false;
+            // The switch is not cleared here: a time or several people on one link may still offer it (`validate`
+            // clears it once nothing does).
             hideBox.checked = false;
             if (riddleBox.checked) riddleBox.click();
             validate();
@@ -484,6 +502,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             String(draft.coverFee && !draft.tokenOnly ? fee() : 0n),
             draft.riddleOn,
             draft.riddleHide,
+            showsAmount(),
             lockTime() ?? '',
             draft.timedOn && draft.riddleOn && draft.riddleWaits,
             draft.wrapper,
@@ -602,6 +621,13 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         answer2Label.textContent = t(several ? 'create.riddle.a2.shared' : 'create.riddle.a2.label');
         people.sync({ riddleOn: draft.riddleOn, working, badAmounts, badAnswers, tried, shared: answer.value });
         paintOptions(working);
+        // Not offered any more: the choice goes with it, so that it never comes back on by itself when something
+        // offers it again. (Blocked by a hidden status is still offered: it shows, greyed, and is not sent.)
+        if (!showOffered()) draft.showAmount = false;
+        showRow.hidden = !showOffered();
+        showBox.checked = showsAmount();
+        showBox.disabled = working || showBlocked();
+        showWhy.textContent = ' ' + t(showBlocked() ? 'create.show.blocked' : 'create.show.why');
         const mismatch = draft.riddleOn && answer2.value.trim() !== '' && !same;
         answer2Msg.textContent = mismatch ? t('create.riddle.a2.diff') : '';
         answerWeak.hidden = !(draft.riddleOn && isWeakAnswer(answer.value));
@@ -1092,6 +1118,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
 
     /** What a timed gift's link says beside its time: that its riddle waits for the time, when the giver chose so. */
     const timedBody = (opensAt: number | undefined, riddle: string | undefined): { opensAt: number | undefined; riddleWaits?: true } => ({ opensAt, ...(opensAt !== undefined && riddle !== undefined && draft.riddleWaits ? { riddleWaits: true as const } : {}) });
+    /** The mark that the first screen shows the amount, when the giver chose so and the link has something to hold back. */
+    const shownBody = (): { showAmount?: true } => (showsAmount() ? { showAmount: true as const } : {});
     const clearTimed = (): void => {
         timedOff();
     };
@@ -1126,7 +1154,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const recipe = formatRecipe(parseRecipe(draft.recipe));
             // Everything the link will say apart from where the gift is; the place is made from this and the key, so
             // that what decides the address (a lock time, when there is one) is written once and used for both.
-            const body = { version: 1 as const, secret, wrapper, recipe, wish: text === '' ? undefined : text, riddle, ...timedBody(opensAt, riddle) };
+            const body = { version: 1 as const, secret, wrapper, recipe, wish: text === '' ? undefined : text, riddle, ...timedBody(opensAt, riddle), ...shownBody() };
             const place = placeOf(body, key);
             const link = encodeLink({ ...body, ...(riddle !== undefined && !draft.riddleHide ? { spot: place.hash } : {}) }, location.origin);
             setMade({ secret, key, place, link, sats, wrapper, riddle, ...(recipe !== undefined ? { recipe } : {}), ...(text !== '' ? { wish: text } : {}), ...(tokenOnly ? { tokenOnly: true } : {}), ...(covered > 0n ? { feeCovered: covered } : {}), ...(draft.withToken && !tokenOnly ? { withToken: true } : {}), ...(name !== undefined ? { name } : {}), saved: false });
@@ -1145,6 +1173,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.wish = '';
         draft.riddleOn = false;
         draft.riddleHide = false;
+        draft.showAmount = false;
         draft.question = '';
         draft.answer = '';
         draft.people = [];
@@ -1180,7 +1209,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const rows = open ? shuffled(typed, cryptoRandom) : typed;
             const shared = one ? newSecret() : null;
             // One time for all the gifts of a batch.
-            const common = { version: 1 as const, wrapper, recipe, wish: text === '' ? undefined : text, riddle, ...timedBody(opensAt, riddle) };
+            const common = { version: 1 as const, wrapper, recipe, wish: text === '' ? undefined : text, riddle, ...timedBody(opensAt, riddle), ...shownBody() };
             const gifts: BatchGift[] = [];
             // One link for all: the slow hash once for each different answer, and a slot for each row that uses it.
             const roots = new Map<string, Uint8Array>();
@@ -1248,6 +1277,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.wish = '';
         draft.riddleOn = false;
         draft.riddleHide = false;
+        draft.showAmount = false;
         draft.question = '';
         draft.answer = '';
         draft.people = [];
@@ -1323,6 +1353,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 one && !draft.riddleOn ? h('p', { class: 'note' }, t('people.one.open')) : null,
                 draft.tokenOnly ? h('p', { class: 'note' }, t('create.tokenonly.note', { min: formatXec(FLOOR_SATS, lang) })) : null,
                 ...timedLines(),
+                ...shownLines(),
                 anyOwn ? h('p', { class: 'warning danger' }, t('people.confirm.answers')) : null,
                 wroteRow,
                 hold,
@@ -1346,6 +1377,11 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         ];
     }
 
+    /** One line of the read-back: that the link will show the amount to anyone who sees it. */
+    function shownLines(): HTMLElement[] {
+        return showsAmount() ? [h('p', { class: 'note confirm-show' }, t('create.show.read'))] : [];
+    }
+
     function showSubmit(): void {
         finishHost.replaceChildren(submit, whyBtn, submitWhy);
         form.classList.remove('is-confirming');
@@ -1357,6 +1393,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const name = nameOf(wrapperById(draft.wrapper));
         const readBack = lockTime();
         const waits = draft.riddleWaits;
+        const shown = showsAmount();
         const hold = holdButton({
             label: t('create.confirm.hold'),
             again: t('create.confirm.again'),
@@ -1367,7 +1404,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 const v = validate();
                 const amt = oneAmount(v);
                 // And the time must be the one read back, still within the limits at this press.
-                if (amt === null || !v.wishOk || !v.riddleOk || funded(amt) !== sats || v.opensAt === null || v.opensAt !== readBack || draft.riddleWaits !== waits) return showSubmit();
+                if (amt === null || !v.wishOk || !v.riddleOk || funded(amt) !== sats || v.opensAt === null || v.opensAt !== readBack || draft.riddleWaits !== waits || showsAmount() !== shown) return showSubmit();
                 void create(sats, covered, v.opensAt);
             },
         });
@@ -1381,6 +1418,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 // The figure is what will be paid in: when the giver covers the fee it is more than what was typed, and says why.
                 covered > 0n ? h('p', { class: 'confirm-ans' }, t('people.confirm.fee', { fee: formatXec(covered, lang) })) : null,
                 ...timedLines(),
+                ...shownLines(),
                 hold,
                 back,
             ),
@@ -1423,6 +1461,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 h('div', { class: 'beat field' }, h('label', { class: 'label', for: 'f-wish' }, t('create.wish.label')), wish, meter, wishCount),
                 options,
                 truths,
+                showRow,
                 confirmRow,
                 errBox,
                 finishHost,

@@ -35,6 +35,11 @@ import { RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } from './limits';
  * Tag 0x02, "the riddle waits for the time": no value (length 0), and only in a link that has both a riddle and a
  * lock time (tag 0x01). The page then shows the question only once the time has come. It changes no key and no
  * address, and it keeps nobody who has the link from trying answers: it is the page's manner, not a lock.
+ *
+ * Tag 0x03, "show the amount before it is opened": no value (length 0), and only in a link whose gift has something to
+ * hold back: a riddle, a lock time, or several gifts on one link. The page then says what the gift holds (the amount, the
+ * token's name) on the first screen, before anyone has answered or the time has come. It changes no key and no address;
+ * the giver chose to publish the amount to everyone who sees the link. Links written before this tag never carry it.
  */
 
 // The longest link: every field at its limit, and the nine addresses a shared link may name.
@@ -65,6 +70,16 @@ const FLAG_MORE = 64;
 const TAG_OPENS_AT = 0x01;
 /** The record that says a timed gift's riddle is asked only once the time has come. No value. */
 const TAG_RIDDLE_WAITS = 0x02;
+/**
+ * The one rule for "show the amount first", held by the encoder and the decoder alike: the link must have something
+ * to hold back (a riddle, a lock time, or several gifts on one link), or the first screen is the open screen anyway.
+ */
+function showAmountFits(riddle: boolean, timed: boolean, many: boolean): boolean {
+    return riddle || timed || many;
+}
+
+/** The record that says the first screen shows the amount before the gift is opened. No value. */
+const TAG_SHOW_AMOUNT = 0x03;
 
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
@@ -206,19 +221,32 @@ export function encodeLink(link: PackageLink, origin: string): string {
         flags |= FLAG_SPOT;
         tail.push(b64urlEncode(all));
     }
+    // Tagged records, in rising tag order. Each is optional on its own; the rules that tie them to the rest of the link
+    // are the same ones `decodeStrict` holds a link to (`moreRules`).
+    const more: number[] = [];
     if (link.opensAt !== undefined) {
         // Refused here, not rounded: the time in the link must be the very number the address was made from.
         if (!isLockTime(link.opensAt)) throw new Error('Invalid lock time');
         const t = link.opensAt;
-        flags |= FLAG_MORE;
         // Division, not shifts: a shift works on 32 signed bits and would turn a large time negative.
-        const more = [TAG_OPENS_AT, 4, Math.floor(t / 0x1000000) % 256, Math.floor(t / 0x10000) % 256, Math.floor(t / 0x100) % 256, t % 256];
-        if (link.riddleWaits !== undefined) {
-            if (link.riddleWaits !== true || link.riddle === undefined) throw new Error('Only a riddle can wait for the time');
-            more.push(TAG_RIDDLE_WAITS, 0);
+        more.push(TAG_OPENS_AT, 4, Math.floor(t / 0x1000000) % 256, Math.floor(t / 0x10000) % 256, Math.floor(t / 0x100) % 256, t % 256);
+    }
+    if (link.riddleWaits !== undefined) {
+        if (link.riddleWaits !== true || link.riddle === undefined) throw new Error('Only a riddle can wait for the time');
+        if (link.opensAt === undefined) throw new Error('Only a timed gift\'s riddle waits for the time');
+        more.push(TAG_RIDDLE_WAITS, 0);
+    }
+    if (link.showAmount !== undefined) {
+        if (link.showAmount !== true) throw new Error('Invalid mark');
+        if (!showAmountFits(link.riddle !== undefined, link.opensAt !== undefined, link.many === true)) {
+            throw new Error('Only a riddle, a timed or a shared gift can show its amount first');
         }
+        more.push(TAG_SHOW_AMOUNT, 0);
+    }
+    if (more.length > 0) {
+        flags |= FLAG_MORE;
         tail.push(b64urlEncode(new Uint8Array(more)));
-    } else if (link.riddleWaits !== undefined) throw new Error('Only a timed gift\'s riddle waits for the time');
+    }
     const fragment = ['1', String(flags), b64urlEncode(link.secret), link.wrapper, ...tail].join('.');
     return `${origin.replace(/\/+$/, '')}/${link.wrapper}/#${fragment}`;
 }
@@ -253,8 +281,8 @@ export function readFragment(hash: string): LinkReading {
  * The records of the last field. `null`: not what any page writes. `newer`: well-formed as far as this page can
  * read, then a tag it does not know.
  */
-function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true } | null | 'newer' {
-    const out: { opensAt?: number; riddleWaits?: true } = {};
+function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; showAmount?: true } | null | 'newer' {
+    const out: { opensAt?: number; riddleWaits?: true; showAmount?: true } = {};
     // At least one record: an empty field would be a second spelling of the link without it.
     if (bytes.length === 0) return null;
     let last = -1;
@@ -268,6 +296,13 @@ function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true } |
             // No value, and only after a lock time: there is no time for a plain gift's riddle to wait for.
             if (bytes[i + 1] !== 0 || out.opensAt === undefined) return null;
             out.riddleWaits = true;
+            i += 2;
+            continue;
+        }
+        if (tag === TAG_SHOW_AMOUNT) {
+            // No value. Whether the link has anything to show it for is judged by the caller, which knows the flags.
+            if (bytes[i + 1] !== 0) return null;
+            out.showAmount = true;
             i += 2;
             continue;
         }
@@ -359,6 +394,7 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
     // Read last, after everything else has passed: "made by a newer page" is only said of what is otherwise a link.
     let opensAt: number | undefined;
     let riddleWaits: true | undefined;
+    let showAmount: true | undefined;
     if (flags & FLAG_MORE) {
         const bytes = b64urlDecode(parts[next++]!);
         if (bytes === null) return null;
@@ -368,6 +404,8 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
         // Only a riddle can wait.
         if (more.riddleWaits === true && riddle === undefined) return null;
         riddleWaits = more.riddleWaits;
+        if (more.showAmount === true && !showAmountFits(riddle !== undefined, opensAt !== undefined, (flags & FLAG_MANY) !== 0)) return null;
+        showAmount = more.showAmount;
     }
 
     const link: { -readonly [K in keyof PackageLink]: PackageLink[K] } = { version: 1, secret, wrapper };
@@ -380,5 +418,6 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
     if (spots !== undefined) link.spots = spots;
     if (opensAt !== undefined) link.opensAt = opensAt;
     if (riddleWaits !== undefined) link.riddleWaits = riddleWaits;
+    if (showAmount !== undefined) link.showAmount = showAmount;
     return link;
 }

@@ -486,16 +486,16 @@ describe('the last field, and the lock time of a timed gift', () => {
     it('a tag this page does not know: the link is refused as one made by a newer page, never read as far as it goes', () => {
         const t = be(T);
         const newer: string[] = [
-            withMore([3, 1, 0]), // an unknown tag alone
+            withMore([0xff, 1, 0]), // an unknown tag alone
             withMore([0, 0]),
-            withMore([1, 4, ...t, 3, 1, 0]), // after the time
-            withMore([1, 4, ...t, 3]), // whatever shape it has: it is not skipped, so its shape is not this page's business
+            withMore([1, 4, ...t, 0xff, 1, 0]), // after the time
+            withMore([1, 4, ...t, 0xff]), // whatever shape it has: it is not skipped, so its shape is not this page's business
             withMore([1, 4, ...t, 0x80, 0]), // no class of tags that may be passed over
             withMore([0x80, 2, 9, 9]),
             withMore([0xff]),
-            withMore([3, 200]),
-            withMore([1, 4, ...t, 3, 1, 0], '1.76.AAECAwQFBgcICQoLDA0ODw.snowbox.aGk.cQ'), // with a wish and a riddle
-            withMore([1, 4, ...t, 2, 0, 3, 0], '1.72.AAECAwQFBgcICQoLDA0ODw.snowbox.cQ'), // after the two tags this page knows
+            withMore([0xff, 200]),
+            withMore([1, 4, ...t, 0xff, 1, 0], '1.76.AAECAwQFBgcICQoLDA0ODw.snowbox.aGk.cQ'), // with a wish and a riddle
+            withMore([1, 4, ...t, 2, 0, 3, 0, 0xff, 0], '1.72.AAECAwQFBgcICQoLDA0ODw.snowbox.cQ'), // after the two tags this page knows
         ];
         for (const n of newer) {
             expect(readFragment(n), n).toEqual({ kind: 'newer' });
@@ -504,13 +504,13 @@ describe('the last field, and the lock time of a timed gift', () => {
         }
         // "Newer" is only said of what is otherwise a link: with anything else wrong, it is simply not one.
         for (const n of [
-            withMore([3, 1, 0], '1.64.AAECAwQFBgcICQoLDA0OD.snowbox'), // a short secret
-            withMore([3, 1, 0], '1.64.AAECAwQFBgcICQoLDA0ODw.SNOWBOX'),
-            withMore([3, 1, 0], '2.64.AAECAwQFBgcICQoLDA0ODw.snowbox'),
-            withMore([3, 1, 0], '1.68.AAECAwQFBgcICQoLDA0ODw.snowbox'), // a wish announced and missing
-            withMore([3, 1, 0], '1.0.AAECAwQFBgcICQoLDA0ODw.snowbox'),
-            withMore([1, 4, ...be(T + 1), 3, 1, 0]), // a bad time before the unknown tag
-            withMore([3, 1, 0, 1, 4, ...t]).replace(/.$/, '='),
+            withMore([0xff, 1, 0], '1.64.AAECAwQFBgcICQoLDA0OD.snowbox'), // a short secret
+            withMore([0xff, 1, 0], '1.64.AAECAwQFBgcICQoLDA0ODw.SNOWBOX'),
+            withMore([0xff, 1, 0], '2.64.AAECAwQFBgcICQoLDA0ODw.snowbox'),
+            withMore([0xff, 1, 0], '1.68.AAECAwQFBgcICQoLDA0ODw.snowbox'), // a wish announced and missing
+            withMore([0xff, 1, 0], '1.0.AAECAwQFBgcICQoLDA0ODw.snowbox'),
+            withMore([1, 4, ...be(T + 1), 0xff, 1, 0]), // a bad time before the unknown tag
+            withMore([0xff, 1, 0, 1, 4, ...t]).replace(/.$/, '='),
         ]) {
             expect(readFragment(n), n).toEqual({ kind: 'none' });
         }
@@ -613,5 +613,79 @@ describe('the last field, and the lock time of a timed gift', () => {
             }
         }
         expect(accepted).toBeLessThan(4000);
+    });
+});
+
+describe('tag 0x03: the amount shown before the gift is opened', () => {
+    const base = { version: 1 as const, secret: Uint8Array.from({ length: 16 }, (_, i) => i), wrapper: 'snowbox' };
+    /** 1 Jan 2027, 00:00:00 UTC. */
+    const T = 1_798_761_600;
+    const be = (t: number): number[] => [Math.floor(t / 0x1000000) % 256, Math.floor(t / 0x10000) % 256, Math.floor(t / 0x100) % 256, t % 256];
+    const fragOf = (link: PackageLink): string => encodeLink(link, origin).split('#')[1]!;
+    /** The fragment with its last field replaced by these bytes. */
+    const lastField = (f: string, bytes: number[]): string => `#${f.slice(0, f.lastIndexOf('.'))}.${Buffer.from(bytes).toString('base64url')}`;
+    const spot = new Uint8Array(20).fill(7);
+    const spots = [new Uint8Array(20).fill(1), new Uint8Array(20).fill(2)];
+    const shapes: PackageLink[] = [
+        { ...base, riddle: 'Who?' },
+        { ...base, riddle: 'Who?', spot },
+        { ...base, opensAt: T },
+        { ...base, opensAt: T, riddle: 'Who?', spot, riddleWaits: true },
+        { ...base, many: true },
+        { ...base, many: true, riddle: 'Who?', spots },
+        { ...base, many: true, opensAt: T, wish: 'hi' },
+    ];
+
+    it('rides with a riddle, a time, or several gifts; read back it is the same link, and written again the same text', () => {
+        for (const shape of shapes) {
+            const link: PackageLink = { ...shape, showAmount: true };
+            const url = encodeLink(link, origin);
+            const back = decodeFragment(url.slice(url.indexOf('#')));
+            expect(back, url).toEqual(link);
+            expect(readFragment(url.slice(url.indexOf('#')))).toEqual({ kind: 'link', link });
+            // Written again from what was read (the receiver's page does so for its QR): the mark is still there.
+            expect(encodeLink(back!, origin)).toBe(url);
+            // The same link without it is the link it always was, and reads back without it.
+            const plain = encodeLink(shape, origin);
+            expect(plain).not.toBe(url);
+            expect(decodeFragment(plain.slice(plain.indexOf('#')))!.showAmount).toBeUndefined();
+        }
+    });
+
+    it('the record is last, after the time and the waiting riddle, with no value', () => {
+        const f = fragOf({ ...base, riddle: 'Who?', opensAt: T, riddleWaits: true, showAmount: true });
+        const bytes = [...Buffer.from(f.slice(f.lastIndexOf('.') + 1), 'base64url')];
+        expect(bytes).toEqual([1, 4, ...be(T), 2, 0, 3, 0]);
+        // A riddle alone: the mark is the only record, and the last field is "AwA" (bytes 3, 0).
+        expect(fragOf({ ...base, riddle: 'Who?', showAmount: true }).split('.').pop()).toBe('AwA');
+    });
+
+    it('the encoder refuses it on a plain link, and anything but true', () => {
+        expect(() => encodeLink({ ...base, showAmount: true }, origin)).toThrow();
+        expect(() => encodeLink({ ...base, wish: 'hi', showAmount: true }, origin)).toThrow();
+        expect(() => encodeLink({ ...base, riddle: 'Who?', showAmount: false as unknown as true }, origin)).toThrow();
+        expect(() => encodeLink({ ...base, opensAt: T, showAmount: 'yes' as unknown as true }, origin)).toThrow();
+        expect(() => encodeLink({ ...base, many: true, showAmount: 1 as unknown as true }, origin)).toThrow();
+    });
+
+    it('the decoder: on a plain link it is no link; with a value it is no link; before the time it is no link; a riddle alone may carry it', () => {
+        const riddle = fragOf({ ...base, riddle: 'Who?', showAmount: true });
+        const timed = fragOf({ ...base, opensAt: T });
+        // A plain link (flags say only "more"): nothing to hold back, so not what any page writes.
+        expect(readFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AwA')).toEqual({ kind: 'none' });
+        expect(decodeFragment('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AwA')).toBeNull();
+        // A length other than zero.
+        expect(readFragment(lastField(riddle, [3, 1, 0]))).toEqual({ kind: 'none' });
+        expect(readFragment(lastField(riddle, [3]))).toEqual({ kind: 'none' });
+        expect(readFragment(lastField(timed, [1, 4, ...be(T), 3, 2, 0, 0]))).toEqual({ kind: 'none' });
+        // Without a time: a riddle link may carry it alone.
+        expect(decodeFragment(lastField(riddle, [3, 0]))).toEqual({ ...base, riddle: 'Who?', showAmount: true });
+        // Before the time, or twice: one order only.
+        expect(readFragment(lastField(timed, [3, 0, 1, 4, ...be(T)]))).toEqual({ kind: 'none' });
+        expect(readFragment(lastField(timed, [1, 4, ...be(T), 3, 0, 3, 0]))).toEqual({ kind: 'none' });
+        // After it, as written.
+        expect(decodeFragment(lastField(timed, [1, 4, ...be(T), 3, 0]))).toEqual({ ...base, opensAt: T, showAmount: true });
+        // A tag after it that this page does not know: a newer page's link.
+        expect(readFragment(lastField(timed, [1, 4, ...be(T), 3, 0, 0xff, 0]))).toEqual({ kind: 'newer' });
     });
 });

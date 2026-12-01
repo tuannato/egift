@@ -22,6 +22,8 @@ import { getBatch, getMade, setBatch, setMade } from './session';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
 import { AHEAD_MAX_SECONDS, AHEAD_MIN_SECONDS, LAG_SECONDS, aroundLine, fmtLeft, fmtWhen, setClockSource } from './timed';
 import { judgeWhen, parseWhen, quickTimes, whenValue } from './timedPanel';
+import { qrPanel } from './screens/qr';
+import { draft } from './draft';
 
 const T = T_2027;
 const X = T + LAG_SECONDS;
@@ -117,13 +119,74 @@ describe('the receiver of a timed gift', () => {
         expect(shown(main(a))).not.toContain(wish);
         expect(main(a).querySelector('.amount-block, .tap, .slide, .wish')).toBeNull();
         expect([...main(a).querySelectorAll('button')].some(b => b.textContent === t('pkg.take'))).toBe(false);
-        // No dots yet, and no word about recovery files on a receiver's screen.
-        expect((main(a).querySelector('.timed-dots') as HTMLElement).hidden).toBe(true);
+        // No blocks yet, and no word about recovery files on a receiver's screen. The gift is there, and the bar says so
+        // in words alone: a link without the giver's opt-in shows no figure.
+        expect((main(a).querySelector('.sbar-gate') as HTMLElement | null)?.hidden ?? true).toBe(true);
+        await until(() => main(a).querySelector('.sbar .sbar-words')?.textContent === t('pkg.check.there'));
+        expect((main(a).querySelector('.sbar .sbar-l2') as HTMLElement).hidden).toBe(true);
         expect(text(a)).not.toContain(t('recover.sum'));
         // Under an hour: minutes alone.
         expect(fmtLeft(40 * 60)).toBe('40 minutes');
         expect(fmtLeft(3600)).toBe('1 hour 0 minutes');
         expect(fmtLeft(5)).toBe('1 minute');
+    });
+
+    it('with the giver\'s opt-in the amount shows before the time, beside the safety sentence and the same words; the gate (blocks) is not there yet', async () => {
+        const chain = chainAt(NOW);
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', opensAt: T, showAmount: true };
+        chain.fund(timed.address, 8_888n);
+        const a = openAt(fragOf(link), chain);
+        await until(() => main(a).querySelector('.sbar .sbar-l2:not([hidden])') !== null);
+        const bar = main(a).querySelector('.sbar') as HTMLElement;
+        expect(bar.querySelector('.sbar-words')!.textContent).toBe(t('pkg.check.there'));
+        expect(bar.querySelector('.sbar-l2')!.textContent).toContain('88.88');
+        expect((bar.querySelector('.sbar-gate') as HTMLElement).hidden).toBe(true);
+        // Wherever an amount shows before the time, the safety sentence is on the same screen, never folded.
+        expect(main(a).querySelector('.timed-safety')!.textContent).toBe(t('pkg.timed.safety'));
+        expect(main(a).querySelector('.timed-safety')!.closest('details')).toBeNull();
+        expect(main(a).querySelector('a')).toBeNull();
+    });
+
+    it('the gate and the gift in one bar once the time has come: the blocks, then the state; the amount follows each change on the chain', async () => {
+        const chain = chainAt(T - 300);
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', opensAt: T, showAmount: true };
+        chain.fund(timed.address, 8_888n);
+        const a = openAt(fragOf(link), chain);
+        await until(() => main(a).querySelector('.sbar .sbar-l2')?.textContent?.includes('88.88') === true);
+        chain.mine(T + 60);
+        chain.mine(T + 660);
+        await until(() => (main(a).querySelector('.sbar-gate') as HTMLElement | null)?.hidden === false);
+        expect(main(a).querySelectorAll('.sbar-sq[data-on="yes"]').length).toBe(2);
+        // The blocks are said by the time's own line (`need`), never by the bar as well: its sentence has no blocks
+        // in it, and a block more changes no word of it.
+        const say = main(a).querySelector('.sbar .sbar-say')!;
+        const need = main(a).querySelector('.timed-need')!;
+        expect(need.getAttribute('aria-live')).toBe('polite');
+        expect(say.textContent).not.toContain(t('pkg.timed.dots', { k: 2 }));
+        expect(say.textContent).not.toContain(need.textContent ?? '');
+        let changes = 0;
+        const seen = new MutationObserver(() => void changes++);
+        seen.observe(say, { subtree: true, childList: true, characterData: true });
+        chain.mine(T + 1260);
+        await until(() => main(a).querySelectorAll('.sbar-sq[data-on="yes"]').length === 3);
+        seen.disconnect();
+        expect(changes).toBe(0);
+        // More money arrives at the gift's address: the figure is the latest, without a block or a press.
+        chain.fund(timed.address, 1_000n);
+        await until(() => main(a).querySelector('.sbar .sbar-l2')?.textContent?.includes('98.88') === true);
+        expect(main(a).querySelector('.timed-safety')).not.toBeNull();
+    });
+
+    it('a riddle that waits for the time is read once before it: the bar says the gift is there, and the figure when the giver chose so', async () => {
+        const chain = chainAt(NOW);
+        const root = await riddleRoot(SECRET, 'cat');
+        const at = lockedPlace(deriveKey(root), T);
+        chain.fund(at.address, 8_888n);
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', spot: at.hash, opensAt: T, riddleWaits: true, showAmount: true };
+        const a = openAt(fragOf(link), chain);
+        await until(() => main(a).querySelector('.sbar .sbar-l2')?.textContent?.includes('88.88') === true);
+        expect(main(a).querySelector('.sbar .sbar-words')!.textContent).toBe(t('pkg.check.there'));
+        expect(main(a).querySelector('.timed-safety')).not.toBeNull();
     });
 
     it('the time has come and the median lags: the title changes, six dots count the blocks stamped later, the estimate is blocks times ten minutes; six of them and the gift opens by itself', async () => {
@@ -136,10 +199,10 @@ describe('the receiver of a timed gift', () => {
         chain.mine(T + 60);
         chain.mine(T + 660);
         await until(() => main(a).querySelector('h1')!.textContent === t('pkg.timed.title.wait'));
-        const pill = main(a).querySelector('.timed-dots') as HTMLElement;
+        const pill = main(a).querySelector('.sbar-gate') as HTMLElement;
         expect(pill.hidden).toBe(false);
-        expect(pill.querySelectorAll('.many-dot[data-on="yes"]').length).toBe(2);
-        expect(pill.querySelectorAll('.many-dot').length).toBe(6);
+        expect(pill.querySelectorAll('.sbar-sq[data-on="yes"]').length).toBe(2);
+        expect(pill.querySelectorAll('.sbar-sq').length).toBe(6);
         expect(pill.textContent).toBe(t('pkg.timed.dots', { k: 2 }));
         expect(main(a).querySelector('.timed-need')!.textContent).toBe(t('pkg.timed.need', { k: 4, min: 40 }));
         expect(main(a).querySelector('.timed-count')!.textContent).toBe('40 minutes');
@@ -282,7 +345,7 @@ describe('the receiver of a timed gift', () => {
         const a = openAt(fragOf(link), chain);
         await until(() => shown(main(a)).includes(t('pkg.many.lead')));
         expect(a.root.querySelector('.screen-timed')).not.toBeNull();
-        expect(main(a).querySelector('.many-left:not(.timed-dots)')!.getAttribute('aria-label')).toBe(t('pkg.many.left', { k: 3, n: 3 }));
+        expect(main(a).querySelector('.sbar .sbar-say')!.textContent).toBe(t('pkg.many.left', { k: 3, n: 3 }));
         // Said right under the title, before the time and its warnings, so that a phone shows it on the first screen.
         const inner = main(a).querySelector('.many-head')!.parentElement!;
         const order = [...inner.children];
@@ -303,8 +366,8 @@ describe('the receiver of a timed gift', () => {
         for (const p of places) chain.fund(p.address, 3_000n);
         const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', many: true, spots: places.map(p => p.hash), opensAt: T };
         const a = openAt(fragOf(link), chain);
-        await until(() => main(a).querySelector('.many-left[data-state="known"]') !== null);
-        expect(main(a).querySelector('.many-left[data-state="known"]')!.getAttribute('aria-label')).toBe(t('pkg.many.left', { k: 2, n: 2 }));
+        await until(() => main(a).querySelector('.sbar[data-state="known"]') !== null);
+        expect(main(a).querySelector('.sbar[data-state="known"] .sbar-say')!.textContent).toBe(t('pkg.many.left', { k: 2, n: 2 }));
         expect(shown(main(a))).toContain(t('pkg.timed.title'));
         type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'cat');
         buttonByText(main(a), t('pkg.riddle.submit')).click();
@@ -328,7 +391,7 @@ describe('the receiver of a timed gift', () => {
         chain.fund(timed.address, 8_888n);
         const reads = vi.spyOn(chain, 'read');
         const clock = vi.spyOn(chain, 'chainTime');
-        const a = openAt('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA', chain);
+        const a = openAt('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA_wEA', chain);
         await flush(12);
         expect(a.root.querySelector('.screen-invalid')).not.toBeNull();
         expect(main(a).querySelector('h1')!.textContent).toBe(t('pkg.newer.title'));
@@ -342,7 +405,7 @@ describe('the receiver of a timed gift', () => {
         a.stop();
         setTimedGiftsForTests(false);
         resetPage('en');
-        const b = openAt('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA', chain);
+        const b = openAt('#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA_wEA', chain);
         await flush(12);
         expect(main(b).querySelector('h1')!.textContent).toBe(t('pkg.newer.title'));
     });
@@ -932,6 +995,64 @@ describe('the create step: open at a set time', () => {
         expect(getMade()!.feeCovered).toBe(timed);
     });
 
+    it('the switch that shows the amount first is offered for a timed gift; the read-back says it; switched under it, the hold makes nothing; the next gift starts with it off', async () => {
+        await openPanel();
+        const row = $('.check--show');
+        const show = $<HTMLInputElement>('#f-show');
+        expect(row.hidden).toBe(false);
+        expect(show.checked).toBe(false);
+        const before = JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
+        show.click();
+        pick(whenValue(NOW0 + 7200));
+        send();
+        await flush();
+        expect($('.confirm-step').textContent).toContain(t('create.show.read'));
+        // Switched off under the read-back: the press makes nothing and the read-back goes.
+        show.click();
+        const b = buttonByText(app!.root, t('create.confirm.hold'));
+        b.click();
+        b.click();
+        await flush(12);
+        expect(getMade()).toBeNull();
+        expect(app!.root.querySelector('.confirm-step')).toBeNull();
+        show.click();
+        send();
+        await flush();
+        expect($('.confirm-step').textContent).toContain(t('create.show.read'));
+        await hold();
+        const link = decodeFragment(getMade()!.link.slice(getMade()!.link.indexOf('#')))!;
+        expect(link.showAmount).toBe(true);
+        expect(link.opensAt).toBeDefined();
+        // Nothing of it is stored, and the next gift starts with it off.
+        expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
+        expect(JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])))).toBe(before);
+        expect(draft.showAmount).toBe(false);
+    });
+
+    it('the timed option cancelled takes the switch and its choice with it; a riddle still on keeps both', async () => {
+        await openPanel();
+        $<HTMLInputElement>('#f-show').click();
+        expect(draft.showAmount).toBe(true);
+        ($('.opt-panel[data-opt="timed"] .opt-cancel') as HTMLButtonElement).click();
+        await flush();
+        expect($('.check--show').hidden).toBe(true);
+        expect(draft.showAmount).toBe(false);
+        // Offered again by the time: off, until chosen again.
+        $('.opt-btn[data-opt="timed"]').click();
+        await until(() => $('#f-when') !== null);
+        await flush();
+        expect($('.check--show').hidden).toBe(false);
+        expect($<HTMLInputElement>('#f-show').checked).toBe(false);
+        // With a riddle on as well, the riddle cancelled leaves it to the time: it stays on.
+        $('.opt-btn[data-opt="riddle"]').click();
+        await flush();
+        $<HTMLInputElement>('#f-show').click();
+        ($('.opt-panel[data-opt="riddle"] .opt-cancel') as HTMLButtonElement).click();
+        await flush();
+        expect(draft.showAmount).toBe(true);
+        expect($<HTMLInputElement>('#f-show').checked).toBe(true);
+    });
+
     it('no trusted time, no timed gift: said plainly, the button stays shut, and a retry asks again', async () => {
         await openPanel(null);
         pick(whenValue(NOW0 + 7200));
@@ -1314,5 +1435,132 @@ describe('funding a timed gift: the time is held against the trusted clock again
         expect(clicked).toEqual(['/egift-recover.html|egift-recover.html']);
         expect(document.querySelector('a')).toBeNull();
         expect(box.textContent).toContain(t('recover.done'));
+    });
+});
+
+describe('a timed link with the mark that shows its amount first: the QR, and the way to the plain address', () => {
+    const plain = plainPlace(key);
+    const MARKED = '#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwA';
+    async function reveal(a: Booted): Promise<void> {
+        (a.root.querySelector('.tap') as HTMLButtonElement).click();
+        await flush();
+        [...a.root.querySelectorAll('button')].find(x => x.textContent === t('common.skip'))?.click();
+        await flush(12);
+    }
+    const qrOf = (frag: string): string => qrPanel({ text: location.origin + '/snowbox/' + frag }).querySelector('svg')!.outerHTML;
+
+    it('opened at its time, the QR of "this link" is the link as it was opened, mark and all', async () => {
+        const chain = chainAt(T + 86400);
+        chain.fund(timed.address, 8_888n);
+        const a = openAt(MARKED, chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        await reveal(a);
+        buttonByText(main(a), t('pkg.qr')).click();
+        await flush();
+        expect(main(a).querySelector('.qr-panel svg')!.outerHTML).toBe(qrOf(MARKED));
+        expect(qrOf(MARKED)).not.toBe(qrOf(TIMED_FRAG));
+    });
+
+    it('found at the plain address of its key, the gift is a plain link\'s: the mark goes with the time, and its QR is the plain link', async () => {
+        const chain = chainAt(T + 86400);
+        chain.fund(plain.address, 8_888n);
+        const a = openAt(MARKED, chain);
+        await until(() => shown(main(a)).includes(t('pkg.timed.plain')));
+        buttonByText(main(a), t('pkg.open')).click();
+        await until(() => main(a).querySelector('.tap') !== null);
+        await reveal(a);
+        expect(shown(main(a))).toContain('qqw8…ym4e');
+        // A plain link cannot carry the mark (nothing is held back): kept, it could not be written again at all.
+        buttonByText(main(a), t('pkg.qr')).click();
+        await flush();
+        expect(main(a).querySelector('.qr-panel svg')!.outerHTML).toBe(qrOf('#1.0.AAECAwQFBgcICQoLDA0ODw.snowbox'));
+    });
+});
+
+describe('a timed gift under a watch that beats', () => {
+    const plain = plainPlace(key);
+    /** The page's watches, told by hand: a beat, or news. As the real one, it also says that it beats. */
+    function beating(chain: DemoChain): (beat: boolean) => void {
+        const told: ((beat?: boolean) => void)[] = [];
+        const real = chain.watch.bind(chain);
+        (chain as { watchBeats?: boolean }).watchBeats = true;
+        chain.watch = (at, fn) => (told.push(fn), real(at, fn));
+        return beat => told.forEach(fn => fn(beat));
+    }
+    const state = (a: Booted): HTMLElement => main(a).querySelector('.timed-state') as HTMLElement;
+
+    it('money found at the plain address stays offered through every later look, and the live region is not written again', async () => {
+        const chain = chainAt(NOW);
+        chain.fund(plain.address, 8_888n);
+        const tell = beating(chain);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.timed.plain')));
+        let changes = 0;
+        const seen = new MutationObserver(() => void changes++);
+        seen.observe(state(a), { subtree: true, childList: true, characterData: true });
+        for (const beat of [true, false, false, true]) {
+            tell(beat);
+            await flush(12);
+        }
+        await new Promise(r => setTimeout(r, 60));
+        seen.disconnect();
+        expect(shown(main(a))).toContain(t('pkg.timed.plain'));
+        expect(shown(main(a))).not.toContain(t('pkg.empty.next'));
+        expect(changes).toBe(0);
+    });
+
+    it('a look of the plain address overtaken by a later look is made again, and the offer shows', async () => {
+        const chain = chainAt(NOW);
+        chain.fund(plain.address, 8_888n);
+        const tell = beating(chain);
+        const read = chain.read.bind(chain);
+        let slowed = false;
+        chain.read = async (address: string) => {
+            if (address === plain.address && !slowed) {
+                slowed = true;
+                // News arrives while the first plain read is on its way: a newer look overtakes it.
+                tell(false);
+                await new Promise(r => setTimeout(r, 80));
+            }
+            return read(address);
+        };
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.timed.plain')));
+        expect(slowed).toBe(true);
+    });
+
+    it('a shared timed link with 3 of its 9 places funded is settled: beats 1 to 3 read none of the nine', async () => {
+        const chain = chainAt(NOW);
+        for (let i = 0; i < 3; i++) chain.fund(lockedPlace(deriveKey(SECRET, i), T).address, 5_000n);
+        const tell = beating(chain);
+        const a = openAt(fragOf({ version: 1, secret: SECRET, wrapper: 'snowbox', many: true, opensAt: T }), chain);
+        await until(() => main(a).querySelector('.sbar .sbar-words')?.textContent === t('pkg.many.left.short', { k: 3, n: 3 }));
+        await flush(12);
+        const reads = vi.spyOn(chain, 'read');
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(reads).not.toHaveBeenCalled();
+    });
+
+    it('settled (the gift is there), beats 1 to 3 read nothing and the 4th reads, in case the socket died; news reads at once', async () => {
+        const chain = chainAt(NOW);
+        chain.fund(timed.address, 8_888n);
+        const tell = beating(chain);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => main(a).querySelector('.sbar .sbar-words')?.textContent === t('pkg.check.there'));
+        await flush(12);
+        const reads = vi.spyOn(chain, 'read');
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(reads).not.toHaveBeenCalled();
+        tell(true);
+        await until(() => reads.mock.calls.length > 0);
+        const after = reads.mock.calls.length;
+        tell(false);
+        await until(() => reads.mock.calls.length > after);
     });
 });

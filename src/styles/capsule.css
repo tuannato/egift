@@ -243,6 +243,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .chip { border-radius: var(--r-chip); border: 0; background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); font: 600 13px / 1 var(--text); color: var(--ink); min-height: 38px; padding: 0 14px; }
 .chip:hover { background: var(--fill-2); border-color: transparent; }
 .check--confirm { font-size: 14px; }
+.check[hidden] { display: none; }
 .confirm-body { font: var(--d-weight) 20px / 1.25 var(--display); letter-spacing: var(--d-track); }
 .hold-fill { background: color-mix(in srgb, var(--on-accent) 24%, transparent); }
 .btn-hold.is-done .hold-fill { background: var(--ok); }
@@ -1091,33 +1092,6 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 .pager-prev::before { content: "←"; letter-spacing: 0; }
 .pager .btn:disabled { opacity: 0.35; }
 
-/* ---------- How many gifts are left behind a shared link: a pill of dots and words ---------- */
-.many-left {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; width: fit-content; max-width: 100%; margin: 4px 0 0; padding: 10px 16px 10px 14px;
-    border-radius: 22px; font-weight: 650; font-size: 15px; line-height: 1.3; color: var(--ink);
-    background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1.5px var(--accent);
-}
-.many-dots { display: inline-flex; flex-wrap: wrap; gap: 5px; }
-.many-dot { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--dim); }
-.many-dot[data-on="yes"] { background: var(--accent); box-shadow: none; }
-.many-text { min-width: 0; }
-.many-left[data-none="yes"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); box-shadow: inset 0 0 0 1.5px var(--danger); }
-.many-left[data-none="yes"] .many-dot { box-shadow: inset 0 0 0 1.5px var(--danger); }
-
-/* The network is being asked: the pill is grey and its dots breathe. */
-.many-left[data-state="reading"] { color: var(--dim); background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 25%, transparent); font-weight: 600; }
-.many-left[data-state="reading"] .many-dot { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 30%, transparent); animation: many-wait 1.2s ease-in-out infinite; }
-.many-left[data-state="reading"] .many-dot:nth-child(3n + 2) { animation-delay: 0.2s; }
-.many-left[data-state="reading"] .many-dot:nth-child(3n) { animation-delay: 0.4s; }
-@keyframes many-wait { 50% { background: color-mix(in srgb, var(--ink) 35%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .many-left[data-state="reading"] .many-dot { animation: none; } }
-/* The same pill on a gift's own screen (a shared link without a question), under the line that says there are several. */
-.many-head { display: flex; flex-direction: column; gap: 6px; }
-.many-head > .lead { margin: 0; font-size: var(--t15); line-height: 1.45; color: var(--dim); max-width: none; }
-.below > .many-left { margin: 0; }
-/* Beside a gift that is gone: the slide that opens the next one, a little apart from the pill above it. */
-.many-more > .slide { margin: 14px 0 4px; }
-
 /* ---------- A wrong answer: a red edge on the box (also under the focus ring) and one line right under it ---------- */
 .riddle-form .input.input--bad, .riddle-form .input.input--bad:focus-visible { box-shadow: inset 0 0 0 1.5px var(--danger); }
 .riddle-wrong { margin-top: 8px; font-size: 14px; font-weight: 500; }
@@ -1141,7 +1115,6 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 .timed-around { font-size: 14px; line-height: 1.45; }
 .timed-blocks { font-size: 12px; line-height: 1.6; letter-spacing: 0.02em; }
 .timed .timed-safety { margin-top: 16px; font-size: 15px; }
-.timed-dots { margin: 4px 0 2px; }
 .screen-timed .cap-inner > h1 ~ .timed { margin-top: 14px; }
 .timed-wrap { margin-bottom: 0; } /* the capsule's own gap stands between it and what follows */
 .timed-state > .state-title { margin-top: 6px; }

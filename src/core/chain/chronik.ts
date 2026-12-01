@@ -696,34 +696,42 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
      * one a moment early), and no further message would follow until the next
      * block: so each message is followed by a few more calls (`FOLLOW_UPS_MS`).
      */
-    function watch(address: string, onChange: () => void): () => void {
+    function watch(address: string | readonly string[], onChange: (beat?: boolean) => void): () => void {
         let closed = false;
         let ws: ChronikWsLike | undefined;
         // Throws for what is not an address. A watch that does nothing and says nothing would leave a screen
         // waiting for a funding it can never hear of.
-        const addr = packageAddress(address);
+        // One socket for all of them: a link that holds several gifts hears every one of its addresses on one connection.
+        const addrs = (typeof address === 'string' ? [address] : [...address]).map(packageAddress);
+        if (addrs.length === 0) throw new ChainError('rejected', 'Nothing to watch');
         let followUps: ReturnType<typeof setTimeout>[] = [];
         let lastCall = 0;
         let trailing: ReturnType<typeof setTimeout> | undefined;
-        /** One read at once, then at most one more per `WATCH_MIN_GAP_MS`: a flood of messages is not a flood of reads. */
-        const call = (): void => {
+        /** The waiting call is the beat's alone: any news on the way makes it news. */
+        let trailingBeat = true;
+        /**
+         * One read at once, then at most one more per `WATCH_MIN_GAP_MS`: a flood of messages is not a flood of reads.
+         * `beat`: only the slow beat asks, not news; the caller may skip it when nothing it shows can be stale.
+         */
+        const call = (beat = false): void => {
             if (closed) return;
             const now = Date.now();
             if (now - lastCall >= WATCH_MIN_GAP_MS) {
                 lastCall = now;
-                onChange();
-            } else if (trailing === undefined) {
-                trailing = setTimeout(() => {
+                onChange(beat);
+            } else {
+                trailingBeat = trailing === undefined ? beat : trailingBeat && beat;
+                trailing ??= setTimeout(() => {
                     trailing = undefined;
                     lastCall = Date.now();
-                    if (!closed) onChange();
+                    if (!closed) onChange(trailingBeat);
                 }, WATCH_MIN_GAP_MS - (now - lastCall));
             }
         };
         const changed = (): void => {
             if (closed) return;
             followUps.forEach(clearTimeout);
-            followUps = FOLLOW_UPS_MS.map(ms => setTimeout(call, ms));
+            followUps = FOLLOW_UPS_MS.map(ms => setTimeout(() => call(), ms));
             call();
         };
         /** Open a socket for the address, in place of the one before (if any). Only the newest one is listened to. */
@@ -754,7 +762,7 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
                         autoReconnect: true,
                     });
                     if (!stale()) ws = s;
-                    s.subscribeToAddress(addr);
+                    for (const a of addrs) s.subscribeToAddress(a);
                     await s.waitForOpen();
                 } catch {
                     // offline: the caller still reads on its own
@@ -772,7 +780,7 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
         // address is also read on a slow beat while the page is in view, and when the page or the network comes back.
         const visible = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden';
         const beat = setInterval(() => {
-            if (visible()) call();
+            if (visible()) call(true);
         }, WATCH_BEAT_MS);
         // A socket that was out of sight for a while (a phone that slept, a tab left behind), or that lived through a
         // loss of network, may be dead without having said so: the client only opens a new one when the old one
@@ -903,5 +911,5 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
         };
     }
 
-    return { read, readChecked, broadcast, settle, lookup, detail, past, holders, everSpent, tokenMeta, validate, watch, chainTime, onBlock };
+    return { read, readChecked, broadcast, settle, lookup, detail, past, holders, everSpent, tokenMeta, validate, watch, watchBeats: true, chainTime, onBlock };
 }

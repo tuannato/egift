@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import before from '../core/before-timed.fixture.json';
-import { buildGiftSweep, buildSweep, deriveKey, lockedPlace, plainPlace } from '../core';
+import { buildGiftSweep, buildSweep, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace } from '../core';
 import type { Coin } from '../core';
 import { T_2027, readRawTx } from '../core/testkit';
 import { findGifts, namedByLink, parseCoins, summaryOf, sweepOf, toHex } from './recover';
@@ -140,10 +140,27 @@ describe('the recovery tool, against the fixed vectors', () => {
         expect(page).toContain("code === 'bad-address' ? say('toSelf')");
     });
 
+    it('a link made now that shows its amount first (tag 0x03) is read, and names the very addresses the same link without it names', async () => {
+        const timed = await gifts(TIMED);
+        const shown = await gifts('https://egift.cash/snowbox/#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwA');
+        expect(shown.map(f => [f.kind, f.place.address])).toEqual(timed.map(f => [f.kind, f.place.address]));
+        // A shared link without a riddle, with and without the mark: the same places, every one of them.
+        const many = await gifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.AwA');
+        const manyPlain = await gifts('https://egift.cash/snowbox/#1.32.AAECAwQFBgcICQoLDA0ODw.snowbox');
+        expect(many.length).toBeGreaterThan(1);
+        expect(many.map(f => [f.index, f.kind, f.place.address])).toEqual(manyPlain.map(f => [f.index, f.kind, f.place.address]));
+        // A riddle link with the mark: the same answer, the same pinned address.
+        const riddle = decodeFragment(before.links.riddle.slice(before.links.riddle.indexOf('#')))!;
+        const marked = encodeLink({ ...riddle, showAmount: true }, 'https://egift.cash');
+        expect(marked).not.toBe(before.links.riddle);
+        expect((await findGifts(marked)).kind).toBe('answer');
+        expect((await gifts(marked, 'Mèo')).map(f => f.place.address)).toEqual([before.riddle.keys[0]!.address]);
+    }, 30000);
+
     it('what is not a link, and a link a newer page made, are said as that', async () => {
         expect((await findGifts('hello')).kind).toBe('none');
         expect((await findGifts('')).kind).toBe('none');
-        expect((await findGifts('https://egift.cash/snowbox/#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwEA')).kind).toBe('newer');
+        expect((await findGifts('https://egift.cash/snowbox/#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA_wEA')).kind).toBe('newer');
     });
 
     it('coins typed by hand: one to a line, XEC or token; anything else is refused whole', () => {

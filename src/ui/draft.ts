@@ -16,6 +16,8 @@ export const draft = {
     wrapper: '',
     riddleOn: false,
     riddleHide: false,
+    /** "Show the amount before opening": the link carries tag 0x03. In memory only, and off for every new gift. */
+    showAmount: false,
     question: '',
     answer: '',
     tokenOnly: false,

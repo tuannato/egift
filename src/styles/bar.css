@@ -1,0 +1,69 @@
+/* ---------- The status bar: what a gift link says before it is opened ----------
+   One box. Left, the gate (the six blocks the network still needs, only once the time has come); then the gift's
+   state in words, a line for the amount when the giver chose to show it, and a line for a token. Fitted by class
+   (data-fit), never by an inline style: a = as drawn, a-short = without the "holding" word, a-small = a smaller
+   amount, b = the same rows stacked on a rail. */
+.sbar {
+    --sb-edge: var(--accent); --sb-fill: color-mix(in srgb, var(--accent) 14%, transparent); --sb-ink: var(--ink);
+    position: relative; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 44px; margin: 4px 0 0; padding: 10px 14px;
+    border-radius: 12px; overflow: hidden; background: var(--sb-fill); box-shadow: inset 0 0 0 1.5px var(--sb-edge); color: var(--sb-ink);
+}
+.sbar[hidden] { display: none; }
+.sbar[data-tone="bad"] { --sb-edge: var(--danger); --sb-fill: color-mix(in srgb, var(--danger) 14%, transparent); --sb-ink: var(--danger); }
+.sbar[data-tone="wait"] { --sb-edge: color-mix(in srgb, var(--ink) 25%, transparent); --sb-fill: color-mix(in srgb, var(--ink) 6%, transparent); --sb-ink: var(--dim); }
+.sbar > * { position: relative; z-index: 1; }
+.sbar-gate { display: grid; gap: 6px; width: 84px; flex: none; }
+.sbar-gate[hidden], .sbar-arrow[hidden], .sbar-zone[hidden] { display: none; }
+.sbar-chain { display: flex; align-items: center; }
+.sbar-sq { width: 8px; height: 8px; flex: none; border-radius: 2px; box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--ink) 38%, transparent); }
+.sbar-sq[data-on="yes"] { background: var(--accent); box-shadow: none; }
+.sbar-link { width: 4px; height: 1.5px; flex: none; background: color-mix(in srgb, var(--ink) 30%, transparent); }
+.sbar-link[data-on="yes"] { background: var(--accent); }
+.sbar-blocks { font: 500 12px / 1.2 var(--mono); color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sbar-arrow { flex: none; margin-top: -2px; font: 400 16px / 1 var(--text); color: var(--dim); }
+.sbar-zone { display: grid; gap: 3px; flex: 1 1 auto; min-width: 0; }
+.sbar-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sbar-glyph { flex: none; display: block; overflow: visible; }
+.sbar-words { min-width: 0; font: 650 15px / 1.3 var(--text); }
+.sbar[data-tone="wait"] .sbar-words { font-weight: 500; }
+/* Line 2 keeps its height whenever the link shows an amount, so the amount arriving moves nothing. */
+.sbar-l2 { display: flex; align-items: baseline; gap: 5px; min-height: 17px; padding-left: 20px; white-space: nowrap; font: 500 13px / 1.25 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
+.sbar-l2[hidden] { display: none; }
+.sbar-fig { color: var(--ink); font-weight: 650; }
+.sbar-unit { font-size: 11px; letter-spacing: 0.06em; }
+.sbar[data-fit="a-short"] .sbar-lab { display: none; }
+.sbar[data-fit="a-small"] .sbar-lab { display: none; }
+.sbar[data-fit="a-small"] .sbar-l2 { font-size: 12px; }
+/* A token: a 16 px slot (a diamond until the picture is there; a circle for a token, a rounded square for an NFT). */
+.sbar-tray { display: flex; align-items: center; gap: 6px; min-height: 18px; padding-left: 20px; min-width: 0; font: 500 13px / 1.25 var(--mono); color: var(--dim); white-space: nowrap; }
+.sbar-tray[hidden] { display: none; }
+/* Kept for a token-only gift while its token is checked: the room is there, nothing in it is seen or read. */
+.sbar-tray[data-wait="yes"] { visibility: hidden; }
+.sbar-slot { position: relative; display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; overflow: hidden; border-radius: 50%; font-size: 11px; line-height: 1; color: var(--dim); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 22%, transparent); }
+.sbar-slot[data-kind="nft"] { border-radius: 4px; }
+.sbar-slot > img { position: absolute; inset: 0; width: 16px; height: 16px; object-fit: cover; }
+.sbar-slot[data-ready="yes"] > .sbar-ph { visibility: hidden; }
+.sbar-tray-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The halftone of the free end: dots of the tone's colour, fading in from the left. Painted by the gradients alone. */
+.sbar-motif { position: absolute; z-index: 0; top: 1.5px; right: 1.5px; bottom: 1.5px; left: var(--motif-left, 100%); pointer-events: none; border-radius: 0 10.5px 10.5px 0; overflow: hidden; -webkit-mask-image: linear-gradient(to right, transparent, #000 36px); mask-image: linear-gradient(to right, transparent, #000 36px); }
+.sbar-motif::before { content: ""; position: absolute; inset: 0; background: var(--accent); opacity: 0.45; -webkit-mask: radial-gradient(circle at 3px 3px, #000 0.9px, transparent 1.3px) 0 0 / 6px 6px; mask: radial-gradient(circle at 3px 3px, #000 0.9px, transparent 1.3px) 0 0 / 6px 6px; }
+.sbar[data-tone="bad"] .sbar-motif::before { background: var(--danger); }
+.sbar[data-tone="wait"] .sbar-motif::before { background: var(--dim); opacity: 0.36; }
+.sbar:not([data-motif="on"]) .sbar-motif, .sbar[data-fit="b"] .sbar-motif { display: none; }
+/* B: the gate and the gift stacked on a rail. */
+.sbar[data-fit="b"] { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 14px 8px 28px; border-radius: 12px; }
+.sbar[data-fit="b"] .sbar-gate { width: auto; grid-auto-flow: column; justify-content: space-between; align-items: center; }
+.sbar[data-fit="b"] .sbar-arrow { display: none; }
+.sbar[data-fit="b"] .sbar-l2 { flex-wrap: wrap; white-space: normal; }
+.sbar-say { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* While the network is asked: the ring turns slowly, and not at all for a reader who asked for less motion. */
+.sbar[data-tone="wait"] .sbar-glyph { animation: sbar-wait 1.2s ease-in-out infinite; }
+@keyframes sbar-wait { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .sbar[data-tone="wait"] .sbar-glyph { animation: none; } }
+/* On a gift's own screen, and above the question. */
+.many-head { display: flex; flex-direction: column; gap: 6px; }
+.many-head > .lead { margin: 0; font-size: var(--t15); line-height: 1.45; color: var(--dim); max-width: none; }
+.below > .sbar { margin: 0; }
+/* Beside a gift that is gone: the slide that opens the next one, a little apart from the bar above it. */
+.many-more > .slide { margin: 14px 0 4px; }
+.token-icon--small { margin: 0; border-radius: 0; }

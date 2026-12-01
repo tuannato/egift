@@ -104,6 +104,25 @@ was sent keeps naming the same address.
   One link that holds several gifts names the address of each of them in the
   same way, unless the giver hides it: whoever has the link can see how many
   gifts there are, what each holds, and which were taken.
+- A giver can also choose "Show the amount before opening" (off unless
+  switched on, for a link that has a riddle, a time or several gifts). The link
+  then carries one more mark, and the first screen says what the gift holds
+  before anyone has answered or the time has come: the amount (for a link of
+  several gifts, what the gifts still there hold together, kept up to date as
+  transactions arrive at their addresses), and, when the gift holds a token the
+  giver put in, that token's amount and name. Everyone who sees the link sees
+  this, which is why it is a choice and not the default. It changes no key and
+  no address. A link made without it shows none of it. Nothing about a token is
+  shown until the page has checked that the token came from the giver's own
+  transactions; a token that did not, and a name that passes itself off as
+  money, are never named. The picture beside a token is fetched from the
+  one outside icon host, and only for a token shown by name: that host then
+  learns which token the page is showing, before the gift is opened, and, as
+  any site does, the viewer's IP address and browser. The page sends no
+  referrer, so the host is not told the link. A link with the mark is
+  refused as one made by a newer page by a recovery file or a page older than
+  this feature: the recovery file opens the links made up to its own date, and
+  the funding screen always offers the current one.
 
 None of this gives access to a gift.
 

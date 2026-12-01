@@ -519,18 +519,19 @@ describe('a riddle link that names where the gift is', () => {
         chain.read = async (a: string) => (await new Promise(r => setTimeout(r, 80)), read(a));
         history.replaceState(null, '', '/' + frag);
         // What the pill said while it was waiting, caught the moment it showed.
-        let seen: { text: string; hidden: boolean; dots: boolean } | null = null;
+        let seen: { text: string; hidden: boolean; count: boolean } | null = null;
         const watch = new MutationObserver(() => {
-            const p = app?.root.querySelector<HTMLElement>('.many-left[data-state="reading"]');
-            if (p && !seen) seen = { text: p.textContent ?? '', hidden: p.hidden, dots: p.querySelector<HTMLElement>('.many-dots')!.hidden };
+            const p = app?.root.querySelector<HTMLElement>('.sbar[data-state="reading"]');
+            // `count`: anything that would count gifts (what the dots were): a link to one gift shows none.
+            if (p && !seen) seen = { text: p.querySelector('.sbar-words')!.textContent ?? '', hidden: p.hidden, count: (p.querySelector<HTMLElement>('.sbar-l2')!.hidden === false && p.querySelector('.sbar-fig')!.textContent !== '') || p.querySelector('.sbar-gate:not([hidden])') !== null };
         });
         watch.observe(document.body, { subtree: true, attributes: true, childList: true, characterData: true });
         app = boot(chain);
-        const pill = (): HTMLElement => app!.root.querySelector<HTMLElement>('.many-left')!;
-        await until(() => app!.root.querySelector('.many-left[data-state="known"]') !== null);
+        const pill = (): HTMLElement => app!.root.querySelector<HTMLElement>('.sbar')!;
+        await until(() => app!.root.querySelector('.sbar[data-state="known"]') !== null);
         watch.disconnect();
-        expect(seen).toEqual({ text: t('pkg.check.reading'), hidden: false, dots: true });
-        expect(pill().textContent).toBe(t('pkg.check.there'));
+        expect(seen).toEqual({ text: t('pkg.check.reading'), hidden: false, count: false });
+        expect(pill().querySelector('.sbar-words')!.textContent).toBe(t('pkg.check.there'));
         expect(pill().hidden).toBe(false);
         app.stop();
         app = null;
@@ -541,7 +542,7 @@ describe('a riddle link that names where the gift is', () => {
         history.replaceState(null, '', '/' + gone.frag);
         app = boot(chain2);
         await until(() => app!.root.querySelector('.riddle-gone') !== null);
-        expect(app.root.querySelector<HTMLElement>('.many-left')?.hidden ?? true).toBe(true);
+        expect(app.root.querySelector<HTMLElement>('.sbar')?.hidden ?? true).toBe(true);
     });
 
     it('a gift already taken, or not funded yet, says so before any answer: no field, no way to pay, the warning', async () => {
@@ -593,7 +594,7 @@ describe('a riddle link that names where the gift is', () => {
         history.replaceState(null, '', '/' + frag);
         app = boot(chain);
         await until(() => app!.root.querySelector('.riddle-gone') !== null);
-        const pill = app.root.querySelector<HTMLElement>('.many-left')!;
+        const pill = app.root.querySelector<HTMLElement>('.sbar')!;
         const said = app.root.querySelector('.riddle-gone');
         expect(pill.hidden).toBe(true);
         // The network takes a moment over each later look; anything the pill shows meanwhile is caught.

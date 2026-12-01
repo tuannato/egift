@@ -453,7 +453,8 @@ describe('watch', () => {
         try {
             const f = fake();
             let n = 0;
-            const stop = f.chain.watch(key.address, () => n++);
+            const why: boolean[] = [];
+            const stop = f.chain.watch(key.address, beat => (n++, why.push(beat === true)));
             await vi.advanceTimersByTimeAsync(5);
             for (let i = 0; i < 200; i++) f.sockets[0]!.emit(txMsg(otherTxid, 'TX_ADDED_TO_MEMPOOL'));
             expect(n).toBe(1);
@@ -464,6 +465,9 @@ describe('watch', () => {
             const quiet = n;
             await vi.advanceTimersByTimeAsync(51_000);
             expect(n).toBe(quiet + 2);
+            // News is said as news; the beat as a beat, so a page with nothing stale may let it pass.
+            expect(why.slice(0, 2)).toEqual([false, false]);
+            expect(why.slice(-2)).toEqual([true, true]);
             stop();
             await vi.advanceTimersByTimeAsync(120_000);
             expect(n).toBe(quiet + 2);
@@ -516,6 +520,22 @@ describe('watch', () => {
             Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
             vi.useRealTimers();
         }
+    });
+
+    it('several addresses share one socket and one callback, and an empty list is refused', async () => {
+        const f = fake();
+        const other = plainGift(new Uint8Array(16).fill(6));
+        let n = 0;
+        const stop = f.chain.watch([key.address, other.address], () => n++);
+        await tick(5);
+        expect(f.sockets).toHaveLength(1);
+        expect(f.sockets[0]!.subs).toEqual([key.address, other.address]);
+        f.sockets[0]!.emit(txMsg(otherTxid, 'TX_ADDED_TO_MEMPOOL'));
+        expect(n).toBe(1);
+        stop();
+        expect(f.sockets[0]!.closed).toBe(true);
+        expect(() => f.chain.watch([], () => {})).toThrow(ChainError);
+        expect(() => f.chain.watch([key.address, 'nope'], () => {})).toThrow(ChainError);
     });
 
     it('a bad address watches nothing, and says so: a watch that could never fire is not handed out', () => {
