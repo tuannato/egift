@@ -11,7 +11,7 @@ vi.mock('../core', async orig => {
 });
 
 import { FLOOR_SATS, batchFundLinks, decodeFragment, formatXec, newSecret, parseXec, riddleRoot, shuffled, takeFeeEstimate } from '../core';
-import { SAFETY_KEYS, t } from '../i18n';
+import { SAFETY_KEYS, setLang, t } from '../i18n';
 import { WRAPPERS, inLang, offerOf, setOfferForDev } from '../wrappers';
 import { thumbUrl } from '../wrappers/artUrl';
 import { draft } from './draft';
@@ -460,7 +460,10 @@ describe('a link each, or one link for all', () => {
         // The created step: a link with no answers. Save the link, fund, send the link.
         expect(app!.root.querySelector('h1')!.textContent).toBe(t('created.many.one.empty', { n: 3 }));
         const text = (): string => app!.root.textContent ?? '';
-        expect(all('.step-title').map(x => x.textContent)).toEqual([t('created.step1.title'), t('batch.step2.title')]);
+        expect(all('.step-title').map(x => x.textContent)).toEqual([t('created.step1.title'), t('batch.step2.title'), t('home.how.3.t')]);
+        // Step 3, sending the link, is there to come: out of sight until every gift is funded.
+        const send = $('.step--send');
+        expect(send.hidden).toBe(true);
         expect(text()).toContain(t('batch.one.body', { n: 3 }));
         expect($('.batch-one-warn').textContent).toBe(t('people.one.warn'));
         expect($('.batch-one-warn').classList.contains('warning')).toBe(true);
@@ -480,11 +483,27 @@ describe('a link each, or one link for all', () => {
         expect(opened).toEqual([want.web]);
         for (const g of b.gifts) expect(want.bip21).toContain(g.place.address.replace(/^ecash:/, ''));
         // Funded: the title says ready, and what is left is to send the link. No answer is spoken of.
+        // Step 3 is brought into view once, when the money arrives while the screen is open.
+        const shown: EventTarget[] = [];
+        app!.root.addEventListener('cap:show', e => void shown.push(e.target!));
         for (const g of b.gifts) app!.chain.fund(g.place.address, g.sats);
         await until(() => text().includes(t('batch.status.all', { n: 3 })));
         expect(app!.root.querySelector('h1')!.textContent).toBe(t('batch.title.one', { n: 3 }));
         expect($('.batch-next').hidden).toBe(false);
         expect($('.batch-next').textContent).toBe(t('batch.next.open'));
+        // Step 3 is shown, with the line and the ways to send the one link, as the screen of one gift has them.
+        expect(send.hidden).toBe(false);
+        expect(send.contains($('.batch-next'))).toBe(true);
+        expect([...send.querySelectorAll('button')].map(x => x.textContent)).toContain(t('link.copy'));
+        expect(shown.filter(x => x === send)).toHaveLength(1);
+        // The screen drawn again over a batch already funded (a change of language): the step stands where it is.
+        shown.length = 0;
+        setLang('vi');
+        await until(() => app!.root.querySelector('.step--send') !== null && !(app!.root.querySelector('.step--send') as HTMLElement).hidden);
+        await flush(10);
+        expect(shown.filter(x => (x as HTMLElement).classList?.contains('step--send'))).toHaveLength(0);
+        setLang('en');
+        await flush(10);
         // The giver's record of each gift: where it is and its place. Never the link, the secret or a key.
         const sent = loadSent();
         expect(sent.map(s => s.part).sort()).toEqual(['1/3', '2/3', '3/3']);

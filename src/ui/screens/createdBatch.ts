@@ -430,6 +430,14 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         s === null || s === undefined ? 0 : new Set(s.coins.filter(c => c.token && c.tokenInfo !== undefined && !c.tokenInfo.baton).map(c => c.tokenInfo!.tokenId)).size;
     // Funded: what is left to do is to send, said where the status is.
     const nextStep = h('p', { class: 'strong batch-next', hidden: true }, t(batch.kind === 'open' ? 'batch.next.open' : one ? 'batch.next.one' : 'batch.next.links'));
+    // Step 3, the last: send the link(s), as on the screen of one gift. Not there until every gift holds what was
+    // meant for it; then it is brought to where the giver is looking, once. One link for all is sent from here; a
+    // link each is in the list of gifts, as it always was.
+    const sendStep = stepRow(3, t('home.how.3.t'), nextStep, one && batch.link ? linkButtons({ link: batch.link, onSaved: unlock, primary: true }) : null);
+    sendStep.hidden = true;
+    sendStep.classList.add('step--send');
+    let shownSend = false;
+    let firstPaint = true;
     // Token-only gifts with their XEC in and a token still to come: what to do now, and that nothing is sent out yet.
     const tokenNext = h('p', { class: 'strong batch-token-next', hidden: true }, t('batch.tokenonly.next'));
     const topUpHost = h('div', { class: 'stack batch-topup', hidden: true });
@@ -557,6 +565,11 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         twoKinds.hidden = mixed.length === 0;
         if (mixed.length > 0) setUserText(twoKinds, t('batch.tok.two', { who: mixed.join(', ') }));
         nextStep.hidden = !full;
+        sendStep.hidden = !full;
+        if (full && !shownSend) {
+            shownSend = true;
+            if (!firstPaint) sendStep.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+        }
         tokenNext.hidden = !(all && !full);
         paintTok();
         status.className = 'status ' + (all ? 'status--ok' : 'status--waiting');
@@ -629,6 +642,10 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             if (fundedCount() === 0) settled = false;
             else if (clean && fundedAtStart && !again) settled = true;
             paint();
+            // The first paint that knows what the chain holds: a batch found funded already (a reload, a change of
+            // language) shows its last step where it stands; only funding that arrives while the screen is open
+            // brings it into view.
+            firstPaint = false;
             // Funding was first seen in this very round: one more round, soon, settles what (if anything) was left out.
             if (!settled && fundedCount() > 0 && fundedCount() < n && !again) setTimeout(() => void refresh(), 1500);
             // A paid wrapper: say once whether the one payment is seen (read from the first gift's coins).
@@ -727,7 +744,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                     amountBlock({ text: formatXec(total, lang), label: t('batch.total.label'), size: 'small' }),
                     offer.kind === 'paid' ? h('p', { class: 'note' }, t('batch.total.price', { gifts: formatXec(giftSum, lang), price: formatXec(offer.sats, lang) })) : null,
                     gate?.note,
-                    h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), stampNote, twoKinds, nextStep, tokenNext),
+                    h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), stampNote, twoKinds, tokenNext),
                     stepRow(1, t(one ? 'created.step1.title' : 'batch.step1.title'), ...saveStep, riddleNote),
                     stepRow(
                         2,
@@ -747,6 +764,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                         recoveryFold(),
                     ),
                     tokStep,
+                    sendStep,
                     h('section', { class: 'batch-list', 'aria-label': t('batch.list.label') }, h('p', { class: 'label' }, t('batch.list.label')), ...rows.map(r => r.el)),
                     h('div', { class: 'startover' }, startOver),
                 ],

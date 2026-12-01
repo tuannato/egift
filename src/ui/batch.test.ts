@@ -856,6 +856,12 @@ describe('several gifts on the created step', () => {
         expect(sent.find(s => s.part === '2/3')!.name).toBeUndefined();
         // Every row opens, and says what is left to do.
         expect(app!.root.textContent).toContain(t('batch.next.links'));
+        // In step 3, as on the screen of one gift; a link each is sent from the list, so the step holds no link of its own.
+        const send = app!.root.querySelector('.step--send') as HTMLElement;
+        expect(send.hidden).toBe(false);
+        expect(send.querySelector('.step-title')!.textContent).toBe(t('home.how.3.t'));
+        expect(send.textContent).toContain(t('batch.next.links'));
+        expect(send.querySelector('button')).toBeNull();
         const stored = JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
         for (const g of b.gifts) expect(stored).not.toContain(g.link!.slice(g.link!.indexOf('#') + 5, g.link!.indexOf('#') + 20));
         expect(Object.keys(localStorage).sort()).toEqual(['gift.sent']);
