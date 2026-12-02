@@ -56,11 +56,6 @@ long 4.0.0
   Copyright: not stated in the package (package metadata names the author as Daniel Wirtz)
   Licence: Apache License 2.0
 
-long 5.3.2
-  Copyright 2009 The Closure Library Authors
-  Copyright 2020 Daniel Wirtz / The long.js Authors.
-  Licence: Apache License 2.0
-
 protobufjs 7.6.5
   Copyright (c) 2016, Daniel Wirtz  All rights reserved.
   Licence: BSD 3-Clause License
