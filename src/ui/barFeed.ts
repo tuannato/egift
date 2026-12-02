@@ -7,6 +7,7 @@ import type { Chain, PackageState, Place, PackageLink } from '../core';
 import { barToken, coinSig } from './barToken';
 import { statusBar } from './statusBar';
 import type { BarState, BarToken, StatusBar } from './statusBar';
+import type { BarRow } from './barList';
 
 /** What a look at a shared link's gifts found, by their place in the link. */
 export interface SharedView {
@@ -81,6 +82,33 @@ export function giftBar(link: PackageLink, states: readonly (PackageState | null
     return { g: 'left', k, n: v.unknown > 0 ? k : n, least: v.unknown > 0, line2: shows && any, total: true, amount: shows && any ? sum : null, tokenRoom: shows && !any };
 }
 
+/**
+ * The rows of the bar's list: one for each place that holds a gift (there, or taken home) and each that could not be
+ * read where a gift is known to stand (every place a link names by `spots`; else one before a gift that was read: the
+ * gifts of such a link are its first keys). Places with no gift (never funded, crumbs) have no row. `seen`: the last
+ * figure read at each address, so that a gift taken shows what it held (struck), when the page saw it.
+ * Null: not a link of several gifts, or fewer than two rows.
+ */
+export function barRows(link: PackageLink, places: readonly Place[], states: readonly (PackageState | null)[], seen: ReadonlyMap<string, bigint> = new Map()): BarRow[] | null {
+    if (link.many !== true || places.length !== states.length) return null;
+    const shows = link.showAmount === true;
+    const named = link.spots !== undefined;
+    let lastKnown = -1;
+    states.forEach((s, i) => {
+        if (s !== null && ((s.kind === 'funded' && s.xecSats >= FLOOR_SATS) || s.kind === 'taken')) lastKnown = i;
+    });
+    const rows: BarRow[] = [];
+    states.forEach((s, i) => {
+        const address = places[i]!.address;
+        const fig = (): bigint | null => (shows ? (seen.get(address) ?? null) : null);
+        if (s === null) {
+            if (named || i < lastKnown) rows.push({ address, st: 'unknown', sats: null });
+        } else if (s.kind === 'funded' && s.xecSats >= FLOOR_SATS) rows.push({ address, st: 'there', sats: shows && !tokenOnly(s) ? s.xecSats : null });
+        else if (s.kind === 'taken') rows.push({ address, st: 'taken', sats: fig() });
+    });
+    return rows.length >= 2 ? rows : null;
+}
+
 export interface BarFeed {
     readonly bar: StatusBar;
     /** The link shows its amount. */
@@ -114,6 +142,8 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
     let settled = false;
     let seq = 0;
     let gone = false;
+    /** The last figure read at each address (for the list's rows of gifts taken since). */
+    const seen = new Map<string, bigint>();
     const forget = (): void => {
         found = null;
         asked = '';
@@ -165,7 +195,12 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
                 asked = sig;
                 settled = parts.length === 0;
             }
-            cur = next;
+            states.forEach((s, i) => {
+                const at = places[i];
+                if (at && s && s.kind === 'funded' && s.xecSats >= FLOOR_SATS && !tokenOnly(s)) seen.set(at.address, s.xecSats);
+            });
+            const list = one === true ? null : barRows(link, places, states, seen);
+            cur = list === null ? next : { ...next, list };
             paint();
             // Stage 1 of the token, after what is known of the XEC has been drawn, never before it.
             if (!fresh || parts.length === 0) return;

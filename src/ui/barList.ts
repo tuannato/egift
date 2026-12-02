@@ -1,0 +1,215 @@
+/*
+ * The list behind the status bar of a link that holds several gifts: one row a gift (its number, its state, its amount
+ * when the giver chose to show it, its short address with a button that copies the whole one), in a card that floats
+ * above the bar. It opens upward, so that it never covers what stands below the bar (the slide, the answer's form),
+ * and never under the page's top bar: beyond that its rows scroll inside it.
+ *
+ * It reads nothing: its rows are what the bar was given (`barFeed`). It is built the first time it is opened, and kept
+ * in step with the bar while it is open. Not a live region: only the line that says a copy was made is one.
+ */
+import { formatXec } from '../core';
+import { getLang, t } from '../i18n';
+import { shortId } from './amount';
+import { h, svg } from './dom';
+import { copyText } from './linkBox';
+
+/** One gift of the list, in the link's order. */
+export interface BarRow {
+    readonly address: string;
+    /** Still there, taken home, or not read. */
+    readonly st: 'there' | 'taken' | 'unknown';
+    /** Sats, only when the link shows its amounts and the figure is known (a gift taken: what it held when last seen). */
+    readonly sats: bigint | null;
+}
+
+/** Rows shown before "show more". */
+export const LIST_FIRST = 9;
+/** How long "copied" stands in place of the address. */
+export const COPIED_MS = 1500;
+/** The least room above the bar, under the top bar, for the card to stay open. */
+export const LIST_ROOM = 60;
+
+/** Where the card's room ends at the top: under the page's top bar. */
+export function listFloor(): number {
+    const top = document.querySelector('.topbar')?.getBoundingClientRect();
+    return (top && top.height > 0 ? top.bottom : 0) + 8;
+}
+
+const icon = (d: string, w = 18, sw = 1.5): SVGElement =>
+    svg('svg', { width: w, height: w, viewBox: '0 0 18 18', fill: 'none', stroke: 'currentColor', 'stroke-width': sw, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' }, svg('path', { d }));
+const COPY = 'M6.2 8.2a2 2 0 0 1 2-2h4.6a2 2 0 0 1 2 2v4.6a2 2 0 0 1-2 2H8.2a2 2 0 0 1-2-2zM11.8 3.8v-.2A1.6 1.6 0 0 0 10.2 2H4.6A1.6 1.6 0 0 0 3 3.6v5.6a1.6 1.6 0 0 0 1.6 1.6h.2';
+const CHECK = 'M3.8 9.4l3.4 3.4 7-7.6';
+const DOWN = 'M5 7l4 4 4-4';
+
+/** The list's own icon (three lines with a dot each), for the bar's button. */
+export const listIcon = (): SVGElement =>
+    svg(
+        'svg',
+        { class: 'sbar-more-ic', width: 13, height: 12, viewBox: '0 0 13 12', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'aria-hidden': 'true', focusable: 'false' },
+        svg('path', { d: 'M4.5 2.5h7M4.5 6h7M4.5 9.5h7' }),
+        ...[2.5, 6, 9.5].map(y => svg('circle', { cx: 1.6, cy: y, r: 0.4 })),
+    );
+
+/** A gift's state as a round glyph: a dot still there, a ring taken, a dashed ring not known. */
+function stateGlyph(st: BarRow['st']): SVGElement {
+    const c =
+        st === 'there'
+            ? svg('circle', { cx: 6, cy: 6, r: 4.2, fill: 'var(--accent)' })
+            : st === 'taken'
+              ? svg('circle', { cx: 6, cy: 6, r: 3.7, fill: 'none', stroke: 'var(--danger)', 'stroke-width': 1.8 })
+              : svg('circle', { cx: 6, cy: 6, r: 3.7, fill: 'none', stroke: 'var(--dim)', 'stroke-width': 1.5, 'stroke-dasharray': '2 1.8' });
+    return svg('svg', { class: 'sbl-glyph', width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': 'true', focusable: 'false' }, c);
+}
+
+const STATE_KEY = { there: 'pkg.bar.list.there', taken: 'pkg.bar.list.taken', unknown: 'pkg.bar.list.unknown' } as const;
+
+export interface BarList {
+    readonly el: HTMLElement;
+    /** The rows, again (the bar was given new reads). */
+    set(rows: readonly BarRow[]): void;
+    /** Put the card against the bar (`bar`'s box, the caret under `at`; `floor`: see `listFloor`). */
+    place(bar: DOMRect, at: DOMRect, floor?: number): void;
+    /** The first thing in it to take the focus. */
+    first(): HTMLElement | null;
+    destroy(): void;
+}
+
+/** The card. `id` is what the bar's button names in `aria-controls`; `onShut` asks the bar to close it. */
+export function barList(id: string, rows: readonly BarRow[], onShut: () => void): BarList {
+    const ul = h('ul', { class: 'sbl-list' });
+    const say = h('p', { class: 'sbl-say', role: 'status' });
+    const more = h('button', { type: 'button', class: 'sbl-more' });
+    const body = h('div', { class: 'sbl-body' }, ul, more);
+    // For whoever cannot reach the bar's button from here: seen only while it has the focus.
+    const shut = h('button', { type: 'button', class: 'sbl-shut', onclick: () => onShut() }, t('pkg.bar.list.close'));
+    const caret = h('span', { class: 'sbl-caret', 'aria-hidden': 'true' });
+    // Takes the focus when it is opened by a tap (no ring then): Esc and Tab work from it.
+    const el = h('div', { id, class: 'sbl', role: 'group', 'aria-label': t('pkg.bar.list.label'), tabindex: '-1' }, body, say, shut, caret);
+    let all = false;
+    let cur: readonly BarRow[] = rows;
+    /** The address shown as "copied" just now (by address: rows may move under it), and when that ends. */
+    let copied: string | null = null;
+    let copiedOk = false;
+    let back: ReturnType<typeof setTimeout> | undefined;
+    const lis: HTMLLIElement[] = [];
+    let gone = false;
+
+    const label = (i: number, n: number): string => `${i + 1}/${n}`;
+
+    function fill(li: HTMLLIElement, r: BarRow, i: number, n: number): void {
+        li.dataset.st = r.st;
+        const amt = r.sats !== null;
+        li.dataset.amt = amt ? 'yes' : 'no';
+        const [num, st, fig, addr, cp] = li.children as unknown as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLButtonElement];
+        num.textContent = label(i, n);
+        st.replaceChildren(stateGlyph(r.st), t(STATE_KEY[r.st]));
+        fig.hidden = !amt;
+        fig.replaceChildren(...(amt ? [`${formatXec(r.sats!, getLang())} `, h('span', { class: 'sbl-unit' }, 'XEC')] : []));
+        cp.setAttribute('aria-label', t('pkg.bar.list.copy', { i: i + 1 }));
+        cp.dataset.address = r.address;
+        // "Copied" goes with its address, wherever its row is now; a row that said it for another says its own again.
+        if (copied === r.address) return mark(li, copiedOk);
+        delete li.dataset.copied;
+        addr.textContent = shortId(r.address);
+        cp.replaceChildren(icon(COPY));
+    }
+
+    function rowAt(): HTMLLIElement {
+        const cp = h('button', { type: 'button', class: 'sbl-cp' });
+        cp.addEventListener('click', () => void copyRow(cp.dataset.address ?? ''));
+        const li = h('li', { class: 'sbl-row' }, h('span', { class: 'sbl-n' }), h('span', { class: 'sbl-st' }), h('span', { class: 'sbl-amt' }), h('span', { class: 'sbl-addr' }), cp);
+        return li;
+    }
+
+    const rowOf = (address: string): number => cur.findIndex(r => r.address === address);
+    async function copyRow(address: string): Promise<void> {
+        if (address === '') return;
+        const ok = await copyText(address);
+        if (gone) return;
+        const i = rowOf(address);
+        const li = lis[i];
+        if (i < 0 || !li) return;
+        // An earlier row that still says "copied" says its address again.
+        const was = copied;
+        clearTimeout(back);
+        copied = address;
+        if (was !== null && was !== address) unmark(was);
+        copiedOk = ok;
+        mark(li, ok);
+        say.textContent = ok ? t('pkg.bar.list.copied.say', { i: i + 1 }) : t('ref.copyfail');
+        back = setTimeout(() => {
+            unmark(address);
+            say.textContent = '';
+        }, ok ? COPIED_MS : COPIED_MS * 2);
+    }
+    function mark(li: HTMLLIElement, ok: boolean): void {
+        const addr = li.children[3] as HTMLElement;
+        const cp = li.children[4] as HTMLElement;
+        li.dataset.copied = ok ? 'yes' : 'no';
+        if (ok) {
+            addr.replaceChildren(icon(CHECK, 12, 2), t('pkg.bar.list.copied'));
+            cp.replaceChildren(icon(CHECK, 18, 2));
+        } else {
+            addr.textContent = t('ref.copyfail');
+            cp.replaceChildren(icon(COPY));
+        }
+    }
+    function unmark(address: string): void {
+        if (copied === address) copied = null;
+        const i = rowOf(address);
+        const li = lis[i];
+        if (i < 0 || !li) return;
+        fill(li, cur[i]!, i, cur.length);
+    }
+
+    function draw(): void {
+        const n = cur.length;
+        const shown = all ? n : Math.min(n, LIST_FIRST);
+        while (lis.length > shown) lis.pop()!.remove();
+        for (let i = 0; i < shown; i++) {
+            if (!lis[i]) {
+                lis[i] = rowAt();
+                ul.append(lis[i]!);
+            }
+            fill(lis[i]!, cur[i]!, i, n);
+        }
+        // Wider numbers when there are ten or more.
+        ul.dataset.wide = n >= 10 ? 'yes' : 'no';
+        ul.dataset.amt = cur.some(r => r.sats !== null) ? 'yes' : 'no';
+        more.hidden = shown >= n;
+        if (!more.hidden) more.replaceChildren(t('pkg.bar.list.more', { n: n - shown }), icon(DOWN, 14, 1.8));
+    }
+    more.addEventListener('click', () => {
+        const from = lis.length;
+        all = true;
+        draw();
+        // The button is gone: the focus goes on to the first row it brought.
+        (lis[from]?.children[4] as HTMLElement | undefined)?.focus();
+    });
+    draw();
+
+    return {
+        el,
+        set(next) {
+            cur = next;
+            if (copied !== null && rowOf(copied) < 0) copied = null;
+            draw();
+        },
+        place(bar, at, given) {
+            const vh = document.documentElement.clientHeight || window.innerHeight;
+            // Never over the page's top bar (the bar closes the card when there is less room than `LIST_ROOM`).
+            const floor = given ?? listFloor();
+            el.style.setProperty('--sbl-left', `${Math.round(bar.left)}px`);
+            el.style.setProperty('--sbl-w', `${Math.round(bar.width)}px`);
+            el.style.setProperty('--sbl-bottom', `${Math.round(vh - bar.top + 10)}px`);
+            el.style.setProperty('--sbl-max', `${Math.max(0, Math.round(bar.top - 10 - floor))}px`);
+            el.style.setProperty('--sbl-caret', `${Math.round(at.left + at.width / 2 - bar.left - 6)}px`);
+        },
+        first: () => (lis[0]?.children[4] as HTMLElement | undefined) ?? null,
+        destroy() {
+            gone = true;
+            clearTimeout(back);
+            el.remove();
+        },
+    };
+}

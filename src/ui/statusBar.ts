@@ -11,11 +11,16 @@
  * The bar draws what it is told and reads nothing: its callers hold the reads. It is fitted after layout by a class
  * (`data-fit`), never by an inline style: the wide form (A), then without the "holding" word, then a smaller amount,
  * then the stacked form (B).
+ *
+ * A link with several gifts whose places the page reads has a button at the bar's end ("Details", or its icon alone
+ * where the room is short) that opens the list of those gifts above the bar (`barList.ts`).
  */
 import { formatXec } from '../core';
 import { LANG_INFO, getLang, t } from '../i18n';
 import { h, svg } from './dom';
 import { tokenIcon } from './tokens';
+import { LIST_ROOM, barList, listFloor, listIcon } from './barList';
+import type { BarList, BarRow } from './barList';
 import { setUserText } from './text';
 import '../styles/bar.css';
 
@@ -41,6 +46,8 @@ export interface BarState {
      * unseen, so that the line arriving moves nothing below the bar.
      */
     readonly tokenRoom?: boolean;
+    /** The gifts of a link that holds several, one row each, from the same reads: the bar's button opens them. */
+    readonly list?: readonly BarRow[] | null;
 }
 
 /** A token as the bar shows it. Names are a stranger's text: cut, and put on the page by `setUserText`. */
@@ -64,6 +71,8 @@ export interface StatusBar {
     live(on: boolean): void;
     /** The bar steps aside (hidden, and its sentence is emptied). */
     hide(): void;
+    /** Whether the list of the gifts is open. */
+    readonly open: boolean;
     destroy(): void;
 }
 
@@ -166,6 +175,19 @@ function joinSentence(parts: string[], locale = 'en'): string {
 /** The tone of a state: danger when none is left, grey while the network is asked, else the accent. */
 const toneOf = (g: BarState['g']): 'ok' | 'bad' | 'wait' => (g === 'none' ? 'bad' : g === 'reading' || g === 'readingMany' ? 'wait' : 'ok');
 
+let lists = 0;
+
+/** What a Tab from `from` reaches next in the page: the first control after it that can take the focus. */
+function after(from: HTMLElement): HTMLElement | null {
+    const all = document.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]:not([tabindex="-1"])');
+    for (const n of all) {
+        if (!(from.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) || from.contains(n)) continue;
+        if (n.closest('.sbl') !== null || n.closest('[hidden]') !== null || (n as HTMLButtonElement).disabled === true) continue;
+        return n;
+    }
+    return null;
+}
+
 /**
  * `live`: the bar's own sentence is a live region. Off where the bar stands inside another one (the gift's own
  * screen is one), so that nothing is said twice.
@@ -191,7 +213,27 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     const zone = h('div', { class: 'sbar-zone' }, l1, l2, tray);
     // Mounted empty and filled after, so that a screen reader hears it arrive.
     const say = h('p', { class: 'sbar-say', ...(live ? { role: 'status', 'aria-live': 'polite' } : {}) });
+    // The list's button, made when there is a list and on the page only while there is one. Its words stay in the
+    // page in both of its forms (only hidden from the eye in the narrow one), so a fit never changes what a screen
+    // reader finds in the bar.
+    const listId = `sbl-${++lists}`;
+    let moreEl: HTMLButtonElement | null = null;
+    const moreBtn = (): HTMLButtonElement => {
+        if (moreEl) return moreEl;
+        // Inside the gift's own screen (a live region) it is added only with a change of state that region reads out
+        // anyway, and never again while the list opens, closes or changes: the same element stays (no `aria-live` of
+        // its own: the bar holds no live attribute there).
+        moreEl = h('button', { type: 'button', class: 'sbar-more', 'aria-expanded': 'false' }, h('span', { class: 'sbar-more-t' }, t('pkg.bar.list.open')), listIcon());
+        // A press from the keyboard (no pointer: `detail` 0) puts the focus on the first row; a tap, on the card.
+        moreEl.addEventListener('click', e => (isOpen ? close(true) : open(e.detail === 0)));
+        return moreEl;
+    };
     const el = h('div', { class: 'sbar', 'data-tone': 'ok', 'data-fit': 'a', hidden: true }, motif, gate, arrow, zone, say);
+    /** The rows the button opens; null: no button. The card is built the first time it is opened. */
+    let rows: readonly BarRow[] | null = null;
+    let card: BarList | null = null;
+    let isOpen = false;
+    let frame = 0;
 
     let said = '';
     const hideTray = (): void => (own ? tray.removeAttribute('aria-hidden') : tray.setAttribute('aria-hidden', 'true'));
@@ -278,6 +320,134 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         }
         hideTray();
         el.hidden = s.g === null && !g;
+        // Only while some gift is still there: a link whose gifts are all gone has nothing to press.
+        setRows(s.g === 'left' ? (s.list ?? null) : null);
+    };
+
+    // ---- The list ----
+    const setRows = (next: readonly BarRow[] | null): void => {
+        rows = next !== null && next.length > 0 ? next : null;
+        if (rows === null) {
+            const had = moreEl !== null && (moreEl === document.activeElement || card?.el.contains(document.activeElement) === true);
+            close(false);
+            moreEl?.remove();
+            // The focus was on the button or in the card: it stays on the bar, not lost with them.
+            if (had && el.isConnected) {
+                el.tabIndex = -1;
+                el.focus({ preventScroll: true });
+            }
+            return;
+        }
+        const more = moreBtn();
+        if (more.parentNode !== el) el.insertBefore(more, say);
+        if (card) card.set(rows);
+    };
+    /** Follows the bar while the card is open (the capsule moves and grows): one box read a frame, and only then. */
+    let last = '';
+    /** Where the card's room ends at the top (under the top bar), looked up once an opening. */
+    let floor = 0;
+    /** Until when a scroll asked for by `open` may still be moving the bar. */
+    let settleUntil = 0;
+    const follow = (): void => {
+        frame = 0;
+        const more = moreEl;
+        if (!isOpen || !card || !more) return;
+        if (!more.isConnected || more.closest('[hidden]') !== null) return close(false);
+        const r = el.getBoundingClientRect();
+        // Gone from view (hidden, scrolled away), or no room left above it under the top bar: closed, never left
+        // floating where the bar is not.
+        const vh = document.documentElement.clientHeight || window.innerHeight;
+        if (r.width === 0) return close(false);
+        // While the page is still scrolling the bar into room (`open`), it is followed, not closed.
+        const settling = Date.now() < settleUntil;
+        if (!settling && (r.bottom < 0 || r.top > vh || r.top < floor + LIST_ROOM)) return close(false);
+        const a = more.getBoundingClientRect();
+        const key = `${r.left}|${r.top}|${r.width}|${a.left}|${a.width}|${window.innerHeight}`;
+        if (key !== last) {
+            last = key;
+            card.place(r, a, floor);
+        }
+        frame = requestAnimationFrame(follow);
+    };
+    /** `keys`: opened from the keyboard, so the focus goes to the first row's button; else to the card itself. */
+    function open(keys = false): void {
+        if (rows === null || isOpen) return;
+        if (!card) card = barList(listId, rows, () => close(true));
+        else card.set(rows);
+        isOpen = true;
+        const more = moreBtn();
+        more.setAttribute('aria-expanded', 'true');
+        more.setAttribute('aria-controls', listId);
+        el.dataset.open = 'yes';
+        document.body.append(card.el);
+        last = '';
+        // Followed only where there is a layout (a bar of no size at the start has none: nothing to follow).
+        const r = el.getBoundingClientRect();
+        floor = listFloor();
+        settleUntil = 0;
+        // The bar too near the top (the page scrolled down to the slide or the answer): it is brought to the middle
+        // first, so the card has room above it, then followed.
+        if (r.width > 0 && r.top < floor + LIST_ROOM + 120 && typeof el.scrollIntoView === 'function') {
+            const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+            el.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+            settleUntil = Date.now() + 800;
+        }
+        if (typeof requestAnimationFrame === 'function' && r.width > 0) follow();
+        document.addEventListener('pointerdown', onDown, true);
+        document.addEventListener('keydown', onKey, true);
+        document.addEventListener('focusin', onFocus, true);
+        (keys ? (card.first() ?? card.el) : card.el).focus({ preventScroll: true });
+    }
+    /** `focus`: the focus goes back to the button (it was in the card, or the close was asked for from it). */
+    function close(focus: boolean): void {
+        if (!isOpen) return;
+        isOpen = false;
+        const inside = card !== null && card.el.contains(document.activeElement);
+        const more = moreBtn();
+        more.setAttribute('aria-expanded', 'false');
+        more.removeAttribute('aria-controls');
+        delete el.dataset.open;
+        if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+        frame = 0;
+        document.removeEventListener('pointerdown', onDown, true);
+        document.removeEventListener('keydown', onKey, true);
+        document.removeEventListener('focusin', onFocus, true);
+        card?.el.remove();
+        if ((focus || inside) && more.isConnected) more.focus({ preventScroll: true });
+    }
+    const within = (n: EventTarget | null): boolean => n instanceof Node && (card?.el.contains(n) === true || moreEl?.contains(n) === true);
+    /** A press outside the card and the button closes it; the focus is not taken from where that press puts it. */
+    const onDown = (e: Event): void => {
+        if (!within(e.target)) close(false);
+    };
+    /** The focus gone elsewhere (a tab past the card, a field taken): the card is not left floating. */
+    const onFocus = (e: Event): void => {
+        if (!within(e.target)) close(false);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            close(true);
+            return;
+        }
+        const more = moreEl;
+        if (e.key !== 'Tab' || !card || !more) return;
+        // The card stands after the button for the keyboard, wherever it is in the page: back from its first control
+        // is the button; on from its last is what follows the button.
+        const stops = [...card.el.querySelectorAll<HTMLElement>('button')].filter(b => !b.hidden);
+        const at = document.activeElement;
+        if (e.shiftKey && (at === stops[0] || at === card.el)) {
+            e.preventDefault();
+            more.focus();
+        } else if (!e.shiftKey && at === stops[stops.length - 1]) {
+            e.preventDefault();
+            const next = after(more);
+            close(false);
+            (next ?? more).focus();
+        } else if (!e.shiftKey && at === more) {
+            e.preventDefault();
+            stops[0]?.focus();
+        }
     };
 
     function measure(): void {
@@ -287,6 +457,7 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         const own = el.getBoundingClientRect();
         if (own.width === 0 || own.height === 0) return;
         const hasLabel = !lab.hidden;
+        const withMore = moreEl !== null && moreEl.parentNode === el;
         const bad = (f: Fit): boolean => {
             el.dataset.fit = FITS[f];
             if (f === 3) return false;
@@ -296,13 +467,30 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
             // More than one line of words (a line is 15 px at 1.3), beside the gate.
             const wrapped = !gate.hidden && words.getBoundingClientRect().height > 26;
             const tight = !tray.hidden && tray.scrollWidth > tray.clientWidth + 1;
-            return over || wrapped || tight;
+            // Beside the list's button the state stays on one line.
+            const squeezed = withMore && words.getBoundingClientRect().height > 26;
+            return over || wrapped || tight || squeezed;
         };
-        const f = pickFit(bad, hasLabel);
+        // The list's button takes its room first: with its word where it fits (never beside the gate), else its icon.
+        let f: Fit;
+        if (!withMore) {
+            delete el.dataset.more;
+            f = pickFit(bad, hasLabel);
+        } else {
+            el.dataset.more = gate.hidden ? 'label' : 'icon';
+            f = pickFit(bad, hasLabel);
+            if (el.dataset.more === 'label' && f !== 0) {
+                el.dataset.more = 'icon';
+                const g = pickFit(bad, hasLabel);
+                if (g < f) f = g;
+                else el.dataset.more = 'label';
+            }
+        }
         el.dataset.fit = FITS[f];
         // The halftone lives in the free end, right of the last word or figure, when there are 44 px of it.
         let free = 0;
         let at = 0;
+        let end = 0;
         if (f !== 3) {
             const box = el.getBoundingClientRect();
             let right = zone.getBoundingClientRect().left;
@@ -310,13 +498,19 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
                 const r = n?.getBoundingClientRect();
                 if (r && r.width > 0) right = Math.max(right, r.right);
             }
-            free = box.right - 1.5 - (right + 18);
+            // Beside the list's button the halftone ends before it, never under it.
+            const pill = withMore ? moreEl!.getBoundingClientRect() : null;
+            end = pill && pill.width > 0 ? Math.round(box.right - pill.left + 8) : 0;
+            free = (end > 0 ? box.right - end : box.right - 1.5) - (right + 18);
             at = Math.round(right + 18 - box.left);
         }
-        // A custom property, never a style attribute of its own; dropped with the motif so no old width lingers.
+        // Custom properties, never a style attribute of its own; dropped with the motif so no old width lingers.
         if (free >= 44) el.style.setProperty('--motif-left', `${at}px`);
         else el.style.removeProperty('--motif-left');
+        if (free >= 44 && end > 0) el.style.setProperty('--motif-right', `${end}px`);
+        else el.style.removeProperty('--motif-right');
         el.dataset.motif = free >= 44 ? 'on' : 'off';
+        el.dataset.motifEnd = free >= 44 && end > 0 ? 'pill' : 'edge';
     }
     function fit(): void {
         if (gone) return;
@@ -354,9 +548,16 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
             said = '';
             say.textContent = '';
             el.hidden = true;
+            setRows(null);
+        },
+        get open() {
+            return isOpen;
         },
         destroy() {
             gone = true;
+            close(false);
+            card?.destroy();
+            card = null;
             if (typeof window !== 'undefined') window.removeEventListener('resize', onResize);
         },
     };

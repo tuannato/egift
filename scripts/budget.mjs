@@ -22,8 +22,9 @@ const LIMITS = {
     entryGzip: 140 * KB,
     // The heavy piece is what a gift's recipient waits for, in two files. The first holds the screens and the
     // libraries' own code: the part that grows with features. The second is the signing core, which only changes with
-    // the library. They stood at 133 kB, and 1287 kB together, when the limits were set.
-    heavyOwnGzip: 150 * KB,
+    // the library. They stood at 133 kB, and 1287 kB together, when the limits were set. The first was raised from 150
+    // to 153 kB (2026-12-02, approved by the owner) for the list behind the status bar.
+    heavyOwnGzip: 153 * KB,
     heavyGzip: 1310 * KB,
     // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
     // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
