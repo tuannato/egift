@@ -1139,3 +1139,43 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 .sent-opens { margin: 2px 0 0; }
 .timed-state:empty { display: none; }
 .timed-note { margin-bottom: 18px; }
+
+/* ---------- Another gift took the place of the one on screen: the figure counts to it ---------- */
+/* The line above the amount, with ⇄ in a small chip of the wrapper's accent. */
+.swap-note { display: flex; gap: 10px; align-items: flex-start; margin: 0; }
+.swap-chip {
+    flex: none; display: inline-grid; place-items: center; height: 24px; padding: 0 8px; margin-top: 1px; border-radius: 12px;
+    font: 700 14px / 1 var(--text); color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 30%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+/* The ring glows once just outside the block: it is clipped only well beyond it (where that can be said), so the
+   block keeps its size and the figure its place. */
+.amount-block.is-swapped { overflow: clip; overflow-clip-margin: 24px; }
+.sw-ring {
+    position: absolute; z-index: 3; inset: -8px -10px 0; border-radius: 14px; pointer-events: none; opacity: 0;
+    box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 14px 0 color-mix(in srgb, var(--accent) 60%, transparent), inset 0 0 22px -8px color-mix(in srgb, var(--accent) 55%, transparent);
+    animation: sw-ring 1000ms ease-out calc(400ms + var(--sw-dt, 0ms)) both;
+}
+@supports not (overflow-clip-margin: 1px) { .sw-ring { inset: 0; } }
+@keyframes sw-ring { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
+/* While it counts the real figure keeps its room and is not painted; the copy over it is. */
+.is-counting .amount-line > .amount:not(.sw-ov) { -webkit-text-fill-color: transparent; color: transparent; }
+.amount-line > .sw-ov { position: absolute; left: 0; bottom: 0; white-space: nowrap; pointer-events: none; }
+.sw-d::before { content: attr(data-ch); }
+/* An accent line sweeps under the figure, then fades away. */
+.is-swapped .amount-line > .amount:not(.sw-ov) { position: relative; }
+.is-swapped .amount-line > .amount:not(.sw-ov)::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -0.06em; height: 3px; border-radius: 2px; pointer-events: none;
+    background: var(--accent); box-shadow: 0 0 12px var(--accent); -webkit-text-fill-color: initial;
+    transform-origin: 0 50%; transform: scaleX(0); opacity: 0;
+    animation: sw-sweep 1600ms cubic-bezier(.2, .7, .25, 1) var(--sw-dt, 0ms) both;
+}
+@keyframes sw-sweep { 0% { transform: scaleX(0); opacity: 1; } 38% { transform: scaleX(1); opacity: 1; } 60% { opacity: 0.35; } 100% { transform: scaleX(1); opacity: 0; } }
+/* Reduced motion: the figure is the new one at once, the ring stands still for a moment, nothing sweeps. */
+.is-still .sw-ring { animation: sw-ring-still 1800ms linear var(--sw-dt, 0ms) both; }
+@keyframes sw-ring-still { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+.is-still .amount-line > .amount::after { content: none; }
+@media (prefers-reduced-motion: reduce) {
+    .sw-ring { animation: sw-ring-still 1800ms linear var(--sw-dt, 0ms) both; }
+    .is-swapped .amount-line > .amount::after { content: none; }
+}

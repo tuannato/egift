@@ -48,7 +48,7 @@ async function until(fn: () => boolean, ms = 20_000): Promise<void> {
 const submit = (): void => void $<HTMLFormElement>('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 function people(n: number, amount = '10'): void {
     $<HTMLButtonElement>('.people-toggle').click();
-    while (all('.people-row').length < n) $<HTMLButtonElement>('.people-add').click();
+    while (all('.people-row').length < n) $<HTMLButtonElement>('.people-inc').click();
     all<HTMLInputElement>('.people-amount').forEach(i => type(i, amount));
 }
 const mode = (which: 'each' | 'one'): HTMLButtonElement => $<HTMLButtonElement>(`.people-mode [data-mode="${which}"]`);
@@ -85,9 +85,9 @@ describe('the create step: up to 45 gifts, nine with a riddle', () => {
         await flush();
         people(2);
         riddleOn();
-        for (let i = 0; i < 12; i++) $<HTMLButtonElement>('.people-add').click();
+        for (let i = 0; i < 12; i++) $<HTMLButtonElement>('.people-inc').click();
         expect(all('.people-row').length).toBe(9);
-        expect($<HTMLButtonElement>('.people-add').disabled).toBe(true);
+        expect($<HTMLButtonElement>('.people-inc').disabled).toBe(true);
         expect($('.people-lead').textContent).toBe(t('people.lead', { max: 9 }));
         expect(visible($('.people-cap-note'))).toBe(true);
         expect($('.people-cap-note').textContent).toBe(t('people.riddle.max', { max: 9 }));
@@ -95,7 +95,7 @@ describe('the create step: up to 45 gifts, nine with a riddle', () => {
         const box = $<HTMLInputElement>('#f-riddle');
         box.checked = false;
         box.dispatchEvent(new Event('change', { bubbles: true }));
-        expect($<HTMLButtonElement>('.people-add').disabled).toBe(false);
+        expect($<HTMLButtonElement>('.people-inc').disabled).toBe(false);
         expect($('.people-cap-note').hidden).toBe(true);
         expect($('.people-lead').textContent).toBe(t('people.lead', { max: 45 }));
     });
@@ -133,7 +133,7 @@ describe('the create step: up to 45 gifts, nine with a riddle', () => {
         expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(false);
         // Rows put there behind the form's back (an old draft, a bug): the form refuses them.
         for (let i = 0; i < 9; i++) draft.people.push({ name: '', amount: '10', answer: '' });
-        $<HTMLButtonElement>('.people-add').disabled = false;
+        $<HTMLButtonElement>('.people-inc').disabled = false;
         type(all<HTMLInputElement>('.people-amount')[0]!, '10');
         expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(true);
         expect($('#f-why').textContent).toContain(t('people.riddle.remove', { max: 9, k: 3 }));

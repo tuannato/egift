@@ -47,7 +47,7 @@ const submit = (): void => void $<HTMLFormElement>('form').dispatchEvent(new Eve
 /** Open the table (two rows), add rows up to `n`, and fill each. */
 function people(rows: { name?: string; amount: string; answer?: string }[]): void {
     $<HTMLButtonElement>('.people-toggle').click();
-    while (all('.people-row').length < rows.length) $<HTMLButtonElement>('.people-add').click();
+    while (all('.people-row').length < rows.length) $<HTMLButtonElement>('.people-inc').click();
     while (all('.people-row').length > rows.length) all<HTMLButtonElement>('.people-remove').pop()!.click();
     rows.forEach((r, i) => {
         type(all<HTMLInputElement>('.people-name')[i]!, r.name ?? '');
@@ -109,9 +109,9 @@ describe('several people on the create step', () => {
         type(all<HTMLInputElement>('.people-amount')[1]!, '60');
         expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(false);
         // 45 at most without a riddle (owner, 2 Dec 2026; nine before), funded in payments of up to nine.
-        for (let i = 0; i < 50; i++) $<HTMLButtonElement>('.people-add').click();
+        for (let i = 0; i < 50; i++) $<HTMLButtonElement>('.people-inc').click();
         expect(all('.people-row').length).toBe(45);
-        expect($<HTMLButtonElement>('.people-add').disabled).toBe(true);
+        expect($<HTMLButtonElement>('.people-inc').disabled).toBe(true);
         expect($('.people-lead').textContent).toBe(t('people.lead', { max: 45 }));
         expect($('.people-pays').textContent).toBe(t('people.pays', { n: 45, k: 5 }));
         expect(newSecret).not.toHaveBeenCalled();
@@ -239,7 +239,7 @@ describe('several people on the create step', () => {
         box.checked = true;
         box.dispatchEvent(new Event('change', { bubbles: true }));
         expect($('.fee-note').textContent).toBe(t('people.fee.on', { total: xec(5_000n + takeFeeEstimate(false) * 2n), n: 2, fee: xec(takeFeeEstimate(false) * 2n) }));
-        $<HTMLButtonElement>('.people-add').click();
+        $<HTMLButtonElement>('.people-inc').click();
         expect(label()).toContain(xec(takeFeeEstimate(false) * 3n));
         // With a token each, the larger fee, three times.
         $<HTMLButtonElement>('.opt-btn[data-opt="token"]').click();

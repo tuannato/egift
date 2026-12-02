@@ -652,7 +652,32 @@ html { touch-action: pan-x pan-y; }
 @media (hover: hover) {
     .people-toggle:hover, .people-remove:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 }
-.people-add { justify-self: start; }
+/* The rows, past six, sit in a box of their own height that scrolls: the create step does not grow with them. Its
+   scroll hands on to the page at its ends (no `overscroll-behavior: contain`, which holds the page still on iOS). */
+.people-rows--scroll {
+    max-height: calc(5.5 * (46px + 14px)); overflow-y: auto;
+    position: relative; padding: 4px 4px 4px 2px;
+    border-block: 1px solid var(--line); scrollbar-gutter: stable;
+}
+/* How many gifts: the number with its steps, where the add button was, and a line on what it comes to. */
+.people-countbar { display: grid; gap: 8px; padding-top: 4px; }
+.people-countbar > .label { margin: 0; }
+.people-countbar .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.people-count-line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 6px; }
+.people-count-grp { flex: none; display: flex; align-items: center; gap: 4px; }
+.people-countbar .people-step { flex: none; width: 48px; min-width: 48px; height: 48px; min-height: 48px; padding: 0; font-size: 22px; font-weight: 500; line-height: 1; }
+.people-countbar .people-count { width: 56px; min-width: 0; height: 48px; min-height: 48px; padding: 0 4px; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; }
+.people-countbar .people-count--pending { box-shadow: inset 0 0 0 2px var(--warn); }
+.people-count-sum { flex: 1 1 120px; min-width: 0; font: 500 13.5px / 1.4 var(--text); color: var(--dim); }
+.people-countbar .field-msg { margin: 0; }
+.people-ask { display: grid; gap: 10px; padding: 12px; border-radius: min(12px, var(--r-field, 12px)); background: var(--raise); box-shadow: inset 3px 0 0 var(--warn), inset 0 0 0 1px var(--line); }
+.people-ask[hidden] { display: none; }
+.people-ask-text { margin: 0; font: 500 14px / 1.45 var(--text); color: var(--ink); overflow-wrap: anywhere; }
+.people-ask-line { display: block; }
+.people-ask-line + .people-ask-line { margin-top: 4px; }
+.people-ask-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.people-ask-btns .btn { flex: 1 1 auto; width: auto; min-height: 46px; padding: 6px 14px; font-size: 14px; }
+.people-ask .people-drop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
 .people .input--bad { box-shadow: inset 0 0 0 2px var(--danger); }
 /* Plain help under the switch, not a warning: the warning has its own box. */
 .people-one .check-why { display: block; color: var(--dim); font-size: 13px; }

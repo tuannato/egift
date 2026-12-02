@@ -45,6 +45,11 @@ export interface PeopleBlock {
     sync(o: { riddleOn: boolean; working: boolean; badAmounts: ReadonlySet<number>; badAnswers: ReadonlySet<number>; tried?: boolean; shared?: string }): void;
 }
 
+/** The fewest gifts the count may be set to (a row can still be taken off by its own ×, down to one). */
+const COUNT_MIN = 2;
+/** Above this many rows, the rows sit in a box of their own height that scrolls, so the create step does not grow. */
+const SCROLL_FROM = 6;
+
 /** An amount as the page writes it into a box: plain digits, which read one way only. */
 const plain = (sats: bigint): string => String(sats / 100n) + (sats % 100n === 0n ? '' : '.' + String(sats % 100n).padStart(2, '0'));
 
@@ -60,7 +65,6 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     /** What the box of the total says under it is about a figure typed into it that could not be shared out. */
     let typedBad = false;
     const list = h('div', { class: 'people-rows' });
-    const add = h('button', { type: 'button', class: 'btn btn-secondary btn-small people-add' }, t('people.add'));
 
     // ---- A link each, or one link for all: a switch of two parts ----
     const part = (one: boolean): HTMLButtonElement =>
@@ -113,7 +117,32 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     const capNote = h('p', { class: 'note people-cap-note', hidden: true }, t('people.riddle.max', { max: REQUEST_MAX }));
     // More than nine: funded in several payments of up to nine, said as soon as it is so.
     const paysNote = h('p', { class: 'note people-pays', hidden: true });
-    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, totalBlock, lead, list, add, capNote, paysNote, oneOpen, oneStatus, sameWarn);
+
+    // ---- How many gifts: a number under the rows, with a step down and a step up ----
+    // Typed, it is taken when the box is left (or Enter, or Done), never on each key: "1" on the way to "12" does not
+    // drop ten rows. A smaller number that would drop rows with something typed in them asks first.
+    const count = h('input', { id: 'f-count', class: 'input mono people-count', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', enterkeyhint: 'done', maxlength: '3', autocomplete: 'off', 'aria-describedby': 'f-count-msg f-count-sum' });
+    const dec = h('button', { type: 'button', class: 'btn btn-secondary btn-small people-step people-dec', 'aria-label': t('people.count.dec'), 'aria-controls': 'f-count' }, h('span', { 'aria-hidden': 'true' }, '−'));
+    const inc = h('button', { type: 'button', class: 'btn btn-secondary btn-small people-step people-inc', 'aria-label': t('people.count.inc'), 'aria-controls': 'f-count' }, h('span', { 'aria-hidden': 'true' }, '+'));
+    const countSum = h('span', { id: 'f-count-sum', class: 'people-count-sum' });
+    const countMsg = h('p', { id: 'f-count-msg', class: 'field-msg people-count-msg', role: 'status', 'aria-live': 'polite' });
+    // After − or +: the new count, said once to a screen reader (the line beside the box changes with every amount typed,
+    // so it is not a live region itself).
+    const countSaid = h('span', { class: 'sr-only', 'aria-live': 'polite' });
+    const askText = h('p', { id: 'f-count-ask', class: 'people-ask-text' });
+    const dropBtn = h('button', { type: 'button', class: 'btn btn-secondary btn-small people-drop' });
+    const keepBtn = h('button', { type: 'button', class: 'btn btn-secondary btn-small people-keep' });
+    const ask = h('div', { class: 'people-ask', role: 'alertdialog', 'aria-labelledby': 'f-count-ask', hidden: true }, askText, h('div', { class: 'people-ask-btns' }, dropBtn, keepBtn));
+    const countBar = h(
+        'div',
+        { class: 'people-countbar' },
+        h('label', { class: 'label', for: 'f-count' }, t('people.count.label')),
+        h('div', { class: 'people-count-line' }, h('div', { class: 'people-count-grp' }, dec, count, inc), countSum),
+        countMsg,
+        countSaid,
+        ask,
+    );
+    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, totalBlock, lead, list, countBar, capNote, paysNote, oneOpen, oneStatus, sameWarn);
     /** The most rows: nine with a riddle, else 45. */
     const most = (): number => (riddleOn ? REQUEST_MAX : GIFTS_MAX);
     const mark = h('span', { class: 'people-mark', 'aria-hidden': 'true' }, draft.peopleOpen ? '−' : '+');
@@ -178,6 +207,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             const was = sum();
             const how = draft.split;
             draft.people.splice(i, 1);
+            clampSaid = '';
             // Held at one amount: what the rows held before loses this row too, and is a split of nothing any more.
             if (draft.peopleWas !== null) draft.peopleWas = { amounts: draft.peopleWas.amounts.filter((_, j) => j !== i), split: null };
             if (how !== null && !fixed() && !share(was, how)) draft.split = null;
@@ -204,13 +234,27 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         return h('div', { class: 'people-row', 'data-i': String(i) }, name, amountBox, remove, answerBox);
     }
     function paintRows(): void {
+        // Drawn again: where the box of rows was scrolled to stays (a removed row does not throw the giver to the top).
+        const top = list.scrollTop;
         rowParts = [];
         list.replaceChildren(...draft.people.map(row));
+        list.scrollTop = top;
+        // Whatever a pending question was about, the rows it named may be other rows now: it is not asked any more.
+        closeAsk(false);
         paintState();
     }
-    function paintState(bad: ReadonlySet<number> = new Set(), badAnswers: ReadonlySet<number> = new Set()): void {
+    /** The first row marked wrong when Create was pressed, last time it was looked at: the box scrolls to it once. */
+    let firstBadSeen = -1;
+    /** The last paint scrolled the box to a wrong row. */
+    let badScrolled = false;
+    /** What was last said to be wrong (`sync`): a repaint from inside keeps it until the next word from outside. */
+    let lastBad: ReadonlySet<number> = new Set();
+    let lastBadAnswers: ReadonlySet<number> = new Set();
+    function paintState(bad: ReadonlySet<number> = lastBad, badAnswers: ReadonlySet<number> = lastBadAnswers): void {
+        lastBad = bad;
+        lastBadAnswers = badAnswers;
         const n = draft.people.length;
-        add.disabled = working || n >= most();
+        paintCount(n);
         lead.textContent = t('people.lead', { max: most() });
         // Off because of the riddle (not because 45 is the most there is): said why, under the button.
         capNote.hidden = !(riddleOn && n >= REQUEST_MAX);
@@ -253,6 +297,45 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             answerBox.hidden = !riddleOn || n < 2;
             answer.classList.toggle('input--bad', badAnswers.has(i) && (tried || touched.has(draft.people[i]!)));
         });
+        // Create was pressed and a row is wrong: that row is brought into the box's view, once (not again while the
+        // giver scrolls or types elsewhere). Only the box scrolls here: the page is the reason line's to move.
+        const shownBad = [...bad, ...(riddleOn && n >= 2 ? [...badAnswers].filter(i => tried || touched.has(draft.people[i]!)) : [])];
+        const first = tried && shownBad.length > 0 ? Math.min(...shownBad) : -1;
+        if (first !== firstBadSeen) {
+            firstBadSeen = first;
+            const r = list.children[first] as HTMLElement | undefined;
+            if (r !== undefined && list.classList.contains('people-rows--scroll')) {
+                const at = r.offsetTop; // the box is the row's offset parent (it is positioned)
+                if (at < list.scrollTop || at + r.offsetHeight > list.scrollTop + list.clientHeight) {
+                    list.scrollTop = Math.max(0, at - 8);
+                    badScrolled = true;
+                }
+            }
+        }
+    }
+    /** The count box, its steps, the line beside it and what is said under it. */
+    function paintCount(n: number): void {
+        const max = most();
+        list.classList.toggle('people-rows--scroll', n > SCROLL_FROM);
+        // While a smaller number waits for its answer, the box shows that number; while it is typed in, it is the giver's.
+        if (pending !== null) count.value = String(pending);
+        else if (!editing) count.value = String(n);
+        count.classList.toggle('people-count--pending', pending !== null);
+        count.disabled = working;
+        const at = pending ?? n;
+        dec.disabled = working || at <= COUNT_MIN;
+        inc.disabled = working || at >= max;
+        dropBtn.disabled = working;
+        keepBtn.disabled = working;
+        const s = sum();
+        const lang = getLang();
+        countSum.textContent =
+            n < 2 ? '' : s === 0n || fixed() ? t('people.count.sum', { n }) : t(draft.split === 'even' ? 'people.count.sum.even' : draft.split === 'random' ? 'people.count.sum.random' : 'people.count.sum.typed', { n, total: formatXec(s, lang) });
+        // Why the number is not what was typed, else (quietly) that the most there is has been reached. The most a
+        // riddle allows is said under the rows already (`capNote`).
+        const say = clampSaid !== '' ? clampSaid : !riddleOn && n >= GIFTS_MAX ? t('people.count.max', { max: GIFTS_MAX }) : '';
+        // A live region: written only when what it says changes, so it is not read again on every repaint.
+        if (countMsg.textContent !== say) countMsg.textContent = say;
     }
     function setOne(one: boolean): void {
         if (working || draft.oneLink === one) return;
@@ -311,21 +394,219 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         opts.onChange();
         if (draft.peopleOpen) (list.querySelector('.people-name') as HTMLInputElement | null)?.focus();
     });
-    add.addEventListener('click', () => {
-        if (draft.people.length >= most()) return;
-        // Still an untouched split: the same total is shared out again, the same way, with the new row in it.
-        // Once a row was typed by hand, a new row comes empty and the total follows the rows.
+    // ---- The count ----
+    /** The number the box shows while the question about dropping rows waits; null when nothing is asked. */
+    let pending: number | null = null;
+    /** Why the number last asked for is not what was typed (clamped), said under the box until the count moves again. */
+    let clampSaid = '';
+    /** Something is being typed in the count box and not taken yet: the box is the giver's, not repainted. */
+    let editing = false;
+    /** Something typed in a row that would be lost with it: a name, an answer, or an amount typed by hand. */
+    const typedIn = (p: Person): boolean => p.name.trim() !== '' || p.answer.trim() !== '' || (draft.split === null && !fixed() && p.amount.trim() !== '');
+    /** Make it `target` rows (already within the limits): rows added or taken off at the end, nothing asked. */
+    function setRows(target: number): void {
+        const n = draft.people.length;
+        if (target === n) return;
+        // Still an untouched split: the same total is shared out again, the same way, over the rows there will be.
+        // Once a row was typed by hand, new rows come empty and the total follows the rows.
         const was = sum();
         const how = draft.split;
-        const held = draft.peopleWas !== null ? plain(FLOOR_SATS) : '';
-        draft.people.push({ name: '', amount: held, answer: '' });
-        // Held at one amount: the new row held nothing before, and will be empty when the rows are let go.
-        if (draft.peopleWas !== null) draft.peopleWas = { amounts: [...draft.peopleWas.amounts, ''], split: null };
-        else if (how !== null && !share(was, how)) draft.split = null;
+        // The rows on screen are the rows kept, one node each: only then are rows added or taken off one by one.
+        const aligned = rowParts.length === n && list.childElementCount === n;
+        if (target > n) {
+            const held = draft.peopleWas !== null ? plain(FLOOR_SATS) : '';
+            for (let i = n; i < target; i++) draft.people.push({ name: '', amount: held, answer: '' });
+            // Held at one amount: the new rows held nothing before, and will be empty when the rows are let go.
+            if (draft.peopleWas !== null) draft.peopleWas = { amounts: [...draft.peopleWas.amounts, ...new Array<string>(target - n).fill('')], split: null };
+        } else {
+            draft.people.splice(target);
+            if (draft.peopleWas !== null) draft.peopleWas = { amounts: draft.peopleWas.amounts.slice(0, target), split: null };
+        }
+        if (how !== null && !fixed() && !share(was, how)) draft.split = null;
         totalSays();
-        paintRows();
+        // One node per row added or taken off; every row is drawn again only if the screen and the rows disagree.
+        if (aligned) {
+            if (target > n) for (let i = n; i < target; i++) list.append(row(draft.people[i]!, i));
+            else {
+                while (list.childElementCount > target) list.lastElementChild!.remove();
+                rowParts.length = target;
+            }
+            badScrolled = false;
+            paintState();
+            // The new rows are in view in the box (once it is a box that scrolls, which the paint just made it), unless
+            // the same paint brought a wrong row into view: that one is what the giver must see.
+            if (target > n && !badScrolled && list.classList.contains('people-rows--scroll')) list.scrollTop = list.scrollHeight;
+        } else paintRows();
         opts.onChange();
-        (list.lastElementChild?.querySelector('.people-name') as HTMLInputElement | null)?.focus();
+    }
+    /** Ask for `target` rows: within the limits (said why when not), and asked first when typed rows would go. */
+    function askRows(target: number, clampWhy = '', stay: HTMLButtonElement | null = null): void {
+        if (working) return;
+        // A step pressed while the question waits: the question is asked again about the new number, in place.
+        if (stay === null || pending === null) closeAsk(false);
+        clampSaid = clampWhy;
+        const n = draft.people.length;
+        const said = question(target);
+        if (said !== null) {
+            const opening = pending === null;
+            pending = target;
+            const k = n - target;
+            // Each sentence on a line of its own: a list of names has no full stop to end it in every language.
+            askText.replaceChildren(...said.map(x => h('span', { class: 'people-ask-line' }, x)));
+            dropBtn.textContent = k === 1 ? t('people.count.drop.one') : t('people.count.drop', { k });
+            keepBtn.textContent = t('people.count.keep', { n });
+            ask.hidden = false;
+            paintState();
+            // The safe choice has the focus when the question comes up: Enter or Space by habit keeps the rows. A step
+            // pressed while it waits keeps the focus where it is (the question changes under it).
+            if (opening || stay === null) keepBtn.focus();
+            else if (stay.disabled) count.focus();
+            return;
+        }
+        if (pending !== null) closeAsk(false);
+        setRows(target);
+        // The box says the number there is now (it may differ from what was typed).
+        count.value = String(draft.people.length);
+        if (target === n) paintState();
+    }
+    /**
+     * What to ask before the count goes down to `target`, read from the rows as they are now; null when nothing typed
+     * would be lost. Names are listed; amounts or answers typed in the same rows are said too; and when the rows were
+     * typed by hand (so the total follows them), the total that would be left.
+     */
+    function question(target: number): string[] | null {
+        const n = draft.people.length;
+        const lost = draft.people.slice(target).filter(typedIn);
+        if (target >= n || lost.length === 0) return null;
+        const k = n - target;
+        const one = k === 1;
+        const names = lost.map(p => p.name.trim()).filter(x => x !== '');
+        const shown = names.length > 4 ? names.slice(0, 4).join(', ') + ', …' : names.join(', ');
+        const otherTyped = lost.some(p => p.answer.trim() !== '' || (draft.split === null && !fixed() && p.amount.trim() !== ''));
+        const parts = [
+            names.length > 0
+                ? t(one ? 'people.count.ask.names.one' : 'people.count.ask.names', { k, a: target + 1, b: n, names: shown })
+                : t(one ? 'people.count.ask.typed.one' : 'people.count.ask.typed', { k, a: target + 1, b: n }),
+        ];
+        if (names.length > 0 && otherTyped) parts.push(t('people.count.ask.more'));
+        if (draft.split === null && !fixed()) {
+            const left = draft.people.slice(0, target).reduce((a, p) => a + (parseXec(p.amount.trim()) ?? 0n), 0n);
+            parts.push(t('people.count.ask.total', { total: formatXec(left, getLang()) }));
+        }
+        return parts;
+    }
+    /** Put the question away; `refocus`: the caret goes back to the count box. */
+    function closeAsk(refocus: boolean): void {
+        if (pending === null && ask.hidden) return;
+        pending = null;
+        ask.hidden = true;
+        count.value = String(draft.people.length);
+        if (refocus) count.focus();
+    }
+    /** What was typed in the count box, taken: empty is the number there was; out of the limits is brought into them. */
+    function takeTyped(): void {
+        editing = false;
+        const raw = count.value.replace(/[^0-9]/g, '');
+        // Typed while a question waits: the question goes, and what was typed is what counts.
+        closeAsk(false);
+        const n = draft.people.length;
+        if (raw === '') {
+            count.value = String(n);
+            return;
+        }
+        const v = Number(raw);
+        const max = most();
+        // The same reason twice is said twice: the live line is emptied first.
+        if (v > max || v < COUNT_MIN) {
+            clampSaid = '';
+            countMsg.textContent = '';
+        }
+        if (v > max) return askRows(max, t(riddleOn ? 'people.count.clamp.riddle' : 'people.count.clamp.max', { max }));
+        if (v < COUNT_MIN) return askRows(COUNT_MIN, t('people.count.clamp.min', { min: COUNT_MIN }));
+        if (v === n) {
+            count.value = String(n);
+            return;
+        }
+        askRows(v);
+    }
+    // Only digits go in; the number is taken when the box is left, or with Enter (which would otherwise send the form).
+    count.addEventListener('input', () => {
+        editing = true;
+        const d = count.value.replace(/[^0-9]/g, '');
+        if (d !== count.value) count.value = d;
+    });
+    // Taken once: a change that comes after Enter (the box loses the focus to the question) finds it already taken. A
+    // value put in without any typing (autofill) is still taken, as it differs from the number the box stands for.
+    count.addEventListener('change', () => {
+        if (editing || count.value !== String(pending ?? draft.people.length)) takeTyped();
+    });
+    // Left with nothing new in it (no change): the box shows the rows there are again.
+    count.addEventListener('blur', () => {
+        if (editing) takeTyped();
+    });
+    count.addEventListener('keydown', e => {
+        // Escape with a question waiting keeps the rows, from the box as from the question.
+        if (e.key === 'Escape' && pending !== null) {
+            e.preventDefault();
+            editing = false;
+            keepBtn.click();
+            return;
+        }
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        takeTyped();
+    });
+    /** Say the count there is now, once, after a step (not when a question was asked instead). */
+    const sayCount = (): void => {
+        if (pending !== null) return;
+        countSaid.textContent = t('people.count.sum', { n: draft.people.length });
+    };
+    dec.addEventListener('click', () => {
+        const n = pending ?? draft.people.length;
+        if (working || n <= COUNT_MIN) return;
+        askRows(n - 1, '', pending !== null ? dec : null);
+        sayCount();
+    });
+    inc.addEventListener('click', () => {
+        const n = draft.people.length;
+        if (working) return;
+        // A question waits: one more than the number asked about, and back at the rows there are, nothing is dropped.
+        if (pending !== null) {
+            if (pending + 1 >= n) {
+                closeAsk(false);
+                clampSaid = '';
+                paintState();
+            } else askRows(pending + 1, '', inc);
+            return;
+        }
+        if (n >= most()) return;
+        askRows(n + 1);
+        sayCount();
+    });
+    dropBtn.addEventListener('click', () => {
+        if (working || pending === null) return;
+        // Something typed in the rows since the question was put (a name in a row that would go): asked again, as it now is.
+        const now = question(pending);
+        if (now !== null && now.join('') !== askText.textContent) {
+            askRows(pending, clampSaid);
+            return;
+        }
+        const target = pending;
+        pending = null;
+        ask.hidden = true;
+        setRows(target);
+        count.value = String(draft.people.length);
+        count.focus();
+    });
+    keepBtn.addEventListener('click', () => {
+        closeAsk(true);
+        clampSaid = '';
+        paintState();
+    });
+    ask.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        keepBtn.click();
     });
     paintRows();
 

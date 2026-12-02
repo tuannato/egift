@@ -16,7 +16,7 @@ import type { RibbonShape } from '../ribbon';
 import { qrPanel } from './qr';
 import { plate } from '../plate';
 import { layout, enter, fold } from '../layout';
-import { amountBlock, sealedBlock, shortId } from '../amount';
+import { amountBlock, sealedBlock, shortId, swapAmount } from '../amount';
 import { explorerRef } from '../explorer';
 import { tick } from '../stopwatch';
 import { cue, score } from '../sound';
@@ -1697,6 +1697,11 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     let netFor: string | null = null;
     let firstApply = true;
     let revealPlayed = opened; // the reveal moment plays once, and not again after a language switch
+    /** When the switched-in figure began to count (`swapAmount`): it plays once, from then on. */
+    let swapAt: number | undefined;
+    /** (a) Shown in place of a gift taken from under the person: "take it home" waits a second from the switch, so a
+     *  press meant for the gift that was there does not land on this one. */
+    const heldUntil = carry?.notice === true ? performance.now() + 1000 : 0;
     let disposed = false;
     let seq = 0;
 
@@ -1961,6 +1966,15 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         };
     }
 
+    /** The take button, off until the second after a switch is over (`heldUntil`), then as the tokens allow. */
+    function held(b: HTMLButtonElement): HTMLButtonElement {
+        const wait = heldUntil - performance.now();
+        if (wait > 0)
+            setTimeout(() => {
+                if (b.isConnected && !disposed) b.disabled = !tokensReady;
+            }, wait);
+        return b;
+    }
     function actions(): HTMLElement {
         const btn = (kind: PanelKind, label: string, cls: string, off: boolean) =>
             h(
@@ -1984,7 +1998,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         return h(
             'div',
             { class: 'btn-col actions' },
-            panel === 'take' ? null : btn('take', t('pkg.take'), 'btn-primary', !tokensReady),
+            panel === 'take' ? null : held(btn('take', t('pkg.take'), 'btn-primary', !tokensReady || performance.now() < heldUntil)),
             // While the QR is on show the same button puts it away, and says so.
             panel === 'qr' ? btn('qr', t('link.qr.hide'), 'btn-quiet btn-back', false) : btn('qr', t('pkg.qr'), 'btn-quiet', false),
         );
@@ -2112,7 +2126,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         }
         const gift = h('div', { class: 'gift' });
         // Not the gift that was on screen a moment ago: said, with what this one holds.
-        if (carry?.notice === true || carry?.auto !== undefined) gift.append(h('p', { class: 'strong', role: 'status' }, t('pkg.many.switched', { amount: formatXec(s.xecSats, lang) })));
+        if (carry?.notice === true || carry?.auto !== undefined)
+            gift.append(h('p', { class: 'strong swap-note', role: 'status' }, h('span', { class: 'swap-chip', 'aria-hidden': 'true' }, '⇄'), h('span', null, t('pkg.many.switched', { amount: formatXec(s.xecSats, lang) }))));
         // A gift that is a token: the package holds only the least XEC, there to pay the way home. Then the
         // token leads and the XEC is the small print. Read from the chain alone; the link says nothing of it.
         const lead = s.hasToken && s.xecSats <= FLOOR_SATS ? (tokensReady ? tokens.find(tk => tk.tokenId === chosen() && tk.origin === 'giver') : null) : undefined;
@@ -2121,6 +2136,14 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 ? amountBlock({ text: formatXec(s.xecSats, lang), label: t('gift.amount.label'), address: place.address, refLabel: t('gift.ref.label'), reveal: animate })
                 : amountBlock({ text: formatXec(s.xecSats, lang), label: t('gift.amount.fee'), address: place.address, refLabel: t('gift.ref.label'), size: 'small' });
         gift.append(amt);
+        // (a) Another gift took the place of the one on screen: its figure counts from the one that was there. Once
+        // per screen; drawn again during it (a read, the tokens), it carries on from where it was.
+        if (carry?.notice === true && carry.from !== undefined && lead === undefined) {
+            // The first drawing starts at the very figure that was there; a later one carries on from the time gone by.
+            const elapsed = swapAt === undefined ? 0 : performance.now() - swapAt;
+            swapAt ??= performance.now();
+            swapAmount(amt, carry.from, s.xecSats, v => formatXec(v, lang), elapsed);
+        }
         if (!s.allFinal) gift.append(h('p', { class: 'note unfinal' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', null, t('pkg.unfinal'))));
         if (s.hasToken && !tokensReady) gift.append(h('p', { class: 'note token' }, t('pkg.tok.loading')));
         else if (s.hasToken) {
@@ -2324,6 +2347,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 draft: takeDraft(place.address),
                 // The amount was on screen: the next one's is said with the switch.
                 notice: revealed && state?.kind === 'funded',
+                // The figure that was on screen, for the new one to count from.
+                ...(revealed && state?.kind === 'funded' ? { from: state.xecSats } : {}),
             });
             void seenTaken(grp, gi, now).then(r => {
                 if (disposed || r === 'moved') return;

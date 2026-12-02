@@ -83,3 +83,65 @@ export function sealedBlock(o: { label: string; address: string; refLabel: strin
         h('p', { class: 'amount-ref' }, h('span', { class: 'amount-seal', 'aria-hidden': 'true' }, noteSvg(o.address)), h('span', { class: 'amount-ref-label' }, o.refLabel), explorerRef('address', o.address, shortId(o.address))),
     );
 }
+
+/** How long the figure counts from the amount that was on screen to the new one, and how long the whole moment lasts. */
+export const SWAP_COUNT_MS = 600;
+export const SWAP_MS = 1800;
+
+/**
+ * Another gift of the same link took the place of the one on screen (`switch.ts`): the figure counts from the amount
+ * that was shown to this one, an accent line sweeps under it and the block's ring glows once. For show only: the
+ * real `.amount` holds the new figure from the first frame (and is what a screen reader reads, with the notice above);
+ * the counting digits are painted from attributes in an `aria-hidden` copy laid over it, and the real figure keeps
+ * the layout, so nothing moves around it. `fmt` is the page's own spelling of an amount in its language. `elapsed`:
+ * the moment is already that far along (the screen was drawn again during it). With reduced motion the figure is the
+ * new one at once and the ring stands still for a moment. The count only ever ends on the real figure: the copy is
+ * removed, never written into the page as text.
+ */
+export function swapAmount(block: HTMLElement, from: bigint, to: bigint, fmt: (sats: bigint) => string, elapsed = 0): void {
+    const fig = block.querySelector<HTMLElement>('.amount');
+    const line = block.querySelector<HTMLElement>('.amount-line');
+    if (!fig || !line || elapsed >= SWAP_MS) return;
+    block.classList.add('is-swapped');
+    block.style.setProperty('--sw-dt', `${-Math.round(elapsed)}ms`);
+    block.append(h('span', { class: 'sw-ring', 'aria-hidden': 'true' }));
+    const still = prefersReducedMotion();
+    if (still) block.classList.add('is-still');
+    const left = SWAP_COUNT_MS - elapsed;
+    if (still || from === to || left <= 0 || typeof requestAnimationFrame !== 'function') return;
+    const ov = h('span', { class: 'amount sw-ov', 'aria-hidden': 'true' });
+    line.append(ov);
+    block.classList.add('is-counting');
+    const least = figureWidth(fig.textContent ?? '');
+    let shown = '';
+    const paint = (text: string): void => {
+        if (text === shown) return;
+        shown = text;
+        // As wide as the figure it lands on, or narrower: a longer figure on the way is drawn smaller, never wider.
+        ov.style.setProperty('--chars', String(Math.max(least, figureWidth(text))));
+        const cells = [...text].map(ch => h('span', { class: ch >= '0' && ch <= '9' ? 'sw-d' : 'sep sw-d', 'data-ch': ch }));
+        ov.replaceChildren(...cells);
+    };
+    const span = Number(to - from);
+    const start = performance.now() - elapsed;
+    let done = false;
+    const finish = (): void => {
+        if (done) return;
+        done = true;
+        ov.remove();
+        block.classList.remove('is-counting');
+    };
+    const frame = (now: number): void => {
+        // The screen was drawn again or left: this copy is gone with its block, and nothing more is painted.
+        if (done || !block.isConnected) return finish();
+        const p = Math.min(1, Math.max(0, (now - start) / SWAP_COUNT_MS));
+        if (p >= 1) return finish();
+        const e = 1 - Math.pow(1 - p, 3);
+        paint(fmt(from + BigInt(Math.round(span * e))));
+        requestAnimationFrame(frame);
+    };
+    paint(fmt(from + BigInt(Math.round(span * (1 - Math.pow(1 - Math.min(1, elapsed / SWAP_COUNT_MS), 3))))));
+    requestAnimationFrame(frame);
+    // A tab in the background gets no frames: the real figure is shown in any case once the count's time is up.
+    setTimeout(finish, left + 100);
+}

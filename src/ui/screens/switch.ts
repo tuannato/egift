@@ -30,6 +30,8 @@ export interface Carry {
     readonly draft?: string;
     /** (a) The amount had been on screen: it is said that this is another gift, with its amount. */
     readonly notice?: boolean;
+    /** (a) The amount that was on screen (sats): the new figure counts from it (`swapAmount`). */
+    readonly from?: bigint;
     /** (b) Take it home at once to this address with this token (null: XEC only). */
     readonly auto?: { readonly to: string; readonly asked: string | null };
 }

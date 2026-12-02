@@ -61,7 +61,7 @@ async function several(amount = '1000'): Promise<void> {
 }
 /** Rows up to `rows.length`, each filled. An amount left out keeps what the split gave the row. */
 function fill(rows: { name?: string; amount?: string; answer?: string }[]): void {
-    while (all('.people-row').length < rows.length) $<HTMLButtonElement>('.people-add').click();
+    while (all('.people-row').length < rows.length) $<HTMLButtonElement>('.people-inc').click();
     rows.forEach((r, i) => {
         if (r.name !== undefined) type(all<HTMLInputElement>('.people-name')[i]!, r.name);
         if (r.amount !== undefined) type(all<HTMLInputElement>('.people-amount')[i]!, r.amount);
@@ -701,7 +701,7 @@ describe('a total and a split', () => {
         expect(body.indexOf($('.people-total-block'))).toBeLessThan(body.indexOf($('.people-rows')));
         holds();
         // What does not divide goes to the first rows, one XEC at a time.
-        $<HTMLButtonElement>('.people-add').click();
+        $<HTMLButtonElement>('.people-inc').click();
         expect(amounts()).toEqual(['334', '333', '333']);
         holds();
         // The fee the giver covers stays on top of the total, and the note says what will be paid.
@@ -739,7 +739,7 @@ describe('a total and a split', () => {
 
     it('the total is always the sum of the rows: a total typed is shared out at once, a row typed moves the total, one that cannot be shared out says why', async () => {
         await several('1000');
-        $<HTMLButtonElement>('.people-add').click();
+        $<HTMLButtonElement>('.people-inc').click();
         const total = totalBox();
         // A total typed: an even split at once, and the box is left as it was typed.
         total.focus();
@@ -821,7 +821,7 @@ describe('a total and a split', () => {
         }
         expect(draws.size).toBeGreaterThan(6);
         // Still an untouched split: a new row, or one row fewer, and the same total is drawn again the same way.
-        $<HTMLButtonElement>('.people-add').click();
+        $<HTMLButtonElement>('.people-inc').click();
         expect(amounts().length).toBe(6);
         expect(amounts().every(a => sats(a) >= FLOOR_SATS)).toBe(true);
         expect(totalBox().value).toBe('1000');
@@ -842,7 +842,7 @@ describe('a total and a split', () => {
         type(all<HTMLInputElement>('.people-amount')[2]!, '66');
         expect(draft.split).toBeNull();
         expect(totalBox().value).toBe('733');
-        $<HTMLButtonElement>('.people-add').click();
+        $<HTMLButtonElement>('.people-inc').click();
         expect(amounts()).toEqual(['334', '333', '66', '']);
         expect(totalBox().value).toBe('733');
         all<HTMLButtonElement>('.people-remove')[0]!.click();
@@ -858,7 +858,7 @@ describe('a total and a split', () => {
         type($<HTMLInputElement>('#f-amount'), '40');
         opt('people').click();
         expect(amounts()).toEqual(['20', '20']);
-        for (let i = 0; i < 7; i++) $<HTMLButtonElement>('.people-add').click();
+        for (let i = 0; i < 7; i++) $<HTMLButtonElement>('.people-inc').click();
         // The split stopped being kept when it could no longer go round: four rows of ten, then empty ones.
         expect(amounts().slice(0, 4)).toEqual(['10', '10', '10', '10']);
         expect(amounts().slice(4)).toEqual(['', '', '', '', '']);
@@ -874,7 +874,7 @@ describe('a total and a split', () => {
 
     it('gifts that are only a token: every row is held at the least amount, and the total and the split step aside', async () => {
         await several('1000');
-        $<HTMLButtonElement>('.people-add').click();
+        $<HTMLButtonElement>('.people-inc').click();
         type(all<HTMLInputElement>('.people-amount')[0]!, '400');
         expect(amounts()).toEqual(['400', '333', '333']);
         opt('token').click();
@@ -890,7 +890,7 @@ describe('a total and a split', () => {
         expect($('label[for="f-fee"]').hidden).toBe(true);
         expect($('.fee-note').hidden).toBe(false);
         expect($('.fee-note').textContent).toContain(formatXec(FLOOR_SATS * 3n, 'en'));
-        $<HTMLButtonElement>('.people-add').click();
+        $<HTMLButtonElement>('.people-inc').click();
         expect(amounts()).toEqual([least, least, least, least]);
         all<HTMLButtonElement>('.people-remove')[3]!.click();
         expect(createBtn().disabled).toBe(false);
@@ -935,7 +935,7 @@ describe('a total and a split', () => {
         opt('token').click();
         const only = buttonByText($('.opt-panel[data-opt="token"]'), t('create.tokenonly'));
         only.click();
-        $<HTMLButtonElement>('.people-add').click();
+        $<HTMLButtonElement>('.people-inc').click();
         expect(amounts()).toEqual(['10', '10', '10']);
         only.click();
         // Not 34/33/33 out of the 100 that stood in the amount box long ago.

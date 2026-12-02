@@ -27,9 +27,12 @@ const LIMITS = {
     // approved by the owner) for packages of up to 45 gifts: payments of up to nine on the funding screen, then to
     // 156 kB (2026-12-02, approved by the owner) so that a gift of a shared link is never sent to another gift's place,
     // then to 159 kB, and the whole to 1313 kB (2026-12-02, approved by the owner), so that a gift of a shared link that
-    // goes to someone else is followed by another of the same link without starting again (`ui/screens/switch.ts`).
-    heavyOwnGzip: 159 * KB,
-    heavyGzip: 1313 * KB,
+    // goes to someone else is followed by another of the same link without starting again (`ui/screens/switch.ts`),
+    // then to 161 kB, and the whole to 1315 kB (2026-12-02, approved by the owner up to about 162 kB): the count of
+    // gifts with its steps in "several people" (`ui/people.ts`), and the switched gift's figure counting to the new
+    // amount (`swapAmount` in `ui/amount.ts`).
+    heavyOwnGzip: 161 * KB,
+    heavyGzip: 1315 * KB,
     // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
     // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
     wrappersGzip: 150 * KB,

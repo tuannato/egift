@@ -801,3 +801,188 @@ describe('(a) keeps the look', () => {
         expect(details).not.toHaveBeenCalled();
     });
 });
+
+describe('(a) the switched gift: its figure counts from the one that was on screen (S3)', () => {
+    const block = (a: Booted): HTMLElement => main(a).querySelector('.amount-block') as HTMLElement;
+    const real = (a: Booted): string => block(a).querySelector('.amount:not(.sw-ov)')?.textContent ?? '';
+    const copy = (a: Booted): HTMLElement | null => block(a).querySelector('.sw-ov');
+    const cells = (ov: Element): string => [...ov.querySelectorAll('[data-ch]')].map(c => c.getAttribute('data-ch')).join('');
+    /**
+     * The page's time, held: `performance.now` stands still (or steps by `tick` at each look), animation frames wait,
+     * and timers of 600 ms or more (the count's fallback, the button's second) wait for `advance`. Shorter timers (the
+     * demo chain's delays, `until`'s polling) run as usual, so the switch itself happens in real time.
+     */
+    function holdTime(tick = 0) {
+        let now = performance.now();
+        const realTimeout = globalThis.setTimeout;
+        const frames: FrameRequestCallback[] = [];
+        let timers: { at: number; fn: () => void }[] = [];
+        vi.spyOn(performance, 'now').mockImplementation(() => (now += tick));
+        vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+        vi.stubGlobal('setTimeout', ((fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+            if (ms < 600) return realTimeout(fn, ms, ...args);
+            timers.push({ at: now + ms, fn: () => fn(...args) });
+            return 0;
+        }) as unknown as typeof setTimeout);
+        return {
+            /** Move the held time on by `ms`: the frames that wait are drawn at it, the timers due then run. */
+            advance(ms: number): void {
+                now += ms;
+                for (const f of frames.splice(0)) f(now);
+                const due = timers.filter(x => x.at <= now);
+                timers = timers.filter(x => x.at > now);
+                for (const x of due) x.fn();
+            },
+        };
+    }
+    /** Open gift 0 of a link of three, then take it from under the person; resolves once another is on screen. */
+    async function switched(chain: DemoChain, lang: 'en' | 'de' | 'vi', sats: readonly bigint[], before?: () => void) {
+        if (lang !== 'en') await setLang(lang);
+        const l = shared(chain, sats);
+        const a = openAt(l.frag, chain);
+        await until(() => main(a).querySelector('.tap') !== null);
+        await reveal(a);
+        expect(real(a)).toBe(formatXec(sats[0]!, lang));
+        before?.();
+        chain.steal(l.keys[0]!.address);
+        await until(() => main(a).querySelector('.swap-note') !== null);
+        return { a, l };
+    }
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('counts to the exact new figure, in the page\'s own spelling; the notice is what is read, the counting digits are not', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        const sats = [88_888n, 1_234_567n, 1_234_567n];
+        let time!: ReturnType<typeof holdTime>;
+        const { a } = await switched(chain, 'de', sats, () => void (time = holdTime()));
+        const want = formatXec(1_234_567n, 'de');
+        expect(want).toBe('12.345,67');
+        // From the first frame the real figure is the new one, and the notice says it.
+        expect(real(a)).toBe(want);
+        const note = main(a).querySelector('.swap-note') as HTMLElement;
+        expect(note.getAttribute('role')).toBe('status');
+        expect(note.textContent).toContain(t('pkg.many.switched', { amount: want }));
+        expect(note.querySelector('.swap-chip')!.getAttribute('aria-hidden')).toBe('true');
+        expect(block(a).classList.contains('is-swapped')).toBe(true);
+        expect(block(a).querySelector('.sw-ring')!.getAttribute('aria-hidden')).toBe('true');
+        // The copy that counts is hidden from screen readers and adds no text to the page.
+        const ov = copy(a)!;
+        expect(ov).not.toBeNull();
+        expect(ov.getAttribute('aria-hidden')).toBe('true');
+        expect(ov.textContent).toBe('');
+        expect(block(a).textContent).not.toContain(formatXec(88_888n, 'de'));
+        expect(cells(ov)).toBe(formatXec(88_888n, 'de'));
+        // On the way: a figure spelt as the page spells it (point for thousands, comma for cents in German).
+        time.advance(300);
+        const mid = cells(copy(a)!);
+        expect(mid).not.toBe(formatXec(88_888n, 'de'));
+        expect(mid).toMatch(/^\d{1,3}(\.\d{3})*(,\d{2})?$/);
+        time.advance(400);
+        expect(copy(a)).toBeNull();
+        expect(block(a).classList.contains('is-counting')).toBe(false);
+        expect(real(a)).toBe(want);
+    });
+
+    it('reduced motion: the new figure at once, nothing counts, the ring stands still', async () => {
+        vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), addEventListener() {}, removeEventListener() {} }));
+        const chain = createDemoChain({ delayMs: 5 });
+        const { a } = await switched(chain, 'vi', [5_000n, 6_000n, 6_000n]);
+        expect(copy(a)).toBeNull();
+        expect(block(a).classList.contains('is-still')).toBe(true);
+        expect(block(a).querySelector('.sw-ring')).not.toBeNull();
+        expect(real(a)).toBe(formatXec(6_000n, 'vi'));
+    });
+
+    it('a second switch during the count lands on the last gift\'s figure, with one block and no copy left', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        let time!: ReturnType<typeof holdTime>;
+        const { a, l } = await switched(chain, 'en', [5_000n, 6_000n, 7_000n], () => void (time = holdTime()));
+        const first = real(a) === amount(6_000n) ? 1 : 2;
+        const last = amount(BigInt(5_000 + (first === 1 ? 2 : 1) * 1_000));
+        // Taken too, while its figure still counts.
+        time.advance(200);
+        expect(copy(a)).not.toBeNull();
+        chain.steal(l.keys[first]!.address);
+        await until(() => real(a) === last);
+        expect(cells(copy(a)!)).toBe(amount(BigInt(5_000 + first * 1_000)));
+        time.advance(800);
+        expect(main(a).querySelectorAll('.amount-block')).toHaveLength(1);
+        expect(main(a).querySelector('.sw-ov')).toBeNull();
+        expect(real(a)).toBe(last);
+        expect(text(a)).toContain(t('pkg.many.switched', { amount: last }));
+    });
+
+    it('the first figure painted is the one that was on screen, even with time moving at each look; with no frames at all the copy still goes', async () => {
+        // Every figure painted into a counting copy, in order: the first is the first drawing's first paint.
+        const painted: string[] = [];
+        const replace = Element.prototype.replaceChildren;
+        vi.spyOn(Element.prototype, 'replaceChildren').mockImplementation(function (this: Element, ...nodes: (Node | string)[]) {
+            replace.apply(this, nodes);
+            if (this.classList.contains('sw-ov')) painted.push(cells(this));
+        });
+        const chain = createDemoChain({ delayMs: 5 });
+        let time!: ReturnType<typeof holdTime>;
+        // The clock steps 1 ms each time it is read: a first drawing that read it twice would not start at the start.
+        const { a } = await switched(chain, 'de', [88_888n, 1_234_567n, 1_234_567n], () => void (time = holdTime(1)));
+        expect(painted[0]).toBe(formatXec(88_888n, 'de'));
+        // No frame is ever drawn: the fallback timer takes the copy away when the count's time is up.
+        time.advance(800);
+        expect(copy(a)).toBeNull();
+        expect(real(a)).toBe(formatXec(1_234_567n, 'de'));
+    });
+
+    it('plays once per screen: drawn again during the count (the QR shown) it carries on from where it was; drawn again after, it does not play', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        let time!: ReturnType<typeof holdTime>;
+        const from = 10_000n;
+        const to = 90_000n;
+        const { a } = await switched(chain, 'en', [from, to, to], () => void (time = holdTime()));
+        // Any drawing the screen made on its own came at the same held moment: the copy is at its start.
+        expect(cells(copy(a)!)).toBe(amount(from));
+        time.advance(300);
+        buttonByText(main(a), t('pkg.qr')).click();
+        const b = block(a);
+        expect(b.style.getPropertyValue('--sw-dt')).toBe('-300ms');
+        expect(cells(copy(a)!)).toBe(amount(from + BigInt(Math.round(Number(to - from) * (1 - Math.pow(0.5, 3))))));
+        expect(real(a)).toBe(amount(to));
+        // The count is over: drawn again, the ring may still fade, but nothing counts.
+        time.advance(400);
+        buttonByText(main(a), t('link.qr.hide')).click();
+        expect(block(a).classList.contains('is-swapped')).toBe(true);
+        expect(copy(a)).toBeNull();
+        // The whole moment is over: drawn again, it is a plain figure.
+        time.advance(1_200);
+        buttonByText(main(a), t('pkg.qr')).click();
+        expect(block(a).classList.contains('is-swapped')).toBe(false);
+        expect(real(a)).toBe(amount(to));
+    });
+
+    it('the gift screen\'s own "take it home" waits a second from the switch, then may be pressed', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        let time!: ReturnType<typeof holdTime>;
+        const { a } = await switched(chain, 'en', [5_000n, 6_000n, 7_000n], () => void (time = holdTime()));
+        const outer = (): HTMLButtonElement => main(a).querySelector('.actions .btn-primary') as HTMLButtonElement;
+        expect(outer().textContent).toBe(t('pkg.take'));
+        expect(outer().disabled).toBe(true);
+        time.advance(900);
+        expect(outer().disabled).toBe(true);
+        time.advance(200);
+        expect(outer().disabled).toBe(false);
+    });
+
+    it('reads nothing of its own: no gift is read while the figure counts', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        let time!: ReturnType<typeof holdTime>;
+        const { a } = await switched(chain, 'en', [5_000n, 6_000n, 7_000n], () => void (time = holdTime()));
+        const reads = vi.spyOn(chain, 'read');
+        expect(copy(a)).not.toBeNull();
+        for (let i = 0; i < 8; i++) {
+            time.advance(100);
+            await flush();
+        }
+        expect(copy(a)).toBeNull();
+        expect(reads).not.toHaveBeenCalled();
+    });
+});
