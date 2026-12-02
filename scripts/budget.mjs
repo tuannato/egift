@@ -30,9 +30,11 @@ const LIMITS = {
     // goes to someone else is followed by another of the same link without starting again (`ui/screens/switch.ts`),
     // then to 161 kB, and the whole to 1315 kB (2026-12-02, approved by the owner up to about 162 kB): the count of
     // gifts with its steps in "several people" (`ui/people.ts`), and the switched gift's figure counting to the new
-    // amount (`swapAmount` in `ui/amount.ts`).
-    heavyOwnGzip: 161 * KB,
-    heavyGzip: 1315 * KB,
+    // amount (`swapAmount` in `ui/amount.ts`), then to 162 kB, and the whole to 1316 kB (2026-12-02, within the
+    // owner's approval of about 162 kB): one payment for a package of up to 45 gifts, its funding transaction read
+    // whole before a top-up is offered, and the split into payments of up to nine by hand.
+    heavyOwnGzip: 162 * KB,
+    heavyGzip: 1316 * KB,
     // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
     // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
     wrappersGzip: 150 * KB,

@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { encodeLink, giftsOf, readFragment } from './link';
 import * as old from './linkBefore45.fixture';
-import { GIFTS_MAX, REQUEST_MAX, paymentSizes } from './limits';
+import { GIFTS_MAX, PAY_MAX, REQUEST_MAX, SPLIT_MAX, TOKEN_REQUEST_MAX, paymentSizes } from './limits';
 import { deriveKey } from './keys';
 import { plainPlace } from './lock';
 import { T_2027 } from './testkit';
@@ -133,20 +133,28 @@ describe('tag 0x04: how many gifts a shared link without a riddle holds', () => 
     });
 });
 
-describe('payments of up to nine gifts', () => {
+describe('payments: one for the whole package, or split into payments of up to nine', () => {
     it('as few as can be, as even as can be, the larger first', () => {
-        expect(paymentSizes(2)).toEqual([2]);
-        expect(paymentSizes(9)).toEqual([9]);
-        expect(paymentSizes(10)).toEqual([5, 5]);
-        expect(paymentSizes(18)).toEqual([9, 9]);
-        expect(paymentSizes(19)).toEqual([7, 6, 6]);
-        expect(paymentSizes(37)).toEqual([8, 8, 7, 7, 7]);
-        expect(paymentSizes(45)).toEqual([9, 9, 9, 9, 9]);
+        // One payment for every package (PAY_MAX is GIFTS_MAX); tokens in requests of up to 18.
+        expect(PAY_MAX).toBe(GIFTS_MAX);
+        for (let n = 1; n <= GIFTS_MAX; n++) expect(paymentSizes(n)).toEqual([n]);
+        expect(paymentSizes(45, TOKEN_REQUEST_MAX)).toEqual([15, 15, 15]);
+        expect(paymentSizes(18, TOKEN_REQUEST_MAX)).toEqual([18]);
+        expect(paymentSizes(19, TOKEN_REQUEST_MAX)).toEqual([10, 9]);
+        // Split by hand: as the payments of up to nine always were.
+        expect(SPLIT_MAX).toBe(REQUEST_MAX);
+        expect(paymentSizes(2, SPLIT_MAX)).toEqual([2]);
+        expect(paymentSizes(9, SPLIT_MAX)).toEqual([9]);
+        expect(paymentSizes(10, SPLIT_MAX)).toEqual([5, 5]);
+        expect(paymentSizes(18, SPLIT_MAX)).toEqual([9, 9]);
+        expect(paymentSizes(19, SPLIT_MAX)).toEqual([7, 6, 6]);
+        expect(paymentSizes(37, SPLIT_MAX)).toEqual([8, 8, 7, 7, 7]);
+        expect(paymentSizes(45, SPLIT_MAX)).toEqual([9, 9, 9, 9, 9]);
         for (let n = 1; n <= GIFTS_MAX; n++) {
-            const p = paymentSizes(n);
+            const p = paymentSizes(n, SPLIT_MAX);
             expect(p.reduce((a, b) => a + b, 0)).toBe(n);
-            expect(p.length).toBe(Math.ceil(n / REQUEST_MAX));
-            expect(Math.max(...p)).toBeLessThanOrEqual(REQUEST_MAX);
+            expect(p.length).toBe(Math.ceil(n / SPLIT_MAX));
+            expect(Math.max(...p)).toBeLessThanOrEqual(SPLIT_MAX);
             expect(Math.max(...p) - Math.min(...p)).toBeLessThanOrEqual(1);
             expect([...p].sort((a, b) => b - a)).toEqual(p);
         }

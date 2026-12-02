@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Address } from 'ecash-lib';
-import { batchTokenFundLinks, bip21Amount, fundLinks } from './bip21';
-import { CAP_SATS, FLOOR_SATS } from './limits';
+import { batchFundLinks, batchTokenFundLinks, bip21Amount, fundLinks } from './bip21';
+import { CAP_SATS, FLOOR_SATS, PAY_MAX } from './limits';
+import { batchOpReturnRaw, stampAllOpReturnRaw } from './stamp';
 import { T_2027, placeAt, plainGift } from './testkit';
 import { tokenFundLinks } from './bip21';
 import { lockedPlace, placeOfHash } from './lock';
@@ -100,6 +101,46 @@ describe('fundLinks', () => {
     });
 });
 
+describe('batchFundLinks: one payment for the whole package', () => {
+    const at = (n: number) => plainGift(new Uint8Array(16).fill(n));
+    const maker = plainGift(new Uint8Array(16).fill(200));
+    const offer = { sats: 50_000n, payTo: maker.address };
+    const gifts = (n: number) => Array.from({ length: n }, (_, i) => ({ place: at(i + 1).place, sats: 2_000n + BigInt(i) }));
+    /** The outputs a request asks for, in its order: the marker, then each address with its amount. */
+    const outputs = (bip21: string): string[] => {
+        const [head, query] = bip21.split('?') as [string, string];
+        const out: string[] = [];
+        let addr = head;
+        for (const kv of query.split('&')) {
+            const [k, v] = kv.split('=') as [string, string];
+            if (k === 'op_return_raw') out.push(`data:${v}`);
+            else if (k === 'addr') addr = v;
+            else if (k === 'amount') out.push(`${addr}=${v}`);
+        }
+        return out;
+    };
+
+    it('10 and 45 gifts: one request, every gift in order, the 0x12 marker first after the first gift, the price once and last', () => {
+        for (const n of [10, 45]) {
+            const l = batchFundLinks({ gifts: gifts(n), paid: { wrapper: 'mecha', offer } });
+            const want = gifts(n).map((g, i) => `${at(i + 1).address}=${bip21Amount(g.sats)}`);
+            expect(outputs(l.bip21)).toEqual([want[0], `data:${stampAllOpReturnRaw('mecha')}`, ...want.slice(1), `${maker.address}=500.00`]);
+            expect(l.bip21.match(/op_return_raw=/g)).toHaveLength(1);
+            expect(l.bip21).toMatch(/^[a-z0-9:?=.&_]+$/);
+            // Free: the same gifts in the same order, no marker and no price.
+            expect(outputs(batchFundLinks({ gifts: gifts(n) }).bip21)).toEqual(want);
+        }
+    });
+
+    it('nine paid gifts still carry the 0x11 marker that names them, byte for byte; 46 are refused', () => {
+        const l = batchFundLinks({ gifts: gifts(9), paid: { wrapper: 'mecha', offer } });
+        expect(outputs(l.bip21)[1]).toBe(`data:${batchOpReturnRaw('mecha', gifts(9).map((_, i) => at(i + 1).pkh))}`);
+        expect(PAY_MAX).toBe(45);
+        expect(() => batchFundLinks({ gifts: gifts(46) })).toThrow();
+        expect(() => batchFundLinks({ gifts: gifts(46), paid: { wrapper: 'mecha', offer } })).toThrow();
+    });
+});
+
 describe('batchTokenFundLinks', () => {
     const ID = 'e56c4d69b81ebeceadfef40ca9617cb6772ee2e22e0ead00922d5c418e86053c';
     const a = (n: number) => plainGift(new Uint8Array(16).fill(n)).address;
@@ -125,7 +166,9 @@ describe('batchTokenFundLinks', () => {
         const two = [1, 2].map(n => ({ place: at(n), qty: '1' }));
         const bad = (p: Parameters<typeof batchTokenFundLinks>[0]) => expect(() => batchTokenFundLinks(p)).toThrow();
         bad({ gifts: two.slice(0, 1), tokenId: ID });
-        bad({ gifts: Array.from({ length: 10 }, (_, i) => ({ place: at(i + 1), qty: '1' })), tokenId: ID });
+        // Up to 18 gifts (an SLP send's 19 outputs hold the token's change too); 19 is refused.
+        expect(() => batchTokenFundLinks({ gifts: Array.from({ length: 18 }, (_, i) => ({ place: at(i + 1), qty: '1' })), tokenId: ID })).not.toThrow();
+        bad({ gifts: Array.from({ length: 19 }, (_, i) => ({ place: at(i + 1), qty: '1' })), tokenId: ID });
         bad({ gifts: [two[0]!, two[0]!], tokenId: ID });
         bad({ gifts: [two[0]!, { place: { ...at(1), address: a(1).slice(6) }, qty: '1' }], tokenId: ID });
         bad({ gifts: two, tokenId: ID.slice(1) });

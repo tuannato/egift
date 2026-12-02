@@ -1,6 +1,7 @@
 /*
  * More than nine gifts in one package (up to 45, only without a riddle; owner, 2 Dec 2026): the create step and its
- * riddle cap, the funding screen in payments of up to nine, the receiver of one link for all, and the list of gifts sent.
+ * riddle cap, the funding screen (one payment for all; split into payments of up to nine only by hand), the receiver
+ * of one link for all, and the list of gifts sent.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,11 +11,15 @@ vi.mock('../stage', async orig => {
     return { ...real, mountStage: fakeMountStage };
 });
 
-import { FLOOR_SATS, batchFundLinks, batchTokenFundLinks, createDemoChain, decodeFragment, deriveKey, encodeLink, formatXec, lockedPlace, newSecret, paymentSizes, setTimedGiftsForTests, stampOpReturnRaw } from '../core';
+import { FLOOR_SATS, batchFundLinks, batchTokenFundLinks, createDemoChain, decodeFragment, deriveKey, encodeLink, formatXec, lockedPlace, newSecret, paymentSizes, setTimedGiftsForTests, stampAllOpReturnRaw, stampOpReturnRaw, batchOpReturnRaw } from '../core';
 import type { DemoChain, PackageState } from '../core';
 import { setLang, t } from '../i18n';
 import { WRAPPERS, setOfferForDev } from '../wrappers';
-import { getBatch } from './session';
+import { getBatch, setBatch } from './session';
+import type { Ctx } from './ctx';
+import { mountCreated } from './screens/all';
+import type { BatchGift } from './session';
+import { APP_URI_MAX, FUND_QR_MAX_CHARS, roadsOf } from './screens/createdBatch';
 import { chooseWrapper, draft } from './draft';
 import { SENT_MAX, loadSent, partOf, rememberSent } from './kept';
 import { barRows, giftBar } from './barFeed';
@@ -158,7 +163,7 @@ describe('the create step: up to 45 gifts, nine with a riddle', () => {
         expect(getBatch()).toBeNull();
     });
 
-    it('a paid wrapper above nine gifts: its price once in each payment, said in figures before and in the read-back', async () => {
+    it('a paid wrapper above nine gifts: its price once for the one payment, said before and in the read-back', async () => {
         const maker = plainGift(new Uint8Array(16).fill(9));
         setOfferForDev('mecha', { sats: 50_000n, payTo: maker.address });
         chooseWrapper('mecha');
@@ -166,28 +171,18 @@ describe('the create step: up to 45 gifts, nine with a riddle', () => {
         await flush();
         people(45);
         feeOff();
-        expect($('.price-note').textContent).toBe(t('people.price.per', { price: '500', k: 5, all: '2,500' }));
-        expect($('.people-pays').textContent).toBe(t('people.pays', { n: 45, k: 5 }));
+        expect($('.price-note').textContent).toBe(t('people.price.once', { price: '500' }));
+        // No word of several payments any more.
+        expect(app.root.querySelector('.people-pays')).toBeNull();
         submit();
         const read = $('.confirm-step');
-        expect(read.textContent).toContain(t('people.pays', { n: 45, k: 5 }));
-        expect(read.textContent).toContain(t('people.price.per', { price: '500', k: 5, all: '2,500' }));
+        expect(read.textContent).not.toContain(formatXec(5n * 50_000n, 'en'));
         // The read-back stays a list, one line for each gift.
         expect(all('.confirm-list .confirm-row:not(.confirm-total)', read).length).toBe(45);
-        // Nine gifts: one payment, said as it always was.
-        resetPage('en');
-        app.stop();
-        setOfferForDev('mecha', { sats: 50_000n, payTo: maker.address });
-        chooseWrapper('mecha');
-        app = boot();
-        await flush();
-        people(9);
-        expect($('.price-note').textContent).toBe(t('people.price.once', { price: '500' }));
-        expect($('.people-pays').hidden).toBe(true);
     });
 });
 
-describe('the funding screen: one block for each payment of up to nine', () => {
+describe('the funding screen: one payment for the whole package (split into payments of up to nine only by hand)', () => {
     async function made(n: number, how: 'one' | 'each', chain = createDemoChain()): Promise<void> {
         app = boot(chain);
         await flush();
@@ -196,157 +191,404 @@ describe('the funding screen: one block for each payment of up to nine', () => {
         mode(how).click();
         await confirmBatch();
     }
+    const save = async (): Promise<void> => {
+        buttonByText(app!.root, t(getBatch()!.kind === 'links' ? 'batch.save.copy' : 'link.copy')).click();
+        await flush();
+    };
     const blocks = (): HTMLElement[] => all('.batch-pay');
     /** A block's own button: the first press button (its text changes when it asks first), or the others by text. */
     const btn = (block: HTMLElement, key: Parameters<typeof t>[0]): HTMLButtonElement => (key === 'created.fund.web' ? block.querySelector<HTMLButtonElement>('button.btn-primary')! : buttonByText(block, t(key)));
+    const giver = '76a914' + '11'.repeat(20) + '88ac';
+    /** One transaction paying `gifts` (after `head`, before the change), as a wallet sends one request: every gift's coin points at it. */
+    let txSeq = 0;
+    function payOnce(chain: DemoChain, gifts: readonly BatchGift[], head: { sats: bigint; script: string }[] = [], tail: { sats: bigint; script: string }[] = [], short?: number): void {
+        const txid = (++txSeq).toString(16).padStart(64, 'f');
+        const pays = (g: BatchGift, i: number): bigint => (i === short ? g.sats - 1n : g.sats);
+        const tx = { inputs: [giver], outputs: [...head, ...gifts.map((g, i) => ({ sats: pays(g, i), script: g.place.script })), ...tail, { sats: 9_999n, script: giver }], height: 900_000 };
+        // One transaction, one txid: each gift's coin is its own output of it.
+        gifts.forEach((g, i) => chain.fund(g.place.address, pays(g, i), { tx, height: 900_000, txid, outIdx: head.length + i }));
+    }
+    const emptyState: PackageState = { kind: 'empty', coins: [], xecSats: 0n, hasToken: false, allFinal: true };
 
-    it('one link for 12: the link says its count, two blocks of six, no funding without saving, each block its own request, lock and warning', async () => {
-        const clip = stubClipboard();
+    it('45 gifts on one link: one block, one request for all 45 in order, one lock; no QR (said why); no funding without saving; a top-up of the one left out', async () => {
+        stubClipboard();
         const opened = opens();
         const chain = createDemoChain();
         const watch = vi.spyOn(chain, 'watch');
-        await made(12, 'one', chain);
+        await made(45, 'one', chain);
         const b = getBatch()!;
-        expect(b.kind).toBe('open');
-        const link = decodeFragment(b.link!.slice(b.link!.indexOf('#')))!;
-        expect(link.count).toBe(12);
-        b.gifts.forEach((g, i) => expect(g.place.address).toBe(plainGift(link.secret, i).address));
-        expect(all('.step-title').map(x => x.textContent)).toContain(t('batch.step2.title.per', { k: 2 }));
-        expect(text()).toContain(t('batch.step2.body.per', { n: 12, k: 2, total: '120' }));
-        expect(blocks().length).toBe(2);
-        expect(blocks().map(x => x.querySelector('.batch-pay-title')!.textContent)).toEqual([t('batch.pay.title', { i: 1, k: 2, from: 1, to: 6 }), t('batch.pay.title', { i: 2, k: 2, from: 7, to: 12 })]);
-        // "Fund without saving" is not offered: the link must be saved first.
+        expect(decodeFragment(b.link!.slice(b.link!.indexOf('#')))!.count).toBe(45);
+        expect(blocks()).toHaveLength(0);
+        expect(all('.step-title').map(x => x.textContent)).toContain(t('batch.step2.title'));
+        expect(text()).toContain(t('batch.step2.body', { n: 45, total: '450' }));
         expect(all<HTMLButtonElement>('button').filter(x => x.textContent === t('batch.skip') && visible(x))).toHaveLength(0);
-        for (const x of blocks()) expect(btn(x, 'created.fund.web').disabled).toBe(true);
-        // One socket for the first gift of each payment.
-        expect(watch.mock.calls.some(c => Array.isArray(c[0]) && (c[0] as string[]).join() === [b.gifts[0]!, b.gifts[6]!].map(g => g.place.address).join())).toBe(true);
-        buttonByText(app!.root, t('link.copy')).click();
-        await flush();
-        expect(clip.written[0]).toBe(b.link);
-        const [one, two] = blocks() as [HTMLElement, HTMLElement];
-        expect(btn(one, 'created.fund.web').disabled).toBe(false);
-        // Each block's request names its own six gifts and nothing else.
-        const want = paymentSizes(12).map((_, p) => batchFundLinks({ gifts: b.gifts.slice(p * 6, p * 6 + 6).map(g => ({ place: g.place, sats: g.sats })) }));
-        btn(one, 'created.fund.web').click();
-        expect(opened).toEqual([want[0]!.web]);
-        expect(want[0]!.bip21).toContain(b.gifts[0]!.place.address.slice(6));
-        expect(want[0]!.bip21).not.toContain(b.gifts[6]!.place.address.slice(6));
-        // A second press of the same block asks first; the other block does not.
-        btn(one, 'created.fund.web').click();
-        expect(opened.length).toBe(1);
-        expect(visible(one.querySelector('.warning')!)).toBe(true);
-        expect(two.querySelector('.warning')!.closest('[hidden]')).not.toBeNull();
-        btn(two, 'created.fund.web').click();
-        expect(opened).toEqual([want[0]!.web, want[1]!.web]);
-        // The first payment arrives: only its block is locked, with its own "do not send again".
-        for (const g of b.gifts.slice(0, 6)) app!.chain.fund(g.place.address, g.sats);
-        await until(() => text().includes(t('batch.status.some', { k: 6, n: 12 })));
-        expect(btn(one, 'created.fund.web').disabled).toBe(true);
-        expect(text()).toContain(t('batch.pay.done'));
-        expect(btn(two, 'created.fund.web').disabled).toBe(false);
-        // The second arrives with one gift left out: the top-up is in its block, for that gift alone.
-        for (const g of b.gifts.slice(6, 11)) app!.chain.fund(g.place.address, g.sats);
-        await until(() => !two.querySelector<HTMLElement>('.batch-topup')!.hidden, 8000);
-        expect(one.querySelector<HTMLElement>('.batch-topup')!.hidden).toBe(true);
-        expect(two.textContent).toContain(t('batch.fund.partial'));
-        expect(two.querySelector('.batch-topup')!.textContent).toContain(t('batch.topup.body', { n: 1 }));
-        buttonByText(two.querySelector('.batch-topup') as HTMLElement, t('created.fund.web')).click();
-        expect(opened[2]).toContain(b.gifts[11]!.place.address.slice(6));
-        expect(opened[2]).not.toContain(b.gifts[10]!.place.address.slice(6));
-        app!.chain.fund(b.gifts[11]!.place.address, b.gifts[11]!.sats);
-        await until(() => text().includes(t('batch.status.all', { n: 12 })));
-        expect(two.querySelector<HTMLElement>('.batch-topup')!.hidden).toBe(true);
-        // Every gift recorded with its two-digit place.
-        expect(loadSent().map(s => s.part).sort((a, c) => partOf(a)!.k - partOf(c)!.k)).toEqual(Array.from({ length: 12 }, (_, i) => `${i + 1}/12`));
+        expect(all<HTMLButtonElement>('button').some(x => x.textContent === t('created.fund.qr'))).toBe(false);
+        expect(visible($('.batch-noqr'))).toBe(true);
+        expect($('.batch-webonly')).toBeNull();
+        const web = buttonByText(app!.root, t('created.fund.web'));
+        expect(web.disabled).toBe(true);
+        await save();
+        const want = batchFundLinks({ gifts: b.gifts.map(g => ({ place: g.place, sats: g.sats })) });
+        expect(want.bip21.split('&addr=')).toHaveLength(45);
+        web.click();
+        expect(opened).toEqual([want.web]);
+        // A second press asks first: one lock for the one request.
+        web.click();
+        expect(opened).toHaveLength(1);
+        expect(text()).toContain(t('batch.fund.again'));
+        expect(b.opened).toBe(true);
+        expect(b.openedPays).toBeUndefined();
+        // The payment arrives with gift 30 left out: the request is put away, and only that gift is asked for.
+        payOnce(chain, b.gifts.filter((_, i) => i !== 29));
+        await until(() => !$('.batch-topup').hidden, 8000);
+        expect(web.disabled).toBe(true);
+        expect(text()).toContain(t('batch.fund.partial'));
+        expect($('.batch-topup').textContent).toContain(t('batch.topup.body', { n: 1 }));
+        // One socket for what is missing.
+        expect(watch.mock.calls.some(c => Array.isArray(c[0]) && (c[0] as string[]).join() === b.gifts[29]!.place.address)).toBe(true);
+        buttonByText($('.batch-topup'), t('created.fund.web')).click();
+        expect(opened[1]).toContain(b.gifts[29]!.place.address.slice(6));
+        expect(b.gifts.filter((_, i) => i !== 29).some(g => opened[1]!.includes(g.place.address.slice(6)))).toBe(false);
+        chain.fund(b.gifts[29]!.place.address, b.gifts[29]!.sats);
+        await until(() => text().includes(t('batch.status.all', { n: 45 })));
+        expect($('.batch-topup').hidden).toBe(true);
+        expect(visible($('.batch-split'))).toBe(false);
+        expect(loadSent()).toHaveLength(45);
     });
 
-    it('45 gifts in the paid wrapper: five payments of nine, each with the price and its own marker; the total says five prices', async () => {
+    it('45 gifts in the paid wrapper: one request with the 0x12 marker and the price once; paid so, the gifts dress on the receiver', async () => {
         stubClipboard();
         const opened = opens();
         const maker = plainGift(new Uint8Array(16).fill(9));
         const offer = { sats: 50_000n, payTo: maker.address };
         setOfferForDev('mecha', offer);
         chooseWrapper('mecha');
-        await made(45, 'each');
+        const chain = createDemoChain();
+        await made(45, 'one', chain);
         const b = getBatch()!;
-        expect(b.gifts.length).toBe(45);
-        expect(b.gifts.every(g => g.link !== undefined && decodeFragment(g.link.slice(g.link.indexOf('#')))!.count === undefined)).toBe(true);
-        expect(blocks().length).toBe(5);
-        expect($('.amount-block').textContent).toContain(formatXec(45n * 1000n + 5n * 50_000n, 'en'));
-        expect(text()).toContain(t('batch.total.price.per', { gifts: '450', price: '500', k: 5, all: '2,500' }));
-        // Each block says its own sum: nine gifts and the price.
-        for (const x of blocks()) expect(x.querySelector('.batch-pay-sum')!.textContent).toBe(`${formatXec(9n * 1000n + 50_000n, 'en')} XEC`);
-        buttonByText(app!.root, t('batch.save.copy')).click();
-        await flush();
-        for (const [p, x] of blocks().entries()) {
-            btn(x, 'created.fund.web').click();
-            const want = batchFundLinks({ gifts: b.gifts.slice(p * 9, p * 9 + 9).map(g => ({ place: g.place, sats: g.sats })), paid: { wrapper: 'mecha', offer } });
-            expect(opened[p]).toBe(want.web);
-            expect(want.bip21.match(/op_return_raw=/g)!.length).toBe(1);
-            expect(want.bip21.match(new RegExp(maker.address.slice(6), 'g'))!.length).toBe(1);
-            // Each block its own (hidden) word on whether its price was seen.
-            expect(x.querySelector('.batch-stamp')).not.toBeNull();
-        }
-        expect(b.openedPays).toEqual([true, true, true, true, true]);
-        expect(b.opened).toBe(false);
+        expect(blocks()).toHaveLength(0);
+        expect($('.amount-block').textContent).toContain(formatXec(45n * 1000n + 50_000n, 'en'));
+        expect(text()).toContain(t('batch.total.price', { gifts: '450', price: '500' }));
+        await save();
+        buttonByText(app!.root, t('created.fund.web')).click();
+        const want = batchFundLinks({ gifts: b.gifts.map(g => ({ place: g.place, sats: g.sats })), paid: { wrapper: 'mecha', offer } });
+        expect(opened).toEqual([want.web]);
+        expect(want.bip21).toContain(`&op_return_raw=${stampAllOpReturnRaw('mecha')}&`);
+        expect(want.bip21.match(new RegExp(maker.address.slice(6), 'g'))).toHaveLength(1);
+        // The wallet sends it as written: the marker, the gifts, the price, its change.
+        payOnce(chain, b.gifts, [{ sats: 0n, script: '6a' + stampAllOpReturnRaw('mecha') }], [{ sats: offer.sats, script: maker.place.script }]);
+        await until(() => text().includes(t('batch.status.all', { n: 45 })));
+        await until(() => !$('.state-block .batch-stamp').hidden, 8000);
+        expect($('.state-block .batch-stamp').textContent).toBe(t('created.stamp.paid'));
+        // The link, opened: a gift of it wears the wrapper paid for once.
+        const frag = b.link!.slice(b.link!.indexOf('#'));
+        app!.stop();
+        app = null;
+        resetPage('en');
+        setOfferForDev('mecha', offer);
+        history.replaceState(null, '', '/' + frag);
+        app = boot(chain);
+        await until(() => document.documentElement.dataset.wears === 'mecha', 8000);
     });
 
-    it('a token for each payment: offered for a block once its own gifts are funded, asked about before it is sent twice', async () => {
+    it('a read that lags and says "empty" for a gift the one payment funded never offers a top-up: the payment itself is read (nine gifts as at ten)', async () => {
+        for (const n of [9, 10]) {
+            app?.stop();
+            resetPage('en');
+            stubClipboard();
+            const chain = createDemoChain();
+            await made(n, 'each', chain);
+            const b = getBatch()!;
+            const late = b.gifts[4]!.place.address;
+            const real = chain.read.bind(chain);
+            vi.spyOn(chain, 'read').mockImplementation(async (a: string) => (a === late ? emptyState : real(a)));
+            const detail = vi.spyOn(chain, 'detail');
+            payOnce(chain, b.gifts);
+            await until(() => text().includes(t('batch.status.all', { n })));
+            // The one payment is read once, whatever the number of gifts it funds.
+            expect(detail).toHaveBeenCalledTimes(1);
+            expect($('.batch-topup').hidden).toBe(true);
+            expect(all('.batch-row')[4]!.dataset.state).toBe('funded');
+            vi.restoreAllMocks();
+        }
+    });
+
+    it('a gift the payment pays LESS than meant is not counted funded by it: a lagging read then leaves a top-up for that gift', async () => {
+        stubClipboard();
+        const chain = createDemoChain();
+        await made(10, 'each', chain);
+        const b = getBatch()!;
+        const late = b.gifts[4]!.place.address;
+        const real = chain.read.bind(chain);
+        vi.spyOn(chain, 'read').mockImplementation(async (a: string) => (a === late ? emptyState : real(a)));
+        payOnce(chain, b.gifts, [], [], 4);
+        await until(() => !$('.batch-topup').hidden, 8000);
+        expect($('.batch-topup').textContent).toContain(t('batch.topup.body', { n: 1 }));
+        expect(all('.batch-row')[4]!.dataset.state).toBe('waiting');
+        expect(text()).not.toContain(t('batch.status.all', { n: 10 }));
+    });
+
+    it('a funding transaction that cannot be read whole: no top-up at all while it cannot (a lagging read would ask for a funded gift), then one for the gift it really left out only', async () => {
+        stubClipboard();
+        const opened = opens();
+        const chain = createDemoChain();
+        await made(10, 'each', chain);
+        const b = getBatch()!;
+        let down = true;
+        const real = chain.detail!.bind(chain);
+        const detail = vi.fn(async (id: string) => {
+            if (down) throw new Error('down');
+            return real(id);
+        });
+        chain.detail = detail;
+        // Gift 5 is in the payment but its read lags ("empty"); gift 10 really left out.
+        const late = b.gifts[4]!.place.address;
+        const realRead = chain.read.bind(chain);
+        vi.spyOn(chain, 'read').mockImplementation(async (a: string) => (a === late ? emptyState : realRead(a)));
+        payOnce(chain, b.gifts.slice(0, 9));
+        await until(() => text().includes(t('batch.status.some', { k: 8, n: 10 })));
+        // Two rounds go by (the one soon after funding is first seen among them), each failing to read the payment.
+        await until(() => detail.mock.calls.length >= 2, 8000);
+        await flush(10);
+        expect($('.batch-topup').hidden).toBe(true);
+        down = false;
+        document.dispatchEvent(new Event('visibilitychange'));
+        await until(() => !$('.batch-topup').hidden, 8000);
+        // Read whole, the payment pays gift 5: only gift 10 is asked for.
+        expect(text()).toContain(t('batch.status.some', { k: 9, n: 10 }));
+        expect($('.batch-topup').textContent).toContain(t('batch.topup.body', { n: 1 }));
+        await save();
+        buttonByText($('.batch-topup'), t('created.fund.web')).click();
+        expect(opened[0]).toContain(b.gifts[9]!.place.address.slice(6));
+        expect(opened[0]).not.toContain(late.slice(6));
+    });
+
+    it('the split: not before 90 s after the wallet was opened and a clean read begun after that; asked when opened; a late long payment locks every block', async () => {
+        stubClipboard();
+        const opened = opens();
+        const realNow = Date.now.bind(Date);
+        let skew = 0;
+        vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+        const chain = createDemoChain();
+        // No node answers at first: no clean read, so no split yet.
+        const down = vi.spyOn(chain, 'read').mockRejectedValue(new Error('down'));
+        await made(12, 'one', chain);
+        const b = getBatch()!;
+        const box = $('.batch-split');
+        const split = buttonByText(box, t('batch.split'));
+        // Not before the link is saved.
+        expect(visible(split)).toBe(false);
+        await save();
+        expect(visible(split)).toBe(true);
+        expect(split.disabled).toBe(true);
+        // Nothing opened yet: no wait and no warning about a wallet tab, even while it cannot be pressed.
+        expect(visible($('.batch-split .warning'))).toBe(false);
+        expect(visible($('.batch-split .btn-reason'))).toBe(false);
+        down.mockRestore();
+        buttonByText(app!.root, t('created.fund.web')).click();
+        expect(opened).toHaveLength(1);
+        expect(split.disabled).toBe(true);
+        expect(visible($('.batch-split .btn-reason'))).toBe(true);
+        expect(visible($('.batch-split .warning'))).toBe(true);
+        expect($('.batch-split .warning').textContent).toBe(t('batch.split.warn'));
+        const reads = vi.spyOn(chain, 'read');
+        const round = async (): Promise<void> => {
+            const before = reads.mock.calls.length;
+            document.dispatchEvent(new Event('visibilitychange'));
+            await until(() => reads.mock.calls.length >= before + 12);
+            await flush(8);
+        };
+        // 60 s: too soon, though nothing arrived.
+        skew = 60_000;
+        await round();
+        expect(split.disabled).toBe(true);
+        // 100 s, but a read failed: not yet.
+        skew = 100_000;
+        reads.mockImplementationOnce(async () => {
+            throw new Error('down');
+        });
+        await round();
+        expect(split.disabled).toBe(true);
+        await round();
+        expect(split.disabled).toBe(false);
+        expect(visible($('.batch-split .btn-reason'))).toBe(false);
+        // The long request was opened: no dialog (some apps' browsers answer every one "no"), but two presses, the
+        // second at least a second after the first; a quick double tap is one press.
+        const ask = vi.spyOn(window, 'confirm');
+        split.click();
+        expect(split.textContent).toBe(t('batch.split.sure'));
+        // Armed, then the long request is opened again (its button asks first): the arming is forgotten.
+        const web = buttonByText(app!.root, t('created.fund.web'));
+        web.click();
+        buttonByText(app!.root, t('batch.fund.sure')).click();
+        expect(opened).toHaveLength(2);
+        expect(split.textContent).toBe(t('batch.split'));
+        expect(split.disabled).toBe(true);
+        // The wait again, and a clean read begun after it: one press only arms once more.
+        skew += 100_000;
+        await round();
+        expect(split.disabled).toBe(false);
+        split.click();
+        await flush();
+        expect(blocks()).toHaveLength(0);
+        expect(b.split).toBeUndefined();
+        expect(split.textContent).toBe(t('batch.split.sure'));
+        skew += 300;
+        split.click();
+        expect(blocks()).toHaveLength(0);
+        expect(b.split).toBeUndefined();
+        skew += 1_000;
+        split.click();
+        await flush();
+        expect(ask).not.toHaveBeenCalled();
+        expect(b.split).toBe(true);
+        expect(blocks()).toHaveLength(2);
+        expect(app!.root.querySelector('.batch-split')).toBeNull();
+        expect(all('.step-title').map(x => x.textContent)).toContain(t('batch.step2.title.per', { k: 2 }));
+        const want = paymentSizes(12, 9).map((_, p) => batchFundLinks({ gifts: b.gifts.slice(p * 6, p * 6 + 6).map(g => ({ place: g.place, sats: g.sats })) }));
+        btn(blocks()[1]!, 'created.fund.web').click();
+        expect(opened.at(-1)).toBe(want[1]!.web);
+        // The long payment lands after all: every block is locked, the one never opened too.
+        payOnce(chain, b.gifts);
+        await until(() => text().includes(t('batch.status.all', { n: 12 })));
+        for (const x of blocks()) expect(btn(x, 'created.fund.web').disabled).toBe(true);
+    });
+
+    it('split before any wallet was opened (after one clean read): each block its own request, price and word on whether its price was seen', async () => {
+        stubClipboard();
+        const opened = opens();
+        const maker = plainGift(new Uint8Array(16).fill(9));
+        const offer = { sats: 50_000n, payTo: maker.address };
+        setOfferForDev('mecha', offer);
+        chooseWrapper('mecha');
+        await made(10, 'each');
+        const b = getBatch()!;
+        expect(text()).toContain(t('batch.total.price', { gifts: '100', price: '500' }));
+        await save();
+        const confirm = vi.spyOn(window, 'confirm');
+        await until(() => !buttonByText(app!.root, t('batch.split')).disabled);
+        // No wallet was opened: no wait, no warning, and one press splits.
+        expect(visible($('.batch-split .warning'))).toBe(false);
+        expect(visible($('.batch-split .btn-reason'))).toBe(false);
+        buttonByText(app!.root, t('batch.split')).click();
+        await flush();
+        expect(confirm).not.toHaveBeenCalled();
+        expect(blocks()).toHaveLength(2);
+        expect(text()).toContain(t('batch.total.price.per', { gifts: '100', price: '500', k: 2, all: '1,000' }));
+        expect(text()).toContain(t('batch.pay.lost'));
+        for (const [p, x] of blocks().entries()) {
+            btn(x, 'created.fund.web').click();
+            expect(opened[p]).toBe(batchFundLinks({ gifts: b.gifts.slice(p * 5, p * 5 + 5).map(g => ({ place: g.place, sats: g.sats })), paid: { wrapper: 'mecha', offer } }).web);
+        }
+        expect(b.openedPays).toEqual([true, true]);
+        expect(b.opened).toBe(false);
+        // Payment 1: its first gift funded by a transaction that carries the marker and the price. Payment 2: no price.
+        const first = b.gifts[0]!;
+        app!.chain.fund(first.place.address, first.sats, { tx: { inputs: [giver], outputs: [{ sats: 0n, script: '6a' + stampOpReturnRaw('mecha', first.place.hash) }, { sats: first.sats, script: first.place.script }, { sats: offer.sats, script: maker.place.script }] } });
+        for (const g of b.gifts.slice(1)) app!.chain.fund(g.place.address, g.sats);
+        const [one, two] = blocks() as [HTMLElement, HTMLElement];
+        await until(() => !one.querySelector<HTMLElement>('.batch-stamp')!.hidden && !two.querySelector<HTMLElement>('.batch-stamp')!.hidden);
+        expect(one.querySelector('.batch-stamp')!.textContent).toBe(t('created.stamp.paid'));
+        expect(two.querySelector('.batch-stamp')!.textContent).toBe(t('batch.stamp.unpaid'));
+        expect(app!.root.querySelector('.state-block .batch-stamp')).toBeNull();
+    });
+
+    it('after a split, a block with gifts left out gets its own top-up: an 0x11 request naming those gifts, with the price', async () => {
+        stubClipboard();
+        const opened = opens();
+        const maker = plainGift(new Uint8Array(16).fill(9));
+        const offer = { sats: 50_000n, payTo: maker.address };
+        setOfferForDev('mecha', offer);
+        chooseWrapper('mecha');
+        const chain = createDemoChain();
+        await made(10, 'each', chain);
+        const b = getBatch()!;
+        await save();
+        await until(() => !buttonByText(app!.root, t('batch.split')).disabled);
+        buttonByText(app!.root, t('batch.split')).click();
+        await flush();
+        const [one, two] = blocks() as [HTMLElement, HTMLElement];
+        // Block 1 arrives without gifts 3 and 4; block 2 whole.
+        payOnce(chain, [b.gifts[0]!, b.gifts[1]!, b.gifts[4]!]);
+        payOnce(chain, b.gifts.slice(5));
+        await until(() => !one.querySelector<HTMLElement>('.batch-topup')!.hidden, 8000);
+        expect(two.querySelector<HTMLElement>('.batch-topup')!.hidden).toBe(true);
+        expect(one.querySelector('.batch-topup')!.textContent).toContain(t('batch.topup.paid', { n: 2 }));
+        buttonByText(one.querySelector('.batch-topup') as HTMLElement, t('created.fund.web')).click();
+        const left = [b.gifts[2]!, b.gifts[3]!];
+        const want = batchFundLinks({ gifts: left.map(g => ({ place: g.place, sats: g.sats })), paid: { wrapper: 'mecha', offer } });
+        expect(opened).toEqual([want.web]);
+        expect(want.bip21).toContain(`op_return_raw=${batchOpReturnRaw('mecha', left.map(g => g.place.hash))}&`);
+    });
+
+    it('the split follows the timed gate as the fund buttons do: a clock that says it is too late disables it at once', async () => {
+        setTimedGiftsForTests(true);
+        let clock = T_2027 - 86_400;
+        setClockSource(async () => clock);
+        const root = document.createElement('div');
+        document.body.append(root);
+        let stop: () => void = () => {};
+        try {
+            const secret = newSecret();
+            const gifts = Array.from({ length: 12 }, (_, i) => {
+                const key = deriveKey(secret, i);
+                return { name: '', key, place: lockedPlace(key, T_2027), sats: 2_000n };
+            });
+            const link = encodeLink({ version: 1, secret, wrapper: 'snowbox', many: true, count: 12, opensAt: T_2027 }, location.origin);
+            setBatch({ kind: 'open', gifts, link, wrapper: 'snowbox', at: 1, saved: true, opened: false });
+            stop = mountCreated(root, { chain: createDemoChain(), nav: { toHome() {}, toCreate() {}, toCreated() {} } } as unknown as Ctx);
+            const split = buttonByText(root, t('batch.split'));
+            await until(() => !split.disabled);
+            clock = T_2027 - 60;
+            root.querySelector<HTMLButtonElement>('.timed-warn button')!.click();
+            await until(() => buttonByText(root, t('created.fund.web')).disabled);
+            expect(split.disabled).toBe(true);
+        } finally {
+            stop();
+            root.remove();
+            setTimedGiftsForTests(null);
+            setClockSource(null);
+        }
+    });
+
+    it('a token to 45 gifts: three requests of 15, all locked until every gift holds its XEC, each asked about before it is sent twice', async () => {
         stubClipboard();
         const opened = opens();
         const ID = 'ab'.repeat(32);
-        await made(10, 'each');
+        const chain = createDemoChain();
+        await made(45, 'each', chain);
         const b = getBatch()!;
-        app!.chain.describe(ID, { name: 'Coupon', ticker: 'CPN', decimals: 2 });
-        buttonByText(app!.root, t('batch.save.copy')).click();
-        await flush();
+        chain.describe(ID, { name: 'Coupon', ticker: 'CPN', decimals: 2 });
+        await save();
         const step = $('#f-btok-id').closest('details')!;
         expect(step.textContent).toContain(t('batch.tok.body.per'));
         type($<HTMLInputElement>('#f-btok-id'), ID);
         type($<HTMLInputElement>('#f-btok-qty'), '2');
         await until(() => step.textContent!.includes('CPN'));
         const rows = all('.batch-tok-pay', step);
-        expect(rows.length).toBe(2);
-        const tok = (r: HTMLElement): HTMLButtonElement => buttonByText(r, t('batch.tok.open', { n: 5 }));
-        expect(tok(rows[0]!).disabled).toBe(true);
-        for (const g of b.gifts.slice(0, 5)) app!.chain.fund(g.place.address, g.sats);
-        await until(() => !tok(rows[0]!).disabled);
-        expect(tok(rows[1]!).disabled).toBe(true);
+        expect(rows.map(r => r.querySelector('.label')!.textContent)).toEqual([0, 1, 2].map(i => t('batch.pay.title', { i: i + 1, k: 3, from: i * 15 + 1, to: i * 15 + 15 })));
+        const tok = (r: HTMLElement): HTMLButtonElement => buttonByText(r, t('batch.tok.open', { n: 15 }));
+        payOnce(chain, b.gifts.slice(0, 44));
+        await until(() => text().includes(t('batch.status.some', { k: 44, n: 45 })));
+        for (const r of rows) expect(tok(r).disabled).toBe(true);
+        chain.fund(b.gifts[44]!.place.address, b.gifts[44]!.sats);
+        await until(() => rows.every(r => !tok(r).disabled));
+        tok(rows[1]!).click();
+        expect(opened).toEqual([batchTokenFundLinks({ gifts: b.gifts.slice(15, 30).map(g => ({ place: g.place, qty: '2' })), tokenId: ID }).web]);
+        tok(rows[1]!).click();
+        expect(opened).toHaveLength(1);
+        expect(rows[1]!.textContent).toContain(t('batch.fund.again'));
+        // Another part is another request: not asked about.
         tok(rows[0]!).click();
-        expect(opened).toEqual([batchTokenFundLinks({ gifts: b.gifts.slice(0, 5).map(g => ({ place: g.place, qty: '2' })), tokenId: ID }).web]);
-        tok(rows[0]!).click();
-        expect(opened.length).toBe(1);
-        expect(rows[0]!.textContent).toContain(t('batch.fund.again'));
-        expect(b.tokenSentPays?.[0]).toBe(`${ID}|2`);
+        expect(opened).toHaveLength(2);
+        expect(b.tokenSentParts).toEqual([`${ID}|2`, `${ID}|2`]);
         expect(b.tokenSent).toBeUndefined();
     });
 
-    it('a paid wrapper: each payment says for itself whether its price was seen (paid in one, left out of the other)', async () => {
-        stubClipboard();
-        const maker = plainGift(new Uint8Array(16).fill(9));
-        const offer = { sats: 50_000n, payTo: maker.address };
-        setOfferForDev('mecha', offer);
-        chooseWrapper('mecha');
-        await made(10, 'each');
-        const b = getBatch()!;
-        const p2pkh = (pkh: Uint8Array): string => '76a914' + [...pkh].map(x => x.toString(16).padStart(2, '0')).join('') + '88ac';
-        // Payment 1: its first gift funded by a transaction that carries the marker and the price. Payment 2: no price.
-        const first = b.gifts[0]!;
-        app!.chain.fund(first.place.address, first.sats, { tx: { inputs: ['76a914' + '11'.repeat(20) + '88ac'], outputs: [{ sats: 0n, script: '6a' + stampOpReturnRaw('mecha', first.place.hash) }, { sats: first.sats, script: p2pkh(first.place.hash) }, { sats: offer.sats, script: p2pkh(maker.pkh) }] } });
-        for (const g of b.gifts.slice(1)) app!.chain.fund(g.place.address, g.sats);
-        const [one, two] = blocks() as [HTMLElement, HTMLElement];
-        await until(() => !one.querySelector<HTMLElement>('.batch-stamp')!.hidden && !two.querySelector<HTMLElement>('.batch-stamp')!.hidden);
-        expect(one.querySelector('.batch-stamp')!.textContent).toBe(t('created.stamp.paid'));
-        expect(two.querySelector('.batch-stamp')!.textContent).toBe(t('batch.stamp.unpaid'));
-        // Not also in the status block, where one payment's note stands.
-        expect(app!.root.querySelector('.state-block .batch-stamp')).toBeNull();
-    });
-
-    it('two payments each with a gift left out: each block its own top-up; then only the unfunded are read, every fourth round all', async () => {
+    it('two gifts left out of the one payment: one top-up for both; then only the unfunded are read, every fourth round all', async () => {
         stubClipboard();
         await made(12, 'each');
         const b = getBatch()!;
-        expect(text()).toContain(t('batch.pay.lost'));
         // The screen's one more round soon after funding is first seen (a real 1500 ms timer) must have run, and its
         // reads come back, before the clock is faked: landing inside a counted round it would add reads to it.
         const realSet = globalThis.setTimeout;
@@ -371,10 +613,8 @@ describe('the funding screen: one block for each payment of up to nine', () => {
             }
         });
         for (const g of [...b.gifts.slice(0, 5), ...b.gifts.slice(6, 11)]) app!.chain.fund(g.place.address, g.sats);
-        const [one, two] = blocks() as [HTMLElement, HTMLElement];
-        await until(() => !one.querySelector<HTMLElement>('.batch-topup')!.hidden && !two.querySelector<HTMLElement>('.batch-topup')!.hidden, 8000);
-        expect(one.querySelector('.batch-topup')!.textContent).toContain(t('batch.topup.body', { n: 1 }));
-        expect(two.querySelector('.batch-topup')!.textContent).toContain(t('batch.topup.body', { n: 1 }));
+        await until(() => !$('.batch-topup').hidden, 8000);
+        expect($('.batch-topup').textContent).toContain(t('batch.topup.body', { n: 2 }));
         expect(followUps).toBeGreaterThan(0);
         await until(() => followed === followUps && inFlight === 0, 8000);
         await flush(6);
@@ -400,12 +640,20 @@ describe('the funding screen: one block for each payment of up to nine', () => {
         }
     });
 
-    it('nine gifts are funded as they always were: one request, no blocks, "fund without saving" still offered', async () => {
+    it('nine gifts are funded as they always were: one request, no blocks, no split, "fund without saving" still offered', async () => {
         await made(9, 'one');
         expect(blocks()).toHaveLength(0);
         expect(all('.step-title').map(x => x.textContent)).toContain(t('batch.step2.title'));
         expect(visible(buttonByText(app!.root, t('batch.skip')))).toBe(true);
+        expect(app!.root.querySelector('.batch-split')).toBeNull();
         expect(decodeFragment(getBatch()!.link!.slice(getBatch()!.link!.indexOf('#')))!.count).toBeUndefined();
+    });
+
+    it('the roads a request is offered by: a QR up to 420 characters, the app up to 6,000', () => {
+        const l = (bip21: number, app: number) => ({ bip21: 'x'.repeat(bip21), web: '', app: '', appBack: 'y'.repeat(app) });
+        expect(roadsOf(l(FUND_QR_MAX_CHARS, APP_URI_MAX))).toEqual({ qr: true, app: true });
+        expect(roadsOf(l(FUND_QR_MAX_CHARS + 1, APP_URI_MAX + 1))).toEqual({ qr: false, app: false });
+        expect(APP_URI_MAX).toBe(6000);
     });
 });
 

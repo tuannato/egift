@@ -90,20 +90,33 @@ was sent keeps naming the same address.
   told nothing about this page, and a gift's link is never part of what is
   opened. On the giver's own "created" screens the reference copies the
   package's address instead.
-- Several gifts made together are funded by one transaction (more than nine:
-  one transaction for each group of up to nine), so anyone can see on the
-  chain that they belong together. With a paid wrapper each transaction also
-  lists the address of each of its gifts, and the wrapper is paid once in
-  each.
+- Several gifts made together, up to 45, are funded by one transaction, so
+  anyone can see on the chain that they belong together. With a paid wrapper
+  the wrapper is paid once in it: for two to nine gifts its marker also lists
+  the address of each gift (`EGIF 00 11`, as before); for ten or more it
+  names only the wrapper (`EGIF 00 12`) and counts for every gift the
+  transaction funds first. A page from before this release does not read
+  `EGIF 00 12`: a tab of such a page still open shows such gifts in the
+  default wrapper (the money is not affected).
+- The funding screen asks the giver to pay again only for a gift that the
+  funding transaction itself, read whole, does not pay: a node that answers
+  late or wrongly that an address is empty never leads to a second payment.
+  If that transaction cannot be read, nothing more is asked for.
 - One link for more than nine gifts (up to 45, never with a riddle) says how
-  many gifts it holds. A page from before December 2026 refuses such a link
+  many gifts it holds. A page from before that release refuses such a link
   as made by a newer page rather than show only nine of them. Whoever opens
   it is given one of the gifts still there by chance, not the first, so
   opening the link again (a reload) may land on another gift.
-- More than nine gifts are funded by several payments, each sent from the
-  giver's own tab. A payment not sent before that tab closes or reloads
-  cannot be sent from the page later; gifts already funded stay in the links
-  that were saved.
+- A wallet that refuses so long a request: for more than nine gifts, with
+  nothing funded yet, the giver may split the payment, for good, into
+  payments of up to nine (each with its own `EGIF 00 11` marker and price).
+  It is offered only 90 seconds after the wallet was last opened with the
+  long request and once a full read begun after that found nothing; the giver
+  is told to close the wallet tab that holds the long request first, since
+  both being sent funds the gifts twice. Should the long payment land after
+  all, every block is locked. Each payment is sent from the giver's own tab:
+  one not sent before that tab closes or reloads cannot be sent from the page
+  later; gifts already funded stay in the links that were saved.
 - The list of links you download for several gifts is plain text. Whoever
   reads the file can take every gift in it.
 - With one link shared by several people, each person's answer is the only

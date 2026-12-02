@@ -15,8 +15,12 @@ type Verdict = 'final' | 'invalid' | 'unknown' | 'conflict' | 'missing-parent' |
 
 /** An in-memory chain for development and tests. Never part of a production build path. */
 export interface DemoChain extends Chain {
-    /** Put `sats` at `address` as one coin. `final` defaults to true; `token: true` makes it a token coin. */
-    fund(address: string, sats: bigint, opts?: { final?: boolean; token?: boolean; tokenInfo?: CoinToken; tx?: TxDetail; height?: number }): void;
+    /**
+     * Put `sats` at `address` as one coin. `txid`/`outIdx`: the coin is that output of that transaction (several
+     * gifts funded by ONE transaction, as a wallet sends one request); otherwise a transaction of its own. `final`
+     * defaults to true; `token: true` makes it a token coin.
+     */
+    fund(address: string, sats: bigint, opts?: { final?: boolean; token?: boolean; tokenInfo?: CoinToken; tx?: TxDetail; height?: number; txid?: string; outIdx?: number }): void;
     /** Say what a token calls itself. */
     describe(tokenId: string, meta: TokenMeta): void;
     /** Make `script` (lowercase hex) a holder of the token, or take it away again (`false`). */
@@ -269,8 +273,8 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
     const chain: DemoChain = {
         fund(address, sats, o = {}) {
             if (sats <= 0n) throw new Error('Funding must be positive');
-            const txid = toHexRev(sha256d(strToBytes(`demo-fund-${fundCounter++}`)));
-            addCoin(address, { txid, outIdx: 0, sats, token: o.token ?? o.tokenInfo !== undefined, final: o.final ?? true, ...(o.tokenInfo === undefined ? {} : { tokenInfo: o.tokenInfo }), ...(o.height === undefined ? {} : { height: o.height }) });
+            const txid = o.txid ?? toHexRev(sha256d(strToBytes(`demo-fund-${fundCounter++}`)));
+            addCoin(address, { txid, outIdx: o.outIdx ?? 0, sats, token: o.token ?? o.tokenInfo !== undefined, final: o.final ?? true, ...(o.tokenInfo === undefined ? {} : { tokenInfo: o.tokenInfo }), ...(o.height === undefined ? {} : { height: o.height }) });
             // What the funding transaction looked like, when the caller says (a stamped funding, for instance).
             details.set(txid, o.tx ?? { inputs: ['76a914' + '00'.repeat(20) + '88ac'], outputs: [{ sats, script: '' }] });
             pasts.set(address, [details.get(txid)!, ...(pasts.get(address) ?? [])]);

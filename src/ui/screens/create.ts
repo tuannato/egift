@@ -2,7 +2,7 @@ import { applyTheme } from '../theme';
 import type { WrapperDef } from '../../stage';
 import type { Recipe, RecipeFace } from '../../core';
 import { coversFee, oneLinkPref, setCoversFee, setShowAmountPref, showAmountPref } from '../prefs';
-import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, paymentSizes, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
+import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
 import { WRAPPERS, offerOf, wrapperById, inLang } from '../../wrappers';
 import { thumbUrl } from '../../wrappers/artUrl';
 import { ACCENTS, COLOURWAYS, accentFor, colourwaysOf, dressed } from '../../wrappers/looks';
@@ -688,16 +688,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const chosen = wrapperById(draft.wrapper);
         const offer = chosen ? offerOf(chosen) : ({ kind: 'free' } as const);
         priceNote.hidden = offer.kind !== 'paid';
-        // More than nine gifts are funded in several payments, and a paid wrapper is paid in each: said in figures.
-        const payCount = several ? paymentSizes(people.rows().length).length : 1;
-        priceNote.textContent =
-            offer.kind !== 'paid'
-                ? ''
-                : payCount > 1
-                  ? t('people.price.per', { price: formatXec(offer.sats, lang), k: payCount, all: formatXec(offer.sats * BigInt(payCount), lang) })
-                  : several
-                    ? t('people.price.once', { price: formatXec(offer.sats, lang) })
-                    : t('create.price', { price: formatXec(offer.sats, lang) });
+        // Several gifts are funded in one payment, and a paid wrapper is paid once in it.
+        priceNote.textContent = offer.kind !== 'paid' ? '' : t(several ? 'people.price.once' : 'create.price', { price: formatXec(offer.sats, lang) });
         priceChip.textContent = chosen ? priceOf(chosen) : '';
         priceChip.hidden = !chosen;
         // The folded picker's one line follows the choice, however it was made (a case, an arrow, a swipe of the stage).
@@ -1382,7 +1374,6 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 one && draft.riddleOn && people.rows().some((_, i) => sameAs(i) > 1) ? h('p', { class: 'warning' }, t('people.one.same')) : null,
                 one && !draft.riddleOn ? h('p', { class: 'note' }, t('people.one.open')) : null,
                 // More than nine: how many payments, and a paid wrapper's price in each of them.
-                ...payLines(rowSats.length),
                 draft.tokenOnly ? h('p', { class: 'note' }, t('create.tokenonly.note', { min: formatXec(FLOOR_SATS, lang) })) : null,
                 ...timedLines(),
                 ...shownLines(),
@@ -1394,18 +1385,6 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         );
         form.classList.add('is-confirming');
         (anyOwn ? wrote : hold).focus();
-    }
-
-    /** More than nine gifts, read back: they are funded in several payments, and a paid wrapper is paid in each. */
-    function payLines(n: number): HTMLElement[] {
-        const k = paymentSizes(n).length;
-        if (k < 2) return [];
-        const chosen = wrapperById(draft.wrapper);
-        const offer = chosen ? offerOf(chosen) : ({ kind: 'free' } as const);
-        return [
-            h('p', { class: 'note' }, t('people.pays', { n, k })),
-            ...(offer.kind === 'paid' ? [h('p', { class: 'note' }, t('people.price.per', { price: formatXec(offer.sats, lang), k, all: formatXec(offer.sats * BigInt(k), lang) }))] : []),
-        ];
     }
 
     /** The time of a timed gift, read back before the press: the two lines every screen says, and about which block. */

@@ -1,6 +1,6 @@
 import type { FundLinks, Place } from './types';
-import { CAP_SATS, DUST_SATS, FLOOR_SATS } from './limits';
-import { BATCH_MAX, batchOpReturnRaw, isValidOffer, stampOpReturnRaw } from './stamp';
+import { CAP_SATS, DUST_SATS, FLOOR_SATS, PAY_MAX, TOKEN_REQUEST_MAX } from './limits';
+import { BATCH_MAX, STAMP_ALL_MAX_OUTPUTS, batchOpReturnRaw, isValidOffer, stampAllOpReturnRaw, stampOpReturnRaw } from './stamp';
 import type { WrapperOffer } from './stamp';
 import { parseEcashAddress } from './tx';
 import { isSoundPlace } from './lock';
@@ -76,11 +76,14 @@ export function stampedFundLinks(p: { place: Place; sats: bigint; wrapper: strin
  * `ecash:<package 1>?amount=<gift 1>[&op_return_raw=<batch marker>]&addr=<package 2>&amount=<gift 2>…[&addr=<maker>&amount=<price>]`.
  * The order is the one a real Cashtab wallet was seen to keep: the marker, the gifts as listed, the price, its change.
  *
- * Two to nine gifts, no address twice, each at least the floor of a gift. Without `paid` there is no marker and
- * no price: a free wrapper, or one the giver's wallet owns.
+ * Two to `PAY_MAX` gifts, no address twice, each at least the floor of a gift. Without `paid` there is no marker and
+ * no price: a free wrapper, or one the giver's wallet owns. The marker: up to nine gifts, the 0x11 batch stamp that
+ * names each (byte for byte what it always was); ten or more, the 0x12 stamp that names none and counts for every
+ * gift the transaction funds first, in a transaction of at most `STAMP_ALL_MAX_OUTPUTS` outputs (the marker, the
+ * gifts, the price and the change: never more here, or the stamp would be written where no page reads it).
  */
 export function batchFundLinks(p: { gifts: readonly { readonly place: Place; readonly sats: bigint }[]; paid?: { readonly wrapper: string; readonly offer: WrapperOffer } }): FundLinks {
-    if (!Array.isArray(p.gifts) || p.gifts.length < 2 || p.gifts.length > BATCH_MAX) throw new Error('A batch is two to nine gifts');
+    if (!Array.isArray(p.gifts) || p.gifts.length < 2 || p.gifts.length > PAY_MAX) throw new Error('A batch is two to PAY_MAX gifts');
     const gifts = p.gifts.map(g => {
         const parsed = payable(g.place);
         if (typeof g.sats !== 'bigint' || g.sats < FLOOR_SATS) throw new Error('The amount is under the floor');
@@ -88,7 +91,7 @@ export function batchFundLinks(p: { gifts: readonly { readonly place: Place; rea
         return { address: parsed.address, hash: parsed.hash, sats: g.sats };
     });
     if (new Set(gifts.map(g => g.address)).size !== gifts.length) throw new Error('A package is listed twice');
-    // Nine gifts at the cap would be more than there is: the whole batch is held to the cap of one gift.
+    // Gifts at the cap would be more than there is: the whole batch is held to the cap of one gift.
     if (gifts.reduce((sum, g) => sum + g.sats, 0n) > CAP_SATS) throw new Error('The batch is over the cap');
     const pair = (address: string, sats: bigint): string => `&addr=${address}&amount=${bip21Amount(sats)}`;
     let tail = '';
@@ -97,7 +100,8 @@ export function batchFundLinks(p: { gifts: readonly { readonly place: Place; rea
         const maker = parseEcashAddress(p.paid.offer.payTo);
         if (maker === null || !isValidOffer(p.paid.offer)) throw new Error('Not a valid offer');
         if (gifts.some(g => g.address === maker.address)) throw new Error('The price cannot be paid to a package');
-        marker = `&op_return_raw=${batchOpReturnRaw(p.paid.wrapper, gifts.map(g => g.hash))}`;
+        if (gifts.length + 3 > STAMP_ALL_MAX_OUTPUTS) throw new Error('Too many gifts for one stamp');
+        marker = `&op_return_raw=${gifts.length <= BATCH_MAX ? batchOpReturnRaw(p.paid.wrapper, gifts.map(g => g.hash)) : stampAllOpReturnRaw(p.paid.wrapper)}`;
         tail = pair(maker.address, p.paid.offer.sats);
     }
     const [first, ...rest] = gifts;
@@ -127,11 +131,11 @@ export function tokenFundLinks(p: { place: Place; tokenId: string; qty: string }
  * its own amount, in order). Such a request carries no XEC amount and no data of ours: the XEC of the gifts, and
  * a wrapper's price, go by their own request (`batchFundLinks`).
  *
- * Two to nine packages, none twice. As with `tokenFundLinks`, nothing but a token id and plain decimal numbers
+ * Two to `TOKEN_REQUEST_MAX` packages, none twice. As with `tokenFundLinks`, nothing but a token id and plain decimal numbers
  * may reach the link. Throws on anything else.
  */
 export function batchTokenFundLinks(p: { gifts: readonly { readonly place: Place; readonly qty: string }[]; tokenId: string }): FundLinks {
-    if (!Array.isArray(p.gifts) || p.gifts.length < 2 || p.gifts.length > BATCH_MAX) throw new Error('A batch is two to nine gifts');
+    if (!Array.isArray(p.gifts) || p.gifts.length < 2 || p.gifts.length > TOKEN_REQUEST_MAX) throw new Error('A token batch is two to TOKEN_REQUEST_MAX gifts');
     if (typeof p.tokenId !== 'string' || !/^[0-9a-f]{64}$/.test(p.tokenId)) throw new Error('Not a token id');
     const gifts = p.gifts.map(g => {
         const parsed = payable(g.place);

@@ -13,3 +13,8 @@ export function isInAppBrowser(ua: string = typeof navigator === 'undefined' ? '
 export function appRoad(links: { readonly app: string; readonly appBack: string }, ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
     return /Android/i.test(ua) ? links.appBack : links.app;
 }
+
+/** A phone or tablet, by its own word: where the Cashtab app, not a browser tab, is the wallet. */
+export function isPhone(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
+    return /Android|iPhone|iPad|iPod|Mobi/i.test(ua);
+}

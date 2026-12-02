@@ -82,18 +82,30 @@ export const GIFTS_MAX = 45;
 export const PAST_MAX = 100;
 
 /**
- * The most gifts one payment funds: a paid wrapper's marker names at most nine packages (`stamp.ts`, `BATCH_MAX`), and a
- * wallet's request is never longer than it was before larger packages came in. More gifts are funded by more payments.
+ * A link-format number: the most gifts a link names (`spots`), a riddle looks behind, or a shared link without a count
+ * holds. Not a limit on a payment any more (`PAY_MAX`).
  */
 export const REQUEST_MAX = 9;
 
+/** The most gifts one payment funds: every gift of a package, in one request (`batchFundLinks`). */
+export const PAY_MAX = GIFTS_MAX;
+
 /**
- * How `n` gifts are shared out over payments: as few payments as `REQUEST_MAX` allows, as even as can be, the larger
- * ones first (10 is 5 + 5, 19 is 7 + 6 + 6, 45 is five payments of 9). The sizes, in order; they add up to `n`.
+ * A package the giver splits by hand (a wallet that refused the one long request) is funded in payments of at most
+ * this many gifts, each as a package of up to nine was always funded (a paid wrapper: an 0x11 marker and the price).
  */
-export function paymentSizes(n: number): number[] {
+export const SPLIT_MAX = 9;
+
+/** The most gifts one token request sends to: an SLP send has 19 outputs, one of them the token's change. */
+export const TOKEN_REQUEST_MAX = 18;
+
+/**
+ * How `n` gifts are shared out over payments of at most `max`: as few payments as it allows, as even as can be, the
+ * larger ones first (with 9: 10 is 5 + 5, 19 is 7 + 6 + 6, 45 is five payments of 9). The sizes, in order; they add up to `n`.
+ */
+export function paymentSizes(n: number, max: number = PAY_MAX): number[] {
     if (!Number.isInteger(n) || n < 1) return [];
-    const k = Math.ceil(n / REQUEST_MAX);
+    const k = Math.ceil(n / max);
     const base = Math.floor(n / k);
     return Array.from({ length: k }, (_, i) => base + (i < n % k ? 1 : 0));
 }

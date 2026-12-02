@@ -1,4 +1,4 @@
-import { FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, cryptoRandom, paymentSizes, formatXec, normaliseAnswer, parseXec, splitEven, splitRandom } from '../core';
+import { FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, cryptoRandom, formatXec, normaliseAnswer, parseXec, splitEven, splitRandom } from '../core';
 import { getLang, t } from '../i18n';
 import { h } from './dom';
 import { draft } from './draft';
@@ -115,8 +115,6 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     // How many rows there may be: up to 45 gifts, and nine with a riddle (said under the button when that is why it is off).
     const lead = h('p', { class: 'note people-lead' }, t('people.lead', { max: GIFTS_MAX }));
     const capNote = h('p', { class: 'note people-cap-note', hidden: true }, t('people.riddle.max', { max: REQUEST_MAX }));
-    // More than nine: funded in several payments of up to nine, said as soon as it is so.
-    const paysNote = h('p', { class: 'note people-pays', hidden: true });
 
     // ---- How many gifts: a number under the rows, with a step down and a step up ----
     // Typed, it is taken when the box is left (or Enter, or Done), never on each key: "1" on the way to "12" does not
@@ -142,7 +140,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         countSaid,
         ask,
     );
-    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, totalBlock, lead, list, countBar, capNote, paysNote, oneOpen, oneStatus, sameWarn);
+    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, totalBlock, lead, list, countBar, capNote, oneOpen, oneStatus, sameWarn);
     /** The most rows: nine with a riddle, else 45. */
     const most = (): number => (riddleOn ? REQUEST_MAX : GIFTS_MAX);
     const mark = h('span', { class: 'people-mark', 'aria-hidden': 'true' }, draft.peopleOpen ? '−' : '+');
@@ -258,9 +256,6 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         lead.textContent = t('people.lead', { max: most() });
         // Off because of the riddle (not because 45 is the most there is): said why, under the button.
         capNote.hidden = !(riddleOn && n >= REQUEST_MAX);
-        const k = paymentSizes(n).length;
-        paysNote.hidden = k < 2;
-        if (k >= 2) paysNote.textContent = t('people.pays', { n, k });
         // One link for all is a choice about several gifts: one row is one gift with its one link.
         const one = draft.oneLink && n >= 2;
         mode.hidden = n < 2;

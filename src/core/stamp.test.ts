@@ -315,7 +315,7 @@ describe('a stamp for several gifts', () => {
         expect(await entitlement({ chain, coins: (await chain.read(third.address)).coins, wrapper: 'mecha', place: third.place, offer })).toBe('unpaid');
     });
 
-    it('what the fund-all link asks a wallet for is a stamp for every gift, at two gifts and at nine', () => {
+    it('what the fund-all link asks a wallet for is a stamp for every gift, at two, nine, ten and 45 gifts', () => {
         /** The transaction a wallet makes of a BIP21 URI: marker first, each output in order, its change last. */
         const sent = (bip21: string): TxDetail => {
             const [first, query] = bip21.split('?') as [string, string];
@@ -330,11 +330,12 @@ describe('a stamp for several gifts', () => {
             }
             return { inputs: [p2pkh(giver.pkh)], outputs: [...outputs, { sats: 9_999n, script: p2pkh(giver.pkh) }] };
         };
-        for (const [n, wrapper] of [[2, 'mecha'], [9, 'x'.repeat(24)]] as const) {
+        // Ten and more: the 0x12 marker, read as each gift's original funding.
+        for (const [n, wrapper] of [[2, 'mecha'], [9, 'x'.repeat(24)], [10, 'mecha'], [45, 'x'.repeat(24)]] as const) {
             const keys = Array.from({ length: n }, (_, i) => plainGift(new Uint8Array(16).fill(100 + i)));
             const tx = sent(batchFundLinks({ gifts: keys.map((k, i) => ({ place: k.place, sats: 1_000n + BigInt(i) })), paid: { wrapper, offer } }).bip21);
             expect(tx.outputs.length).toBe(n + 3);
-            for (const k of keys) expect(isStamp(tx, wrapper, k.place, offer), `${n}`).toBe(true);
+            for (const k of keys) expect(isStamp(tx, wrapper, k.place, offer, n > 9), `${n}`).toBe(true);
             expect(isStamp(tx, wrapper, giver.place, offer)).toBe(false);
         }
         // A maker paid at a script address (P2SH) works the same.
@@ -375,7 +376,7 @@ describe('a stamp for several gifts', () => {
         expect(batchFundLinks({ gifts }).bip21).toBe(`${pkg.address}?amount=20.00&addr=${other.address}&amount=20.01&addr=${third.address}&amount=20.02`);
         // What it refuses.
         expect(() => batchFundLinks({ gifts: gifts.slice(0, 1) })).toThrow();
-        expect(() => batchFundLinks({ gifts: Array.from({ length: 10 }, (_, i) => ({ place: plainGift(new Uint8Array(16).fill(80 + i)).place, sats: 2_000n })) })).toThrow();
+        expect(() => batchFundLinks({ gifts: Array.from({ length: 46 }, (_, i) => ({ place: plainGift(new Uint8Array(16).fill(80 + i)).place, sats: 2_000n })) })).toThrow();
         expect(() => batchFundLinks({ gifts: [gifts[0]!, gifts[0]!] })).toThrow();
         expect(() => batchFundLinks({ gifts: [gifts[0]!, { place: other.place, sats: 999n }] })).toThrow();
         expect(() => batchFundLinks({ gifts: [gifts[0]!, { place: placeAt('ecash:nope'), sats: 2_000n }] })).toThrow();

@@ -94,17 +94,19 @@ export interface MadeBatch {
     /** When the batch was made: one time for all its records. */
     readonly at: number;
     saved: boolean;
-    /** A wallet was opened with the request to fund the whole batch. */
+    /** A wallet was opened with the request to fund the whole batch (one payment), and when, last. */
     opened: boolean;
+    openedAt?: number;
     /** The token request a wallet was last opened with (token id and quantity), so the same one is asked about before it is sent again. */
     tokenSent?: string;
+    /** More than `TOKEN_REQUEST_MAX` gifts: the same for each token request, by their order. */
+    tokenSentParts?: (string | undefined)[];
     /**
-     * More than nine gifts are funded by several payments (`paymentSizes`): which of them a wallet was opened with, by
-     * their order. (One payment uses `opened`.)
+     * The giver split the one payment into payments of up to nine (`SPLIT_MAX`), after a wallet refused it: for good.
+     * Which of those a wallet was opened with, by their order, is `openedPays`.
      */
+    split?: boolean;
     openedPays?: boolean[];
-    /** The same for each payment's token request. (One payment uses `tokenSent`.) */
-    tokenSentPays?: (string | undefined)[];
 }
 
 let batch: MadeBatch | null = null;
