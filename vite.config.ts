@@ -1,7 +1,13 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
     server: { port: 5183, strictPort: true },
+    // The signing library's index pulls in every part of it; the page goes through `src/core/ecashLib.ts`, which does
+    // the library's own start-up and then names only the files the page uses. Exactly 'ecash-lib': the files that
+    // door reads ('ecash-lib/dist/…') are not redirected. Vitest reads this file too, so the tests go the same way.
+    // `scripts/recover-page.mjs` builds without this file and keeps the whole library.
+    resolve: { alias: [{ find: /^ecash-lib$/, replacement: fileURLToPath(new URL('./src/core/ecashLib.ts', import.meta.url)) }] },
     preview: { port: 5184, strictPort: true },
     build: {
         target: 'es2022',

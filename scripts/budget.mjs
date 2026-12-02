@@ -72,6 +72,18 @@ const heavyOwn = heavyFiles.reduce((s, f) => s + gzFile(f), 0);
 const heavyAll = heavyOwn + signingFiles.reduce((s, f) => s + gzFile(f), 0);
 // The signing core must stay out of what the shop fetches, and must not lean on a file that changes with the page.
 if (eager.some(f => /\/(?:heavy|signing)-/.test(f))) fail.push('the shop fetches the heavy piece at once');
+// The page reaches the signing library through `src/core/ecashLib.ts`, which starts its compiled core once. Two
+// copies of the library's `ecc.js` would leave one of them without that core (signing fails); none would mean the
+// start-up was dropped. Counted by text that survives minification: the export `.__setEcc=` (ecc.js) and the call
+// `.initSync(` (initWasm.js). After a library or bundler upgrade a count may move with no real fault: then read the
+// heavy file around those names and check there is still one ecc.js, started once, before changing the patterns.
+for (const f of heavyFiles) {
+    const code = readFileSync(`dist/assets/${f}`, 'utf8');
+    const count = re => (code.match(re) ?? []).length;
+    const setEcc = count(/\.__setEcc=/g);
+    const initSync = count(/\.initSync\(/g);
+    if (setEcc !== 1 || initSync !== 1) fail.push(`heavy piece: expected the signing library's ecc.js once (".__setEcc=" x1) and its start-up once (".initSync(" x1), found x${setEcc} and x${initSync}: a duplicated or missing copy of the library (see src/core/ecashLib.ts), or a library/minifier change that moved the text (read the heavy file around those names)`);
+}
 for (const f of signingFiles) if (/import\s*(?:[^"']*from\s*)?["']\.\//.test(readFileSync(`dist/assets/${f}`, 'utf8').slice(0, 2000))) fail.push('signing core: it imports another file, so it changes when that file does');
 // The recovery tool is one file of its own (`scripts/recover-page.mjs`): a download, never part of what a page
 // fetches, so it is weighed with none of the pieces above. It must stand alone, and the app must name it in one
