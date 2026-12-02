@@ -78,6 +78,9 @@ export function isLockTime(t: unknown): t is number {
  */
 export const GIFTS_MAX = 45;
 
+/** How many transactions of an address's history are read at once (`Chain.past`, one page). A full page may not hold the oldest. */
+export const PAST_MAX = 100;
+
 /**
  * The most gifts one payment funds: a paid wrapper's marker names at most nine packages (`stamp.ts`, `BATCH_MAX`), and a
  * wallet's request is never longer than it was before larger packages came in. More gifts are funded by more payments.

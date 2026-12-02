@@ -9,7 +9,7 @@
  * expected values here.
  */
 import { describe, expect, it } from 'vitest';
-import { BATCH_MAX, DEFAULT_WRAPPER, decodeFragment, deriveKey, encodeLink, placeOf, readFragment, unlockKey } from '../core';
+import { BATCH_MAX, STAMP_ALL_MAX_OUTPUTS, batchOpReturnRaw, stampAllOpReturnRaw, stampOpReturnRaw, DEFAULT_WRAPPER, decodeFragment, deriveKey, encodeLink, placeOf, readFragment, unlockKey } from '../core';
 import { wrapperProblems as problems } from '../stage';
 import { WRAPPERS, wrapperById } from './index';
 import { ACCENTS, dressed } from './looks';
@@ -185,5 +185,18 @@ describe('links are forever', () => {
             expect(l, odd).not.toBeNull();
             expect(dressed(plain, l!.recipe), odd).toBe(plain);
         }
+    });
+});
+
+describe('stamps are forever', () => {
+    it('the three stamp markers keep their bytes, and 0x12 keeps its cap of 103 outputs', () => {
+        const a = new Uint8Array(20).fill(0xaa);
+        const b = new Uint8Array(20).fill(0xbb);
+        // A higher cap, or any other meaning, is a new action byte: never a change to these.
+        expect(stampOpReturnRaw('mecha', a)).toBe('0445474946020010056d6563686114' + 'aa'.repeat(20));
+        expect(batchOpReturnRaw('mecha', [a, b])).toBe('0445474946020011056d6563686114' + 'aa'.repeat(20) + '14' + 'bb'.repeat(20));
+        expect(stampAllOpReturnRaw('mecha')).toBe('0445474946020012056d65636861');
+        expect(STAMP_ALL_MAX_OUTPUTS).toBe(103);
+        expect(BATCH_MAX).toBe(9);
     });
 });

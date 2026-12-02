@@ -1,5 +1,5 @@
 import { OP_RETURN, Script, pushBytesOp, strToBytes, toHex } from 'ecash-lib';
-import { FLOOR_SATS } from './limits';
+import { FLOOR_SATS, PAST_MAX } from './limits';
 import { parseEcashAddress } from './tx';
 import type { Chain, Coin, Place, TxDetail } from './types';
 
@@ -27,6 +27,11 @@ import type { Chain, Coin, Place, TxDetail } from './types';
  * and the gift opens as always: the money is never held back.
  *
  * Nothing here signs or sends anything. Gift never connects a wallet.
+ *
+ * Forever: the readers of 0x10 (one package), 0x11 (two to nine named packages) and 0x12 (every gift its
+ * transaction funds: the gift's oldest coin, or its first payment in its history) are never loosened; the rules of
+ * 0x12, its output cap `STAMP_ALL_MAX_OUTPUTS` among them, are fixed. A larger cap or any other change of meaning later is a NEW action byte, never a new reading of one
+ * already sent.
  */
 
 /** What a wrapper costs to send a gift in, and who is paid. Ships with the page; never read from a link or the chain. */
@@ -98,6 +103,29 @@ export function batchStampScript(wrapper: string, pkhs: readonly Uint8Array[]): 
 /** The batch stamp as a BIP21 `op_return_raw` value (see `stampOpReturnRaw`). At most 222 bytes: nine packages and a 24-character wrapper id. */
 export function batchOpReturnRaw(wrapper: string, pkhs: readonly Uint8Array[]): string {
     return toHex(batchStampScript(wrapper, pkhs).bytecode).slice(2);
+}
+
+/** The action byte of a stamp for every gift its transaction funds FIRST, without naming any. */
+export const STAMP_ALL_ACTION = 0x12;
+/**
+ * A 0x12 stamp counts only in a transaction of at most this many outputs (the marker, the gifts, the price, change):
+ * one payment of the price can never stamp more than about a hundred gifts. Fixed forever (see the header).
+ */
+export const STAMP_ALL_MAX_OUTPUTS = 103;
+
+/**
+ * `OP_RETURN <"EGIF"> <0x00 0x12> <wrapper id>`: no package is named. One payment of the wrapper's price stamps every
+ * gift the same transaction funds with at least the floor of a gift, as that gift's first funding only (`look`,
+ * `stampedIn`). At most 34 bytes (33 as `op_return_raw`).
+ */
+export function stampAllScript(wrapper: string): Script {
+    if (typeof wrapper !== 'string' || !WRAPPER_RE.test(wrapper)) throw new Error('Invalid wrapper id');
+    return Script.fromOps([OP_RETURN, pushBytesOp(strToBytes('EGIF')), pushBytesOp(new Uint8Array([0x00, STAMP_ALL_ACTION])), pushBytesOp(strToBytes(wrapper))]);
+}
+
+/** The 0x12 stamp as a BIP21 `op_return_raw` value (see `stampOpReturnRaw`). */
+export function stampAllOpReturnRaw(wrapper: string): string {
+    return toHex(stampAllScript(wrapper).bytecode).slice(2);
 }
 
 /** Strict: an even number of hex digits, or it throws. */
@@ -174,10 +202,18 @@ export { isValidOffer };
  * (`offer.earlier`) when the transaction was in a block by that pair's last
  * height. A transaction not yet in a block is held to what is asked now: a
  * payment at an old price cannot be made after the fact.
+ * A stamp for every gift a transaction funds (`stampAllScript`, 0x12) counts for this package when, besides the
+ * marker (whole script) and the payment above:
+ * - `original`: the caller knows this transaction is the package's first funding (it holds a coin of the same block
+ *   as the oldest XEC coin, or no payment of the floor to it is in an earlier block of its history);
+ * - the transaction has at most `STAMP_ALL_MAX_OUTPUTS` outputs;
+ * - ONE output pays the package at least the floor of a gift;
+ * - the maker's address is not the package's.
+ * `original` changes nothing for 0x10 and 0x11.
  * Never throws: anything malformed is simply not a stamp.
  */
-export function isStamp(tx: TxDetail | null | undefined, wrapper: string, place: Place, offer: WrapperOffer): boolean {
-    return stampOf(tx, wrapper, place, offer) === 'yes';
+export function isStamp(tx: TxDetail | null | undefined, wrapper: string, place: Place, offer: WrapperOffer, original = false): boolean {
+    return stampOf(tx, wrapper, place, offer, original) === 'yes';
 }
 
 /** The output script of a 20-byte hash (40 hex digits), spelled as the kind of `place` spells its own. */
@@ -187,7 +223,7 @@ const scriptLike = (place: Place, hashHex: string): string => (place.opensAt ===
  * `yes`: a stamp. `waiting`: it would be one under an earlier price, but it
  * is in no block yet, so whether it counts is not known. `no`: neither.
  */
-function stampOf(tx: TxDetail | null | undefined, wrapper: string, place: Place, offer: WrapperOffer): 'yes' | 'waiting' | 'no' {
+function stampOf(tx: TxDetail | null | undefined, wrapper: string, place: Place, offer: WrapperOffer, original: boolean): 'yes' | 'waiting' | 'no' {
     try {
         const pkh = place.hash;
         if (!tx || !Array.isArray(tx.outputs) || !Array.isArray(tx.inputs) || tx.inputs.length === 0 || !isValidOffer(offer)) return 'no';
@@ -201,11 +237,17 @@ function stampOf(tx: TxDetail | null | undefined, wrapper: string, place: Place,
         if (pkg !== place.script.toLowerCase()) return 'no';
         // The plain stamp, or a batch stamp that names this package and whose transaction funds it.
         let named: readonly string[] = [toHex(pkh)];
+        const funds = (): boolean => tx.outputs.some(o => lower(o.script) === pkg && typeof o.sats === 'bigint' && o.sats >= FLOOR_SATS);
         if (lower(data[0]!.script) !== marker) {
-            const members = batchMembers(lower(data[0]!.script), wrapper);
-            if (members === null || !members.includes(toHex(pkh))) return 'no';
-            if (!tx.outputs.some(o => lower(o.script) === pkg && typeof o.sats === 'bigint' && o.sats >= FLOOR_SATS)) return 'no';
-            named = members;
+            if (lower(data[0]!.script) === toHex(stampAllScript(wrapper).bytecode)) {
+                // Every gift the transaction funds first: only its original funding, a bounded transaction, a real gift.
+                if (original !== true || tx.outputs.length > STAMP_ALL_MAX_OUTPUTS || !funds()) return 'no';
+            } else {
+                const members = batchMembers(lower(data[0]!.script), wrapper);
+                if (members === null || !members.includes(toHex(pkh))) return 'no';
+                if (!funds()) return 'no';
+                named = members;
+            }
         }
         // The gifts of one batch are all of one kind (a batch has one lock time, or none), so each is spelled as this one is.
         const gifts = new Set(named.map(m => scriptLike(place, m)));
@@ -224,6 +266,30 @@ function stampOf(tx: TxDetail | null | undefined, wrapper: string, place: Place,
         return earlier.some(t => at <= t.until && pays(t)) ? 'yes' : 'no';
     } catch {
         return 'no';
+    }
+}
+
+/**
+ * Is the package stamped by one of the transactions of its history (`Chain.past`, newest first, one bounded page)?
+ * For a gift already taken home, which has no coins left to read. 0x10 and 0x11 as `isStamp`; a 0x12 stamp counts
+ * only when its transaction is the package's original funding: no transaction of the history paying the package at
+ * least the floor of a gift is in an EARLIER block (one in the same block is no earlier: a block has no order inside;
+ * one in no block yet is later than any in a block). A history as long as one page (`PAST_MAX`) may have lost its
+ * oldest transactions, so there no 0x12 stamp counts. Never throws.
+ */
+export function stampedIn(txs: readonly (TxDetail | null | undefined)[] | null | undefined, wrapper: string, place: Place, offer: WrapperOffer): boolean {
+    try {
+        if (!Array.isArray(txs)) return false;
+        const lower = (v: unknown): string => (typeof v === 'string' ? v.toLowerCase() : '');
+        const pkg = lower(place.script);
+        const at = (tx: TxDetail): number => (typeof tx.height === 'number' && Number.isSafeInteger(tx.height) && tx.height >= 0 ? tx.height : Infinity);
+        const paid = (tx: TxDetail | null | undefined): tx is TxDetail =>
+            !!tx && Array.isArray(tx.outputs) && tx.outputs.reduce((s, o) => (lower(o?.script) === pkg && typeof o.sats === 'bigint' ? s + o.sats : s), 0n) >= FLOOR_SATS;
+        const firstAt = txs.filter(paid).reduce((m, tx) => Math.min(m, at(tx)), Infinity);
+        const whole = txs.length < PAST_MAX;
+        return txs.some(tx => stampOf(tx, wrapper, place, offer, whole && paid(tx) && at(tx) <= firstAt) === 'yes');
+    } catch {
+        return false;
     }
 }
 
@@ -310,8 +376,12 @@ async function look(p: { chain: Pick<Chain, 'detail' | 'holders'>; coins: readon
     if (detail === undefined) return 'unknown';
     const order = [...p.coins].sort((a, b) => (a.height ?? Infinity) - (b.height ?? Infinity) || (a.sats === b.sats ? 0 : a.sats > b.sats ? -1 : 1));
     // The gift's own funding is its oldest XEC coin: a token coin (5.46 XEC, sent before or after) is not it.
-    const funding = order.find(c => c.token !== true)?.txid;
-    const txids: string[] = funding === undefined ? [] : [funding];
+    const funding = order.find(c => c.token !== true);
+    // A 0x12 stamp counts on a transaction of the same block as the funding coin (in no block yet: as the funding
+    // if it is in none either), as `stampedIn` reads a history: a block has no order inside.
+    const at = (c: Coin): number => (typeof c.height === 'number' ? c.height : Infinity);
+    const original = (txid: string): boolean => funding !== undefined && p.coins.some(c => c.txid === txid && at(c) === at(funding));
+    const txids: string[] = funding === undefined ? [] : [funding.txid];
     for (const c of order) if (!txids.includes(c.txid)) txids.push(c.txid);
     let failed = false;
     const licence = licenceOf(p.offer);
@@ -332,11 +402,11 @@ async function look(p: { chain: Pick<Chain, 'detail' | 'holders'>; coins: readon
     if (first !== undefined) {
         const tx = await read(first);
         if (tx !== undefined) {
-            const stamp = stampOf(tx, p.wrapper, p.place, p.offer);
+            const stamp = stampOf(tx, p.wrapper, p.place, p.offer, original(first));
             if (stamp === 'yes') return 'paid';
             // Paid at an earlier price and in no block yet: not a verdict either way, so the page asks again.
             if (stamp === 'waiting') failed = true;
-            if (first === funding && licence !== null && p.chain.holders !== undefined && tx !== null) {
+            if (first === funding?.txid && licence !== null && p.chain.holders !== undefined && tx !== null) {
                 try {
                     if (isOwnedFunding(tx, p.place, await p.chain.holders(licence))) return 'owned';
                 } catch {
@@ -349,7 +419,8 @@ async function look(p: { chain: Pick<Chain, 'detail' | 'holders'>; coins: readon
     // coins in the same block must not be able to push it out of sight cheaply.
     for (let i = 1; i < list.length; i += STAMP_BATCH) {
         if (!alive()) return 'unknown';
-        const stamps = (await Promise.all(list.slice(i, i + STAMP_BATCH).map(read))).map(tx => (tx === undefined ? 'no' : stampOf(tx, p.wrapper, p.place, p.offer)));
+        const part = list.slice(i, i + STAMP_BATCH);
+        const stamps = (await Promise.all(part.map(read))).map((tx, k) => (tx === undefined ? 'no' : stampOf(tx, p.wrapper, p.place, p.offer, original(part[k]!))));
         if (stamps.includes('yes')) return 'paid';
         if (stamps.includes('waiting')) failed = true;
     }

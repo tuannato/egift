@@ -1,4 +1,4 @@
-import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, tokenOnly, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, deriveKey, encodeLink, entitlement, isStamp, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
+import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, tokenOnly, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, deriveKey, encodeLink, entitlement, stampedIn, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
 import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
 import { offerOf, wrapperById, inLang, LOCK_WRAPPER } from '../../wrappers';
@@ -438,7 +438,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                     const at = placeOf(link, key);
                     const txs = await ctx.chain.past(at.address);
                     if (disposed) return;
-                    if (txs.some(tx => isStamp(tx, wanted.id, at, offer))) {
+                    if (stampedIn(txs, wanted.id, at, offer)) {
                         unlocked.set(secretId(link.secret), key);
                         onUnlocked(key, answerRoot);
                         return;
@@ -765,7 +765,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
             if (s.kind === 'taken' && ctx.chain.past) {
                 const txs = await Promise.race([ctx.chain.past(place.address), new Promise<null>(res => setTimeout(() => res(null), budgetMs))]);
                 if (txs === null) return 'unknown';
-                return txs.some(tx => isStamp(tx, wanted.id, place, offer)) ? 'paid' : 'unpaid';
+                return stampedIn(txs, wanted.id, place, offer) ? 'paid' : 'unpaid';
             }
             // An empty package has nothing to learn from.
             if (s.kind !== 'funded') return 'unpaid';

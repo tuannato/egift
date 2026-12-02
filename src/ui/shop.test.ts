@@ -21,7 +21,7 @@ import { getSound } from './sound';
 import type { DemoChain } from '../core';
 import { t } from '../i18n';
 import { WRAPPERS, isHoliday, offerOf, setOfferForDev } from '../wrappers';
-import { fundLinks, stampOpReturnRaw, stampedFundLinks } from '../core';
+import { fundLinks, stampAllOpReturnRaw, stampOpReturnRaw, stampedFundLinks } from '../core';
 import { createGift, stubClipboard } from './testkit';
 import { getMade } from './session';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
@@ -444,6 +444,34 @@ describe('the riddle lock', () => {
         await flush();
         expect(app.root.querySelector('.screen-locked')).toBeNull();
         expect(app.root.querySelector('.screen-package .slide')).not.toBeNull();
+    });
+
+    it('a riddle gift taken home after a 0x12 payment that funded it first keeps its paid wrapper; a later 0x12 top-up does not dress it', async () => {
+        const maker = plainGift(new Uint8Array(16).fill(0x33));
+        const offer = { sats: 50_000n, payTo: maker.address };
+        const p2pkh = (pkh: Uint8Array) => `76a914${[...pkh].map(x => x.toString(16).padStart(2, '0')).join('')}88ac`;
+        const giver = '76a914' + '11'.repeat(20) + '88ac';
+        const all = (pkh: Uint8Array, height: number) => ({ inputs: [giver], outputs: [{ sats: 0n, script: '6a' + stampAllOpReturnRaw('mecha') }, { sats: 8888n, script: p2pkh(pkh) }, { sats: offer.sats, script: p2pkh(maker.pkh) }, { sats: 9_999n, script: giver }], height });
+        for (const first of [true, false]) {
+            resetPage('en');
+            setOfferForDev('mecha', offer);
+            const chain = createDemoChain();
+            const link = { version: 1 as const, secret: newSecret(), wrapper: 'mecha', wish: 'chuc mung', riddle: 'What says meow?' };
+            const key = plainOf(await unlockKey(link, 'cat'));
+            if (!first) chain.fund(key.address, 8888n, { tx: { inputs: [giver], outputs: [{ sats: 8888n, script: p2pkh(key.pkh) }], height: 900_000 }, height: 900_000 });
+            chain.fund(key.address, 8888n, { tx: all(key.pkh, first ? 900_000 : 900_001), height: first ? 900_000 : 900_001 });
+            chain.steal(key.address);
+            const url = encodeLink(link, location.origin);
+            history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));
+            app = boot(chain);
+            await answer(app, 'cat');
+            await flush(12);
+            // Not stamped: the plain "taken" on the lock screen, never the paid wrapper.
+            if (first) expect(document.documentElement.dataset.wears).toBe('mecha');
+            else expect(document.documentElement.dataset.wears).not.toBe('mecha');
+            app.stop();
+            app = null;
+        }
     });
 });
 
@@ -926,6 +954,54 @@ describe('buying a wrapper', () => {
         await flush(12);
         expect(document.documentElement.dataset.wears).toBe('signal');
         expect(main(app).textContent).toContain(t('pkg.taken'));
+    });
+
+    it('one payment that stamps every gift it funds first (0x12): the gift is dressed funded and taken; a later 0x12 top-up dresses nothing', async () => {
+        const others = Array.from({ length: 44 }, () => mechaLink().key);
+        /** The shape Cashtab sends: the marker, the gifts in order, the price, the change. */
+        const all = (pkh: Uint8Array, height: number) => ({
+            tx: {
+                inputs: ['76a914' + '11'.repeat(20) + '88ac'],
+                outputs: [
+                    { sats: 0n, script: '6a' + stampAllOpReturnRaw('mecha') },
+                    { sats: 8888n, script: p2pkh(pkh) },
+                    ...others.map(k => ({ sats: 8888n, script: p2pkh(k.pkh) })),
+                    { sats: offer.sats, script: p2pkh(maker.pkh) },
+                    { sats: 77_777n, script: '76a914' + '11'.repeat(20) + '88ac' },
+                ],
+                height,
+            },
+            height,
+        });
+        const plainAt = (pkh: Uint8Array, height: number) => ({ tx: { inputs: ['76a914' + '22'.repeat(20) + '88ac'], outputs: [{ sats: 8888n, script: p2pkh(pkh) }], height }, height });
+        const open = async (chain: DemoChain, frag: string): Promise<string | undefined> => {
+            resetPage('en');
+            setOfferForDev('mecha', offer);
+            history.replaceState(null, '', '/' + frag);
+            app = boot(chain);
+            await flush(12);
+            const wears = document.documentElement.dataset.wears;
+            app.stop();
+            app = null;
+            return wears;
+        };
+        const chain = createDemoChain();
+        // Funded, its original funding is the 0x12 payment.
+        const funded = mechaLink();
+        chain.fund(funded.key.address, 8888n, all(funded.key.pkh, 900_000));
+        expect(await open(chain, funded.frag)).toBe('mecha');
+        // Taken home: the history still holds that payment as its first.
+        const taken = mechaLink();
+        chain.fund(taken.key.address, 8888n, all(taken.key.pkh, 900_000));
+        chain.steal(taken.key.address);
+        expect(await open(chain, taken.frag)).toBe('mecha');
+        // Funded plainly first, then a 0x12 top-up: not stamped, funded or taken.
+        const topped = mechaLink();
+        chain.fund(topped.key.address, 8888n, plainAt(topped.key.pkh, 900_000));
+        chain.fund(topped.key.address, 8888n, all(topped.key.pkh, 900_001));
+        expect(await open(chain, topped.frag)).toBe('signal');
+        chain.steal(topped.key.address);
+        expect(await open(chain, topped.frag)).toBe('signal');
     });
 
     it('a-paid-wrapper-is-never-shown-before-its-stamp-is-read', async () => {

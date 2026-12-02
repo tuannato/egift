@@ -4,6 +4,7 @@ import { Tx } from 'ecash-lib';
 import { ChainError } from '../types';
 import type { Chain, ChainTime, Coin, CoinToken, OutPointRef, PackageState, Settlement, SettleOptions, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
 import { parseEcashAddress } from '../tx';
+import { PAST_MAX } from '../limits';
 
 /** The chronik hosts this app may talk to. The CSP's `connect-src` lists exactly these. */
 export const CHRONIK_HOSTS: readonly string[] = [
@@ -467,7 +468,7 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
     });
 
     /** The newest transactions at an address (one page). A package has a handful: its funding, perhaps a late payment, its sweep. */
-    const PAST_PAGE_SIZE = 100;
+    const PAST_PAGE_SIZE = PAST_MAX;
     async function past(address: string): Promise<readonly TxDetail[]> {
         const addr = packageAddress(address);
         try {

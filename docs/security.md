@@ -42,6 +42,14 @@ eGift is beta software: use small amounts.
   switched off paying the recipient's network fee, that several gifts
   made together should get a link each rather than one link for all, and
   that the giver chose to show a gift's amount before it is opened.
+- A paid wrapper is shown only when the chain holds its stamp: a funding
+  transaction with a marker `EGIF 00 10` (one gift), `EGIF 00 11` (two to
+  nine gifts named) or `EGIF 00 12` (every gift the transaction funds with
+  at least 10 XEC, in a transaction of at most 103 outputs, when it is the
+  gift's oldest coin, or its first payment in its history), which pays the
+  wrapper's price to its maker. These readings are forever: a page to come
+  never reads a stamp already sent more loosely. A higher cap, or any other
+  meaning, gets a new action byte.
 - The chain is read through the public Chronik nodes listed in
   `src/core/chain/chronik.ts`; the Content-Security-Policy allows those hosts
   and one host for token icons, nothing else.
