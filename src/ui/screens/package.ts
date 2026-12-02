@@ -177,6 +177,8 @@ function invalidPage(root: HTMLElement, ctx: Ctx, newer = false): Dispose {
  * reads at once, and so does a place left unread.
  */
 const FAR_BEATS = 24;
+/** Looks in a row that may leave a plain address of the safety net unanswered and still read on every beat (~8 min). */
+const NET_FAST = 20;
 
 /**
  * A locked gift, before the answer: a lock, closed, and the giver's question.
@@ -1009,7 +1011,10 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         many.append(...(keys.length > 1 || (keys.length === 0 && known.length > 1) ? [h('p', { class: 'lead' }, t('pkg.many.lead'))] : []), feed.bar.el);
         let stopped = false;
         let again: ReturnType<typeof setTimeout> | undefined;
-        let netLooked = false;
+        /** Keys (indices into `netKeys`) whose plain address has not answered yet: the safety net asks only these. */
+        let netLeft = netKeys.map((_, i) => i);
+        /** Looks that left one unanswered: the first `NET_FAST` read on every beat, later ones at the usual pace. */
+        let netMiss = 0;
         /**
          * A paid wrapper, waited for as the opened gift waits for it: the funding's stamp, or the owner's licence, of
          * the first place found funded (`at`, with its coins, when a look already read it). Asked once, beside
@@ -1121,14 +1126,16 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             }
             // The safety net, once it has an answer: the same key has a plain address too, and money put there by
             // mistake is not behind the lock. It is said plainly, and can be opened and taken like any gift. A read
-            // overtaken by a later look, or that could not be made, is asked again by the next look.
-            if (!netLooked) {
-                const plain = await readParts(ctx.chain, netKeys.map(plainPlace));
+            // overtaken by a later look is asked again by the next look; a key not answered, by every look until it is.
+            if (netLeft.length > 0) {
+                const asked = netLeft;
+                const plain = await readParts(ctx.chain, asked.map(i => plainPlace(netKeys[i]!)));
                 if (stopped || mine !== lookSeq) return;
-                if (plain.every(x => x === null)) return (blind = true), later();
-                netLooked = true;
-                plainAt = plain.findIndex(x => x?.kind === 'funded');
-                if (plainAt >= 0) return sayPlain();
+                netLeft = asked.filter((_, j) => plain[j] === null);
+                const j = plain.findIndex(x => x?.kind === 'funded');
+                if (j >= 0) return (plainAt = asked[j]!), sayPlain();
+                // A plain address that never answers does not keep the page reading every beat for good.
+                if (netLeft.length > 0 && ++netMiss <= NET_FAST) blind = true;
             }
             later();
         }
@@ -1767,7 +1774,12 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     if (link.opensAt !== undefined && (behind !== undefined || !sameLink.has(place.address))) noteSameLink(link, netKeys);
     /** The safety net of a timed gift found empty (see where the empty state is drawn). */
     const netBox = h('div', { class: 'stack timed-state' });
-    let netLooked = false;
+    /** Keys (indices into `netKeys`) whose plain address has not answered yet, and whether a read of them is out. */
+    let netLeft = netKeys.map((_, i) => i);
+    let netAsking = false;
+    /** Reads that left one unanswered; past `NET_FAST`, a slow beat asks only every 4th time (`netSkip`). */
+    let openMiss = 0;
+    let netSkip = 0;
     /** The plain gift's own screen, once the person went on to it from here. */
     let onward: Dispose | null = null;
 
@@ -2362,6 +2374,34 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         }
     }
 
+    /**
+     * The safety net of a timed gift found empty: each key's plain address is read until it answers, then never again
+     * (nor any once one is found funded). Asked when the empty state is drawn and on every read that finds it empty;
+     * a slow `beat`, after `NET_FAST` reads that missed one, every 4th time only (a press, a return, news: always).
+     */
+    function askNet(beat = false): void {
+        if (link.opensAt === undefined || disposed || parked || state?.kind !== 'empty' || netLeft.length === 0 || netAsking) return;
+        if (beat && openMiss >= NET_FAST && ++netSkip % 4 !== 0) return;
+        const asked = netLeft;
+        const places = asked.map(i => plainPlace(netKeys[i]!));
+        netAsking = true;
+        void readParts(ctx.chain, places).then(found => {
+            netAsking = false;
+            const j = found.findIndex(s => s?.kind === 'funded');
+            netLeft = j >= 0 ? [] : asked.filter((_, n) => found[n] === null);
+            if (netLeft.length > 0) openMiss++;
+            if (disposed || j < 0) return;
+            const there = netKeys[asked[j]!]!;
+            const open = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
+                leave();
+                destroyCapsules();
+                clear(root);
+                onward = entitledPackage(root, ctx, plainLinkOf(link), there);
+            } }, t('pkg.open'));
+            netBox.replaceChildren(h('p', { class: 'strong' }, t('pkg.timed.plain')), h('div', null, open));
+        });
+    }
+
     function renderBelow(): void {
         // A slide torn down mid-drag never hears the thumb leave: stop its note here.
         cue.scrubEnd();
@@ -2391,26 +2431,10 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             );
             if (state.hasToken) below.append(h('p', { class: 'note token' }, t('pkg.token')));
             // The safety net, also once the time has come: a timed gift that is not at its lock's address may have
-            // been funded at the plain address of the same key. Looked at once; said plainly; opened like any gift.
+            // been funded at the plain address of the same key (`askNet`). Said plainly; opened like any gift.
             if (link.opensAt !== undefined) {
                 below.append(netBox);
-                if (!netLooked) {
-                    netLooked = true;
-                    void readParts(ctx.chain, netKeys.map(plainPlace)).then(found => {
-                        const i = found.findIndex(s => s?.kind === 'funded');
-                        // Not read at all: looked at again the next time this state is drawn.
-                        if (i < 0 && found.every(s => s === null)) netLooked = false;
-                        if (disposed || i < 0) return;
-                        const there = netKeys[i]!;
-                        const open = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
-                            leave();
-                            destroyCapsules();
-                            clear(root);
-                            onward = entitledPackage(root, ctx, plainLinkOf(link), there);
-                        } }, t('pkg.open'));
-                        netBox.replaceChildren(h('p', { class: 'strong' }, t('pkg.timed.plain')), h('div', null, open));
-                    });
-                }
+                askNet();
             }
         } else if (state.kind === 'taken') {
             // Losing a race is said where the page knows it. This tab pressed take-home and another transaction won:
@@ -2486,6 +2510,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         const changed = sig !== lastSig;
         lastSig = sig;
         state = s;
+        // A look pressed for ("check") drew "reading": the same answer draws the state again (a funded one is drawn
+        // only when it changed, so that nothing typed in an open panel is lost).
+        const was = loading && s.kind !== 'funded';
         loading = false;
         if (tsig !== tokenSig) {
             tokenSig = tsig;
@@ -2516,7 +2543,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             if (import.meta.env.DEV && ctx.demo) demoStart(ctx.demo.params);
             else if (opened && s.kind === 'funded') card.handle?.seek(Infinity);
         }
-        if (changed) renderBelow();
+        if (changed || was) renderBelow();
         // Slid to from a gift of the same link that was gone: this one opens as its own slide would open it.
         if (s.kind === 'funded' && !opened && part?.opens()) tapToOpen();
     }
@@ -2550,7 +2577,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         }
     }
 
-    async function load(silent: boolean): Promise<void> {
+    async function load(silent: boolean, beat = false): Promise<void> {
         const mine = ++seq;
         if (!silent) {
             loading = true;
@@ -2569,9 +2596,10 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             }
             if (disposed || mine !== seq || (frozen && state)) return;
             apply(s);
+            askNet(beat);
         } catch {
             if (disposed || mine !== seq || (frozen && state)) return;
-            if (!state) {
+            if (!state || loading) {
                 loading = false;
                 renderBelow();
             }
@@ -2580,8 +2608,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
 
     let unwatch: () => void = () => {};
     try {
-        unwatch = ctx.chain.watch(place.address, () => {
-            if (!frozen) void load(true);
+        unwatch = ctx.chain.watch(place.address, beat => {
+            if (!frozen) void load(true, beat === true);
         });
     } catch {
         /* no live updates: the first read still shows the state */

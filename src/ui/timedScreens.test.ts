@@ -560,6 +560,42 @@ describe('the receiver of a timed gift: what the review found', () => {
         expect(reads.mock.calls.filter(c => c[0] === plain.address).length).toBe(1);
     });
 
+    it('"check" on an empty timed gift once it is open: back to "nothing here yet", the safety net\'s place with it; an offer shown stays', async () => {
+        const chain = chainAt(T + 86400);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        await flush(12);
+        buttonByText(main(a), t('take.check')).click();
+        expect(shown(main(a))).toContain(t('pkg.loading'));
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        expect(shown(main(a))).not.toContain(t('pkg.loading'));
+        expect(main(a).querySelector('.timed-state')).not.toBeNull();
+        // An offer on screen stays through a "check".
+        a.stop();
+        resetPage('en');
+        const funded = chainAt(T + 86400);
+        funded.fund(plain.address, 8_888n);
+        const b = openAt(TIMED_FRAG, funded);
+        await until(() => shown(main(b)).includes(t('pkg.timed.plain')));
+        buttonByText(main(b), t('take.check')).click();
+        await until(() => !shown(main(b)).includes(t('pkg.loading')));
+        expect(shown(main(b))).toContain(t('pkg.timed.plain'));
+        expect(shown(main(b))).toContain(t('pkg.empty'));
+    });
+
+    it('"check" whose read fails: the loading line goes, and the state read before stays', async () => {
+        const chain = chainAt(T + 86400);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        await flush(12);
+        chain.read = async () => {
+            throw new Error('offline');
+        };
+        buttonByText(main(a), t('take.check')).click();
+        await until(() => !shown(main(a)).includes(t('pkg.loading')));
+        expect(shown(main(a))).toContain(t('pkg.empty'));
+    });
+
     it('a timed gift is never sent to the plain address of its own key, in the panel or in the core', async () => {
         const chain = chainAt(T + 86400);
         chain.fund(timed.address, 8_888n);
@@ -749,6 +785,80 @@ describe('the safety net of a riddle link, once it is answered', () => {
             expect((await chain.read(home)).xecSats).toBe(8_888n - 185n);
         }, 40000);
     }
+
+    /**
+     * A riddle link shared by two, answered, at `tip`: nothing behind either lock; slot 0's plain address answers
+     * empty, slot 1's fails until `up`. The page's watches are told by hand (`tell`).
+     */
+    async function answeredPartly(tip: number) {
+        const root = await riddleRoot(SECRET, 'cat');
+        const places = [0, 1].map(i => lockedPlace(deriveKey(root, i), T));
+        const plains = [0, 1].map(i => plainPlace(deriveKey(root, i)).address);
+        const chain = chainAt(tip);
+        const read = chain.read.bind(chain);
+        let down = true;
+        chain.read = async (address: string) => {
+            if (down && address === plains[1]) throw new Error('offline');
+            return read(address);
+        };
+        const told: ((beat?: boolean) => void)[] = [];
+        const watch = chain.watch.bind(chain);
+        chain.watch = (at, fn) => (told.push(fn), watch(at, fn));
+        const a = openAt(fragOf({ ...base, many: true, spots: places.map(p => p.hash) }), chain);
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        const reads = vi.spyOn(chain, 'read');
+        const readsOf = (at: string): number => reads.mock.calls.filter(c => c[0] === at).length;
+        await answer(a);
+        await until(() => readsOf(plains[1]!) === 2 && readsOf(plains[0]!) === 1);
+        await flush(12);
+        expect(shown(main(a))).not.toContain(t('pkg.timed.plain'));
+        return { a, chain, places, plains, reads, readsOf, tell: (beat: boolean) => told.forEach(fn => fn(beat)), up: () => void (down = false) };
+    }
+
+    for (const when of ['before the time', 'after the time'] as const) {
+        it(`${when}, the safety net partly answered: the next read asks the slot not answered (that one only), and the gift found there (slot 1's) is offered and taken home`, async () => {
+            const { a, chain, places, plains, reads, readsOf, tell, up } = await answeredPartly(when === 'before the time' ? NOW : T + 86400);
+            if (when === 'before the time') expect(a.root.querySelector('.screen-timed')).not.toBeNull();
+            chain.fund(plains[1]!, 8_888n);
+            up();
+            reads.mockClear();
+            // The next read of the gift's place (a beat of its watch) asks the safety net again.
+            tell(true);
+            await until(() => shown(main(a)).includes(t('pkg.timed.plain')));
+            expect(readsOf(plains[1]!)).toBe(1);
+            expect(readsOf(plains[0]!)).toBe(0);
+            // And it is taken home like any gift found by the safety net: the money of slot 1's plain address.
+            await takeTo(a, places[0]!.address, 'take.addr.link');
+            expect((await chain.read(home)).xecSats).toBe(8_888n - 185n);
+            expect((await chain.read(plains[1]!)).kind).toBe('taken');
+        }, 40000);
+    }
+
+    it('after the time, a plain address that never answers: every beat asks it for twenty misses, then every 4th beat; a press of "check" always asks', async () => {
+        const { a, plains, reads, readsOf, tell } = await answeredPartly(T + 86400);
+        reads.mockClear();
+        // The read that drew the empty state was the first miss: 19 more beats ask at once (twice each, a second try).
+        for (let i = 1; i <= 19; i++) {
+            tell(true);
+            await until(() => readsOf(plains[1]!) === 2 * i);
+        }
+        await flush(12);
+        reads.mockClear();
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(readsOf(plains[1]!)).toBe(0);
+        tell(true);
+        await until(() => readsOf(plains[1]!) === 2);
+        // A return or news (not a slow beat) asks, and so does "check", whatever the count of beats.
+        tell(false);
+        await until(() => readsOf(plains[1]!) === 4);
+        buttonByText(main(a), t('take.check')).click();
+        await until(() => readsOf(plains[1]!) === 6);
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        expect(readsOf(plains[0]!)).toBe(0);
+    }, 40000);
 
     it('a single riddle link that hides its spot: the right answer finds the money at the plain address; a wrong one is wrong', async () => {
         const k = await unlockKey(base, 'cat');
@@ -1700,6 +1810,74 @@ describe('a timed gift under a watch that beats', () => {
             await flush(12);
         }
         expect(readsOf(reads, timed.address)).toBe(3);
+    });
+
+    /** A shared link of nine, none at its lock; the plain address of key 1 fails until `up`, the others answer empty. */
+    async function netPartly(): Promise<{ chain: DemoChain; tell: (beat: boolean) => void; a: Booted; plains: string[]; up: () => void }> {
+        const chain = chainAt(NOW);
+        const plains = Array.from({ length: 9 }, (_, i) => plainPlace(deriveKey(SECRET, i)).address);
+        const read = chain.read.bind(chain);
+        let down = true;
+        chain.read = async (address: string) => {
+            if (down && address === plains[1]) throw new Error('offline');
+            return read(address);
+        };
+        const tell = beating(chain);
+        const a = openAt(fragOf({ version: 1, secret: SECRET, wrapper: 'snowbox', many: true, opensAt: T }), chain);
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        await new Promise(r => setTimeout(r, 60));
+        return { chain, tell, a, plains, up: () => void (down = false) };
+    }
+
+    it('days before the time, the safety net partly answered: only the key not answered is asked again, on every beat, until it answers; then it stops', async () => {
+        const { chain, tell, plains, up } = await netPartly();
+        const reads = vi.spyOn(chain, 'read');
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        // Each beat a look (the fast pace), and each look asks key 1 twice (a second try); the others never again.
+        expect(readsOf(reads, plains[1]!)).toBe(6);
+        expect(plains.filter((_, i) => i !== 1).map(p => readsOf(reads, p))).toEqual(Array(8).fill(0));
+        up();
+        tell(true);
+        await until(() => readsOf(reads, plains[1]!) === 7);
+        await flush(12);
+        reads.mockClear();
+        // Every key answered: the safety net asks no more, and the pace is the slow one again (beats 1 to 3 read nothing).
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(reads).not.toHaveBeenCalled();
+    });
+
+    it('days before the time, a plain address that never answers keeps the fast pace for twenty misses, then the usual one (and is still asked)', async () => {
+        const { chain, tell, plains } = await netPartly();
+        const reads = vi.spyOn(chain, 'read');
+        // Twenty looks that missed it (the first one and 19 beats) each keep the next beat fast: 20 beats read at once.
+        for (let i = 0; i < 20; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(readsOf(reads, plains[1]!)).toBe(40);
+        reads.mockClear();
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(reads).not.toHaveBeenCalled();
+        tell(true);
+        await until(() => readsOf(reads, plains[1]!) === 2);
+    });
+
+    it('days before the time, the key whose plain address had not answered turns out funded: the offer shows', async () => {
+        const { chain, tell, a, plains, up } = await netPartly();
+        expect(shown(main(a))).not.toContain(t('pkg.timed.plain'));
+        chain.fund(plains[1]!, 8_888n);
+        up();
+        tell(true);
+        await until(() => shown(main(a)).includes(t('pkg.timed.plain')));
     });
 
     it('a trusted clock days behind the newest block, ten minutes before the time by that block: today\'s pace', async () => {
