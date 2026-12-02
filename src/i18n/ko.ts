@@ -681,5 +681,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'people.price.per': "이 포장은 {price} XEC이며, {k}번의 입금마다 한 번씩 냅니다: 모두 {all} XEC입니다.",
     'sent.group.more': "{n}개 더 보기",
     'sent.group.left.least': "{n}개 중 최소 {k}개가 아직 안 가져감",
+    'sent.group.holds': "꾸러미에 남은 금액: {amount} XEC",
+    'sent.group.holds.least': "꾸러미에 남은 금액: 최소 {amount} XEC",
     'batch.pay.lost': "모든 입금을 보낼 때까지 이 탭을 열어 두세요. 탭을 닫거나 새로 고치기 전에 보내지 않은 입금은 나중에 여기서 보낼 수 없습니다. 이미 입금된 선물은 저장한 링크에 그대로 있습니다.",
 };

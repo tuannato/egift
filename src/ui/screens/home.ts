@@ -10,6 +10,7 @@ import { isHoliday, offerOf, inLang } from '../../wrappers/meta';
 import { SHELF as WRAPPERS, shelfById as wrapperById, fullWrapper, loadWrappers, wrapperIfHere, type ShelfDef } from '../../wrappers/shelf';
 import { doorUrl, thumbUrl } from '../../wrappers/artUrl';
 import { formatXec } from '../../core/money';
+import { tokenOnly } from '../../core/limits';
 import type { PackageState } from '../../core';
 import { h, svg } from '../dom';
 import type { Dispose } from '../dom';
@@ -670,6 +671,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             }
             return p;
         };
+        /** The amount a gift was made with, as this browser keeps it. */
+        const stored = (k: Sent): string => `${formatXec(BigInt(k.sats), lang)} XEC`;
         /** A timed gift's time, from its record: why it is "not taken" until then. */
         const opens = (k: Sent): HTMLElement | null => (k.opensAt === undefined ? null : h('p', { class: 'note sent-opens' }, t('timed.opens', { time: fmtWhen(aroundOf(k.opensAt)) })));
         /** Gifts made together, as one card: how many are still there, and a line for each. */
@@ -688,9 +691,24 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 const who = h('span', { class: 'sent-row-who' });
                 setUserText(who, k.name ?? t('people.nth', { n: nth(k) }));
                 const state = h('span', { class: 'sent-row-state' }, t('sent.row.unknown'));
-                const el = h('li', { class: 'sent-row' }, h('span', { class: 'label sent-row-n' }, k.part!), who, h('span', { class: 'sent-row-amt mono' }, `${formatXec(BigInt(k.sats), lang)} XEC`), state, h('span', { class: 'sent-row-ref' }, explorerRef('address', k.address, shortId(k.address))));
-                return { k, el, state };
+                const amt = h('span', { class: 'sent-row-amt mono' }, stored(k));
+                const el = h('li', { class: 'sent-row' }, h('span', { class: 'label sent-row-n' }, k.part!), who, amt, state, h('span', { class: 'sent-row-ref' }, explorerRef('address', k.address, shortId(k.address))));
+                /** What the network last said the package holds, while it is there (others may have added to it). */
+                return { k, el, state, amt, chain: null as bigint | null };
             });
+            // The sum of what the gifts still there hold, as read: "at least" until every row is shown and read.
+            const total = h('p', { class: 'kept-line sent-total', hidden: true });
+            const sayTotal = (all: boolean): void => {
+                let sum = 0n;
+                let any = false;
+                for (const r of rows)
+                    if (r.chain !== null) {
+                        sum += r.chain;
+                        any = true;
+                    }
+                total.hidden = !any;
+                if (!total.hidden) total.textContent = t(all ? 'sent.group.holds' : 'sent.group.holds.least', { amount: formatXec(sum, lang) });
+            };
             // Nine rows at first, then nine more at each press: only the rows shown are asked about.
             let shown = Math.min(SENT_GROUP_STEP, rows.length);
             const list = h('ul', { class: 'sent-rows' }, ...rows.slice(0, shown).map(r => r.el));
@@ -721,16 +739,26 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                         if (mine !== asked) return;
                         try {
                             const st = await read(r.k.address, fresh);
+                            if (mine !== asked) return;
                             const kind = st.kind === 'taken' ? 'taken' : st.kind === 'funded' ? 'there' : 'empty';
                             if (kind === 'there') there++;
                             r.state.textContent = t(`sent.row.${kind}`);
                             r.el.dataset.state = kind;
+                            // A gift still there shows what it holds now; taken or not funded, the amount it was made with.
+                            r.chain = kind === 'there' && !tokenOnly(st) ? st.xecSats : null;
                         } catch {
+                            // An earlier ask that fails after a later one began changes nothing of the later one (nor
+                            // drops the later one's read).
+                            if (mine !== asked) return;
                             sentStates.delete(r.k.address);
                             failed = true;
+                            r.chain = null;
                         }
+                        r.amt.textContent = r.chain === null ? stored(r.k) : `${formatXec(r.chain, lang)} XEC`;
+                        sayTotal(false);
                     }
                     if (mine !== asked) return;
+                    sayTotal(!failed && upTo === rows.length);
                     if (failed) {
                         status.lastElementChild!.textContent = t('sent.status.error');
                         status.className = 'status status--bad';
@@ -747,6 +775,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 h('p', { class: 'kept-line' }, t('sent.group.title', { n: sorted.length === n ? n : sorted.length })),
                 opens(sorted[0]!) ?? '',
                 status,
+                total,
                 readBtn,
                 list,
                 moreBtn,

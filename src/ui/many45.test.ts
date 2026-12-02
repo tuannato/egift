@@ -588,6 +588,128 @@ describe('gifts sent: a group of 45', () => {
     });
 });
 
+describe('gifts sent: what a group holds now', () => {
+    /** `n` gifts made together, each remembered with 2,000 XEC planned. */
+    function group(n: number) {
+        const at = Date.now() - 60_000;
+        const keys = Array.from({ length: n }, (_, i) => plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? 9 : i))));
+        keys.forEach((k, i) => expect(rememberSent({ address: k.address, at: at + i, wrapper: 'lixi', sats: '200000', part: `${i + 1}/${n}` })).toBe(true));
+        return keys;
+    }
+    const amts = (): string[] => all('.sent-row-amt').map(x => x.textContent ?? '');
+    const xec = (sats: bigint): string => `${formatXec(sats, 'en')} XEC`;
+    const totalLine = (): HTMLElement => $('.sent-total');
+
+    it('a gift still there shows what the network holds; taken, or not read, the amount it was made with; the total says "at least" until all are read', async () => {
+        const chain = createDemoChain();
+        const keys = group(3);
+        // Someone added 3,000 XEC to the first gift's package.
+        chain.fund(keys[0]!.address, 200_000n);
+        chain.fund(keys[0]!.address, 300_000n);
+        chain.fund(keys[1]!.address, 200_000n);
+        chain.steal(keys[1]!.address);
+        chain.fund(keys[2]!.address, 200_000n);
+        const real = chain.read.bind(chain);
+        let down = true;
+        const read = vi.spyOn(chain, 'read').mockImplementation(async (a: string) => {
+            if (down && a === keys[2]!.address) throw new Error('down');
+            return real(a);
+        });
+        app = boot(chain, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        const g = $('.sent-group');
+        await until(() => g.textContent!.includes(t('sent.status.error')));
+        expect(amts()).toEqual([xec(500_000n), xec(200_000n), xec(200_000n)]);
+        expect(all('.sent-row')[1]!.dataset.state).toBe('taken');
+        // The third could not be read: what is said of the whole is "at least".
+        expect(totalLine().hidden).toBe(false);
+        expect(totalLine().textContent).toBe(t('sent.group.holds.least', { amount: formatXec(500_000n, 'en') }));
+        down = false;
+        buttonByText(g, t('sent.status.read')).click();
+        await until(() => totalLine().textContent === t('sent.group.holds', { amount: formatXec(700_000n, 'en') }));
+        expect(amts()).toEqual([xec(500_000n), xec(200_000n), xec(200_000n)]);
+        // "Read its state" asks again about every row shown, once each.
+        expect(read.mock.calls.length).toBe(6);
+    });
+
+    it('the total is live and "at least" while rows are not shown; only the rows shown are read', async () => {
+        const chain = createDemoChain();
+        const keys = group(12);
+        for (const k of keys) chain.fund(k.address, 250_000n);
+        const read = vi.spyOn(chain, 'read');
+        app = boot(chain, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        const g = $('.sent-group');
+        await until(() => totalLine().textContent === t('sent.group.holds.least', { amount: formatXec(9n * 250_000n, 'en') }));
+        expect(new Set(read.mock.calls.map(c => String(c[0])))).toEqual(new Set(keys.slice(0, 9).map(k => k.address)));
+        expect(amts().every(a => a === xec(250_000n))).toBe(true);
+        buttonByText(g, t('sent.group.more', { n: 3 })).click();
+        await until(() => totalLine().textContent === t('sent.group.holds', { amount: formatXec(12n * 250_000n, 'en') }));
+        expect(read.mock.calls.length).toBe(12);
+    });
+
+    it('an older read that fails after a newer one began changes nothing the newer one shows', async () => {
+        const chain = createDemoChain();
+        const keys = group(2);
+        chain.fund(keys[0]!.address, 500_000n);
+        chain.fund(keys[1]!.address, 200_000n);
+        const real = chain.read.bind(chain);
+        let fail!: (e: Error) => void;
+        let first = true;
+        vi.spyOn(chain, 'read').mockImplementation((a: string) => {
+            if (!first) return real(a);
+            first = false;
+            return new Promise((_, no) => (fail = no));
+        });
+        app = boot(chain, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        const g = $('.sent-group');
+        // A newer ask (as "Read its state" makes) while the first is still waiting.
+        buttonByText(g, t('sent.status.read')).click();
+        await until(() => totalLine().textContent === t('sent.group.holds', { amount: formatXec(700_000n, 'en') }));
+        fail(new Error('late'));
+        await flush();
+        await new Promise(r => setTimeout(r, 30));
+        expect(amts()).toEqual([xec(500_000n), xec(200_000n)]);
+        expect(totalLine().textContent).toBe(t('sent.group.holds', { amount: formatXec(700_000n, 'en') }));
+        expect(g.textContent).not.toContain(t('sent.status.error'));
+    });
+
+    it('a package that holds a token and only its fee shows the amount it was made with, and adds nothing to the total', async () => {
+        const chain = createDemoChain();
+        const keys = group(2);
+        // The token's own coin, and the XEC that pays its way home (no more than the floor): read as there, token-only.
+        chain.fund(keys[0]!.address, 546n, { token: true });
+        chain.fund(keys[0]!.address, 1_000n);
+        chain.fund(keys[1]!.address, 300_000n);
+        app = boot(chain, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        await until(() => totalLine().textContent === t('sent.group.holds', { amount: formatXec(300_000n, 'en') }));
+        expect(all('.sent-row')[0]!.dataset.state).toBe('there');
+        expect(amts()).toEqual([xec(200_000n), xec(300_000n)]);
+    });
+
+    it('nothing left in any package: no total', async () => {
+        const chain = createDemoChain();
+        const keys = group(2);
+        for (const k of keys) {
+            chain.fund(k.address, 200_000n);
+            chain.steal(k.address);
+        }
+        app = boot(chain, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        const g = $('.sent-group');
+        await until(() => g.textContent!.includes(t('sent.group.left', { k: 0, n: 2 })));
+        expect(totalLine().hidden).toBe(true);
+        expect(amts()).toEqual([xec(200_000n), xec(200_000n)]);
+    });
+});
+
 describe('the bar of a link of 45: its count and its Details list', () => {
     it('45 rows, two-digit counts, "at least" while some cannot be read', () => {
         const secret = new Uint8Array(16).fill(4);

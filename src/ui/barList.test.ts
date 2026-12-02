@@ -13,7 +13,7 @@ vi.mock('../stage', async orig => {
 import { BATCH_MAX, createDemoChain, encodeLink, formatXec, newSecret, riddleRoot } from '../core';
 import type { DemoChain, PackageLink, PackageState, Place } from '../core';
 import { plainGift } from '../core/testkit';
-import { LANGS, t, tables_forTest } from '../i18n';
+import { LANGS, setLang, t, tables_forTest } from '../i18n';
 import { shortId } from './amount';
 import { COPIED_MS, LIST_FIRST, barList } from './barList';
 import type { BarRow } from './barList';
@@ -557,6 +557,193 @@ describe('the bar on its own', () => {
         expect(r[1]!.dataset.copied).toBe('yes');
         expect(r[0]!.dataset.copied).toBeUndefined();
         expect(r[0]!.querySelector('.sbl-addr')!.textContent).toBe(shortId(list[1]!.address));
+        l.destroy();
+    });
+});
+
+describe('the card stays open while it is used, and closes when the bar is out of sight', () => {
+    afterEach(() => {
+        delete (window as { visualViewport?: unknown }).visualViewport;
+        delete (document as { execCommand?: unknown }).execCommand;
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    });
+    /** A visual viewport that can be changed and told to move, as a phone's toolbars do. */
+    function viewport(height: number) {
+        const vv = Object.assign(new EventTarget(), { height, offsetTop: 0, width: 400, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 });
+        Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv });
+        return vv;
+    }
+    it('a copy by the older way (no clipboard to ask): the card stays open and its row says "copied"', async () => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+        const copied: string[] = [];
+        // As a browser does: selecting the hidden field puts the focus on it, and its "copy" takes the selection.
+        const select = vi.spyOn(HTMLTextAreaElement.prototype, 'select').mockImplementation(function (this: HTMLTextAreaElement) {
+            this.focus();
+        });
+        (document as { execCommand?: unknown }).execCommand = (cmd: string) => {
+            const at = document.activeElement as HTMLTextAreaElement;
+            if (cmd === 'copy' && at.classList.contains('copy-field')) copied.push(at.value);
+            return true;
+        };
+        const bar = statusBar();
+        document.body.append(bar.el);
+        const list = rowsOf(3);
+        bar.set(leftState(list));
+        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
+        const r = rows()[1]!;
+        const cp = r.querySelector<HTMLButtonElement>('.sbl-cp')!;
+        cp.focus();
+        cp.click();
+        await until(() => r.dataset.copied === 'yes');
+        await flush();
+        expect(copied).toEqual([list[1]!.address]);
+        expect(select).toHaveBeenCalled();
+        expect(bar.open).toBe(true);
+        expect(card()).not.toBeNull();
+        expect(cell(r, '.sbl-addr').textContent).toBe(t('pkg.bar.list.copied'));
+        expect(document.activeElement).toBe(cp);
+        expect(document.querySelector('.copy-field')).toBeNull();
+        bar.destroy();
+    });
+    it('the focus taken by something outside the card still closes it; a focus that lands on the page itself does not', async () => {
+        const bar = statusBar();
+        const field = document.createElement('input');
+        document.body.append(bar.el, field);
+        bar.set(leftState(rowsOf(2)));
+        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
+        (document.activeElement as HTMLElement).blur();
+        document.body.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        await flush();
+        expect(bar.open).toBe(true);
+        field.focus();
+        await flush();
+        expect(bar.open).toBe(false);
+        expect(card()).toBeNull();
+        bar.destroy();
+    });
+    it('laid out: a phone\'s toolbars moving the bar out of the visible part for a moment do not close it', async () => {
+        const vv = viewport(800);
+        const spy = boxes(el => (el.classList.contains('sbar') || el.classList.contains('sbar-more') ? { left: 30, top: 600, width: 330, height: 50 } : null));
+        const bar = statusBar();
+        document.body.append(bar.el);
+        bar.set(leftState(rowsOf(3)));
+        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
+        await frames();
+        expect(bar.open).toBe(true);
+        // The toolbar comes: for a moment the bar stands below what is visible.
+        vv.height = 560;
+        vv.dispatchEvent(new Event('resize'));
+        await frames();
+        expect(bar.open).toBe(true);
+        vv.height = 800;
+        vv.dispatchEvent(new Event('resize'));
+        await new Promise(r => setTimeout(r, 900));
+        expect(bar.open).toBe(true);
+        // The same with no move told: the bar out of the visible part closes it.
+        vv.height = 560;
+        await frames();
+        expect(bar.open).toBe(false);
+        bar.destroy();
+        spy.mockRestore();
+    });
+    it('laid out: the bar scrolled out of the capsule\'s scroller closes it, though the screen still has room for it', async () => {
+        viewport(900);
+        let scrollBottom = 800;
+        const spy = boxes(el => {
+            if (el.classList.contains('cap-scroll')) return { left: 0, top: 80, width: 400, height: scrollBottom - 80 };
+            return el.classList.contains('sbar') || el.classList.contains('sbar-more') ? { left: 30, top: 600, width: 330, height: 50 } : null;
+        });
+        const scroller = document.createElement('div');
+        scroller.className = 'cap-scroll';
+        const bar = statusBar();
+        scroller.append(bar.el);
+        document.body.append(scroller);
+        bar.set(leftState(rowsOf(3)));
+        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
+        await frames();
+        expect(bar.open).toBe(true);
+        scrollBottom = 580;
+        await frames();
+        expect(bar.open).toBe(false);
+        expect(card()).toBeNull();
+        bar.destroy();
+        spy.mockRestore();
+    });
+    it('the card stands on the bar at the bottom of what is really visible (a phone\'s toolbars gone or shown)', () => {
+        const vv = viewport(700);
+        const l = barList('sbl-v', rowsOf(2), () => {});
+        document.body.append(l.el);
+        const box = (top: number): DOMRect => ({ left: 30, top, width: 330, height: 50, right: 360, bottom: top + 50, x: 30, y: top, toJSON: () => ({}) }) as DOMRect;
+        l.place(box(600), box(600), 80);
+        expect(l.el.style.getPropertyValue('--sbl-bottom')).toBe('110px');
+        // The toolbars gone: more is visible below, and the card keeps standing on the bar.
+        vv.height = 760;
+        vv.offsetTop = 20;
+        l.place(box(600), box(600), 80);
+        expect(l.el.style.getPropertyValue('--sbl-bottom')).toBe('190px');
+        l.destroy();
+    });
+    it('zoomed in, the card stands on the bar in the page\'s frame, not at the bottom of the smaller visible part', () => {
+        const vv = viewport(350);
+        vv.scale = 2;
+        vv.offsetTop = 100;
+        const l = barList('sbl-z', rowsOf(2), () => {});
+        document.body.append(l.el);
+        const box = (top: number): DOMRect => ({ left: 30, top, width: 330, height: 50, right: 360, bottom: top + 50, x: 30, y: top, toJSON: () => ({}) }) as DOMRect;
+        l.place(box(400), box(400), 80);
+        expect(l.el.style.getPropertyValue('--sbl-bottom')).toBe(`${window.innerHeight - 400 + 10}px`);
+        l.destroy();
+    });
+    it('laid out: the visible part grown with the bar not moved (toolbars gone): the card is placed again', async () => {
+        const vv = viewport(800);
+        const spy = boxes(el => (el.classList.contains('sbar') || el.classList.contains('sbar-more') ? { left: 30, top: 600, width: 330, height: 50 } : null));
+        const bar = statusBar();
+        document.body.append(bar.el);
+        bar.set(leftState(rowsOf(3)));
+        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
+        await frames();
+        expect(card()!.style.getPropertyValue('--sbl-bottom')).toBe('210px');
+        vv.height = 760;
+        vv.offsetTop = 20;
+        await frames();
+        expect(bar.open).toBe(true);
+        expect(card()!.style.getPropertyValue('--sbl-bottom')).toBe('190px');
+        bar.destroy();
+        spy.mockRestore();
+    });
+    it('rows given again unchanged after the language changed are drawn in the new language', () => {
+        const list = rowsOf(2);
+        const l = barList('sbl-l', list, () => {});
+        document.body.append(l.el);
+        const said = (): string => l.el.querySelector('.sbl-st')!.textContent ?? '';
+        const label = (): string => l.el.querySelector('.sbl-cp')!.getAttribute('aria-label') ?? '';
+        expect(said()).toBe(t('pkg.bar.list.there'));
+        try {
+            setLang('vi');
+            const vi1 = t('pkg.bar.list.there');
+            expect(vi1).not.toBe(tables_forTest().en['pkg.bar.list.there']);
+            l.set(list.map(r => ({ ...r })));
+            expect(said()).toBe(vi1);
+            expect(label()).toBe(t('pkg.bar.list.copy', { i: 1 }));
+        } finally {
+            setLang('en');
+        }
+        l.destroy();
+    });
+    it('rows given again unchanged keep their nodes (a tap on them is not lost); a changed row is drawn again', () => {
+        const list = rowsOf(3);
+        const l = barList('sbl-k', list, () => {});
+        document.body.append(l.el);
+        const nodes = (): Node[] => [...l.el.querySelectorAll('.sbl-row')].flatMap(r => [r.querySelector('.sbl-glyph')!, r.querySelector('.sbl-cp svg')!, r.querySelector('.sbl-addr')!.firstChild!]);
+        const before = nodes();
+        l.set(list.map(r => ({ ...r })));
+        expect(nodes()).toEqual(before);
+        nodes().forEach((n, i) => expect(n).toBe(before[i]));
+        l.set(list.map((r, i) => (i === 1 ? { ...r, st: 'taken' as const } : r)));
+        const after = nodes();
+        expect(after[0]).toBe(before[0]);
+        expect(after[3]).not.toBe(before[3]);
+        expect(after[6]).toBe(before[6]);
         l.destroy();
     });
 });

@@ -12,6 +12,9 @@ export const FEE_PER_KB = 1000n;
  */
 export const FLOOR_SATS = 1000n;
 
+/** A package that holds a token and only the XEC for its fee: its XEC is not the gift. */
+export const tokenOnly = (s: { readonly hasToken: boolean; readonly xecSats: bigint }): boolean => s.hasToken && s.xecSats <= FLOOR_SATS;
+
 /**
  * There is no cap on a gift (owner's decision, 2026-11-12). The only bound
  * left is the total XEC supply, which an amount cannot exceed anyway.

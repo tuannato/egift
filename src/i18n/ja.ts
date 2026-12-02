@@ -681,5 +681,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'people.price.per': "このラッピングは {price} XEC で、{k} 回の入金それぞれで 1 回ずつ払います:合計 {all} XEC です。",
     'sent.group.more': "さらに {n} 件を表示",
     'sent.group.left.least': "{n} 個中 少なくとも {k} 個が未取り出し",
+    'sent.group.holds': "パッケージに残っている額:{amount} XEC",
+    'sent.group.holds.least': "パッケージに残っている額:少なくとも {amount} XEC",
     'batch.pay.lost': "すべての入金を送るまで、このタブを開いたままにしてください。タブを閉じたり再読み込みしたりする前に送っていない入金は、あとからここで送れません。入金済みのギフトは、保存したリンクの中に残ります。",
 };

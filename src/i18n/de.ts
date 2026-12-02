@@ -681,5 +681,7 @@ export const de: Record<keyof typeof vi, string> = {
     'people.price.per': "Diese Hülle kostet {price} XEC, einmal in jeder der {k} Zahlungen bezahlt: zusammen {all} XEC.",
     'sent.group.more': "{n} weitere zeigen",
     'sent.group.left.least': "Noch nicht geholt: mindestens {k} von {n}",
+    'sent.group.holds': "Noch in den Paketen: {amount} XEC",
+    'sent.group.holds.least': "Noch in den Paketen: mindestens {amount} XEC",
     'batch.pay.lost': "Lass diesen Tab offen, bis jede Zahlung gesendet ist: Eine Zahlung, die vor dem Schließen oder Neuladen des Tabs nicht gesendet wurde, kann später nicht mehr von hier gesendet werden. Bereits eingezahlte Geschenke bleiben in den gesicherten Links.",
 };

@@ -681,5 +681,7 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'people.price.per': "這個封套 {price} XEC，{k} 筆付款中每筆各付一次：共 {all} XEC。",
     'sent.group.more': "再顯示 {n} 份",
     'sent.group.left.least': "{n} 份中至少 {k} 份尚未領取",
+    'sent.group.holds': "禮包中仍有 {amount} XEC",
+    'sent.group.holds.least': "禮包中至少仍有 {amount} XEC",
     'batch.pay.lost': "在傳送完每一筆付款之前，請保持此分頁開啟：分頁關閉或重新載入前未傳送的付款，之後無法再從這裡傳送。已存入的禮物仍在你儲存的連結裡。",
 };

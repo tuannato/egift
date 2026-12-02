@@ -681,5 +681,7 @@ export const id: Record<keyof typeof vi, string> = {
     'people.price.per': "Bungkus ini seharga {price} XEC, dibayar sekali di setiap {k} pembayaran: total {all} XEC.",
     'sent.group.more': "Tampilkan {n} lagi",
     'sent.group.left.least': "Setidaknya {k} dari {n} belum diambil",
+    'sent.group.holds': "Masih di paket: {amount} XEC",
+    'sent.group.holds.least': "Masih di paket: setidaknya {amount} XEC",
     'batch.pay.lost': "Biarkan tab ini terbuka sampai semua pembayaran terkirim: pembayaran yang belum dikirim sebelum tab ditutup atau dimuat ulang tidak bisa dikirim dari sini lagi. Hadiah yang sudah terisi tetap ada di tautan yang Anda simpan.",
 };

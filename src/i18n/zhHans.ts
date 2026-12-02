@@ -681,5 +681,7 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'people.price.per': "这个封套 {price} XEC，{k} 笔付款中每笔各付一次：共 {all} XEC。",
     'sent.group.more': "再显示 {n} 份",
     'sent.group.left.least': "{n} 份中至少 {k} 份尚未领取",
+    'sent.group.holds': "礼包中仍有 {amount} XEC",
+    'sent.group.holds.least': "礼包中至少仍有 {amount} XEC",
     'batch.pay.lost': "在发送完每一笔付款之前，请保持此标签页打开：标签页关闭或重新加载前未发送的付款，之后无法再从这里发送。已存入的礼物仍在你保存的链接里。",
 };

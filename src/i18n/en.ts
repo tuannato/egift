@@ -681,5 +681,7 @@ export const en: Record<keyof typeof vi, string> = {
     'people.price.per': "This wrapper costs {price} XEC, paid once in each of the {k} payments: {all} XEC in all.",
     'sent.group.more': "Show {n} more",
     'sent.group.left.least': "At least {k} of {n} not taken yet",
+    'sent.group.holds': "Still in the packages: {amount} XEC",
+    'sent.group.holds.least': "Still in the packages: at least {amount} XEC",
     'batch.pay.lost': "Keep this tab open until every payment is sent: a payment not sent before the tab closes or reloads cannot be sent from here later. Gifts already funded stay in the links you saved.",
 };

@@ -77,6 +77,10 @@ export interface StatusBar {
 }
 
 const FITS = ['a', 'a-short', 'a-small', 'b'] as const;
+/** How long the bar is followed without closing the card after something moved it (a scroll, a phone's toolbars). */
+const SETTLE_MS = 800;
+/** The hidden field a copy selects for a moment (`copyText`). */
+const isCopyField = (n: EventTarget | null): boolean => n instanceof Element && n.classList.contains('copy-field');
 export type Fit = 0 | 1 | 2 | 3;
 
 /**
@@ -348,26 +352,41 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     let floor = 0;
     /** Until when a scroll asked for by `open` may still be moving the bar. */
     let settleUntil = 0;
+    /** The capsule's scroller the bar sits in, if any (looked up once an opening): the bar is in view only inside it. */
+    let scroller: Element | null = null;
     const follow = (): void => {
         frame = 0;
         const more = moreEl;
         if (!isOpen || !card || !more) return;
         if (!more.isConnected || more.closest('[hidden]') !== null) return close(false);
         const r = el.getBoundingClientRect();
-        // Gone from view (hidden, scrolled away), or no room left above it under the top bar: closed, never left
-        // floating where the bar is not.
-        const vh = document.documentElement.clientHeight || window.innerHeight;
         if (r.width === 0) return close(false);
-        // While the page is still scrolling the bar into room (`open`), it is followed, not closed.
+        // Gone from view (hidden, scrolled away inside the capsule or off the screen), or no room left above it under
+        // the top bar: closed, never left floating where the bar is not. What is in view is what is really visible
+        // (the visual viewport, without a phone's toolbars), and inside the capsule what its scroller shows.
+        const vv = window.visualViewport;
+        let top = vv ? vv.offsetTop : 0;
+        let bottom = vv ? vv.offsetTop + vv.height : document.documentElement.clientHeight || window.innerHeight;
+        const s = scroller?.isConnected === true ? scroller.getBoundingClientRect() : null;
+        if (s && s.height > 0) {
+            top = Math.max(top, s.top);
+            bottom = Math.min(bottom, s.bottom);
+        }
+        // While the page is still moving the bar (a scroll asked for by `open`, a phone's toolbars coming or going),
+        // it is followed, not closed.
         const settling = Date.now() < settleUntil;
-        if (!settling && (r.bottom < 0 || r.top > vh || r.top < floor + LIST_ROOM)) return close(false);
+        if (!settling && (r.bottom <= top || r.top >= bottom || r.top < floor + LIST_ROOM)) return close(false);
         const a = more.getBoundingClientRect();
-        const key = `${r.left}|${r.top}|${r.width}|${a.left}|${a.width}|${window.innerHeight}`;
+        const key = `${r.left}|${r.top}|${r.width}|${a.left}|${a.width}|${window.innerHeight}|${vv?.offsetTop}|${vv?.height}|${vv?.scale}`;
         if (key !== last) {
             last = key;
             card.place(r, a, floor);
         }
         frame = requestAnimationFrame(follow);
+    };
+    /** The visible part of the page changed size or moved (a toolbar shown or hidden): followed a while, not closed. */
+    const onView = (): void => {
+        settleUntil = Math.max(settleUntil, Date.now() + SETTLE_MS);
     };
     /** `keys`: opened from the keyboard, so the focus goes to the first row's button; else to the card itself. */
     function open(keys = false): void {
@@ -384,18 +403,21 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         // Followed only where there is a layout (a bar of no size at the start has none: nothing to follow).
         const r = el.getBoundingClientRect();
         floor = listFloor();
+        scroller = el.closest('.cap-scroll');
         settleUntil = 0;
         // The bar too near the top (the page scrolled down to the slide or the answer): it is brought to the middle
         // first, so the card has room above it, then followed.
         if (r.width > 0 && r.top < floor + LIST_ROOM + 120 && typeof el.scrollIntoView === 'function') {
             const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
             el.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
-            settleUntil = Date.now() + 800;
+            settleUntil = Date.now() + SETTLE_MS;
         }
         if (typeof requestAnimationFrame === 'function' && r.width > 0) follow();
         document.addEventListener('pointerdown', onDown, true);
         document.addEventListener('keydown', onKey, true);
         document.addEventListener('focusin', onFocus, true);
+        window.visualViewport?.addEventListener('resize', onView);
+        window.visualViewport?.addEventListener('scroll', onView);
         (keys ? (card.first() ?? card.el) : card.el).focus({ preventScroll: true });
     }
     /** `focus`: the focus goes back to the button (it was in the card, or the close was asked for from it). */
@@ -412,6 +434,9 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         document.removeEventListener('pointerdown', onDown, true);
         document.removeEventListener('keydown', onKey, true);
         document.removeEventListener('focusin', onFocus, true);
+        window.visualViewport?.removeEventListener('resize', onView);
+        window.visualViewport?.removeEventListener('scroll', onView);
+        scroller = null;
         card?.el.remove();
         if ((focus || inside) && more.isConnected) more.focus({ preventScroll: true });
     }
@@ -420,9 +445,18 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     const onDown = (e: Event): void => {
         if (!within(e.target)) close(false);
     };
-    /** The focus gone elsewhere (a tab past the card, a field taken): the card is not left floating. */
+    /**
+     * The focus gone elsewhere (a tab past the card, a field taken): the card is not left floating. Looked at once the
+     * move is over: a copy puts the focus on a hidden field for a moment and gives it back at once, and a focus that
+     * lands nowhere (the page itself) takes nothing away from the card.
+     */
     const onFocus = (e: Event): void => {
-        if (!within(e.target)) close(false);
+        if (within(e.target) || isCopyField(e.target)) return;
+        queueMicrotask(() => {
+            const at = document.activeElement;
+            if (!isOpen || at === null || at === document.body || at === document.documentElement || within(at) || isCopyField(at)) return;
+            close(false);
+        });
     };
     const onKey = (e: KeyboardEvent): void => {
         if (e.key === 'Escape') {

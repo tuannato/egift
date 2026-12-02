@@ -2,7 +2,7 @@
  * What feeds the status bar: the reads of a link's gifts, turned into what the bar says. Used by the first screens
  * of a riddle, a timed and a shared link. The bar draws; this decides what is true, and holds the token's stage 1.
  */
-import { FLOOR_SATS } from '../core';
+import { FLOOR_SATS, tokenOnly } from '../core';
 import type { Chain, PackageState, Place, PackageLink } from '../core';
 import { barToken, coinSig } from './barToken';
 import { statusBar } from './statusBar';
@@ -47,9 +47,6 @@ export function sharedView(states: readonly (PackageState | null)[]): SharedView
     return { there, taken, last, unknown, open: blind >= 0 && blind < first ? -1 : first };
 }
 
-
-/** A gift that holds a token and little else: the XEC in it is only what pays the way home, and is not shown as its amount. */
-const tokenOnly = (s: PackageState): boolean => s.hasToken && s.xecSats <= FLOOR_SATS;
 
 /**
  * What the bar says of the gifts a link holds, from what was read of them (one state for a link to one gift, all of

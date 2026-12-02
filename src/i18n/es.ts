@@ -681,5 +681,7 @@ export const es: Record<keyof typeof vi, string> = {
     'people.price.per': "Este envoltorio cuesta {price} XEC, pagado una vez en cada uno de los {k} pagos: {all} XEC en total.",
     'sent.group.more': "Mostrar {n} más",
     'sent.group.left.least': "Al menos {k} de {n} sin recoger",
+    'sent.group.holds': "Aún en los paquetes: {amount} XEC",
+    'sent.group.holds.least': "Aún en los paquetes: al menos {amount} XEC",
     'batch.pay.lost': "Deja esta pestaña abierta hasta enviar todos los pagos: un pago no enviado antes de cerrar o recargar la pestaña ya no se puede enviar desde aquí. Los regalos ya cargados siguen en los enlaces que guardaste.",
 };

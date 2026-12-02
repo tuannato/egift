@@ -679,5 +679,7 @@ export const vi = {
     'people.price.per': "Vỏ này giá {price} XEC, trả một lần trong mỗi lần của {k} lần nạp: tổng {all} XEC.",
     'sent.group.more': "Xem thêm {n}",
     'sent.group.left.least': "Còn ít nhất {k}/{n} quà chưa ai mang về",
+    'sent.group.holds': "Còn trong các gói: {amount} XEC",
+    'sent.group.holds.least': "Còn trong các gói: ít nhất {amount} XEC",
     'batch.pay.lost': "Giữ thẻ này mở cho tới khi gửi xong mọi lần nạp: lần nạp nào chưa gửi trước khi thẻ bị đóng hay tải lại thì sau đó không gửi từ đây được nữa. Các quà đã có tiền vẫn nằm trong các link bạn đã lưu.",
 } as const;

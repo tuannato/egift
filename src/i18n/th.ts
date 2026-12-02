@@ -681,5 +681,7 @@ export const th: Record<keyof typeof vi, string> = {
     'people.price.per': "ห่อนี้ราคา {price} XEC จ่ายครั้งเดียวในแต่ละการชำระจาก {k} ครั้ง: รวม {all} XEC",
     'sent.group.more': "แสดงอีก {n}",
     'sent.group.left.least': "ยังไม่มีใครรับอย่างน้อย {k} จาก {n}",
+    'sent.group.holds': "ยังอยู่ในแพ็กเกจ: {amount} XEC",
+    'sent.group.holds.least': "ยังอยู่ในแพ็กเกจ: อย่างน้อย {amount} XEC",
     'batch.pay.lost': "เปิดแท็บนี้ไว้จนกว่าจะส่งครบทุกการชำระ: การชำระที่ยังไม่ได้ส่งก่อนแท็บปิดหรือโหลดใหม่ จะส่งจากที่นี่ภายหลังไม่ได้อีก ของขวัญที่มีเงินแล้วยังอยู่ในลิงก์ที่คุณบันทึกไว้",
 };

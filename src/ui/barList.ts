@@ -95,8 +95,14 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
     let gone = false;
 
     const label = (i: number, n: number): string => `${i + 1}/${n}`;
+    /** What each row shows now: a row given the same again keeps its nodes, so a tap on it is never lost under it. */
+    const drawn = new WeakMap<HTMLLIElement, string>();
+    const keyOf = (r: BarRow, i: number, n: number): string => `${getLang()}|${r.st}|${r.sats ?? ''}|${r.address}|${i}|${n}|${copied === r.address ? (copiedOk ? 'c' : 'f') : ''}`;
 
     function fill(li: HTMLLIElement, r: BarRow, i: number, n: number): void {
+        const k = keyOf(r, i, n);
+        if (drawn.get(li) === k) return;
+        drawn.set(li, k);
         li.dataset.st = r.st;
         const amt = r.sats !== null;
         li.dataset.amt = amt ? 'yes' : 'no';
@@ -136,6 +142,7 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
         if (was !== null && was !== address) unmark(was);
         copiedOk = ok;
         mark(li, ok);
+        drawn.set(li, keyOf(cur[i]!, i, cur.length));
         say.textContent = ok ? t('pkg.bar.list.copied.say', { i: i + 1 }) : t('ref.copyfail');
         back = setTimeout(() => {
             unmark(address);
@@ -196,7 +203,10 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
             draw();
         },
         place(bar, at, given) {
-            const vh = document.documentElement.clientHeight || window.innerHeight;
+            // The bottom of what is really visible (a phone's toolbars come and go): the card stands on the bar there.
+            // Zoomed in, the visible part is smaller than the page's frame the card is placed in: the frame's own height.
+            const vv = window.visualViewport;
+            const vh = vv && Math.abs(vv.scale - 1) < 0.01 ? vv.offsetTop + vv.height : window.innerHeight || document.documentElement.clientHeight;
             // Never over the page's top bar (the bar closes the card when there is less room than `LIST_ROOM`).
             const floor = given ?? listFloor();
             el.style.setProperty('--sbl-left', `${Math.round(bar.left)}px`);
