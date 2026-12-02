@@ -74,6 +74,8 @@ export interface Group {
     readonly places: readonly Place[];
     /** What was last read at each gift (null: not read, or not known). Kept up to date by the screen and by this file. */
     readonly last: (PackageState | null)[];
+    /** The ticket (`ticket()`) of the read that wrote each `last`: an older read never writes over a newer one. */
+    readonly wrote: number[];
     /** Gifts not read yet are worth a try too (a riddle's answer, whose slots after the first gift were never read). */
     readonly unreadToo: boolean;
     view: GroupView | null;
@@ -94,8 +96,19 @@ export function setSwitchJitterForTests(least: number, most: number): void {
 }
 
 export function makeGroup(chain: Chain, keys: readonly PackageKey[], places: readonly Place[], unreadToo: boolean, last?: readonly (PackageState | null)[]): Group {
-    return { chain, keys, places, last: places.map((_, i) => last?.[i] ?? null), unreadToo, view: null };
+    return { chain, keys, places, last: places.map((_, i) => last?.[i] ?? null), wrote: places.map(() => 0), unreadToo, view: null };
 }
+
+let tickets = 0;
+/** Taken when a read starts (or when something is known without one): later is newer. */
+export const ticket = (): number => ++tickets;
+/** What gift `i` was read as, by a read that took ticket `t`: kept unless a newer read has written there. */
+export function note(g: Group, i: number, t: number, s: PackageState): void {
+    if (t < g.wrote[i]!) return;
+    g.wrote[i] = t;
+    g.last[i] = s;
+}
+const TAKEN: PackageState = { kind: 'taken', coins: [], xecSats: 0n, hasToken: false, allFinal: true };
 
 /**
  * A chain of automatic takes is running: the screen moves nothing of its own meanwhile. A chain left waiting for a
@@ -123,6 +136,7 @@ async function probe(g: Group, skip: ReadonlySet<number>, budget: number, fits: 
     let unread = false;
     for (const i of pool.slice(0, Math.max(0, budget))) {
         spent();
+        const t = ticket();
         let s: PackageState;
         try {
             s = await g.chain.read(g.places[i]!.address);
@@ -130,7 +144,7 @@ async function probe(g: Group, skip: ReadonlySet<number>, budget: number, fits: 
             unread = true;
             continue;
         }
-        g.last[i] = s;
+        note(g, i, t, s);
         if (there(s) && fits(i, s)) return { i, state: s };
     }
     // Every gift that could still be there was asked about and none was, and no gift is unknown: none is left.
@@ -147,7 +161,7 @@ export async function seenTaken(g: Group, from: number, carry: () => Carry): Pro
     g.peeking = true;
     try {
         const s = g.last[from];
-        g.last[from] = s !== null && s !== undefined && s.kind === 'taken' ? s : { kind: 'taken', coins: [], xecSats: 0n, hasToken: false, allFinal: true };
+        note(g, from, ticket(), s?.kind === 'taken' ? s : TAKEN);
         const found = await probe(g, new Set([from]), PROBES_PER_SWITCH, () => true, () => {});
         // Pressed meanwhile, or a chain started: that press decides, not this look.
         const pressed = g.run !== undefined || pressedHere(g.places[from]!.address);
@@ -198,7 +212,7 @@ async function step(g: Group, r: Run, from: number, lost: { readonly txid?: stri
         v = 'unsure';
     }
     if (g.run !== r) return;
-    g.last[from] = { kind: 'taken', coins: [], xecSats: 0n, hasToken: false, allFinal: true };
+    note(g, from, ticket(), TAKEN);
     // Not proved, or it went to this very address, or no screen is left to show another: nothing more is taken.
     if (v !== 'gone' || r.broadcasts >= MAX_BROADCASTS || g.view === null) return end(g, r, from, v === 'mine');
     // Several people who lost the same race do not all reach for the same next gift at the same moment.

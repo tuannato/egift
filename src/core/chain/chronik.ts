@@ -2,7 +2,7 @@ import { ChronikClient } from 'chronik-client';
 import type { WsMsgClient } from 'chronik-client';
 import { Tx } from 'ecash-lib';
 import { ChainError } from '../types';
-import type { Chain, ChainTime, Coin, CoinToken, OutPointRef, PackageState, Settlement, SettleOptions, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
+import type { Chain, ChainTime, Coin, CoinToken, OutPointRef, PackageState, Settlement, SettleOptions, TokenMeta, TokenVerdict, TxDetail, TxLookup, WatchNews } from '../types';
 import { parseEcashAddress } from '../tx';
 import { PAST_MAX } from '../limits';
 
@@ -132,6 +132,13 @@ const FOLLOW_UPS_MS: readonly number[] = [800, 2000, 5000, 12000];
 const FOLLOW_UPS_MANY_MS: readonly number[] = [2000, 8000];
 /** More addresses than this on one watch are a large shared link (`FOLLOW_UPS_MANY_MS`). */
 const WATCH_MANY = 9;
+/** More txids than this in one watch call are read as "anything": the whole link is read. */
+const NEWS_MAX = 16;
+/** A watch call on its way: the beat alone, or news of these txids (null: of anything). */
+interface Call {
+    readonly beat: boolean;
+    readonly ids: Set<string> | null;
+}
 /** After a broadcast, ask about the tx this long after it, before settling into the slower recheck. */
 const EARLY_CHECKS_MS: readonly number[] = [1000, 2000, 3000, 4500, 6500, 9000, 12000];
 
@@ -749,7 +756,7 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
      * one a moment early), and no further message would follow until the next
      * block: so each message is followed by a few more calls (`FOLLOW_UPS_MS`).
      */
-    function watch(address: string | readonly string[], onChange: (beat?: boolean) => void): () => void {
+    function watch(address: string | readonly string[], onChange: (beat?: boolean, news?: WatchNews) => void): () => void {
         let closed = false;
         let ws: ChronikWsLike | undefined;
         // Throws for what is not an address. A watch that does nothing and says nothing would leave a screen
@@ -758,34 +765,57 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
         const addrs = (typeof address === 'string' ? [address] : [...address]).map(packageAddress);
         if (addrs.length === 0) throw new ChainError('rejected', 'Nothing to watch');
         let followUps: ReturnType<typeof setTimeout>[] = [];
+        /** The txids of every message since the follow-ups began (null: one of them asks for everything). */
+        let followIds: Set<string> | null = new Set();
         let lastCall = 0;
         let trailing: ReturnType<typeof setTimeout> | undefined;
-        /** The waiting call is the beat's alone: any news on the way makes it news. */
-        let trailingBeat = true;
+        /** The waiting call: the beat's alone, news of these txids, or news of anything (`ids` null). */
+        let pend: Call | undefined;
+        /** Merged with a beat (whose `ids` are null), news is read in full: the beat keeps its fullness. */
+        const merge = (a: Call, b: Call): Call => (a.beat && b.beat ? a : { beat: false, ids: !a.ids || !b.ids ? null : new Set([...a.ids, ...b.ids]) });
+        const send = (p: Call): void => {
+            lastCall = Date.now();
+            if (p.beat) onChange(true);
+            else onChange(false, p.ids && p.ids.size <= NEWS_MAX ? { txids: [...p.ids] } : undefined);
+        };
         /**
          * One read at once, then at most one more per `WATCH_MIN_GAP_MS`: a flood of messages is not a flood of reads.
          * `beat`: only the slow beat asks, not news; the caller may skip it when nothing it shows can be stale.
          */
-        const call = (beat = false): void => {
+        const call = (beat = false, ids: Set<string> | null = null): void => {
             if (closed) return;
+            let p: Call = { beat, ids };
             const now = Date.now();
             if (now - lastCall >= WATCH_MIN_GAP_MS) {
-                lastCall = now;
-                onChange(beat);
+                // A waiting call whose timer is late goes with this one, not lost and not on its own.
+                if (pend) p = merge(pend, p);
+                clearTimeout(trailing);
+                trailing = pend = undefined;
+                send(p);
             } else {
-                trailingBeat = trailing === undefined ? beat : trailingBeat && beat;
+                pend = pend ? merge(pend, p) : p;
                 trailing ??= setTimeout(() => {
-                    trailing = undefined;
-                    lastCall = Date.now();
-                    if (!closed) onChange(trailingBeat);
+                    const q = pend!;
+                    trailing = pend = undefined;
+                    if (!closed) send(q);
                 }, WATCH_MIN_GAP_MS - (now - lastCall));
             }
         };
-        const changed = (): void => {
+        /** `txid` absent: news that cannot be pinned to one transaction (a reconnect, a tx removed or invalidated). */
+        const changed = (txid?: string): void => {
             if (closed) return;
             followUps.forEach(clearTimeout);
-            followUps = (addrs.length > WATCH_MANY ? FOLLOW_UPS_MANY_MS : FOLLOW_UPS_MS).map(ms => setTimeout(() => call(), ms));
-            call();
+            // A later message does not cancel an earlier one's follow-ups: they read the union of them.
+            if (txid === undefined || followIds === null || followIds.add(txid).size > NEWS_MAX) followIds = null;
+            const at = addrs.length > WATCH_MANY ? FOLLOW_UPS_MANY_MS : FOLLOW_UPS_MS;
+            followUps = at.map((ms, k) =>
+                setTimeout(() => {
+                    const ids = followIds && new Set(followIds);
+                    if (k === at.length - 1) followIds = new Set();
+                    call(false, ids);
+                }, ms),
+            );
+            call(false, txid === undefined ? null : new Set([txid]));
         };
         /** Open a socket for the address, in place of the one before (if any). Only the newest one is listened to. */
         let opened = 0;
@@ -806,7 +836,8 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
                         onMessage: msg => {
                             if (stale()) return void s?.close();
                             noteFinal(msg);
-                            if (msg.type === 'Tx') changed();
+                            // A tx gone from the mempool, or invalidated, may have left any coin it spent unspent again.
+                            if (msg.type === 'Tx') changed(msg.msgType !== 'TX_REMOVED_FROM_MEMPOOL' && msg.msgType !== 'TX_INVALIDATED' && typeof msg.txid === 'string' && TXID_RE.test(msg.txid) ? msg.txid : undefined);
                         },
                         onReconnect: () => {
                             if (stale()) return void s?.close();

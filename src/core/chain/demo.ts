@@ -95,7 +95,7 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
     /** outpoint `txid:outIdx` -> address holding it, for every unspent coin. */
     const utxoOwner = new Map<string, string>();
     const txs = new Map<string, TxRecord>();
-    const watchers = new Map<string, Set<() => void>>();
+    const watchers = new Map<string, Set<(txid?: string) => void>>();
     const queued: { v: Verdict; delayMs: number }[] = [];
     let fundCounter = 0;
     const details = new Map<string, TxDetail>();
@@ -214,12 +214,13 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
         }
         return b;
     };
-    const notify = (a: string): void => {
+    /** `txid`: the transaction that did it, when the demo knows one whose detail says so (else: read everything). */
+    const notify = (a: string, txid?: string): void => {
         const set = watchers.get(key(a));
         if (!set) return;
         for (const fn of [...set]) {
             setTimeout(() => {
-                if (set.has(fn)) fn();
+                if (set.has(fn)) fn(txid);
             }, 0);
         }
     };
@@ -243,7 +244,8 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
         const b = box(owner);
         b.coins = b.coins.filter(c => `${c.txid}:${c.outIdx}` !== outpoint);
         if (!b.coins.some(c => !c.token)) b.takenAt = now();
-        notify(owner);
+        // Someone else's spend has no detail that names the coins it spent: news of anything.
+        notify(owner, by === THIEF ? undefined : by);
     };
     const emptyBox = (address: string): void => {
         const b = box(address);
@@ -264,7 +266,7 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
             } else {
                 const b = box(address);
                 b.coins = b.coins.map(c => (`${c.txid}:${c.outIdx}` === outpoint ? { ...c, final: true } : c));
-                notify(address);
+                notify(address, txid);
             }
         }
         for (const w of rec.waiters.splice(0)) w();
@@ -278,7 +280,7 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
             // What the funding transaction looked like, when the caller says (a stamped funding, for instance).
             details.set(txid, o.tx ?? { inputs: ['76a914' + '00'.repeat(20) + '88ac'], outputs: [{ sats, script: '' }] });
             pasts.set(address, [details.get(txid)!, ...(pasts.get(address) ?? [])]);
-            notify(address);
+            notify(address, txid);
         },
 
         grant(tokenId, script, holds = true) {
@@ -412,7 +414,7 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
                 const tokenInfo: CoinToken | undefined = carried === null || tokens?.kind === undefined ? undefined : { tokenId: carried.tokenId, kind: tokens.kind, atoms: carried.atoms, baton: false };
                 addCoin(address, { txid, outIdx, sats: o.sats, token: tokenInfo !== undefined, final: false, ...(tokenInfo === undefined ? {} : { tokenInfo }) });
                 rec.created.push({ address: key(address), outpoint: `${txid}:${outIdx}` });
-                notify(address);
+                notify(address, txid);
             });
             if (plan.v === 'final' || plan.v === 'invalid' || plan.v === 'offline-after-send') {
                 const status = plan.v === 'invalid' ? 'invalid' : 'final';
@@ -487,9 +489,9 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
             // One call for all the addresses given; the callback says only that something happened at one of them.
             const list = typeof address === 'string' ? [address] : [...address];
             if (list.length === 0) throw new ChainError('rejected', 'Nothing to watch');
-            const mine: Set<() => void>[] = [];
+            const mine: Set<(txid?: string) => void>[] = [];
             // Wrap so the same callback watched twice gets two subscriptions.
-            const fn = (): void => onChange();
+            const fn = (txid?: string): void => (txid === undefined ? onChange() : onChange(false, { txids: [txid] }));
             for (const a of list) {
                 const k = key(a);
                 let set = watchers.get(k);

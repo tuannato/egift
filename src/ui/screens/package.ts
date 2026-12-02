@@ -1,5 +1,5 @@
 import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, tokenOnly, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, deriveKey, encodeLink, entitlement, stampedIn, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
-import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta } from '../../core';
+import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta, TxDetail, WatchNews } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
 import { offerOf, wrapperById, inLang, LOCK_WRAPPER } from '../../wrappers';
 import { dressed } from '../../wrappers/looks';
@@ -28,7 +28,7 @@ import type { Kept, KeptToken } from '../kept';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
 import { giveDraft, lostTries, pressedHere, previewSweep, resetTakeChoice, takeDraft, takeHolds, takeHomePanel, takeLost, wentToEntered } from './takeHome';
-import { autoFailed, autoLive, autoStarted, goneAtMount, lostAt, makeGroup, seenTaken, settledAt, switching } from './switch';
+import { autoFailed, autoLive, autoStarted, goneAtMount, lostAt, makeGroup, note, seenTaken, settledAt, switching, ticket } from './switch';
 import type { Carry, Group, GroupView } from './switch';
 import { forgetClock, timedWatch } from '../timed';
 import { barFeed, sharedView } from '../barFeed';
@@ -1259,23 +1259,30 @@ const RELOOK_GAP_MS = 30_000;
 
 /** How many of a shared link's gifts are asked about at once: nine questions at once is nine connections on a phone. */
 const PARTS_AT_ONCE = 3;
+/** News of more transactions than this at once reads every gift of a shared link. */
+const NEWS_MAX = 16;
+/** Transactions a shared link's page keeps what it read of (what places they touch). */
+const TX_SEEN_MAX = 64;
 
 /**
  * Ask about every gift a shared link may hold, a few at a time. A question that fails is asked once more; if that
  * fails too its answer is "not known" (null), which is never read as "nothing there".
  */
-async function readParts(chain: Chain, places: readonly Place[], onRead?: (i: number, state: PackageState | null) => void): Promise<(PackageState | null)[]> {
+async function readParts(chain: Chain, places: readonly Place[], onRead?: (i: number, state: PackageState | null, t: number) => void, stop?: () => boolean): Promise<(PackageState | null)[]> {
     const out: (PackageState | null)[] = places.map(() => null);
     let next = 0;
     const ask = (address: string): Promise<PackageState> => Promise.resolve().then(() => chain.read(address));
     const worker = async (): Promise<void> => {
-        while (next < places.length) {
+        // `stop`: the reads are no longer wanted (a later look, or the screen gone): no new one is begun.
+        while (next < places.length && stop?.() !== true) {
             const i = next++;
             const address = places[i]!.address;
+            // The ticket of the read that answered: a second try is a newer read.
+            let t = ticket();
             out[i] = await ask(address)
-                .catch(() => ask(address))
+                .catch(() => ((t = ticket()), ask(address)))
                 .catch(() => null);
-            onRead?.(i, out[i]!);
+            onRead?.(i, out[i]!, t);
         }
     };
     await Promise.all(Array.from({ length: PARTS_AT_ONCE }, worker));
@@ -1339,52 +1346,128 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     let pressing = false;
     /** The watch reads on its own slow beat, and on return (`Chain.watchBeats`): the page sets neither of its own. */
     let beats = false;
-    /** The last look could not read every place: a beat is worth a read. (Settled, only news is.) */
+    /** The last look could not read every place, or news was let pass: a beat is worth a read. (Settled, only news is.) */
     let unsure = true;
     /** Beats let pass while settled: every 4th still reads (~100 s), in case the socket died without a word. */
     let quiet = 0;
+    /**
+     * What looks still owe: everything (a full look superseded, or news of anything let pass), places (a narrow look
+     * superseded or let pass), transactions (news let pass before it was known what it touched). The next look reads
+     * them; a look takes them over when it begins, and hands them back when it is superseded.
+     */
+    let owedFull = false;
+    const owedPlaces = new Set<number>();
+    const owedTx = new Set<string>();
+    /** The places the look under way has still to read. */
+    let flight: Set<number> | null = null;
+    const owe = (only?: ReadonlySet<number>): void => {
+        if (only === undefined) owedFull = true;
+        else only.forEach(i => owedPlaces.add(i));
+        unsure = true;
+    };
+    /** News let pass: what it was about is read by the next look. A beat says nothing new and is let go. */
+    const oweNews = (beat?: boolean, news?: WatchNews): void => {
+        if (beat === true) return;
+        if (news === undefined) return owe();
+        news.txids.forEach(id => owedTx.add(id));
+        if (owedTx.size > NEWS_MAX) owe();
+        unsure = true;
+    };
+    /** The transactions this page has read, by txid: what they touch never changes. Only answers are kept. */
+    const txSeen = new Map<string, Promise<TxDetail | null>>();
+    const detailOf = (id: string): Promise<TxDetail | null> => {
+        const had = txSeen.get(id);
+        if (had !== undefined) return had;
+        const p = Promise.resolve().then(() => ctx.chain.detail!(id));
+        const drop = (): void => void (txSeen.get(id) === p && txSeen.delete(id));
+        p.then(d => d === null && drop(), drop);
+        txSeen.set(id, p);
+        if (txSeen.size > TX_SEEN_MAX) txSeen.delete(txSeen.keys().next().value!);
+        return p;
+    };
+    /**
+     * The link's places these transactions pay or spend from; null when that cannot be told for sure (no detail, a
+     * script not known, or none of the places touched): then the whole link is read.
+     */
+    async function touchedBy(txids: readonly string[]): Promise<Set<number> | null> {
+        if (ctx.chain.detail === undefined || txids.length === 0) return null;
+        try {
+            const out = new Set<number>();
+            for (const d of await Promise.all(txids.map(detailOf))) {
+                if (d === null) return null;
+                const scripts = [...d.inputs, ...d.outputs.map(o => o.script)];
+                const hit = places.flatMap((p, i) => (scripts.includes(p.script) ? [i] : []));
+                // Each transaction must name what it touched here: one that names none was not understood.
+                if (scripts.includes('') || hit.length === 0) return null;
+                hit.forEach(i => out.add(i));
+            }
+            return out;
+        } catch {
+            return null;
+        }
+    }
 
     const paintBar = (): void => feed.restore(mem.bar ?? null);
     /**
-     * Ask about every gift. What comes back is said in the status bar. Null: the screen has gone, a later look is
-     * under way, or (`pressed` false) a pressed one is.
+     * Ask about the gifts: every one, or (`only`) those places, the places never read, and what earlier looks owe; the
+     * others are as last read. What comes back is said in the status bar. Null: the screen has gone, a later look is
+     * under way, or (`pressed` false) a pressed one is. Which gift opens is only ever chosen from a look of every gift.
      */
-    async function look(pressed = false, early?: (slot: number) => void): Promise<SharedView | null> {
-        if (!pressed && pressing) return null;
-        const mine = ++seq;
-        let states: (PackageState | null)[];
-        if (!large) states = await readParts(ctx.chain, places);
-        else {
-            // In an order drawn by chance, and not the places known taken: the first gift found there is a gift by
-            // chance, and it may be opened before the rest are read.
-            const todo = shuffled(places.map((_, i) => i).filter(i => !takenAt.has(i)), cryptoRandom);
-            states = places.map((_, i) => (takenAt.has(i) ? grp.last[i]! : null));
-            let found = false;
-            await readParts(
-                ctx.chain,
-                todo.map(i => places[i]!),
-                (j, st) => {
-                    states[todo[j]!] = st;
-                    if (found || early === undefined || gone || mine !== seq || st === null || st.kind !== 'funded' || st.xecSats < FLOOR_SATS) return;
-                    found = true;
-                    // What is known so far: the bar says "at least" until every place is read.
-                    feed.give(places, [...states]);
-                    mem.bar = feed.current() ?? undefined;
-                    early(todo[j]!);
-                },
-            );
-            states.forEach((st, i) => {
-                if (st?.kind === 'taken') takenAt.add(i);
-            });
+    async function look(pressed = false, early?: (slot: number) => void, only?: ReadonlySet<number>): Promise<SharedView | null> {
+        if (!pressed && pressing) {
+            owe(only);
+            return null;
         }
-        // What each gift was last seen as: where another gift is looked for when one is lost (`switch.ts`).
+        const mine = ++seq;
+        // A look still under way is superseded: what it had still to read is this one's to read.
+        if (flight !== null) owe(flight);
+        const full = only === undefined || owedFull;
+        const want = new Set<number>(full ? places.keys() : [...only, ...owedPlaces]);
+        if (!full) grp.last.forEach((st, i) => st === null && want.add(i));
+        owedFull = false;
+        owedPlaces.clear();
+        if (full) owedTx.clear();
+        // A large link: in an order drawn by chance, and not the places known taken: the first gift found there is a
+        // gift by chance, and it may be opened before the rest are read.
+        const base = [...want].filter(i => !takenAt.has(i));
+        const todo = large ? shuffled(base, cryptoRandom) : base;
+        const left = new Set(base);
+        flight = left;
+        const states: (PackageState | null)[] = places.map((_, i) => (want.has(i) && !takenAt.has(i) ? null : grp.last[i]!));
+        let found = false;
+        const stale = (): boolean => gone || mine !== seq;
+        await readParts(
+            ctx.chain,
+            todo.map(i => places[i]!),
+            (j, st, t) => {
+                const i = todo[j]!;
+                states[i] = st;
+                if (st === null) return;
+                left.delete(i);
+                // What each gift was last seen as: where another gift is looked for when one is lost (`switch.ts`).
+                note(grp, i, t, st);
+                // Known taken only by the newest read of the place: an older one may have been overtaken by a refill.
+                if (large && st.kind === 'taken' && grp.wrote[i] === t) takenAt.add(i);
+                if (found || early === undefined || stale() || st.kind !== 'funded' || st.xecSats < FLOOR_SATS) return;
+                found = true;
+                // What is known so far: the bar says "at least" until every place is read.
+                feed.give(places, [...states]);
+                mem.bar = feed.current() ?? undefined;
+                early(i);
+            },
+            stale,
+        );
+        if (stale()) return null;
+        flight = null;
+        // A place that could not be read is read again by the next look, however narrow.
+        left.forEach(i => owedPlaces.add(i));
+        // Each place as the newest read saw it (this look's, or one begun after it); those not read, as last seen.
         states.forEach((st, i) => {
-            if (st !== null) grp.last[i] = st;
+            if (st !== null || !left.has(i)) states[i] = grp.last[i]!;
         });
-        if (gone || mine !== seq) return null;
         const v = sharedView(states);
         if (v.unknown === 0) mem.k = v.there.length;
-        unsure = v.unknown > 0;
+        unsure = v.unknown > 0 || owedFull || owedPlaces.size + owedTx.size > 0;
         // What is read says what the bar says; a read that can say nothing leaves what was known before (and, with
         // nothing known, the bar stays away rather than say something wrong).
         feed.give(places, states);
@@ -1473,13 +1556,16 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
      * which has nothing to press: a gift that has arrived is shown. That screen looks again now and then, quietly,
      * for five minutes.
      */
-    async function relook(round = 0): Promise<void> {
+    async function relook(round = 0, only?: ReadonlySet<number>): Promise<void> {
         if (again !== undefined) clearTimeout(again);
         again = undefined;
-        // Another gift is being taken home for the person: nothing on screen moves meanwhile.
-        if (switching(grp)) return;
-        const v = await look();
+        // Another gift is being taken home for the person: nothing on screen moves meanwhile (and what this look was
+        // to read is owed to the next).
+        if (switching(grp)) return owe(only);
+        const v = await look(false, undefined, only);
         if (!v || mem.kind !== 'empty' || switching(grp)) return;
+        // A narrow look never chooses the gift that opens: a look of every gift does.
+        if (only !== undefined) return relook(round);
         if (hasOpen(v) || (v.unknown === 0 && v.taken.length > 0)) return show(v);
         if (round < 20 && !beats) again = setTimeout(() => void relook(round + 1), 15000);
     }
@@ -1540,7 +1626,8 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             // The gift on screen arrived, or went: how many are left has changed with it. Gone: read at once, so that the
             // slide to the next gift is there without delay. Otherwise read again only while the bar that says so is on
             // the page (looked at once the screen is drawn), and not more than once in a while. (This path only: the
-            // link's own watch, below, still reads every gift on each of its events while the bar is on the page.)
+            // link's own watch, below, still reads on each of its events while the bar is on the page: the places the
+            // event touched, or every gift.)
             if (kind === 'taken') {
                 relookedAt = Date.now();
                 void relook();
@@ -1598,11 +1685,25 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     // it knows whether the watch's beat stands in for its own.
     let unwatch: () => void = () => {};
     try {
-        unwatch = ctx.chain.watch(places.map(p => p.address), beat => {
-            if (gone || document.visibilityState === 'hidden') return;
+        unwatch = ctx.chain.watch(places.map(p => p.address), (beat, news) => {
+            if (gone) return;
+            if (document.visibilityState === 'hidden') return oweNews(beat, news);
             // The slow beat reads the nine only while something may be stale; news always.
             if (beat === true && mem.kind !== 'empty' && !unsure && ++quiet % 4) return;
-            if (worth()) void relook();
+            if (!worth()) return oweNews(beat, news);
+            // The beat, news of anything, and a screen that may still open a gift read every gift. News of a few
+            // transactions reads only the places they touch (and what is owed): the bar stays live at a few reads.
+            // (`worth()` holds: the screen is a gift's.)
+            if (news === undefined || beat === true || mem.kind === 'empty') return void relook();
+            const ids = [...new Set([...owedTx, ...news.txids])];
+            owedTx.clear();
+            if (ids.length > NEWS_MAX) return void relook();
+            void touchedBy(ids).then(only => {
+                if (gone) return;
+                // Out of sight, or no longer worth a read, meanwhile: owed, not lost.
+                if (document.visibilityState === 'hidden' || !worth()) return owe(only ?? undefined);
+                void relook(0, only ?? undefined);
+            });
         });
         beats = ctx.chain.watchBeats === true;
     } catch {

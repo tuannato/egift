@@ -575,6 +575,194 @@ describe('watch', () => {
     });
 });
 
+describe('watch: what each call is about (news)', () => {
+    const anyMsg = (id: string, msgType: string): WsMsgClient => ({ type: 'Tx', msgType, txid: id }) as WsMsgClient;
+    const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => (i + 1).toString(16).padStart(2, '0').repeat(32));
+    type Got = { beat: boolean; txids: readonly string[] | null };
+    /** The watch's beat comes every 25 s from when it began: go to `ms` past the last one. */
+    let t0 = 0;
+    const toPhase = async (ms: number): Promise<void> => void (await vi.advanceTimersByTimeAsync((((ms - ((Date.now() - t0) % 25_000)) % 25_000) + 25_000) % 25_000));
+    function watching(f: ReturnType<typeof fake>, many = false) {
+        t0 = Date.now();
+        const got: Got[] = [];
+        const at = many ? Array.from({ length: 45 }, (_, i) => plainGift(new Uint8Array(16).fill(3), i).address) : key.address;
+        const stop = f.chain.watch(at, (beat, news) => void got.push({ beat: beat === true, txids: news === undefined ? null : [...news.txids].sort() }));
+        return { got, stop };
+    }
+
+    it('a tx message names its txid; removed, invalidated or a bad txid, a reconnect, a return and the beat ask for everything; "finalized" is still believed', async () => {
+        vi.useFakeTimers();
+        try {
+            const f = fake();
+            const { got, stop } = watching(f);
+            await vi.advanceTimersByTimeAsync(5);
+            const s = f.sockets[0]!;
+            const [a, b, c, d, e] = ids(5) as [string, string, string, string, string];
+            const each: [WsMsgClient, readonly string[] | null][] = [
+                [anyMsg(a, 'TX_ADDED_TO_MEMPOOL'), [a]],
+                [anyMsg(b, 'TX_CONFIRMED'), [b]],
+                [anyMsg(c, 'TX_FINALIZED'), [c]],
+                [anyMsg(d, 'TX_REMOVED_FROM_MEMPOOL'), null],
+                [anyMsg(e, 'TX_INVALIDATED'), null],
+                [anyMsg('zz', 'TX_ADDED_TO_MEMPOOL'), null],
+                [anyMsg('AB'.repeat(32), 'TX_ADDED_TO_MEMPOOL'), null],
+            ];
+            for (const [msg, want] of each) {
+                await toPhase(1000); // away from the beat; the follow-ups are over by the next one
+                got.length = 0;
+                s.emit(msg);
+                expect(got).toEqual([{ beat: false, txids: want }]);
+                await vi.advanceTimersByTimeAsync(12_100);
+                expect(got.map(g => g.txids)).toEqual(Array(5).fill(want));
+            }
+            await toPhase(1000);
+            got.length = 0;
+            s.config.onReconnect?.(undefined as never);
+            expect(got[0]).toEqual({ beat: false, txids: null });
+            await toPhase(24_000);
+            got.length = 0;
+            await toPhase(1000);
+            expect(got).toEqual([{ beat: true, txids: null }]);
+            got.length = 0;
+            document.dispatchEvent(new Event('visibilitychange'));
+            expect(got).toEqual([{ beat: false, txids: null }]);
+            // A "finalized" heard here is still the network's verdict for a settle elsewhere on the page.
+            f.st.txs.set(txid, chronikTx(txid, false));
+            s.emit(txMsg(txid, 'TX_FINALIZED'));
+            expect(await f.chain.settle(txid, key.address, { timeoutMs: 60000, recheckMs: 15000 })).toBe('final');
+            stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('follow-ups read the union of every txid since they began, until the last one; more than 16 is everything', async () => {
+        vi.useFakeTimers();
+        try {
+            const f = fake();
+            const { got, stop } = watching(f, true);
+            await vi.advanceTimersByTimeAsync(5);
+            const s = f.sockets[0]!;
+            const [a, b, c] = ids(3) as [string, string, string];
+            await toPhase(1000);
+            s.emit(anyMsg(a, 'TX_ADDED_TO_MEMPOOL'));
+            await vi.advanceTimersByTimeAsync(1000);
+            s.emit(anyMsg(b, 'TX_ADDED_TO_MEMPOOL'));
+            expect(got).toEqual([
+                { beat: false, txids: [a] },
+                { beat: false, txids: [b] },
+            ]);
+            // b's message started the follow-ups over: both carry a as well as b (a later tx does not cancel a's).
+            await vi.advanceTimersByTimeAsync(8_100);
+            expect(got.slice(2)).toEqual([
+                { beat: false, txids: [a, b].sort() },
+                { beat: false, txids: [a, b].sort() },
+            ]);
+            // The last follow-up fired: a new message starts a new union.
+            await toPhase(1000);
+            got.length = 0;
+            s.emit(anyMsg(c, 'TX_FINALIZED'));
+            await vi.advanceTimersByTimeAsync(8_100);
+            expect(got).toEqual([
+                { beat: false, txids: [c] },
+                { beat: false, txids: [c] },
+                { beat: false, txids: [c] },
+            ]);
+            // Seventeen txids in one run of follow-ups: they read everything.
+            await toPhase(1000);
+            got.length = 0;
+            for (const id of ids(17)) {
+                s.emit(anyMsg(id, 'TX_ADDED_TO_MEMPOOL'));
+                await vi.advanceTimersByTimeAsync(450);
+            }
+            got.length = 0;
+            await vi.advanceTimersByTimeAsync(8_100);
+            expect(got).toEqual([
+                { beat: false, txids: null },
+                { beat: false, txids: null },
+            ]);
+            // A message that asks for everything makes its follow-ups ask for everything too.
+            await toPhase(1000);
+            got.length = 0;
+            s.emit(anyMsg(a, 'TX_ADDED_TO_MEMPOOL'));
+            await vi.advanceTimersByTimeAsync(500);
+            s.emit(anyMsg(b, 'TX_REMOVED_FROM_MEMPOOL'));
+            await vi.advanceTimersByTimeAsync(8_100);
+            expect(got.map(g => g.txids)).toEqual([[a], null, null, null]);
+            stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('calls merged while waiting: txids add up; a beat or any call for everything in the merge reads everything, on the timer and when the call comes late', async () => {
+        vi.useFakeTimers();
+        try {
+            const f = fake();
+            const { got, stop } = watching(f);
+            await vi.advanceTimersByTimeAsync(5);
+            const s = f.sockets[0]!;
+            const [a, b, c, d] = ids(4) as [string, string, string, string];
+            // Txids only: their union, once.
+            await toPhase(1000);
+            s.emit(anyMsg(a, 'TX_ADDED_TO_MEMPOOL'));
+            s.emit(anyMsg(b, 'TX_ADDED_TO_MEMPOOL'));
+            s.emit(anyMsg(c, 'TX_ADDED_TO_MEMPOOL'));
+            await vi.advanceTimersByTimeAsync(450);
+            expect(got).toEqual([
+                { beat: false, txids: [a] },
+                { beat: false, txids: [b, c].sort() },
+            ]);
+            // A reconnect in the merge: everything.
+            await toPhase(1000);
+            got.length = 0;
+            s.emit(anyMsg(a, 'TX_ADDED_TO_MEMPOOL'));
+            s.emit(anyMsg(b, 'TX_ADDED_TO_MEMPOOL'));
+            s.config.onReconnect?.(undefined as never);
+            await vi.advanceTimersByTimeAsync(450);
+            expect(got.slice(0, 2)).toEqual([
+                { beat: false, txids: [a] },
+                { beat: false, txids: null },
+            ]);
+            // The beat (at 25 s) merged with news, on the timer: everything, and not a beat that may be let pass.
+            await toPhase(24_900);
+            got.length = 0;
+            s.emit(anyMsg(c, 'TX_ADDED_TO_MEMPOOL'));
+            await vi.advanceTimersByTimeAsync(150); // the beat comes, and waits
+            s.emit(anyMsg(d, 'TX_ADDED_TO_MEMPOOL'));
+            await vi.advanceTimersByTimeAsync(400);
+            expect(got.slice(0, 2)).toEqual([
+                { beat: false, txids: [c] },
+                { beat: false, txids: null },
+            ]);
+            // The same when the waiting call's timer is late and the next call goes at once: merged into it.
+            await toPhase(24_900);
+            got.length = 0;
+            s.emit(anyMsg(c, 'TX_ADDED_TO_MEMPOOL'));
+            await vi.advanceTimersByTimeAsync(150); // the beat waits
+            vi.setSystemTime(Date.now() + 1000); // its timer has not run yet
+            s.emit(anyMsg(d, 'TX_ADDED_TO_MEMPOOL'));
+            expect(got).toEqual([
+                { beat: false, txids: [c] },
+                { beat: false, txids: null },
+            ]);
+            await vi.advanceTimersByTimeAsync(400);
+            expect(got).toHaveLength(2); // the waiting call went with it, not on its own
+            // A beat with news at once, alone, on the late path: still everything.
+            await toPhase(24_900);
+            got.length = 0;
+            s.emit(anyMsg(c, 'TX_ADDED_TO_MEMPOOL'));
+            await vi.advanceTimersByTimeAsync(150);
+            vi.setSystemTime(Date.now() + 1000);
+            s.config.onReconnect?.(undefined as never);
+            expect(got[1]).toEqual({ beat: false, txids: null });
+            stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
 describe('lookup', () => {
     it('final / seen / absent (404) / unknown (other errors, bad txid)', async () => {
         const f = fake();

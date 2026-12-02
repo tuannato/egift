@@ -229,6 +229,11 @@ export type TxLookup = 'final' | 'seen' | 'absent' | 'unknown';
 /** How a broadcast transaction ended. `unknown` = no verdict before the timeout. */
 export type Settlement = 'final' | 'invalid' | 'unknown';
 
+/** What a watch call is about: these transactions, and nothing else the chain knows of (`Chain.watch`). */
+export interface WatchNews {
+    readonly txids: readonly string[];
+}
+
 /** The chain, as the app sees it. Implementations: chronik (real) and demo (in-memory, dev only). */
 export interface Chain {
     /** Read the package address fresh. Rejects when no node answered. */
@@ -292,8 +297,9 @@ export interface Chain {
      * Throws `ChainError` for anything that is not a package address: a watch that could never fire is not handed out.
      * Several addresses share one socket and one `onChange`: it says only that something happened at one of them.
      * `beat` true: no news, only the slow beat (`watchBeats`); a page may skip it when nothing it shows can be stale.
+     * `news`: the transactions the call is about, when the chain knows them all; absent, read everything.
      */
-    watch(address: string | readonly string[], onChange: (beat?: boolean) => void): () => void;
+    watch(address: string | readonly string[], onChange: (beat?: boolean, news?: WatchNews) => void): () => void;
     /**
      * True when `watch` also calls `onChange` on its own slow beat while the page is in view, and when the page or the
      * network comes back. A page that watches then sets no beat of its own and does not read again on return: one

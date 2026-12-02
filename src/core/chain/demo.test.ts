@@ -124,6 +124,35 @@ describe('createDemoChain', () => {
         expect(n).toBe(after);
     });
 
+    it('watch names the transaction when its detail says what it touched: a funding, a sweep and its settlement do; a steal (no detail of its own) asks for everything', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        const got: (readonly string[] | null)[] = [];
+        const stop = chain.watch([key.address, dest.address], (_beat, news) => void got.push(news === undefined ? null : news.txids));
+        chain.fund(key.address, 5000n);
+        await tick();
+        const fundTxid = (await chain.read(key.address)).coins[0]!.txid;
+        expect(got).toEqual([[fundTxid]]);
+        got.length = 0;
+        const sweep = buildSweep({ key, place: key.place, coins: (await chain.read(key.address)).coins, to: dest.address, marker: 'home' });
+        await chain.broadcast(sweep.raw);
+        await tick();
+        // The coin it spent and the coin it made.
+        expect(got).toEqual([[sweep.txid], [sweep.txid]]);
+        expect((await chain.detail!(sweep.txid))!.inputs).toEqual([key.place.script]);
+        got.length = 0;
+        await tick(20);
+        expect(got).toEqual([[sweep.txid]]); // settled final
+        got.length = 0;
+        chain.fund(key.address, 5000n);
+        await tick();
+        got.length = 0;
+        chain.steal(key.address);
+        await tick();
+        expect(got.length).toBeGreaterThan(0);
+        expect(got.every(g => g === null)).toBe(true);
+        stop();
+    });
+
     it('lookup, token coins, missing-parent and offline-after-send', async () => {
         const chain = createDemoChain({ delayMs: 5 });
         chain.fund(key.address, 5000n);
