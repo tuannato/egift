@@ -7,7 +7,7 @@
  * It refuses nothing on account of time: a timed gift's transaction is built whenever asked, and the network
  * decides whether its time has come. It never returns a secret key.
  */
-import { SweepError, buildGiftSweep, buildSweep, deriveKey, giftsOf, holdings, placeOf, plainPlace, readFragment, riddleRoot } from '../core';
+import { SweepError, buildGiftSweep, buildSweep, deriveKey, giftsOf, holdings, placeOf, placeOfHash, plainPlace, readFragment, riddleRoot } from '../core';
 import type { Coin, PackageKey, PackageLink, Place, Sweep, TokenKind } from '../core';
 
 /** One place a gift of the link may be at. The key stays inside this module's values and is never shown. */
@@ -67,19 +67,36 @@ export function namedByLink(link: PackageLink, f: Found): boolean {
 }
 
 /**
+ * The places a link names by hash (`spot`, `spots`): for a riddle link shared by several, these are its gifts under
+ * every answer, not only the one given here. Never a destination. A hash that names no place is left out.
+ */
+export function namedPlaces(link: PackageLink): string[] {
+    const out: string[] = [];
+    for (const h of [...(link.spots ?? []), ...(link.spot ? [link.spot] : [])]) {
+        try {
+            out.push(placeOfHash(link, h).address);
+        } catch {
+            /* names nothing */
+        }
+    }
+    return out;
+}
+
+/**
  * The signed transaction that takes everything at one place to `to`: the XEC, and with it the first token the
  * place holds that this page moves (when the XEC there can pay for it; else the XEC alone, as the page does).
  * Throws what the builders throw (`SweepError`: nothing there, too little to arrive, not an address).
  */
-export function sweepOf(f: Found, coins: readonly Coin[], to: string, all: readonly Found[] = [f]): Sweep {
+export function sweepOf(f: Found, coins: readonly Coin[], to: string, all: readonly Found[] = [f], named: readonly string[] = []): Sweep {
     // Never to a place of the same link: not the place itself (the builders refuse that), and not another of the
-    // link's own (a timed gift's plain address, or the reverse): the gift would only move from one of its places
-    // to another, and for a timed place back behind the lock.
+    // link's own (a timed gift's plain address, or the reverse; another gift of a link shared by several; a place the
+    // link names, `named`): the gift would only move from one of its places to another, where anyone with the link
+    // can take it, and for a timed place back behind the lock.
     const norm = (a: string): string => {
         const s = a.trim().toLowerCase();
         return s.includes(':') ? s : 'ecash:' + s;
     };
-    if (all.some(x => norm(x.place.address) === norm(to))) throw new SweepError('bad-address', 'The destination is one of the gift\'s own places');
+    if ([...all.map(x => x.place.address), ...named].some(a => norm(a) === norm(to))) throw new SweepError('bad-address', 'The destination is one of the gift\'s own places');
     const token = holdings(coins)[0]?.tokenId;
     if (token !== undefined) {
         try {

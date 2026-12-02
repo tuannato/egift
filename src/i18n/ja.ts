@@ -329,6 +329,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'take.save.auto': "次回のために、このアドレスをこのブラウザに保存する",
     'take.addr.bad': "アドレスが正しくないようです。Cashtab からもう一度コピーしてください。",
     'take.addr.own': "それはこのギフト自身のアドレスです。あなたのウォレットのアドレスを入力してください。",
+    'take.addr.link': "そのアドレスは同じリンクのギフトのものです。リンクを持つ人なら誰でも、そこへ送られたものを受け取れます。あなたのウォレットのアドレスを入力してください。",
     'take.confirm': "このウォレットに移すと {amount} XEC になります(ネットワーク手数料 {fee} XEC を引いた後)。",
     'take.go': "ウォレットに移す",
     'take.working': "ネットワークに送信しています…",

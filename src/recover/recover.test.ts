@@ -11,10 +11,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import before from '../core/before-timed.fixture.json';
-import { buildGiftSweep, buildSweep, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace } from '../core';
+import { buildGiftSweep, buildSweep, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace, riddleRoot } from '../core';
 import type { Coin } from '../core';
 import { T_2027, readRawTx } from '../core/testkit';
-import { findGifts, namedByLink, parseCoins, summaryOf, sweepOf, toHex } from './recover';
+import { findGifts, namedByLink, namedPlaces, parseCoins, summaryOf, sweepOf, toHex } from './recover';
 import type { Found } from './recover';
 
 const s0 = Uint8Array.from({ length: 16 }, (_, i) => i);
@@ -136,7 +136,21 @@ describe('the recovery tool, against the fixed vectors', () => {
         const many = await gifts(before.links.manyOpen);
         expect(code(() => sweepOf(many[0]!, c, many[4]!.place.address, many))).toBe('bad-address');
         expect(code(() => sweepOf(many[0]!, c, home, many))).toBe('signed');
-    });
+        // A link of 45 (its count): every other gift of it.
+        const big = await gifts(encodeLink({ version: 1, secret: s0, wrapper: 'signal', many: true, count: 45 }, 'https://egift.cash'));
+        expect(big).toHaveLength(45);
+        for (const g of big.slice(1)) expect(code(() => sweepOf(big[0]!, c, g.place.address, big))).toBe('bad-address');
+        // A riddle link shared by several that names its gifts: a gift of another answer is one of the link's too.
+        const one = await riddleRoot(s0, 'cat');
+        const other = await riddleRoot(s0, 'dog');
+        const spots = [plainPlace(deriveKey(one, 0)), plainPlace(deriveKey(other, 0))];
+        const riddle = encodeLink({ version: 1, secret: s0, wrapper: 'snowbox', riddle: 'Who?', many: true, spots: spots.map(p => p.hash) }, 'https://egift.cash');
+        const r = await findGifts(riddle, 'cat');
+        if (r.kind !== 'gifts') throw new Error(r.kind);
+        expect(namedPlaces(r.link)).toEqual(spots.map(p => p.address));
+        expect(code(() => sweepOf(r.found[0]!, c, spots[1]!.address, r.found, namedPlaces(r.link)))).toBe('bad-address');
+        expect(code(() => sweepOf(r.found[0]!, c, home, r.found, namedPlaces(r.link)))).toBe('signed');
+    }, 60000);
 
     it('what a signed transaction does is said in figures: XEC, fee, the token it carries; a token coin typed as a plain one shows as "no token"', async () => {
         const [f] = await gifts(before.links.plain);

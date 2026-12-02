@@ -329,6 +329,7 @@ export const id: Record<keyof typeof vi, string> = {
     'take.save.auto': "Simpan alamat ini di browser ini untuk lain kali",
     'take.addr.bad': "Alamat itu tampaknya tidak benar. Salin lagi dari Cashtab.",
     'take.addr.own': "Itu salah satu alamat hadiah ini sendiri. Masukkan alamat dompet Anda.",
+    'take.addr.link': "Alamat itu milik hadiah dari tautan yang sama: siapa pun yang punya tautan bisa mengambil apa yang dikirim ke sana. Masukkan alamat dompet Anda.",
     'take.confirm': "Jika dibawa ke dompet ini, jumlahnya menjadi {amount} XEC (setelah dipotong biaya jaringan {fee} XEC).",
     'take.go': "Bawa ke dompet",
     'take.working': "Mengirim ke jaringan…",

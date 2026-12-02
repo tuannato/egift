@@ -329,6 +329,7 @@ export const en: Record<keyof typeof vi, string> = {
     'take.save.auto': 'Remember the address this gift goes to, in this browser, for next time',
     'take.addr.bad': 'That address does not look right. Copy it again from Cashtab.',
     'take.addr.own': "That is one of this gift's own addresses. Give an address of your wallet.",
+    'take.addr.link': "That address belongs to a gift of this same link: anyone who has the link could take what is sent there. Give an address of your wallet.",
     'take.confirm': 'Taken to this wallet, it comes to {amount} XEC (after {fee} XEC of network fee).',
     'take.go': 'Take it home',
     'take.working': 'Sending to the network…',

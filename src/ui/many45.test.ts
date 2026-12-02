@@ -347,12 +347,40 @@ describe('the funding screen: one block for each payment of up to nine', () => {
         await made(12, 'each');
         const b = getBatch()!;
         expect(text()).toContain(t('batch.pay.lost'));
+        // The screen's one more round soon after funding is first seen (a real 1500 ms timer) must have run, and its
+        // reads come back, before the clock is faked: landing inside a counted round it would add reads to it.
+        const realSet = globalThis.setTimeout;
+        let followUps = 0;
+        let followed = 0;
+        const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+            if (ms !== 1500) return realSet(fn, ms, ...rest);
+            followUps++;
+            return realSet(() => {
+                fn();
+                followed++;
+            }, ms);
+        }) as typeof setTimeout);
+        const realRead = app!.chain.read.bind(app!.chain);
+        let inFlight = 0;
+        const reads = vi.spyOn(app!.chain, 'read').mockImplementation(async (address: string) => {
+            inFlight++;
+            try {
+                return await realRead(address);
+            } finally {
+                inFlight--;
+            }
+        });
         for (const g of [...b.gifts.slice(0, 5), ...b.gifts.slice(6, 11)]) app!.chain.fund(g.place.address, g.sats);
         const [one, two] = blocks() as [HTMLElement, HTMLElement];
         await until(() => !one.querySelector<HTMLElement>('.batch-topup')!.hidden && !two.querySelector<HTMLElement>('.batch-topup')!.hidden, 8000);
         expect(one.querySelector('.batch-topup')!.textContent).toContain(t('batch.topup.body', { n: 1 }));
         expect(two.querySelector('.batch-topup')!.textContent).toContain(t('batch.topup.body', { n: 1 }));
+        expect(followUps).toBeGreaterThan(0);
+        await until(() => followed === followUps && inFlight === 0, 8000);
         await flush(6);
+        expect(followed === followUps && inFlight === 0).toBe(true);
+        timers.mockRestore();
+        reads.mockRestore();
         const read = vi.spyOn(app!.chain, 'read');
         vi.useFakeTimers();
         try {
@@ -471,8 +499,9 @@ describe('the receiver of one link for 45 gifts', () => {
         await until(() => main(a).querySelector('.tap') !== null);
         (main(a).querySelector('.tap') as HTMLButtonElement).click();
         await flush();
-        const shownAmount = main(a).querySelector('.amount-block')!.textContent ?? '';
-        const slot = Array.from({ length: 45 }, (_, i) => i).find(i => shownAmount.includes(formatXec(2_000n + BigInt(i) * 100n, 'en')))!;
+        // The figure alone: the block also shows the gift's address, whose digits could look like another amount.
+        const shownAmount = main(a).querySelector('.amount-block .amount')!.textContent ?? '';
+        const slot = Array.from({ length: 45 }, (_, i) => i).find(i => shownAmount === formatXec(2_000n + BigInt(i) * 100n, 'en'))!;
         expect(slot).toBeGreaterThanOrEqual(0);
         chain.steal(l.keys[slot]!.address);
         const more = (): boolean => main(a).querySelector('.many-more .slide') !== null && main(a).querySelector('.many-more')!.closest('[hidden]') === null;

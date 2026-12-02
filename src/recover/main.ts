@@ -7,7 +7,7 @@
  */
 import { createChronikChain, formatXec, isValidDestination } from '../core';
 import type { Chain, Coin, PackageState } from '../core';
-import { findGifts, namedByLink, parseCoins, summaryOf, sweepOf, toHex } from './recover';
+import { findGifts, namedByLink, namedPlaces, parseCoins, summaryOf, sweepOf, toHex } from './recover';
 import type { Found } from './recover';
 
 const TEXT = {
@@ -50,7 +50,7 @@ const TEXT = {
         cannot: 'Nothing can be signed here: {why}',
         dust: 'too little to arrive after the fee',
         nothing: 'nothing there to take',
-        toSelf: 'the address to send to is one of this gift’s own addresses; give an address of your wallet',
+        toSelf: 'the address to send to belongs to a gift of this same link (anyone with the link could take it there); give an address of your wallet',
         does: 'What this transaction does',
         doesXec: 'Sends {x} XEC to {to}. Network fee: {fee} XEC. It spends {n} coin(s).',
         doesToken: 'Carries token {id}: {atoms} atoms (base units), to the same address.',
@@ -96,7 +96,7 @@ const TEXT = {
         cannot: 'Chưa ký được: {why}',
         dust: 'quá ít, trừ phí thì không còn gì tới nơi',
         nothing: 'không có gì để mang về',
-        toSelf: 'địa chỉ nhận là một trong các địa chỉ của chính món quà này; hãy nhập địa chỉ ví của bạn',
+        toSelf: 'địa chỉ nhận thuộc về một phần quà của cùng link này (ai có link cũng lấy được ở đó); hãy nhập địa chỉ ví của bạn',
         does: 'Giao dịch này làm gì',
         doesXec: 'Gửi {x} XEC tới {to}. Phí mạng lưới: {fee} XEC. Tiêu {n} coin.',
         doesToken: 'Mang theo token {id}: {atoms} atoms (đơn vị nhỏ nhất), tới cùng địa chỉ đó.',
@@ -240,7 +240,7 @@ async function run(out: HTMLElement, draft: { link: string; answer: string; to: 
     function sign(host: HTMLElement, f: Found, coins: readonly Coin[], dest: string, canSend: boolean): void {
         host.replaceChildren();
         try {
-            const sweep = sweepOf(f, coins, dest, r.kind === 'gifts' ? r.found : [f]);
+            const sweep = sweepOf(f, coins, dest, r.kind === 'gifts' ? r.found : [f], r.kind === 'gifts' ? namedPlaces(r.link) : []);
             // Said before the bytes: what they do. Coins typed by hand are taken at their word, so a slip shows here or nowhere.
             const sum = summaryOf(sweep, coins, dest);
             const short = (id: string): string => `${id.slice(0, 8)}…${id.slice(-6)}`;

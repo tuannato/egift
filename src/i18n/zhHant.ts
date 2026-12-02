@@ -329,6 +329,7 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'take.save.auto': "在此瀏覽器中儲存此地址，下次使用",
     'take.addr.bad': "這個地址看起來不對。請從 Cashtab 重新複製。",
     'take.addr.own': "那是這份禮物自己的地址。請填寫你錢包的地址。",
+    'take.addr.link': "那個地址屬於同一連結中的禮物：任何拿到連結的人都能取走發到那裡的錢。請填寫你錢包的地址。",
     'take.confirm': "領到這個錢包後為 {amount} XEC（已扣 {fee} XEC 網路手續費）。",
     'take.go': "領到錢包",
     'take.working': "正在傳送到網路…",

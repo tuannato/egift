@@ -329,6 +329,7 @@ export const es: Record<keyof typeof vi, string> = {
     'take.save.auto': "Guardar esta dirección en este navegador para la próxima vez",
     'take.addr.bad': "Esa dirección no parece correcta. Cópiala de nuevo desde Cashtab.",
     'take.addr.own': "Esa es una dirección del propio regalo. Indica una dirección de tu billetera.",
+    'take.addr.link': "Esa dirección pertenece a un regalo de este mismo enlace: cualquiera que tenga el enlace podría tomar lo que se envíe allí. Indica una dirección de tu billetera.",
     'take.confirm': "Llevado a esta billetera, queda en {amount} XEC (después de {fee} XEC de comisión de red).",
     'take.go': "Llevar a la billetera",
     'take.working': "Enviando a la red…",

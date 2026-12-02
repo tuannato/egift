@@ -1,4 +1,4 @@
-import { buildGiftSweep, buildSweep, formatXec, holdings, isValidDestination, takeHome } from '../../core';
+import { buildGiftSweep, buildSweep, formatXec, holdings, isValidDestination, plainPlace, takeHome } from '../../core';
 import type { Chain, PackageKey, PackageState, Place, SweepErrorCode, ChainErrorCode, TakeResult } from '../../core';
 import { clear, h, openOut } from '../dom';
 import { explorerButton } from '../explorer';
@@ -70,8 +70,10 @@ export interface TakeHomeOpts {
     state: PackageState;
     /** The token that goes home with the XEC, in the same transaction; null or absent: XEC only. */
     tokenId?: string | null;
-    /** The other places of the same link (a timed gift's plain address, or the reverse): never a destination. */
+    /** The other places of the same link (a timed gift's plain address, or the reverse; the other gifts of a link shared by several): never a destination. */
     avoid?: readonly string[];
+    /** The link holds several gifts: an address in `avoid` other than the gift's own key's is said to be one of the link's (`take.addr.link`). */
+    several?: boolean;
     /** True while a send is in flight or unsettled: the screen stops re-reading and hides the other actions. */
     onBusy(busy: boolean): void;
     /** The gift arrived and the network settled it. `left` > 0: coins remain for another round. `tokenLeft`: a token is still at the package. */
@@ -220,6 +222,14 @@ const shortDest = (to: string): string => {
 export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
     const lang = getLang();
     const s = session(o.place.address);
+    /** The plain address of the gift's own key (a timed gift's other place): made only when an address of the link is typed. */
+    const plainOf = (): string => {
+        try {
+            return plainPlace(o.key).address;
+        } catch {
+            return '';
+        }
+    };
     const input = h('input', {
         id: 'th-addr',
         class: 'input mono',
@@ -280,12 +290,14 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
         } catch {
             ok = false;
         }
-        // One of the gift's own addresses: it would only move from one of its places to another.
+        // One of the gift's own addresses: it would only move from one of its places to another. Another place of the
+        // same link (another gift of a link shared by several): whoever has the link could take it from there.
         const spell = (a: string): string => (a.trim().toLowerCase().includes(':') ? a.trim().toLowerCase() : 'ecash:' + a.trim().toLowerCase());
-        const own = ok && [o.place.address, ...(o.avoid ?? [])].some(a => spell(a) === spell(to));
-        if (own) ok = false;
+        const at = ok ? [o.place.address, ...(o.avoid ?? [])].findIndex(a => spell(a) === spell(to)) : -1;
+        const own = at === 0 || (at > 0 && (o.several !== true || spell(plainOf()) === spell(to)));
+        if (at >= 0) ok = false;
         if (!ok) {
-            msg.textContent = t(own ? 'take.addr.own' : 'take.addr.bad');
+            msg.textContent = t(own ? 'take.addr.own' : at > 0 ? 'take.addr.link' : 'take.addr.bad');
             msg.classList.add('field-msg--bad');
             return;
         }

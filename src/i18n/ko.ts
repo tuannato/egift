@@ -329,6 +329,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'take.save.auto': "다음을 위해 이 주소를 이 브라우저에 저장",
     'take.addr.bad': "주소가 올바르지 않은 것 같아요. Cashtab에서 다시 복사해 주세요.",
     'take.addr.own': "그것은 이 선물 자체의 주소예요. 내 지갑의 주소를 입력하세요.",
+    'take.addr.link': "그 주소는 같은 링크의 선물 주소예요. 링크를 가진 누구나 그곳으로 보낸 것을 가져갈 수 있어요. 내 지갑의 주소를 입력하세요.",
     'take.confirm': "이 지갑으로 가져가면 {amount} XEC가 돼요 (네트워크 수수료 {fee} XEC를 뺀 금액).",
     'take.go': "지갑으로 가져가기",
     'take.working': "네트워크로 보내는 중…",

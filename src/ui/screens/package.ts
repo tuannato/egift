@@ -76,13 +76,35 @@ const secretId = (secret: Uint8Array): string => [...secret].map(b => b.toString
  * a shared link. A gift is never sent to one of them (`takeHomePanel`, `avoid`). Public addresses only; memory only.
  */
 const sameLink = new Map<string, readonly string[]>();
-function noteSameLink(link: PackageLink, keys: readonly PackageKey[]): void {
-    try {
-        const all = [...new Set(keys.flatMap(k => [placeOf(link, k).address, plainPlace(k).address]))];
-        for (const a of all) sameLink.set(a, all);
-    } catch {
-        /* a place that cannot be made is refused where it is used */
+/**
+ * `keys`: gifts of the link known here (`places`: their places, when the caller has made them already). Each key's place,
+ * for a timed link its plain address too, and the places the link names by hash. What was noted before for any of
+ * them is kept: one set per link, which only grows (every address in it is a place of the same secret).
+ */
+function noteSameLink(link: PackageLink, keys: readonly PackageKey[], places?: readonly Place[]): void {
+    const add = new Set<string>();
+    // Each address on its own: one that cannot be made leaves out only itself, never the others.
+    const put = (make: () => string): void => {
+        try {
+            add.add(make());
+        } catch {
+            /* a place that cannot be made is refused where it is used */
+        }
+    };
+    keys.forEach((k, i) => {
+        put(() => (places?.[i] ?? placeOf(link, k)).address);
+        if (link.opensAt !== undefined) put(() => plainPlace(k).address);
+    });
+    for (const s of [...(link.spots ?? []), ...(link.spot ? [link.spot] : [])]) {
+        try {
+            add.add(placeOfHash(link, s).address);
+        } catch {
+            /* a hash that names no place names nothing to avoid */
+        }
     }
+    for (const a of [...add]) for (const b of sameLink.get(a) ?? []) add.add(b);
+    const all = [...add];
+    for (const a of all) sameLink.set(a, all);
 }
 /** The same link with no time in it: where money sent to the plain address of a gift's key would be. */
 function plainLinkOf(link: PackageLink): PackageLink {
@@ -805,6 +827,8 @@ function untimed(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             inner();
             destroyCapsules();
             clear(root);
+            // A link shared by several: the gift is never sent to another of the answer's gifts (or one the link names).
+            if (link.many === true && from !== undefined) noteSameLink(link, slotKeysOf(link, from));
             // A timed gift found empty looks at the plain address of every key of the answer (the safety net).
             inner = entitledPackage(root, ctx, link, key, undefined, link.opensAt !== undefined && from !== undefined ? slotKeysOf(link, from) : undefined);
         });
@@ -1223,6 +1247,8 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     /** The person slid on from a gift that was gone: the gift that is mounted next opens itself, once. */
     let opening = false;
     const mem: SharedMemory = sharedAt.get(link) ?? { slot: -1 };
+    /** The link's places were noted as one (`noteSameLink`). */
+    let noted = false;
     let gone = false;
     let inner: Dispose = () => {};
     /** What is on the page: the first look under way, a look that could not be made, or a gift's own screen. */
@@ -1311,6 +1337,10 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         more.hidden = !(kind === 'taken' && (mem.k ?? 0) > 0);
         said.textContent = '';
         setSlide();
+        // Whoever has the link can take every one of its gifts: none is ever sent to another's place. Made once, from
+        // the places already made, when a gift is first shown (not before the first paint).
+        if (!noted) noteSameLink(link, keys, places);
+        noted = true;
         inner = entitledPackage(root, ctx, link, keys[slot]!, part);
     };
     /** Show what a look found: the first gift still there; or that every gift is gone; or that none was ever there. */
@@ -1702,6 +1732,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 state: s,
                 tokenId: chosen(),
                 ...(sameLink.has(place.address) ? { avoid: sameLink.get(place.address)!.filter(a => a !== place.address) } : {}),
+                ...(link.many === true ? { several: true } : {}),
                 onBusy: busy,
                 onDone: (sats, left, tokenLeft, more) => {
                     finished = true;

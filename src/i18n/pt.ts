@@ -329,6 +329,7 @@ export const pt: Record<keyof typeof vi, string> = {
     'take.save.auto': "Guardar este endereço neste navegador para a próxima vez",
     'take.addr.bad': "Esse endereço não parece certo. Copie de novo do Cashtab.",
     'take.addr.own': "Esse é um endereço do próprio presente. Informe um endereço da sua carteira.",
+    'take.addr.link': "Esse endereço pertence a um presente deste mesmo link: qualquer pessoa com o link poderia pegar o que for enviado para lá. Informe um endereço da sua carteira.",
     'take.confirm': "Levado para esta carteira, dá {amount} XEC (depois de {fee} XEC de taxa de rede).",
     'take.go': "Levar para a carteira",
     'take.working': "Enviando para a rede…",

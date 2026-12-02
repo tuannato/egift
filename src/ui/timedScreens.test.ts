@@ -699,7 +699,7 @@ describe('the safety net of a riddle link, once it is answered', () => {
         type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'cat');
         buttonByText(main(a), t('pkg.riddle.submit')).click();
     }
-    async function takeTo(a: Booted, forbidden: string): Promise<void> {
+    async function takeTo(a: Booted, forbidden: string, why: 'take.addr.own' | 'take.addr.link' = 'take.addr.own'): Promise<void> {
         buttonByText(main(a), t('pkg.open')).click();
         await until(() => main(a).querySelector('.tap') !== null);
         (a.root.querySelector('.tap') as HTMLButtonElement).click();
@@ -712,7 +712,7 @@ describe('the safety net of a riddle link, once it is answered', () => {
         const box = main(a).querySelector('#th-addr') as HTMLInputElement;
         type(box, forbidden);
         await flush();
-        expect(shown(main(a))).toContain(t('take.addr.own'));
+        expect(shown(main(a))).toContain(t(why));
         type(box, home);
         buttonByText(main(a).querySelector('.panel-take') as HTMLElement, t('take.go')).click();
         await until(() => text(a).includes(t('take.done.title')));
@@ -744,7 +744,8 @@ describe('the safety net of a riddle link, once it is answered', () => {
             await until(() => shown(main(a)).includes(t('pkg.empty')));
             await answer(a);
             await until(() => shown(main(a)).includes(t('pkg.timed.plain')), 12000);
-            await takeTo(a, places[0]!.address);
+            // Another gift of the link: said as such.
+            await takeTo(a, places[0]!.address, 'take.addr.link');
             expect((await chain.read(home)).xecSats).toBe(8_888n - 185n);
         }, 40000);
     }

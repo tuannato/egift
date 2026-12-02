@@ -327,6 +327,7 @@ export const vi = {
     'take.save.auto': 'Ghi nhớ địa chỉ ví của quà này trong trình duyệt này cho lần sau',
     'take.addr.bad': 'Địa chỉ này chưa đúng. Hãy chép lại từ Cashtab.',
     'take.addr.own': "Đó là một địa chỉ của chính món quà này. Hãy nhập địa chỉ ví của bạn.",
+    'take.addr.link': "Địa chỉ này thuộc về một phần quà của cùng link này: ai có link cũng lấy được tiền gửi vào đó. Hãy nhập địa chỉ ví của bạn.",
     'take.confirm': 'Mang về ví sẽ được {amount} XEC (đã trừ {fee} XEC phí mạng lưới).',
     'take.go': 'Mang về ví',
     'take.working': 'Đang gửi lên mạng lưới…',
