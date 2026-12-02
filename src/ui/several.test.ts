@@ -91,7 +91,7 @@ async function confirmBatch(): Promise<void> {
 }
 /** Everything the page has put in storage, as one text. */
 const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
-const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links'];
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show'];
 
 describe('the wrapper picker folded into one line', () => {
     it('arrives folded: the chosen wrapper\'s still, name and price in one line; its control opens the strip and folds it again', async () => {
@@ -1088,7 +1088,7 @@ describe('the switch that shows the amount first, for several people', () => {
     const row = (): HTMLElement => $<HTMLElement>('.check--show');
     const show = (): HTMLInputElement => $<HTMLInputElement>('#f-show');
 
-    it('offered for one link for all, not for a link each with no riddle and no time; a choice that stops being offered is gone for good', async () => {
+    it('offered for one link for all, not for a link each with no riddle and no time; a choice not offered stays the giver\'s and comes back with the switch', async () => {
         await several('100');
         fill([{ amount: '50' }, { amount: '50' }]);
         mode('each').click();
@@ -1100,14 +1100,17 @@ describe('the switch that shows the amount first, for several people', () => {
         expect(show().checked).toBe(false);
         show().click();
         expect(draft.showAmount).toBe(true);
-        // A link each: nothing is held back, the switch goes, and so does the choice. Back to one link, it is off.
+        // A link each: nothing is held back and the switch goes; the choice stays the giver's (remembered), and is
+        // not sent. Back to one link, the switch is back as it was left.
         mode('each').click();
         await flush();
         expect(row().hidden).toBe(true);
-        expect(draft.showAmount).toBe(false);
+        expect(draft.showAmount).toBe(true);
         mode('one').click();
         await flush();
         expect(row().hidden).toBe(false);
+        expect(show().checked).toBe(true);
+        show().click();
         expect(show().checked).toBe(false);
         // A link each with a riddle holds something back: offered there.
         mode('each').click();
@@ -1116,15 +1119,15 @@ describe('the switch that shows the amount first, for several people', () => {
         expect(row().hidden).toBe(false);
     });
 
-    it('the read-back says it; switched under the read-back, the hold makes nothing; made, the one link carries it and the next gift starts with it off; nothing is stored', async () => {
+    it('the read-back says it; switched under the read-back, the hold makes nothing; made, the one link carries it, the choice is remembered as one word and the next gift starts with it on', async () => {
         await several('100');
         fill([{ amount: '50' }, { amount: '50' }]);
         mode('one').click();
         feeOff();
         await flush();
-        const before = stored();
+        expect(localStorage.getItem('gift.show')).toBeNull();
         show().click();
-        expect(stored()).toBe(before);
+        expect(localStorage.getItem('gift.show')).toBe('on');
         submit();
         expect($('.confirm-step').textContent).toContain(t('create.show.read'));
         // Switched off under the read-back: what was read back is not what would be made.
@@ -1149,8 +1152,21 @@ describe('the switch that shows the amount first, for several people', () => {
         await confirmBatch();
         const b = getBatch()!;
         expect(decodeFragment(b.link!.slice(b.link!.indexOf('#')))!.showAmount).toBe(true);
-        expect(draft.showAmount).toBe(false);
+        // Remembered: the next gift starts with it on. Only the one word is kept, nothing about the gift.
+        expect(draft.showAmount).toBe(true);
+        expect(localStorage.getItem('gift.show')).toBe('on');
         expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
-        expect(stored()).toBe(before);
+    });
+
+    it('switched off, the word is removed: the default (off) is never stored', async () => {
+        await several('100');
+        fill([{ amount: '50' }, { amount: '50' }]);
+        mode('one').click();
+        await flush();
+        show().click();
+        expect(localStorage.getItem('gift.show')).toBe('on');
+        show().click();
+        expect(localStorage.getItem('gift.show')).toBeNull();
+        expect(draft.showAmount).toBe(false);
     });
 });

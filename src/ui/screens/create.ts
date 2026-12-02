@@ -1,7 +1,7 @@
 import { applyTheme } from '../theme';
 import type { WrapperDef } from '../../stage';
 import type { Recipe, RecipeFace } from '../../core';
-import { coversFee, oneLinkPref, setCoversFee } from '../prefs';
+import { coversFee, oneLinkPref, setCoversFee, setShowAmountPref, showAmountPref } from '../prefs';
 import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
 import { WRAPPERS, offerOf, wrapperById, inLang } from '../../wrappers';
 import { thumbUrl } from '../../wrappers/artUrl';
@@ -48,7 +48,7 @@ export function resetCreate(): void {
     draft.recipe = '';
     draft.riddleOn = false;
     draft.riddleHide = false;
-    draft.showAmount = false;
+    draft.showAmount = showAmountPref();
     draft.question = '';
     draft.answer = '';
     draft.people = [];
@@ -235,6 +235,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     showBox.addEventListener('change', () => {
         if (showBox.disabled) return;
         draft.showAmount = showBox.checked;
+        // Remembered for the next gift, as the fee and the one-link choice are.
+        setShowAmountPref(showBox.checked);
         validate();
     });
     /** Something to hold back: a riddle, a time, or several gifts on one link. Without one the first screen is the open screen. */
@@ -621,9 +623,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         answer2Label.textContent = t(several ? 'create.riddle.a2.shared' : 'create.riddle.a2.label');
         people.sync({ riddleOn: draft.riddleOn, working, badAmounts, badAnswers, tried, shared: answer.value });
         paintOptions(working);
-        // Not offered any more: the choice goes with it, so that it never comes back on by itself when something
-        // offers it again. (Blocked by a hidden status is still offered: it shows, greyed, and is not sent.)
-        if (!showOffered()) draft.showAmount = false;
+        // The choice is the giver's remembered one: it shows wherever something offers it, and is sent only there
+        // and only when not blocked by a hidden status (then it shows greyed). The read-back always says it.
         showRow.hidden = !showOffered();
         showBox.checked = showsAmount();
         showBox.disabled = working || showBlocked();
@@ -1173,7 +1174,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.wish = '';
         draft.riddleOn = false;
         draft.riddleHide = false;
-        draft.showAmount = false;
+        draft.showAmount = showAmountPref();
         draft.question = '';
         draft.answer = '';
         draft.people = [];
@@ -1277,7 +1278,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.wish = '';
         draft.riddleOn = false;
         draft.riddleHide = false;
-        draft.showAmount = false;
+        draft.showAmount = showAmountPref();
         draft.question = '';
         draft.answer = '';
         draft.people = [];

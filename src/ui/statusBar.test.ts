@@ -1,7 +1,11 @@
 /**
  * The status bar of a link's first screens: what it says before anyone has answered, how it fits, and what the
- * giver's opt-in lets it show. Nothing is stored, and nothing about a token is said until it is the giver's.
+ * giver's opt-in lets it show. Only the giver's switch is remembered, as one word; nothing about a token is said
+ * until it is the giver's.
  */
+import { showAmountPref } from './prefs';
+import { draft } from './draft';
+import { resetCreate } from './screens/create';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../stage', async orig => {
@@ -380,7 +384,7 @@ describe('a shared riddle link', () => {
 const main = (a: Booted): HTMLElement => a.root.querySelector('main') as HTMLElement;
 /** Everything the page has put in storage, as one text; and the keys it may use (the same list as the other suites). */
 const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
-const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links'];
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show'];
 
 describe('the create step\'s switch', () => {
     const q = (sel: string): HTMLInputElement => app!.root.querySelector<HTMLInputElement>(sel)!;
@@ -389,7 +393,7 @@ describe('the create step\'s switch', () => {
         el.dispatchEvent(new Event('change', { bubbles: true }));
     };
     const row = (): HTMLElement => app!.root.querySelector<HTMLElement>('.check--show')!;
-    it('stands only where something is held back, off by default, greyed with a reason while the status is hidden, and is not remembered', async () => {
+    it('stands only where something is held back, off by default, greyed with a reason while the status is hidden, and remembered as one word', async () => {
         app = boot();
         type(q('#f-amount'), '88');
         const before = stored();
@@ -407,7 +411,9 @@ describe('the create step\'s switch', () => {
         change(q('#f-riddle-hide'), false);
         expect(q('#f-show').disabled).toBe(false);
         expect(q('#f-show').checked).toBe(true);
-        // Not in storage: nothing the page keeps changed, and every key is one the page has always had.
+        // Remembered as one word, and nothing else the page keeps changed.
+        expect(localStorage.getItem('gift.show')).toBe('on');
+        localStorage.removeItem('gift.show');
         expect(stored()).toBe(before);
         expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
         change(q('#f-riddle'), false);
@@ -425,5 +431,46 @@ describe('the create step\'s switch', () => {
         await until(() => getMade() !== null);
         const made = getMade()!;
         expect(decodeFragment(made.link.slice(made.link.indexOf('#')))!.showAmount).toBe(true);
+    });
+    it('remembered on from an earlier gift: a plain gift is made without the mark; a riddle gift starts with the switch on', async () => {
+        localStorage.setItem('gift.show', 'on');
+        draft.showAmount = showAmountPref();
+        app = boot();
+        type(q('#f-amount'), '88');
+        expect(row().hidden).toBe(true);
+        (app.root.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(() => getMade() !== null);
+        const made = getMade()!;
+        expect(decodeFragment(made.link.slice(made.link.indexOf('#')))!.showAmount).toBeUndefined();
+        expect(localStorage.getItem('gift.show')).toBe('on');
+    });
+    it('remembered on through a real reset: the riddle gift is read back with the line and made with the mark', async () => {
+        localStorage.setItem('gift.show', 'on');
+        resetCreate();
+        app = boot();
+        type(q('#f-amount'), '88');
+        change(q('#f-riddle'), true);
+        type(q('#f-riddle-q'), 'Our café?');
+        type(q('#f-riddle-a'), 'Giảng');
+        type(q('#f-riddle-a2'), 'Giảng');
+        expect(q('#f-show').checked).toBe(true);
+        change(q('#f-confirm'), true);
+        (app.root.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(() => app!.root.querySelector('.confirm-step') !== null);
+        expect(app.root.querySelector('.confirm-step')!.textContent).toContain(t('create.show.read'));
+        const hold = buttonByText(app.root, t('create.confirm.hold'));
+        hold.click();
+        hold.click();
+        await until(() => getMade() !== null);
+        const made = getMade()!;
+        expect(decodeFragment(made.link.slice(made.link.indexOf('#')))!.showAmount).toBe(true);
+    });
+    it('remembered on: the switch stands on for the next riddle gift', () => {
+        localStorage.setItem('gift.show', 'on');
+        draft.showAmount = showAmountPref();
+        app = boot();
+        type(q('#f-amount'), '88');
+        change(q('#f-riddle'), true);
+        expect(q('#f-show').checked).toBe(true);
     });
 });

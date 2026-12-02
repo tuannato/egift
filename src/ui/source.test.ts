@@ -68,15 +68,17 @@ describe('source hygiene', () => {
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|sats|wrapper|wish/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
     });
 
-    it('the file that keeps the giver\'s two choices writes two named keys, each with one fixed word', () => {
+    it('the file that keeps the giver\'s three choices writes three named keys, each with one fixed word', () => {
         const f = sources.find(x => x.endsWith('ui/prefs.ts'))!;
         const s = readFileSync(f, 'utf8');
         expect(s).toContain("const COVER_KEY = 'gift.cover';");
         expect(s).toContain("const LINKS_KEY = 'gift.links';");
-        expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(COVER_KEY') || c.endsWith('(LINKS_KEY'))).toBe(true);
-        expect(s.match(/localStorage\.setItem\(/g)?.length).toBe(2);
+        expect(s).toContain("const SHOW_KEY = 'gift.show';");
+        expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(COVER_KEY') || c.endsWith('(LINKS_KEY') || c.endsWith('(SHOW_KEY'))).toBe(true);
+        expect(s.match(/localStorage\.setItem\(/g)?.length).toBe(3);
         expect(s).toContain("localStorage.setItem(COVER_KEY, 'off');");
         expect(s).toContain("localStorage.setItem(LINKS_KEY, 'each');");
+        expect(s).toContain("localStorage.setItem(SHOW_KEY, 'on');");
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|address|sats|wrapper|wish/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
     });
 

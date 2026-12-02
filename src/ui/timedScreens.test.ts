@@ -35,7 +35,7 @@ const TIMED_FRAG = '#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA';
 /** Three days, four hours and twelve minutes before the gift is said to open. */
 const NOW = X - (3 * 86400 + 4 * 3600 + 12 * 60);
 const clockAt = (tip: number): number[] => Array.from({ length: 11 }, (_, i) => tip - (10 - i) * 600);
-const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links'];
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show'];
 
 let app: Booted | null = null;
 let stop: (() => void) | null = null;
@@ -995,13 +995,12 @@ describe('the create step: open at a set time', () => {
         expect(getMade()!.feeCovered).toBe(timed);
     });
 
-    it('the switch that shows the amount first is offered for a timed gift; the read-back says it; switched under it, the hold makes nothing; the next gift starts with it off', async () => {
+    it('the switch that shows the amount first is offered for a timed gift; the read-back says it; switched under it, the hold makes nothing; the choice is remembered for the next gift', async () => {
         await openPanel();
         const row = $('.check--show');
         const show = $<HTMLInputElement>('#f-show');
         expect(row.hidden).toBe(false);
         expect(show.checked).toBe(false);
-        const before = JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
         show.click();
         pick(whenValue(NOW0 + 7200));
         send();
@@ -1023,34 +1022,42 @@ describe('the create step: open at a set time', () => {
         const link = decodeFragment(getMade()!.link.slice(getMade()!.link.indexOf('#')))!;
         expect(link.showAmount).toBe(true);
         expect(link.opensAt).toBeDefined();
-        // Nothing of it is stored, and the next gift starts with it off.
+        // Only the one word is kept, and the next gift starts with it on.
         expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
-        expect(JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])))).toBe(before);
-        expect(draft.showAmount).toBe(false);
+        expect(localStorage.getItem('gift.show')).toBe('on');
+        expect(draft.showAmount).toBe(true);
     });
 
-    it('the timed option cancelled takes the switch and its choice with it; a riddle still on keeps both', async () => {
+    it('the timed option cancelled takes the switch away but not the giver\'s choice; offered again, it is as it was left', async () => {
         await openPanel();
         $<HTMLInputElement>('#f-show').click();
         expect(draft.showAmount).toBe(true);
         ($('.opt-panel[data-opt="timed"] .opt-cancel') as HTMLButtonElement).click();
         await flush();
         expect($('.check--show').hidden).toBe(true);
-        expect(draft.showAmount).toBe(false);
-        // Offered again by the time: off, until chosen again.
+        expect(draft.showAmount).toBe(true);
+        // Offered again by the time: on, as remembered (the read-back still says it before anything is made).
         $('.opt-btn[data-opt="timed"]').click();
         await until(() => $('#f-when') !== null);
         await flush();
         expect($('.check--show').hidden).toBe(false);
-        expect($<HTMLInputElement>('#f-show').checked).toBe(false);
+        expect($<HTMLInputElement>('#f-show').checked).toBe(true);
         // With a riddle on as well, the riddle cancelled leaves it to the time: it stays on.
         $('.opt-btn[data-opt="riddle"]').click();
         await flush();
-        $<HTMLInputElement>('#f-show').click();
         ($('.opt-panel[data-opt="riddle"] .opt-cancel') as HTMLButtonElement).click();
         await flush();
         expect(draft.showAmount).toBe(true);
         expect($<HTMLInputElement>('#f-show').checked).toBe(true);
+    });
+
+    it('with the choice remembered on, a gift that holds nothing back shows no switch', async () => {
+        localStorage.setItem('gift.show', 'on');
+        draft.showAmount = true;
+        await openPanel();
+        ($('.opt-panel[data-opt="timed"] .opt-cancel') as HTMLButtonElement).click();
+        await flush();
+        expect($('.check--show').hidden).toBe(true);
     });
 
     it('no trusted time, no timed gift: said plainly, the button stays shut, and a retry asks again', async () => {

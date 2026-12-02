@@ -38,9 +38,10 @@ eGift is beta software: use small amounts.
   holds the wallet address a gift was last taken home to, written once that
   gift has arrived. The page never fills it in: the take-home screen shows
   it shortened, with a button to use it, a button to forget it and a switch
-  that stops it being kept. Two more words may be stored: that the giver
-  switched off paying the recipient's network fee, and that several gifts
-  made together should get a link each rather than one link for all.
+  that stops it being kept. Three more words may be stored: that the giver
+  switched off paying the recipient's network fee, that several gifts
+  made together should get a link each rather than one link for all, and
+  that the giver chose to show a gift's amount before it is opened.
 - The chain is read through the public Chronik nodes listed in
   `src/core/chain/chronik.ts`; the Content-Security-Policy allows those hosts
   and one host for token icons, nothing else.

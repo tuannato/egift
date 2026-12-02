@@ -1,6 +1,6 @@
 import { DEFAULT_WRAPPER } from '../core/limits';
 import { SHELF as WRAPPERS } from '../wrappers/shelf';
-import { coversFee, oneLinkPref } from './prefs';
+import { coversFee, oneLinkPref, showAmountPref } from './prefs';
 
 /**
  * What the person has typed on the create step, kept so a language switch does not empty the form. Never the secret.
@@ -16,8 +16,8 @@ export const draft = {
     wrapper: '',
     riddleOn: false,
     riddleHide: false,
-    /** "Show the amount before opening": the link carries tag 0x03. In memory only, and off for every new gift. */
-    showAmount: false,
+    /** "Show the amount before opening": the link carries tag 0x03. Each new gift starts from the giver's remembered choice (`gift.show`), off by default. */
+    showAmount: showAmountPref(),
     question: '',
     answer: '',
     tokenOnly: false,
