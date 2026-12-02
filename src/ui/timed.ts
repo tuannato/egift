@@ -114,8 +114,17 @@ export interface TimedWatch {
      * once the time has come and the chain is not open yet. Null before that, and when it is open.
      */
     gate(): number | null;
+    /**
+     * The lock time is still more than `NEAR_SECONDS` ahead of "now" (`nowS`) and of every block stamp read (one stamped
+     * past it means the gate): nobody can take the gift for a while yet. False whenever either clock is not known, so a
+     * doubt reads as "near".
+     */
+    far(): boolean;
     stop(): void;
 }
+
+/** Nearer the lock time than this (15 minutes), a waiting screen reads at its usual pace again. */
+const NEAR_SECONDS = 900;
 
 /**
  * Whether the gift is open is decided by the chain's clock alone (`isOpen`). The device's clock only paints the
@@ -266,6 +275,10 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
         },
         listen: fn => void listeners.push(fn),
         gate: () => (open ? null : gateBlocks),
+        far: () => {
+            const n = nowS();
+            return ct !== null && n !== null && opensAt - Math.max(n, ...ct.times, ct.time) > NEAR_SECONDS;
+        },
         stop,
     };
 }

@@ -172,6 +172,13 @@ function invalidPage(root: HTMLElement, ctx: Ctx, newer = false): Dispose {
 }
 
 /**
+ * While a timed gift's time is far (`TimedWatch.far`), the watch's slow beat (25 s) reads only every 24th time: about
+ * ten minutes (every 4th, ~100 s, while the gift is not there yet). Nothing can be taken before the time, news still
+ * reads at once, and so does a place left unread.
+ */
+const FAR_BEATS = 24;
+
+/**
  * A locked gift, before the answer: a lock, closed, and the giver's question.
  *
  * A link that names the gift's address (its spot; the default) lets the page
@@ -243,6 +250,8 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     let unsure = true;
     /** Beats let pass while settled: every 4th still reads (~100 s), in case the socket died without a word. */
     let quiet = 0;
+    /** Beats since the last read, while a timed gift's time is far (`FAR_BEATS`). */
+    let gap = 0;
     /** "Look again in a while", unless the watch's beat already does. */
     const later = (fn: () => void): void => {
         if (!beats) again = setTimeout(fn, 15000);
@@ -671,7 +680,9 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                 if (disposed || document.visibilityState === 'hidden') return;
                 if (working) return void (missed = () => news(beat));
                 // The slow beat reads only while something may be stale: a screen that waits, or a read that failed.
-                if (beat === true && !waiting && !unsure && ++quiet % 4) return;
+                // Far from the time, a beat reads every ten minutes at most, every 4th while waiting (as `timedGate` does).
+                if (beat === true && !unsure && (timed?.far() ? ++gap < (waiting ? 4 : FAR_BEATS) : !waiting && ++quiet % 4)) return;
+                gap = 0;
                 if (link.many === true) void countLeft();
                 else looking = lookAhead();
             };
@@ -1038,6 +1049,10 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         let unsure = true;
         /** Beats let pass while settled: every 4th still reads (~100 s), in case the socket died without a word. */
         let quiet = 0;
+        /** The last look left a place unread (or the safety net unasked): beats read at once, whenever the time is. */
+        let blind = true;
+        /** Beats since the last read, while the time is far (`FAR_BEATS`). */
+        let gap = 0;
         /**
          * What `said` shows now. A live region is touched only when this changes: the same words written again are
          * read out again. `plain`: the gift found at the plain address of a key (`plainAt`, its index in `netKeys`),
@@ -1065,7 +1080,8 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             const states = await readParts(ctx.chain, places);
             if (stopped || mine !== lookSeq) return;
             // Settled once every place was read and a gift is there: keys never funded stay "empty" for good.
-            unsure = states.some(x => x === null) || !states.some(x => x?.kind === 'funded');
+            blind = states.some(x => x === null);
+            unsure = blind || !states.some(x => x?.kind === 'funded');
             const later = (): void => {
                 if (round < 20 && !beats) again = setTimeout(() => void look(round + 1), 15000);
             };
@@ -1109,7 +1125,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             if (!netLooked) {
                 const plain = await readParts(ctx.chain, netKeys.map(plainPlace));
                 if (stopped || mine !== lookSeq) return;
-                if (plain.every(x => x === null)) return later();
+                if (plain.every(x => x === null)) return (blind = true), later();
                 netLooked = true;
                 plainAt = plain.findIndex(x => x?.kind === 'funded');
                 if (plainAt >= 0) return sayPlain();
@@ -1144,7 +1160,10 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 unwatch = ctx.chain.watch(at, beat => {
                     if (stopped || document.visibilityState === 'hidden') return;
                     // The slow beat reads only while something may be stale (a place unread or not funded yet); news always.
-                    if (beat === true && !unsure && ++quiet % 4) return;
+                    // Far from the time, a beat reads every ten minutes at most (nothing can be taken yet, and news still
+                    // reads); a gift not there yet every 4th (~100 s), so a funding missed by a dead socket shows soon.
+                    if (beat === true && !blind && (watch.far() ? ++gap < (unsure ? 4 : FAR_BEATS) : !unsure && ++quiet % 4)) return;
+                    gap = 0;
                     void look();
                 });
                 beats = ctx.chain.watchBeats === true;

@@ -1557,7 +1557,91 @@ describe('a timed gift under a watch that beats', () => {
         expect(reads).not.toHaveBeenCalled();
     });
 
-    it('settled (the gift is there), beats 1 to 3 read nothing and the 4th reads, in case the socket died; news reads at once', async () => {
+    // Ten minutes before the lock time (inside the last fifteen), and after it with the gate still shut: today's pace.
+    for (const [when, tip] of [['ten minutes before the time', T - 600], ['the time has come, the chain not open yet', T + 600]] as const) {
+        it(`settled (the gift is there), ${when}: beats 1 to 3 read nothing and the 4th reads, in case the socket died; news reads at once`, async () => {
+            const chain = chainAt(tip);
+            chain.fund(timed.address, 8_888n);
+            const tell = beating(chain);
+            const a = openAt(TIMED_FRAG, chain);
+            await until(() => main(a).querySelector('.sbar .sbar-words')?.textContent === t('pkg.check.there'));
+            await flush(12);
+            expect(shown(main(a))).toContain(t(tip > T ? 'pkg.timed.title.wait' : 'pkg.timed.title'));
+            const reads = vi.spyOn(chain, 'read');
+            for (let i = 0; i < 3; i++) {
+                tell(true);
+                await flush(12);
+            }
+            expect(reads).not.toHaveBeenCalled();
+            tell(true);
+            await until(() => reads.mock.calls.length > 0);
+            const after = reads.mock.calls.length;
+            tell(false);
+            await until(() => reads.mock.calls.length > after);
+        });
+    }
+
+    /** How many times `at` was read (one per full look). */
+    const readsOf = (spy: { mock: { calls: unknown[][] } }, at: string): number => spy.mock.calls.filter(c => c[0] === at).length;
+    /** Thirty minutes of the watch's 25-second beat. */
+    const halfHour = async (tell: (beat: boolean) => void): Promise<void> => {
+        for (let i = 0; i < 72; i++) {
+            tell(true);
+            await flush(4);
+        }
+        await flush(12);
+    };
+
+    it('days before the time, a shared link of 45 gifts: thirty minutes of beats read the 45 three times (every ten minutes), not eighteen; news reads at once', async () => {
+        const chain = chainAt(NOW);
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', many: true, count: 45, opensAt: T };
+        const first = lockedPlace(deriveKey(SECRET, 0), T).address;
+        for (let i = 0; i < 45; i++) chain.fund(lockedPlace(deriveKey(SECRET, i), T).address, 5_000n);
+        const tell = beating(chain);
+        const a = openAt(fragOf(link), chain);
+        await until(() => main(a).querySelector('.sbar .sbar-words')?.textContent === t('pkg.many.left.short', { k: 45, n: 45 }));
+        await flush(12);
+        const reads = vi.spyOn(chain, 'read');
+        await halfHour(tell);
+        expect(readsOf(reads, first)).toBe(3);
+        expect(reads.mock.calls.length).toBe(3 * 45);
+        tell(false);
+        await until(() => readsOf(reads, first) === 4);
+    }, 30000);
+
+    it('days before the time, a place that could not be read is asked again on every beat, until it is read', async () => {
+        const chain = chainAt(NOW);
+        chain.fund(timed.address, 8_888n);
+        const read = chain.read.bind(chain);
+        let down = true;
+        chain.read = async (address: string) => {
+            if (down && address === timed.address) throw new Error('offline');
+            return read(address);
+        };
+        const tell = beating(chain);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.timed.safety')));
+        await new Promise(r => setTimeout(r, 60));
+        const reads = vi.spyOn(chain, 'read');
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        // Each beat a look, and each look asks twice (a second try).
+        expect(readsOf(reads, timed.address)).toBe(6);
+        down = false;
+        tell(true);
+        await until(() => main(a).querySelector('.sbar .sbar-words')?.textContent === t('pkg.check.there'));
+        await flush(12);
+        reads.mockClear();
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(reads).not.toHaveBeenCalled();
+    });
+
+    it('days before the time, the single gift: beats 1 to 23 read nothing, the 24th (ten minutes) reads', async () => {
         const chain = chainAt(NOW);
         chain.fund(timed.address, 8_888n);
         const tell = beating(chain);
@@ -1565,15 +1649,156 @@ describe('a timed gift under a watch that beats', () => {
         await until(() => main(a).querySelector('.sbar .sbar-words')?.textContent === t('pkg.check.there'));
         await flush(12);
         const reads = vi.spyOn(chain, 'read');
+        for (let i = 0; i < 23; i++) {
+            tell(true);
+            await flush(4);
+        }
+        await flush(12);
+        expect(reads).not.toHaveBeenCalled();
+        tell(true);
+        await until(() => readsOf(reads, timed.address) === 1);
+    });
+
+    /** Beats 1 to 3 read nothing at `at`, the 4th reads it. */
+    const fourth = async (tell: (beat: boolean) => void, chain: DemoChain, at: string): Promise<void> => {
+        const reads = vi.spyOn(chain, 'read');
         for (let i = 0; i < 3; i++) {
             tell(true);
             await flush(12);
         }
-        expect(reads).not.toHaveBeenCalled();
+        expect(readsOf(reads, at)).toBe(0);
         tell(true);
-        await until(() => reads.mock.calls.length > 0);
-        const after = reads.mock.calls.length;
-        tell(false);
-        await until(() => reads.mock.calls.length > after);
+        await until(() => readsOf(reads, at) === 1);
+        reads.mockRestore();
+    };
+    /** The gift is there, by the status bar: the first look is over. */
+    const there = (a: Booted): Promise<void> => until(() => main(a).querySelector('.sbar .sbar-words')?.textContent === t('pkg.check.there'));
+
+    it('days before the time, a gift not there yet: every 4th beat reads (~100 s), so a funding a dead socket missed shows soon', async () => {
+        const chain = chainAt(NOW);
+        const tell = beating(chain);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        await new Promise(r => setTimeout(r, 60));
+        await fourth(tell, chain, timed.address);
     });
+
+    it('days before the time, the safety net that could not be asked is asked again on every beat', async () => {
+        const chain = chainAt(NOW);
+        const read = chain.read.bind(chain);
+        chain.read = async (address: string) => {
+            if (address === plain.address) throw new Error('offline');
+            return read(address);
+        };
+        const tell = beating(chain);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        await new Promise(r => setTimeout(r, 60));
+        const reads = vi.spyOn(chain, 'read');
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(readsOf(reads, timed.address)).toBe(3);
+    });
+
+    it('a trusted clock days behind the newest block, ten minutes before the time by that block: today\'s pace', async () => {
+        const chain = chainAt(T - 600);
+        setClockSource(async () => NOW);
+        chain.fund(timed.address, 8_888n);
+        const tell = beating(chain);
+        const a = openAt(TIMED_FRAG, chain);
+        await there(a);
+        // The countdown is drawn from the trusted clock: it is read.
+        await until(() => (main(a).querySelector('.timed-count')!.textContent ?? '').includes(fmtLeft(X - NOW).split(' ')[0]!));
+        await flush(12);
+        await fourth(tell, chain, timed.address);
+    });
+
+    it('the gate by a block stamped past the time while the newest one is stamped twenty minutes before it, and a trusted clock behind: today\'s pace', async () => {
+        const chain = chainAt(T - 1200);
+        const times = clockAt(T - 1200);
+        times[8] = T + 600;
+        chain.setClock(times, 900_000);
+        setClockSource(async () => T - 3600);
+        chain.fund(timed.address, 8_888n);
+        const tell = beating(chain);
+        const a = openAt(TIMED_FRAG, chain);
+        await there(a);
+        await until(() => shown(main(a)).includes(t('pkg.timed.title.wait')));
+        await new Promise(r => setTimeout(r, 60));
+        await fourth(tell, chain, timed.address);
+    });
+
+    it('fifteen minutes before the time is crossed by the clock alone, no news, no block: today\'s pace comes back', async () => {
+        const real = Date.now.bind(Date);
+        const t0 = real();
+        let at = NOW * 1000;
+        vi.spyOn(Date, 'now').mockImplementation(() => at + (real() - t0));
+        const chain = chainAt(NOW);
+        setClockSource(async () => Math.floor(Date.now() / 1000));
+        chain.fund(timed.address, 8_888n);
+        const tell = beating(chain);
+        const a = openAt(TIMED_FRAG, chain);
+        await there(a);
+        await new Promise(r => setTimeout(r, 60));
+        const reads = vi.spyOn(chain, 'read');
+        for (let i = 0; i < 4; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(reads).not.toHaveBeenCalled();
+        reads.mockRestore();
+        at = (T - 600) * 1000;
+        await fourth(tell, chain, timed.address);
+    });
+
+    it('days before the time, the question of a single riddle link whose gift is not there yet: every 4th beat reads', async () => {
+        const base: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', opensAt: T };
+        const at = lockedPlace(await unlockKey(base, 'cat'), T);
+        const chain = chainAt(NOW);
+        const tell = beating(chain);
+        const a = openAt(fragOf({ ...base, spot: at.hash }), chain);
+        await until(() => shown(main(a)).includes(t('pkg.empty')));
+        await new Promise(r => setTimeout(r, 60));
+        await fourth(tell, chain, at.address);
+    });
+
+    it('days before the time, the question of a shared riddle link: a place that could not be read is asked again on every beat', async () => {
+        const chain = chainAt(NOW);
+        const root = await riddleRoot(SECRET, 'cat');
+        const places = [0, 1].map(i => lockedPlace(deriveKey(root, i), T));
+        for (const p of places) chain.fund(p.address, 3_000n);
+        const read = chain.read.bind(chain);
+        chain.read = async (address: string) => {
+            if (address === places[0]!.address) throw new Error('offline');
+            return read(address);
+        };
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', many: true, spots: places.map(p => p.hash), opensAt: T };
+        const tell = beating(chain);
+        const a = openAt(fragOf(link), chain);
+        await until(() => shown(main(a)).includes(t('pkg.timed.title')));
+        await new Promise(r => setTimeout(r, 80));
+        const reads = vi.spyOn(chain, 'read');
+        for (let i = 0; i < 3; i++) {
+            tell(true);
+            await flush(12);
+        }
+        expect(readsOf(reads, places[1]!.address)).toBe(3);
+    });
+
+    it('days before the time, the question of a shared riddle link: thirty minutes of beats count the gifts three times', async () => {
+        const chain = chainAt(NOW);
+        const root = await riddleRoot(SECRET, 'cat');
+        const places = [0, 1].map(i => lockedPlace(deriveKey(root, i), T));
+        for (const p of places) chain.fund(p.address, 3_000n);
+        const link: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', many: true, spots: places.map(p => p.hash), opensAt: T };
+        const tell = beating(chain);
+        const a = openAt(fragOf(link), chain);
+        await until(() => main(a).querySelector('.sbar[data-state="known"]') !== null);
+        await flush(12);
+        const reads = vi.spyOn(chain, 'read');
+        await halfHour(tell);
+        expect(readsOf(reads, places[0]!.address)).toBe(3);
+    }, 30000);
 });
