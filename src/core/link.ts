@@ -1,5 +1,5 @@
 import type { PackageLink } from './types';
-import { RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } from './limits';
+import { GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } from './limits';
 
 /*
  * Fragment grammar (everything after `#`):
@@ -10,7 +10,7 @@ import { RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } from './limits';
  * bit2 wish, bit3 riddle, bit4 spot (only together with a riddle), bit5 "shared by several" (no field of its own;
  * with a riddle, the spot field then holds the hashes of all the gifts, two to nine of them, end to end, instead of
  * one; without a riddle there is no spot field, and the gifts are the keys the secret gives at index 0, 1, 2 …,
- * `deriveKey(secret, index)`, two to nine of them). Optional
+ * `deriveKey(secret, index)`, two to nine of them, or as many as tag 0x04 says). Optional
  * fields appear in that order, exactly when their bit is set. Every field has one canonical spelling, so a link decodes
  * to one value and back to the same string; anything else decodes to `null`.
  *
@@ -40,9 +40,18 @@ import { RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } from './limits';
  * hold back: a riddle, a lock time, or several gifts on one link. The page then says what the gift holds (the amount, the
  * token's name) on the first screen, before anyone has answered or the time has come. It changes no key and no address;
  * the giver chose to publish the amount to everyone who sees the link. Links written before this tag never carry it.
+ *
+ * Tag 0x04, "count": exactly one byte, how many gifts a link shared by several holds, from 10 to `GIFTS_MAX`. Only in a
+ * link with the "shared by several" bit, no riddle and no spot: its gifts are the secret's keys at index 0 to count - 1.
+ * Written only, and always, when there are more than nine: a link without it holds at most nine, as every link did
+ * before (its readers derive nine keys), so links of nine or fewer are byte for byte what they were. A page written
+ * before this tag says "newer" of every link that has it, rather than read only its first nine gifts. A count above
+ * this page's most is "newer" too (a later page may allow more); a count of nine or less is not a link (that is the
+ * spelling without the tag); a count beside a riddle is "newer" (a riddle with more than nine gifts is not known here).
  */
 
-// The longest link: every field at its limit, and the nine addresses a shared link may name.
+// The longest link: every field at its limit, and the nine addresses a shared link may name. (A link with a count names
+// no address: its longest is about 400 characters.)
 const MAX_FRAGMENT_CHARS = 1024;
 /** A shared link names at least two gifts and at most this many. */
 const MAX_SPOTS = 9;
@@ -80,6 +89,16 @@ function showAmountFits(riddle: boolean, timed: boolean, many: boolean): boolean
 
 /** The record that says the first screen shows the amount before the gift is opened. No value. */
 const TAG_SHOW_AMOUNT = 0x03;
+/** The record that says how many gifts a shared link without a riddle holds, when they are more than nine. One byte. */
+const TAG_COUNT = 0x04;
+
+/**
+ * How many gifts a link holds, by its own words: one for a link to one gift; for a link shared by several, its count
+ * when it has one, else nine (the most a link without a count may hold: its readers look at nine places).
+ */
+export function giftsOf(link: Pick<PackageLink, 'many' | 'count'>): number {
+    return link.many !== true ? 1 : (link.count ?? REQUEST_MAX);
+}
 
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
@@ -243,6 +262,12 @@ export function encodeLink(link: PackageLink, origin: string): string {
         }
         more.push(TAG_SHOW_AMOUNT, 0);
     }
+    if (link.count !== undefined) {
+        // Refused here what the decoder would refuse: the one spelling, and only where it means something.
+        if (typeof link.count !== 'number' || !Number.isInteger(link.count) || link.count <= REQUEST_MAX || link.count > GIFTS_MAX) throw new Error('Invalid count');
+        if (link.many !== true || link.riddle !== undefined || link.spots !== undefined || link.spot !== undefined) throw new Error('Only a shared link without a riddle has a count');
+        more.push(TAG_COUNT, 1, link.count);
+    }
     if (more.length > 0) {
         flags |= FLAG_MORE;
         tail.push(b64urlEncode(new Uint8Array(more)));
@@ -281,8 +306,8 @@ export function readFragment(hash: string): LinkReading {
  * The records of the last field. `null`: not what any page writes. `newer`: well-formed as far as this page can
  * read, then a tag it does not know.
  */
-function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; showAmount?: true } | null | 'newer' {
-    const out: { opensAt?: number; riddleWaits?: true; showAmount?: true } = {};
+function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number } | null | 'newer' {
+    const out: { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number } = {};
     // At least one record: an empty field would be a second spelling of the link without it.
     if (bytes.length === 0) return null;
     let last = -1;
@@ -304,6 +329,17 @@ function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; sh
             if (bytes[i + 1] !== 0) return null;
             out.showAmount = true;
             i += 2;
+            continue;
+        }
+        if (tag === TAG_COUNT) {
+            // One byte, always.
+            if (bytes[i + 1] !== 1 || i + 3 > bytes.length) return null;
+            const n = bytes[i + 2]!;
+            // Nine or fewer has one spelling, without the tag. More than this page holds: a later page's link.
+            if (n <= REQUEST_MAX) return null;
+            if (n > GIFTS_MAX) return 'newer';
+            out.count = n;
+            i += 3;
             continue;
         }
         if (tag !== TAG_OPENS_AT) return 'newer';
@@ -395,6 +431,7 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
     let opensAt: number | undefined;
     let riddleWaits: true | undefined;
     let showAmount: true | undefined;
+    let count: number | undefined;
     if (flags & FLAG_MORE) {
         const bytes = b64urlDecode(parts[next++]!);
         if (bytes === null) return null;
@@ -406,6 +443,13 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
         riddleWaits = more.riddleWaits;
         if (more.showAmount === true && !showAmountFits(riddle !== undefined, opensAt !== undefined, (flags & FLAG_MANY) !== 0)) return null;
         showAmount = more.showAmount;
+        if (more.count !== undefined) {
+            // More than nine gifts behind one riddle: not something this page makes or reads.
+            if (riddle !== undefined) return 'newer';
+            // Only a link shared by several holds a count (and, without a riddle, it has no spot field by the rules above).
+            if (!(flags & FLAG_MANY)) return null;
+            count = more.count;
+        }
     }
 
     const link: { -readonly [K in keyof PackageLink]: PackageLink[K] } = { version: 1, secret, wrapper };
@@ -419,5 +463,6 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
     if (opensAt !== undefined) link.opensAt = opensAt;
     if (riddleWaits !== undefined) link.riddleWaits = riddleWaits;
     if (showAmount !== undefined) link.showAmount = showAmount;
+    if (count !== undefined) link.count = count;
     return link;
 }

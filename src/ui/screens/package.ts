@@ -1,4 +1,4 @@
-import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, deriveKey, encodeLink, entitlement, isStamp, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX } from '../../core';
+import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, deriveKey, encodeLink, entitlement, isStamp, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
 import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
 import { offerOf, wrapperById, inLang, LOCK_WRAPPER } from '../../wrappers';
@@ -876,7 +876,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
 
     /** The sealed wrapper and the time. `k`: the gift's key, when known; then the page also looks whether the gift is there. */
     const waitPage = (k: PackageKey | undefined): Dispose => {
-        const keys = k !== undefined ? [k] : link.riddle === undefined && link.many === true ? Array.from({ length: BATCH_MAX }, (_, i) => deriveKey(link.secret, i)) : [];
+        const keys = k !== undefined ? [k] : link.riddle === undefined && link.many === true ? Array.from({ length: giftsOf(link) }, (_, i) => deriveKey(link.secret, i)) : [];
         const netKeys = netOf(keys);
         noteSameLink(link, netKeys);
         // Where the gift is, when that is known before it opens: its key's place, the places of a shared link's
@@ -1164,7 +1164,7 @@ const PARTS_AT_ONCE = 3;
  * Ask about every gift a shared link may hold, a few at a time. A question that fails is asked once more; if that
  * fails too its answer is "not known" (null), which is never read as "nothing there".
  */
-async function readParts(chain: Chain, places: readonly Place[]): Promise<(PackageState | null)[]> {
+async function readParts(chain: Chain, places: readonly Place[], onRead?: (i: number, state: PackageState | null) => void): Promise<(PackageState | null)[]> {
     const out: (PackageState | null)[] = places.map(() => null);
     let next = 0;
     const ask = (address: string): Promise<PackageState> => Promise.resolve().then(() => chain.read(address));
@@ -1175,6 +1175,7 @@ async function readParts(chain: Chain, places: readonly Place[]): Promise<(Packa
             out[i] = await ask(address)
                 .catch(() => ask(address))
                 .catch(() => null);
+            onRead?.(i, out[i]!);
         }
     };
     await Promise.all(Array.from({ length: PARTS_AT_ONCE }, worker));
@@ -1197,12 +1198,25 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     /** Where each gift is, by this link: looked at here, and the same places the gifts' own screens work with. */
     let places: Place[];
     try {
-        keys = Array.from({ length: BATCH_MAX }, (_, i) => deriveKey(link.secret, i));
+        keys = Array.from({ length: giftsOf(link) }, (_, i) => deriveKey(link.secret, i));
         places = keys.map(k => placeOf(link, k));
     } catch {
         return invalidPage(root, ctx);
     }
     const feed = barFeed(ctx.chain, link);
+    /**
+     * A link of more than nine gifts (it says its count). Up to 45 places, and as many people opening it at once: the
+     * page opens a gift chosen by chance among those there (not the first, which everyone would race for), as soon as
+     * one is found while the others are still read (the bar then says "at least"); places known taken are not read
+     * again. A link of nine or fewer is read and opened as it always was: the first gift still there.
+     */
+    const large = link.count !== undefined;
+    /** Places of a large link seen taken: a gift taken stays taken, and is not asked about again. */
+    const takenAt = new Set<number>();
+    let lastStates: (PackageState | null)[] = places.map(() => null);
+    /** A gift that is there, by the link's own rule: the first (nine or fewer), or one by chance (more). */
+    const openOf = (v: SharedView): number => (!large ? v.open : v.there.length === 0 ? -1 : v.there[cryptoRandom() % v.there.length]!);
+    const hasOpen = (v: SharedView): boolean => (large ? v.there.length > 0 : v.open >= 0);
     const lead = h('p', { class: 'lead' }, t('pkg.many.lead'));
     const said = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
     const more = h('div', { class: 'stack many-more', hidden: true });
@@ -1232,10 +1246,35 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
      * Ask about every gift. What comes back is said in the status bar. Null: the screen has gone, a later look is
      * under way, or (`pressed` false) a pressed one is.
      */
-    async function look(pressed = false): Promise<SharedView | null> {
+    async function look(pressed = false, early?: (slot: number) => void): Promise<SharedView | null> {
         if (!pressed && pressing) return null;
         const mine = ++seq;
-        const states = await readParts(ctx.chain, places);
+        let states: (PackageState | null)[];
+        if (!large) states = await readParts(ctx.chain, places);
+        else {
+            // In an order drawn by chance, and not the places known taken: the first gift found there is a gift by
+            // chance, and it may be opened before the rest are read.
+            const todo = shuffled(places.map((_, i) => i).filter(i => !takenAt.has(i)), cryptoRandom);
+            states = places.map((_, i) => (takenAt.has(i) ? lastStates[i]! : null));
+            let found = false;
+            await readParts(
+                ctx.chain,
+                todo.map(i => places[i]!),
+                (j, st) => {
+                    states[todo[j]!] = st;
+                    if (found || early === undefined || gone || mine !== seq || st === null || st.kind !== 'funded' || st.xecSats < FLOOR_SATS) return;
+                    found = true;
+                    // What is known so far: the bar says "at least" until every place is read.
+                    feed.give(places, [...states]);
+                    mem.bar = feed.current() ?? undefined;
+                    early(todo[j]!);
+                },
+            );
+            states.forEach((st, i) => {
+                if (st?.kind === 'taken') takenAt.add(i);
+            });
+            lastStates = states;
+        }
         if (gone || mine !== seq) return null;
         const v = sharedView(states);
         if (v.unknown === 0) mem.k = v.there.length;
@@ -1276,9 +1315,10 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     };
     /** Show what a look found: the first gift still there; or that every gift is gone; or that none was ever there. */
     const show = (v: SharedView): void => {
-        if (v.open >= 0) {
+        const at = openOf(v);
+        if (at >= 0) {
             mem.none = false;
-            return mount(v.open, 'funded');
+            return mount(at, 'funded');
         }
         // Some place could not be asked about, and no gift was seen or the one seen stands after it: neither "all
         // taken" nor "not funded yet" may be said, and a later gift is not opened in place of an earlier one.
@@ -1302,7 +1342,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         again = undefined;
         const v = await look();
         if (!v || mem.kind !== 'empty') return;
-        if (v.open >= 0 || (v.unknown === 0 && v.taken.length > 0)) return show(v);
+        if (hasOpen(v) || (v.unknown === 0 && v.taken.length > 0)) return show(v);
         if (round < 20 && !beats) again = setTimeout(() => void relook(round + 1), 15000);
     }
     /** The first look, with the status bar saying that the network is asked. */
@@ -1310,9 +1350,21 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         feed.reading(true);
         feed.bar.live(true);
         plain('wait', h('div', { class: 'many-head' }, lead, feed.bar.el));
-        const v = await look();
+        // A large link: the first gift found there is opened at once, while the rest are still read.
+        let early = false;
+        const v = await look(
+            false,
+            large
+                ? slot => {
+                      if (screen !== 'wait') return;
+                      early = true;
+                      mem.none = false;
+                      mount(slot, 'funded');
+                  }
+                : undefined,
+        );
         if (!v) return;
-        show(v);
+        if (!early) show(v);
         if (mem.kind === 'empty' && screen === 'part' && !beats) again = setTimeout(() => void relook(1), 15000);
     }
 
@@ -1359,7 +1411,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                         if (gone) return;
                         // Superseded after all (it should not be): the slide is set again rather than left spent.
                         if (!v) return setSlide();
-                        if (v.open >= 0) {
+                        if (hasOpen(v)) {
                             opening = true;
                             return show(v);
                         }

@@ -69,7 +69,7 @@ was sent keeps naming the same address.
   gift you received), never the link. For a gift you received it also holds
   the network fee and, if the gift held a token, which token and how much.
   For a gift you made it also holds the name you gave it, if you gave one,
-  and its place among gifts made together ("3/9"). Anyone who uses the same
+  and its place among gifts made together ("3/9", "12/45"). Anyone who uses the same
   browser can read these.
 - While a gift's page is open, its link is in the address bar. The browser's
   history keeps it like any other address, and a history that is synced
@@ -82,9 +82,20 @@ was sent keeps naming the same address.
   told nothing about this page, and a gift's link is never part of what is
   opened. On the giver's own "created" screens the reference copies the
   package's address instead.
-- Several gifts made together are funded by one transaction, so anyone can
-  see on the chain that they belong together. With a paid wrapper that
-  transaction also lists the address of each of them.
+- Several gifts made together are funded by one transaction (more than nine:
+  one transaction for each group of up to nine), so anyone can see on the
+  chain that they belong together. With a paid wrapper each transaction also
+  lists the address of each of its gifts, and the wrapper is paid once in
+  each.
+- One link for more than nine gifts (up to 45, never with a riddle) says how
+  many gifts it holds. A page from before December 2026 refuses such a link
+  as made by a newer page rather than show only nine of them. Whoever opens
+  it is given one of the gifts still there by chance, not the first, so
+  opening the link again (a reload) may land on another gift.
+- More than nine gifts are funded by several payments, each sent from the
+  giver's own tab. A payment not sent before that tab closes or reloads
+  cannot be sent from the page later; gifts already funded stay in the links
+  that were saved.
 - The list of links you download for several gifts is plain text. Whoever
   reads the file can take every gift in it.
 - With one link shared by several people, each person's answer is the only

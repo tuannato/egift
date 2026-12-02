@@ -2,7 +2,7 @@ import { shortId } from '../amount';
 import { aroundOf, fmtWhen } from '../timedText';
 import { explorerRef } from '../explorer';
 import { rich } from '../ecash';
-import { downloadKeepsake, forgetSent, keptRef, keptTokenText, keptWhen, loadKept, loadSent, removeKept } from '../kept';
+import { downloadKeepsake, forgetSent, keptRef, keptTokenText, keptWhen, loadKept, loadSent, partOf, removeKept } from '../kept';
 import type { Sent } from '../kept';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
@@ -37,6 +37,8 @@ type View = 'shelf' | 'how' | 'about' | 'workshop' | 'market' | 'kept' | 'sent';
  */
 /** Cards on one page of the lists of gifts received and sent. */
 export const PAGE_ROWS = 6;
+/** The rows of gifts made together shown at first, and added at each press of "show more". */
+export const SENT_GROUP_STEP = 9;
 /** Out of sight for this long, what the list of gifts sent read from the chain is asked for again. */
 const SENT_STALE_MS = 10_000;
 /** How many of the sent list's questions to the chain are under way at once: a page of batches is up to fifty-four. */
@@ -652,11 +654,13 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
      */
     function sent(): Node[] {
         const list = loadSent();
-        /** The batch a record belongs to, from its place ("3/9") and its time: gifts made by one press are a second apart at most. */
+        /** The batch a record belongs to, from its place ("3/9", "12/45") and its time: gifts made by one press are a millisecond apart. */
         const batchOf = (k: Sent): string | null => {
-            const m = /^([1-9])\/([2-9])$/.exec(k.part ?? '');
-            return m ? `${k.at - (Number(m[1]) - 1)}|${m[2]}|${k.wrapper}` : null;
+            const p = partOf(k.part);
+            return p ? `${k.at - (p.k - 1)}|${p.n}|${k.wrapper}` : null;
         };
+        /** Its place in its batch, as a number. */
+        const nth = (k: Sent): number => partOf(k.part)?.k ?? 0;
         const read = (address: string, fresh: boolean): Promise<PackageState> => {
             if (fresh) sentStates.delete(address);
             let p = sentStates.get(address);
@@ -670,8 +674,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         const opens = (k: Sent): HTMLElement | null => (k.opensAt === undefined ? null : h('p', { class: 'note sent-opens' }, t('timed.opens', { time: fmtWhen(aroundOf(k.opensAt)) })));
         /** Gifts made together, as one card: how many are still there, and a line for each. */
         const group = (ks: readonly Sent[]): HTMLElement => {
-            const sorted = [...ks].sort((a, b) => Number(a.part![0]) - Number(b.part![0]));
-            const n = Number(sorted[0]!.part!.slice(2));
+            const sorted = [...ks].sort((a, b) => nth(a) - nth(b));
+            const n = partOf(sorted[0]!.part)?.n ?? sorted.length;
             const item = h('li', { class: 'kept-card sent-group' });
             if (sorted[0]!.wish) {
                 const wish = h('blockquote', { class: 'wish-text kept-wish' });
@@ -682,20 +686,39 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             const readBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-small', hidden: true, onclick: () => ask(true) }, t('sent.status.read'));
             const rows = sorted.map(k => {
                 const who = h('span', { class: 'sent-row-who' });
-                setUserText(who, k.name ?? t('people.nth', { n: Number(k.part![0]) }));
+                setUserText(who, k.name ?? t('people.nth', { n: nth(k) }));
                 const state = h('span', { class: 'sent-row-state' }, t('sent.row.unknown'));
                 const el = h('li', { class: 'sent-row' }, h('span', { class: 'label sent-row-n' }, k.part!), who, h('span', { class: 'sent-row-amt mono' }, `${formatXec(BigInt(k.sats), lang)} XEC`), state, h('span', { class: 'sent-row-ref' }, explorerRef('address', k.address, shortId(k.address))));
                 return { k, el, state };
             });
+            // Nine rows at first, then nine more at each press: only the rows shown are asked about.
+            let shown = Math.min(SENT_GROUP_STEP, rows.length);
+            const list = h('ul', { class: 'sent-rows' }, ...rows.slice(0, shown).map(r => r.el));
+            const moreBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-small sent-more', hidden: shown >= rows.length }, t('sent.group.more', { n: Math.min(SENT_GROUP_STEP, rows.length - shown) }));
+            moreBtn.addEventListener('click', () => {
+                const from = shown;
+                shown = Math.min(shown + SENT_GROUP_STEP, rows.length);
+                list.append(...rows.slice(from, shown).map(r => r.el));
+                moreBtn.hidden = shown >= rows.length;
+                moreBtn.textContent = t('sent.group.more', { n: Math.min(SENT_GROUP_STEP, rows.length - shown) });
+                // The first new row takes the keyboard, so that the list goes on where the press was.
+                (rows[from]?.el.querySelector('a, button') as HTMLElement | null)?.focus({ preventScroll: true });
+                ask(false);
+            });
+            /** A later ask wins: an earlier one that comes back after it says nothing. */
+            let asked = 0;
             const ask = (fresh: boolean): void => {
+                const mine = ++asked;
                 status.lastElementChild!.textContent = t('sent.group.reading');
                 status.className = 'status status--waiting';
                 readBtn.hidden = true;
-                // One after another: a batch is up to nine questions.
+                // One after another, and only the rows shown: a batch is up to 45 questions.
                 void (async () => {
                     let there = 0;
                     let failed = false;
-                    for (const r of rows) {
+                    const upTo = shown;
+                    for (const r of rows.slice(0, upTo)) {
+                        if (mine !== asked) return;
                         try {
                             const st = await read(r.k.address, fresh);
                             const kind = st.kind === 'taken' ? 'taken' : st.kind === 'funded' ? 'there' : 'empty';
@@ -707,13 +730,15 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                             failed = true;
                         }
                     }
+                    if (mine !== asked) return;
                     if (failed) {
                         status.lastElementChild!.textContent = t('sent.status.error');
                         status.className = 'status status--bad';
                         readBtn.hidden = false;
                         return;
                     }
-                    status.lastElementChild!.textContent = t('sent.group.left', { k: there, n: sorted.length });
+                    // Rows not shown were not asked about: what is said of them is "at least".
+                    status.lastElementChild!.textContent = upTo < rows.length ? t('sent.group.left.least', { k: there, n: sorted.length }) : t('sent.group.left', { k: there, n: sorted.length });
                     status.className = 'status ' + (there > 0 ? 'status--ok' : 'status--waiting');
                 })();
             };
@@ -723,7 +748,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 opens(sorted[0]!) ?? '',
                 status,
                 readBtn,
-                h('ul', { class: 'sent-rows' }, ...rows.map(r => r.el)),
+                list,
+                moreBtn,
                 h('p', { class: 'note' }, [keptWhen(sorted[0]!, lang), nameOf(wrapperById(sorted[0]!.wrapper))].filter(x => x !== '').join(' · ')),
                 h(
                     'div',

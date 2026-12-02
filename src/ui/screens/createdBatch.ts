@@ -1,4 +1,4 @@
-import { DEFAULT_WRAPPER, batchFundLinks, batchTokenFundLinks, entitlement, formatXec, fundLinks, fundingPlaces, sameFunding, stampedFundLinks, takeFeeEstimate } from '../../core';
+import { DEFAULT_WRAPPER, batchFundLinks, batchTokenFundLinks, entitlement, formatXec, fundLinks, fundingPlaces, paymentSizes, sameFunding, stampedFundLinks, takeFeeEstimate, tokenFundLinks } from '../../core';
 import type { FundLinks, PackageState, Place, TokenMeta } from '../../core';
 import { cutTokenText, tokenIcon, tokenIdRef } from '../tokens';
 import { autoKeep, dressOf, rememberSent } from '../kept';
@@ -33,7 +33,8 @@ const QUIET_MS = [60_000, 120_000, 300_000] as const;
  * Screen B for several gifts made by one press. Only reachable in the session that made the keys.
  *
  * One request funds them all (and pays a paid wrapper once): there is no funding of one gift by itself, except
- * for a gift the wallet left out. The gifts are a list of rows; a row holds its own link (or, when all share one
+ * for a gift the wallet left out. More than nine gifts are funded by several requests of up to nine (`paymentSizes`),
+ * each a block of its own with its own lock, warning, top-up and wrapper price. The gifts are a list of rows; a row holds its own link (or, when all share one
  * link, nothing to send: the link is one, above, with or without a riddle). Nothing here is written to storage but the giver's own record of
  * each gift once it is seen funded: where it is, what was meant to go in, and the name the giver gave it.
  */
@@ -65,7 +66,12 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     const card = stageCard(def);
     const offer = def ? offerOf(def) : ({ kind: 'free' } as const);
     const giftSum = batch.gifts.reduce((s, g) => s + g.sats, 0n);
-    const total = giftSum + (offer.kind === 'paid' ? offer.sats : 0n);
+    /** How the gifts are funded: one payment for nine or fewer, else one for each group of up to nine. */
+    const sizes = paymentSizes(n);
+    const many = sizes.length > 1;
+    /** A paid wrapper's price, paid once in every payment (each payment carries its own marker). */
+    const price = offer.kind === 'paid' ? offer.sats : 0n;
+    const total = giftSum + price * BigInt(sizes.length);
     const label = (g: BatchGift, i: number): string => (g.name !== '' ? g.name : t('people.nth', { n: i + 1 }));
 
     /** The one request that funds every gift, and pays the wrapper once when it has a price. */
@@ -95,8 +101,9 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             ? [batch.link!, '', ...batch.gifts.map((g, i) => `${i + 1}. ${label(g, i)} — ${formatXec(g.sats, lang)} XEC`)].join('\n')
             : batch.gifts.map((g, i) => `${i + 1}. ${label(g, i)} — ${formatXec(g.sats, lang)} XEC\n${g.link!}`).join('\n\n');
     const saveMsg = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
-    const fundHint = h('p', { class: 'btn-reason' }, t('batch.step2.locked'));
-    const fundBtns: HTMLButtonElement[] = [];
+    /** The payments (filled in step 2), and how many of a payment's gifts are seen funded. */
+    const pays: Pay[] = [];
+    const fundedIn = (pay: Pay): number => pay.idx.filter(i => seenFunded[i]).length;
     // One time for all the gifts of a batch. They are funded as timed gifts only while that time is still far enough
     // away, by a clock the giver did not set: held against it again at every press (`timedFund.ts`).
     const opensAt = named![0]!.opensAt;
@@ -105,13 +112,15 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     function syncFund(): void {
         // The token request is held by the same gate, funded or not.
         paintTok();
-        if (fundedCount() > 0) return;
-        fundBtns.forEach(b => (b.disabled = !canFund()));
-        if (gate !== null && !gate.ok()) {
-            // The QR is put away as a press on its button would put it away: the next press shows it again.
-            qrOpen = false;
-            qrBtn?.setAttribute('aria-expanded', 'false');
-            qrHost.replaceChildren();
+        for (const pay of pays) {
+            if (fundedIn(pay) > 0) continue;
+            pay.fundBtns.forEach(b => (b.disabled = !canFund()));
+            if (gate !== null && !gate.ok()) {
+                // The QR is put away as a press on its button would put it away: the next press shows it again.
+                pay.qrOpen = false;
+                pay.qrBtn?.setAttribute('aria-expanded', 'false');
+                pay.qrHost.replaceChildren();
+            }
         }
     }
     let keptSinceFunded = false;
@@ -122,8 +131,11 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         batch.saved = true;
         download.classList.replace('btn-primary', 'btn-secondary');
         if (fundedCount() > 0) keptSinceFunded = true;
-        fundBtns.forEach(b => (b.disabled = !canFund()));
-        fundHint.hidden = true;
+        for (const pay of pays) {
+            if (fundedIn(pay) > 0) continue;
+            pay.fundBtns.forEach(b => (b.disabled = !canFund()));
+            pay.fundHint.hidden = true;
+        }
         skip.hidden = true;
         skipAsk.hidden = true;
         paintTok();
@@ -199,6 +211,9 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         {
             type: 'button',
             class: 'btn btn-quiet btn-small batch-skip',
+            // More than one payment: the links must be saved first. A tab lost between payments would lose every gift
+            // already funded and leave the others to be funded blind.
+            hidden: many,
             onclick: () => {
                 skipAsk.hidden = false;
                 skip.hidden = true;
@@ -217,87 +232,160 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
               ]
             : [h('p', null, t('batch.save.body', { n })), h('p', { class: 'warning' }, t('batch.save.warn', { n })), h('div', { class: 'btn-row btn-row--equal' }, download, copyAll), saveMsg, allBox, manual];
 
-    // ---- Step 2: one request for all ----
-    let links: FundLinks;
-    try {
-        links = fundAll(batch.gifts);
-    } catch {
-        // Cannot be: the create step refuses what the request cannot hold. If it ever is, the keys are let go rather than the screen stuck.
-        card.destroy();
-        clearBatch();
-        ctx.nav.toCreate();
-        return () => {};
+    // ---- Step 2: the payments. Nine gifts or fewer: one request for all. More: one request for each group of up to
+    // nine (`paymentSizes`), each with its own buttons, its own lock and its own "do not send it again" ----
+    interface Pay {
+        /** Its place among the payments, from 0. */
+        readonly at: number;
+        /** The gifts it funds, by their place in the batch. */
+        readonly idx: readonly number[];
+        readonly gifts: readonly BatchGift[];
+        readonly links: FundLinks;
+        readonly fundBtns: HTMLButtonElement[];
+        readonly openAsk: HTMLElement;
+        readonly fundHint: HTMLElement;
+        readonly qrHost: HTMLElement;
+        qrBtn: HTMLButtonElement | null;
+        qrOpen: boolean;
+        readonly topUpHost: HTMLElement;
+        readonly stampNote: HTMLElement;
+        stampAsked: boolean;
+        /** A whole round of reads, none failed, that began after one of its gifts was already seen funded: only then is "left out" known. */
+        settled: boolean;
+        readonly el: HTMLElement[];
     }
-    const openAsk = h('p', { class: 'warning', hidden: true }, t('batch.fund.again'));
-    const fundBtn = (text: string, url: () => string): HTMLButtonElement => {
-        const b = h('button', { type: 'button', class: 'btn btn-primary', disabled: !canFund() }, text);
-        let armed = false;
-        b.addEventListener('click', () => {
-            // Once any gift is funded the whole request is never sent again (the buttons are also put away).
-            if (!canFund() || fundedCount() > 0) return;
-            // A second press of the same request would fund everything twice: asked first, every time.
-            if (batch.opened && !armed) {
-                armed = true;
-                openAsk.hidden = false;
-                b.textContent = t('batch.fund.sure');
-                return;
-            }
-            armed = false;
-            b.textContent = text;
-            openAsk.hidden = true;
-            batch.opened = true;
-            // Synchronous: iOS blocks window.open after an await.
-            openOut(url());
-        });
-        return b;
+    /** A wallet was opened with this payment's request (one payment: the batch's own mark, as it always was). */
+    const wasOpened = (pay: Pay): boolean => (many ? batch.openedPays?.[pay.at] === true : batch.opened);
+    const markOpened = (pay: Pay): void => {
+        if (!many) batch.opened = true;
+        else (batch.openedPays ??= [])[pay.at] = true;
     };
-    const webBtn = fundBtn(t('created.fund.web'), () => links.web);
-    const appBtn = fundBtn(t('created.fund.app'), () => appRoad(links));
-    fundBtns.push(webBtn, appBtn);
-    const qrHost = h('div', { class: 'qr-host' });
-    let qrOpen = false;
-    // A request too long to scan is not offered as a QR at all.
-    const qrBtn =
-        links.bip21.length <= FUND_QR_MAX_CHARS
-            ? h(
-                  'button',
-                  {
-                      type: 'button',
-                      class: 'btn btn-secondary',
-                      disabled: !canFund(),
-                      'aria-expanded': 'false',
-                      onclick: () => {
-                          if (!canFund() || fundedCount() > 0) return;
-                          qrOpen = !qrOpen;
-                          qrBtn?.setAttribute('aria-expanded', String(qrOpen));
-                          // A wallet may pay from the QR: the buttons then ask before opening one again.
-                          if (qrOpen) batch.opened = true;
-                          qrHost.replaceChildren(...(qrOpen ? [qrPanel({ text: links.bip21, title: t('batch.fund.qr.title', { n }) })] : []));
+    let offset = 0;
+    for (const [at, size] of sizes.entries()) {
+        const idx = Array.from({ length: size }, (_, j) => offset + j);
+        offset += size;
+        const gifts = idx.map(i => batch.gifts[i]!);
+        let links: FundLinks;
+        try {
+            links = fundAll(gifts);
+        } catch {
+            // Cannot be: the create step refuses what the request cannot hold. If it ever is, the keys are let go rather than the screen stuck.
+            card.destroy();
+            clearBatch();
+            ctx.nav.toCreate();
+            return () => {};
+        }
+        const openAsk = h('p', { class: 'warning', hidden: true }, t('batch.fund.again'));
+        const fundHint = h('p', { class: 'btn-reason' }, t('batch.step2.locked'));
+        const pay: Pay = { at, idx, gifts, links, fundBtns: [], openAsk, fundHint, qrHost: h('div', { class: 'qr-host' }), qrBtn: null, qrOpen: false, topUpHost: h('div', { class: 'stack batch-topup', hidden: true }), stampNote: h('p', { class: 'note batch-stamp', hidden: true }), stampAsked: false, settled: false, el: [] };
+        const fundBtn = (text: string, url: () => string): HTMLButtonElement => {
+            const b = h('button', { type: 'button', class: 'btn btn-primary', disabled: !canFund() }, text);
+            let armed = false;
+            b.addEventListener('click', () => {
+                // Once any gift of this payment is funded its request is never sent again (the buttons are also put away).
+                if (!canFund() || fundedIn(pay) > 0) return;
+                // A second press of the same request would fund its gifts twice: asked first, every time.
+                if (wasOpened(pay) && !armed) {
+                    armed = true;
+                    openAsk.hidden = false;
+                    b.textContent = t('batch.fund.sure');
+                    return;
+                }
+                armed = false;
+                b.textContent = text;
+                openAsk.hidden = true;
+                markOpened(pay);
+                // Synchronous: iOS blocks window.open after an await.
+                openOut(url());
+            });
+            return b;
+        };
+        const webBtn = fundBtn(t('created.fund.web'), () => links.web);
+        const appBtn = fundBtn(t('created.fund.app'), () => appRoad(links));
+        pay.fundBtns.push(webBtn, appBtn);
+        // A request too long to scan is not offered as a QR at all.
+        const qrBtn =
+            links.bip21.length <= FUND_QR_MAX_CHARS
+                ? h(
+                      'button',
+                      {
+                          type: 'button',
+                          class: 'btn btn-secondary',
+                          disabled: !canFund(),
+                          'aria-expanded': 'false',
+                          onclick: () => {
+                              if (!canFund() || fundedIn(pay) > 0) return;
+                              pay.qrOpen = !pay.qrOpen;
+                              qrBtn?.setAttribute('aria-expanded', String(pay.qrOpen));
+                              // A wallet may pay from the QR: the buttons then ask before opening one again.
+                              if (pay.qrOpen) markOpened(pay);
+                              pay.qrHost.replaceChildren(...(pay.qrOpen ? [qrPanel({ text: links.bip21, title: t('batch.fund.qr.title', { n: size }) })] : []));
+                          },
                       },
-                  },
-                  t('created.fund.qr'),
-              )
-            : null;
-    if (qrBtn) fundBtns.push(qrBtn);
-    let demoBtn: HTMLButtonElement | null = null;
-    if (import.meta.env.DEV && ctx.demo) {
-        const demo = ctx.demo;
-        demoBtn = h(
-            'button',
-            {
-                type: 'button',
-                class: 'btn btn-demo',
-                disabled: !canFund(),
-                onclick: () => {
-                    if (canFund()) for (const g of batch.gifts) demo.chain.fund(placeOfGift(g).address, g.sats);
+                      t('created.fund.qr'),
+                  )
+                : null;
+        pay.qrBtn = qrBtn;
+        if (qrBtn) pay.fundBtns.push(qrBtn);
+        let demoBtn: HTMLButtonElement | null = null;
+        if (import.meta.env.DEV && ctx.demo) {
+            const demo = ctx.demo;
+            demoBtn = h(
+                'button',
+                {
+                    type: 'button',
+                    class: 'btn btn-demo',
+                    disabled: !canFund(),
+                    onclick: () => {
+                        if (canFund()) for (const g of gifts) demo.chain.fund(placeOfGift(g).address, g.sats);
+                    },
                 },
-            },
-            t('created.fund.demo'),
-        );
-        fundBtns.push(demoBtn);
+                t('created.fund.demo'),
+            );
+            pay.fundBtns.push(demoBtn);
+        }
+        if (!many) {
+            // One payment: the step reads as it always has.
+            pay.el.push(
+                h('p', null, t('batch.step2.body', { n, total: formatXec(total, lang) })),
+                keepOpen,
+                ...(gate?.warn ? [gate.warn] : []),
+                webBtn,
+                fundHint,
+                h('div', { class: 'btn-row btn-row--equal' }, appBtn, qrBtn),
+                openAsk,
+                skip,
+                skipAsk,
+                pay.qrHost,
+                ...(demoBtn ? [demoBtn] : []),
+                pay.topUpHost,
+            );
+        } else {
+            const first = idx[0]! + 1;
+            const last = idx[idx.length - 1]! + 1;
+            const sum = gifts.reduce((a, g) => a + g.sats, 0n) + price;
+            pay.el.push(
+                h(
+                    'section',
+                    { class: 'batch-pay', 'aria-label': t('batch.pay.title', { i: at + 1, k: sizes.length, from: first, to: last }) },
+                    h('p', { class: 'label batch-pay-title' }, t('batch.pay.title', { i: at + 1, k: sizes.length, from: first, to: last })),
+                    h('p', { class: 'batch-pay-sum mono' }, `${formatXec(sum, lang)} XEC`),
+                    webBtn,
+                    fundHint,
+                    h('div', { class: 'btn-row btn-row--equal' }, appBtn, qrBtn),
+                    openAsk,
+                    pay.qrHost,
+                    demoBtn,
+                    pay.stampNote,
+                    pay.topUpHost,
+                ),
+            );
+        }
+        pays.push(pay);
     }
 
-    // ---- One token for all the gifts (optional): its own request, since a wallet sends tokens and XEC apart ----
+    // ---- One token for all the gifts (optional): its own request, since a wallet sends tokens and XEC apart. More
+    // than nine gifts: one request for each payment's gifts, each asked about before it is sent twice ----
     const tokId = h('input', { id: 'f-btok-id', class: 'input mono', type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-describedby': 'f-btok-msg' });
     const tokQty = h('input', { id: 'f-btok-qty', class: 'input', type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-describedby': 'f-btok-msg' });
     const tokMsg = h('p', { id: 'f-btok-msg', class: 'field-msg', role: 'status', 'aria-live': 'polite' });
@@ -309,15 +397,15 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         const id = tokId.value.trim().toLowerCase();
         return /^[0-9a-f]{64}$/.test(id) ? id : null;
     };
-    /** The request that sends this token to every gift, or null while the id or the quantity is not one. */
-    const tokLinks = (): FundLinks | null => {
+    /** The request that sends this token to every gift of a payment, or null while the id or the quantity is not one. */
+    const tokLinks = (pay: Pay): FundLinks | null => {
         const id = tokIdValue();
         // Not for an id the chain does not know, nor for more decimals than the token has: Cashtab would refuse both.
         if (id === null || tokMeta === null) return null;
         const qty = tokQty.value.trim();
         if (tokMeta !== undefined && (qty.split('.')[1] ?? '').length > tokMeta.decimals) return null;
         try {
-            return batchTokenFundLinks({ gifts: batch.gifts.map(g => ({ place: placeOfGift(g), qty })), tokenId: id });
+            return pay.gifts.length === 1 ? tokenFundLinks({ place: placeOfGift(pay.gifts[0]!), tokenId: id, qty }) : batchTokenFundLinks({ gifts: pay.gifts.map(g => ({ place: placeOfGift(g), qty })), tokenId: id });
         } catch {
             return null;
         }
@@ -351,51 +439,82 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     }
     /** The request as it would be sent now: what a second opening is held against. */
     const tokSig = (): string => `${tokIdValue() ?? ''}|${tokQty.value.trim()}`;
-    const tokAsk = h('p', { class: 'strong', hidden: true }, t('batch.fund.again'));
-    const tokBtn = (text: string, url: (l: FundLinks) => string): HTMLButtonElement => {
-        const b = h('button', { type: 'button', class: 'btn btn-secondary', disabled: true }, text);
-        let armed = false;
-        b.addEventListener('click', () => {
-            const l = tokLinks();
-            // A token goes into timed gifts only while their time is still far enough away, like the XEC.
-            if (gate !== null && !gate.ok()) return;
-            if (!batch.saved || l === null) {
-                tokMsg.textContent = t('created.tok.bad');
-                return;
-            }
-            tokMsg.textContent = '';
-            // The same request twice sends the token twice: asked first. (Kept with the batch, so a change of
-            // language does not forget it.)
-            if (batch.tokenSent === tokSig() && !armed) {
-                armed = true;
-                tokAsk.hidden = false;
-                b.textContent = t('batch.fund.sure');
-                return;
-            }
-            armed = false;
-            b.textContent = text;
-            tokAsk.hidden = true;
-            batch.tokenSent = tokSig();
-            openOut(url(l));
-        });
-        return b;
-    };
-    const tokWeb = tokBtn(t('batch.tok.open', { n }), l => l.web);
-    const tokApp = tokBtn(t('created.fund.app'), l => appRoad(l));
+    const tokSent = (pay: Pay): string | undefined => (many ? batch.tokenSentPays?.[pay.at] : batch.tokenSent);
+    /** A token request was opened for any payment: the list waits for the token at the usual pace. */
+    const anyTokSent = (): boolean => pays.some(p => tokSent(p) !== undefined);
+    interface TokRow {
+        readonly pay: Pay;
+        readonly web: HTMLButtonElement;
+        readonly app: HTMLButtonElement;
+        readonly ask: HTMLElement;
+    }
+    const tokRows: TokRow[] = pays.map(pay => {
+        const ask = h('p', { class: 'strong', hidden: true }, t('batch.fund.again'));
+        const tokBtn = (text: string, url: (l: FundLinks) => string): HTMLButtonElement => {
+            const b = h('button', { type: 'button', class: 'btn btn-secondary', disabled: true }, text);
+            let armed = false;
+            b.addEventListener('click', () => {
+                const l = tokLinks(pay);
+                // A token goes into timed gifts only while their time is still far enough away, like the XEC.
+                if (gate !== null && !gate.ok()) return;
+                if (!batch.saved || l === null) {
+                    tokMsg.textContent = t('created.tok.bad');
+                    return;
+                }
+                tokMsg.textContent = '';
+                // The same request twice sends the token twice: asked first. (Kept with the batch, so a change of
+                // language does not forget it.)
+                if (tokSent(pay) === tokSig() && !armed) {
+                    armed = true;
+                    ask.hidden = false;
+                    b.textContent = t('batch.fund.sure');
+                    return;
+                }
+                armed = false;
+                b.textContent = text;
+                ask.hidden = true;
+                if (many) (batch.tokenSentPays ??= [])[pay.at] = tokSig();
+                else batch.tokenSent = tokSig();
+                openOut(url(l));
+            });
+            return b;
+        };
+        return { pay, web: tokBtn(t('batch.tok.open', { n: pay.gifts.length }), l => l.web), app: tokBtn(t('created.fund.app'), l => appRoad(l)), ask };
+    });
     const tokHint = h('p', { class: 'btn-reason' }, t('batch.tok.locked'));
     function paintTok(): void {
-        // After the XEC: a gift needs it for the token to be taken home, and the single request for the XEC must
-        // not be mistaken for this one.
-        const ready = batch!.saved && fundedCount() === n && tokLinks() !== null && (gate === null || gate.ok());
-        tokWeb.disabled = !ready;
-        tokApp.disabled = !ready;
-        tokHint.hidden = ready;
+        // After the XEC: a gift needs it for the token to be taken home, and the request for the XEC must not be
+        // mistaken for this one. More than one payment: each payment's token request once its own gifts are funded.
+        let any = false;
+        for (const r of tokRows) {
+            const ready = batch!.saved && (many ? fundedIn(r.pay) === r.pay.idx.length : fundedCount() === n) && tokLinks(r.pay) !== null && (gate === null || gate.ok());
+            r.web.disabled = !ready;
+            r.app.disabled = !ready;
+            any ||= !ready;
+        }
+        tokHint.hidden = !any;
     }
     tokId.addEventListener('input', () => void lookupToken());
     tokQty.addEventListener('input', () => {
         tokMsg.textContent = '';
         paintTok();
     });
+    /** The buttons of the token step: one pair as it always was, or one block for each payment. */
+    const tokButtons: (HTMLElement | null)[] = !many
+        ? [tokRows[0]!.web, tokRows[0]!.app, tokHint, tokRows[0]!.ask]
+        : [
+              ...tokRows.map(r =>
+                  h(
+                      'div',
+                      { class: 'stack batch-tok-pay' },
+                      h('p', { class: 'label' }, t('batch.pay.title', { i: r.pay.at + 1, k: sizes.length, from: r.pay.idx[0]! + 1, to: r.pay.idx[r.pay.idx.length - 1]! + 1 })),
+                      r.web,
+                      r.app,
+                      r.ask,
+                  ),
+              ),
+              tokHint,
+          ];
     // Open from the start when the giver said, on the create step, that the gifts would carry a token. For gifts that
     // are only a token it is not a thing one may leave out, and its title does not call it so.
     /** All the gifts of a batch share one time, or none has one: a timed batch costs a little more to take home. */
@@ -403,7 +522,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     const tokStep = fold(
         t(tokenOnly ? 'batch.tok.title.must' : 'batch.tok.title'),
         { id: 'batch.tok', open: batch.withToken === true },
-        h('p', null, t('batch.tok.body')),
+        h('p', null, t(many ? 'batch.tok.body.per' : 'batch.tok.body')),
         h('p', { class: 'note' }, t('batch.tok.one')),
         // A token sent into a timed gift waits for the same time.
         opensAt !== undefined ? h('p', { class: 'note' }, t('created.timed.token')) : null,
@@ -412,10 +531,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         batch.tokenOnly !== true && (batch.feeCovered ?? 0n) < takeFeeEstimate(true, timedBatch) ? h('p', { class: 'note' }, t('created.tok.feenote', { fee: formatXec(takeFeeEstimate(true, timedBatch), lang) })) : null,
         h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-btok-id' }, t('batch.tok.id')), tokId, tokName),
         h('div', { class: 'field' }, h('label', { class: 'label', for: 'f-btok-qty' }, t('batch.tok.qty')), tokQty),
-        tokWeb,
-        tokApp,
-        tokHint,
-        tokAsk,
+        ...tokButtons,
         tokMsg,
     );
 
@@ -423,7 +539,6 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     const statusText = h('span', null, t('batch.status.waiting'));
     const title = h('h1', null, '');
     const status = h('p', { class: 'status status--waiting', role: 'status', 'aria-live': 'polite' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), statusText);
-    const stampNote = h('p', { class: 'note', hidden: true });
     // A gift with two kinds of token in it: the recipient can take one kind home, the other stays stuck. Said in
     // view, above the list, naming the gifts.
     const twoKinds = h('p', { class: 'warning batch-two', role: 'status', hidden: true });
@@ -442,64 +557,71 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     let firstPaint = true;
     // Token-only gifts with their XEC in and a token still to come: what to do now, and that nothing is sent out yet.
     const tokenNext = h('p', { class: 'strong batch-token-next', hidden: true }, t('batch.tokenonly.next'));
-    const topUpHost = h('div', { class: 'stack batch-topup', hidden: true });
-    /** A whole round of reads, none failed, that began after a gift was already seen funded: only then is "left out" known. */
-    let settled = false;
     function paintTopUp(): void {
-        const missing = batch!.gifts.filter((_, i) => states[i] !== null && !seenFunded[i]);
-        const known = settled && states.every(s => s !== null);
-        // Only once some gift is funded and every gift was read afterwards: a payment still arriving leaves nothing out.
-        if (!known || fundedCount() === 0 || missing.length === 0) {
-            topUpHost.hidden = true;
-            if (missing.length === 0) watchMissing([]);
-            return;
+        const left: BatchGift[] = [];
+        for (const pay of pays) {
+            const missing = pay.idx.filter(i => states[i] !== null && !seenFunded[i]).map(i => batch!.gifts[i]!);
+            const known = pay.settled && pay.idx.every(i => states[i] !== null);
+            // Only once some gift of this payment is funded and every one of its gifts was read afterwards: a payment
+            // still arriving leaves nothing out. A payment not sent at all is no top-up: it has its own buttons.
+            if (!known || fundedIn(pay) === 0 || missing.length === 0) {
+                pay.topUpHost.hidden = true;
+                continue;
+            }
+            left.push(...missing);
+            const sig = missing.map(g => placeOfGift(g).address).join(',');
+            if (pay.topUpHost.dataset.sig === sig) continue;
+            pay.topUpHost.dataset.sig = sig;
+            // At most the gifts of one payment: never more than nine in one request.
+            const more = fundAll(missing);
+            // The same care as the main request: once a wallet was opened with it, a second opening is asked about first.
+            let topOpened = false;
+            const ask = h('p', { class: 'warning', hidden: true }, t('batch.fund.again'));
+            const topBtn = (text: string, url: () => string): HTMLButtonElement => {
+                const b = h('button', { type: 'button', class: 'btn btn-secondary' }, text);
+                let armed = false;
+                b.addEventListener('click', () => {
+                    // Timed gifts left out are funded only while the time is still far enough away, like the others.
+                    if (gate !== null && !gate.ok()) return;
+                    if (topOpened && !armed) {
+                        armed = true;
+                        ask.hidden = false;
+                        b.textContent = t('batch.fund.sure');
+                        return;
+                    }
+                    armed = false;
+                    b.textContent = text;
+                    ask.hidden = true;
+                    topOpened = true;
+                    openOut(url());
+                });
+                return b;
+            };
+            pay.topUpHost.replaceChildren(
+                h('p', { class: 'warning' }, t(offer.kind === 'paid' ? 'batch.topup.paid' : 'batch.topup.body', { n: missing.length })),
+                h('div', { class: 'btn-row btn-row--equal' }, topBtn(t('created.fund.web'), () => more.web), topBtn(t('created.fund.app'), () => appRoad(more))),
+                ask,
+            );
+            pay.topUpHost.hidden = false;
         }
-        if (topUpHost.dataset.sig === missing.map(g => placeOfGift(g).address).join(',')) return;
-        topUpHost.dataset.sig = missing.map(g => placeOfGift(g).address).join(',');
         // The gifts left out are funded by a request of their own: each is watched, so its arrival is seen at once.
-        watchMissing(missing);
-        const more = fundAll(missing);
-        // The same care as the main request: once a wallet was opened with it, a second opening is asked about first.
-        let topOpened = false;
-        const ask = h('p', { class: 'warning', hidden: true }, t('batch.fund.again'));
-        const topBtn = (text: string, url: () => string): HTMLButtonElement => {
-            const b = h('button', { type: 'button', class: 'btn btn-secondary' }, text);
-            let armed = false;
-            b.addEventListener('click', () => {
-                // Timed gifts left out are funded only while the time is still far enough away, like the others.
-                if (gate !== null && !gate.ok()) return;
-                if (topOpened && !armed) {
-                    armed = true;
-                    ask.hidden = false;
-                    b.textContent = t('batch.fund.sure');
-                    return;
-                }
-                armed = false;
-                b.textContent = text;
-                ask.hidden = true;
-                topOpened = true;
-                openOut(url());
-            });
-            return b;
-        };
-        topUpHost.replaceChildren(
-            h('p', { class: 'warning' }, t(offer.kind === 'paid' ? 'batch.topup.paid' : 'batch.topup.body', { n: missing.length })),
-            h('div', { class: 'btn-row btn-row--equal' }, topBtn(t('created.fund.web'), () => more.web), topBtn(t('created.fund.app'), () => appRoad(more))),
-            ask,
-        );
-        topUpHost.hidden = false;
+        const sig = left.map(g => placeOfGift(g).address).join(',');
+        if (sig !== watchedSig) watchMissing(left);
     }
 
     let unwatchMissing: (() => void)[] = [];
+    let watchedSig = '';
     function watchMissing(missing: readonly BatchGift[]): void {
         for (const u of unwatchMissing) u();
         unwatchMissing = [];
-        for (const g of missing) {
-            try {
-                unwatchMissing.push(ctx.chain.watch(placeOfGift(g).address, () => void refresh()));
-            } catch {
-                /* the timer still asks */
-            }
+        watchedSig = missing.map(g => placeOfGift(g).address).join(',');
+        if (missing.length === 0) return;
+        try {
+            // One payment: a watch for each, as ever. More: one socket for all of them.
+            if (!many) for (const g of missing) unwatchMissing.push(ctx.chain.watch(placeOfGift(g).address, () => void refresh()));
+            else unwatchMissing.push(ctx.chain.watch(missing.map(g => placeOfGift(g).address), () => void refresh()));
+        } catch {
+            /* the timer still asks */
         }
     }
 
@@ -576,13 +698,15 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         paintTok();
         status.className = 'status ' + (all ? 'status--ok' : 'status--waiting');
         statusText.textContent = k === 0 ? t('batch.status.waiting') : t(all ? 'batch.status.all' : 'batch.status.some', { k, n });
-        // Funded: the request is not to be sent again.
-        if (k > 0) {
-            fundBtns.forEach(b => (b.disabled = true));
-            fundHint.hidden = false;
-            fundHint.textContent = t(all ? 'batch.fund.done' : 'batch.fund.partial');
-            openAsk.hidden = true;
-            qrHost.replaceChildren();
+        // Funded: the request is not to be sent again. (More than one payment: each payment for itself.)
+        for (const pay of pays) {
+            const got = fundedIn(pay);
+            if (got === 0) continue;
+            pay.fundBtns.forEach(b => (b.disabled = true));
+            pay.fundHint.hidden = false;
+            pay.fundHint.textContent = t(got === pay.idx.length ? (many ? 'batch.pay.done' : 'batch.fund.done') : 'batch.fund.partial');
+            pay.openAsk.hidden = true;
+            pay.qrHost.replaceChildren();
         }
         paintTopUp();
         gate?.refresh();
@@ -610,8 +734,34 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
 
     let disposed = false;
     let reading = false;
-    let stampAsked = false;
     let again = false;
+    /**
+     * Whether a gift is worth a read this round. One payment: every gift, every round, as ever. More: until every gift
+     * holds what was meant for it, only the gifts not yet seen with it (a gift once funded stays counted as funded);
+     * then every gift, at the slow pace, to see who has taken theirs.
+     */
+    const worthReading = (i: number): boolean => !many || ready() || fullRound || states[i] === null || !seenFunded[i] || ((tokenOnly || anyTokSent()) && !seenToken[i]);
+    /** Rounds so far: every fourth reads every gift, so that one taken (or emptied) before the rest are funded is seen. */
+    let rounds = 0;
+    let fullRound = false;
+    /** Read one gift; false when it could not be read. */
+    async function readOne(i: number): Promise<boolean> {
+        try {
+            const s = await ctx.chain.read(named![i]!.address);
+            if (disposed) return true;
+            states[i] = s;
+            if (s.kind === 'funded' || s.kind === 'taken') {
+                seenFunded[i] = true;
+                record(i);
+            }
+            if (s.hasToken) seenToken[i] = true;
+            return true;
+        } catch {
+            // Not known now: an old answer must not stand for "still empty".
+            states[i] = null;
+            return false;
+        }
+    }
     async function refresh(): Promise<void> {
         if (disposed) return;
         if (reading) {
@@ -620,45 +770,47 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
             return;
         }
         reading = true;
-        const fundedAtStart = fundedCount() > 0;
+        const fundedAtStart = pays.map(p => fundedIn(p) > 0);
         let clean = true;
         try {
-            // One after another: nine questions at once is nine connections on a phone.
-            for (let i = 0; i < n; i++) {
-                if (disposed) return;
-                try {
-                    const s = await ctx.chain.read(named![i]!.address);
-                    states[i] = s;
-                    if (s.kind === 'funded' || s.kind === 'taken') {
-                        seenFunded[i] = true;
-                        record(i);
-                    }
-                    if (s.hasToken) seenToken[i] = true;
-                } catch {
-                    // Not known now: an old answer must not stand for "still empty".
-                    states[i] = null;
-                    clean = false;
+            if (!many) {
+                // One after another: nine questions at once is nine connections on a phone.
+                for (let i = 0; i < n; i++) {
+                    if (disposed) return;
+                    if (!(await readOne(i))) clean = false;
                 }
+            } else {
+                // Up to 45: three at a time, and only what is still worth asking.
+                fullRound = rounds++ % 4 === 3;
+                const todo = batch!.gifts.map((_, i) => i).filter(worthReading);
+                let at = 0;
+                const worker = async (): Promise<void> => {
+                    while (at < todo.length && !disposed) if (!(await readOne(todo[at++]!))) clean = false;
+                };
+                await Promise.all([worker(), worker(), worker()]);
             }
             if (disposed) return;
-            if (fundedCount() === 0) settled = false;
-            else if (clean && fundedAtStart && !again) settled = true;
+            pays.forEach((pay, p) => {
+                if (fundedIn(pay) === 0) pay.settled = false;
+                else if (clean && fundedAtStart[p] && !again) pay.settled = true;
+            });
             paint();
             // The first paint that knows what the chain holds: a batch found funded already (a reload, a change of
             // language) shows its last step where it stands; only funding that arrives while the screen is open
             // brings it into view.
             firstPaint = false;
             // Funding was first seen in this very round: one more round, soon, settles what (if anything) was left out.
-            if (!settled && fundedCount() > 0 && fundedCount() < n && !again) setTimeout(() => void refresh(), 1500);
-            // A paid wrapper: say once whether the one payment is seen (read from the first gift's coins).
-            const first = states[0];
-            if (!stampAsked && offer.kind === 'paid' && def && first && first.kind === 'funded') {
-                stampAsked = true;
-                const e = await entitlement({ chain: ctx.chain, coins: first.coins, wrapper: def.id, place: named![0]!, offer, budgetMs: 8000 }).catch(() => 'unknown' as const);
+            if (pays.some(p => !p.settled && fundedIn(p) > 0 && fundedIn(p) < p.idx.length) && !again) setTimeout(() => void refresh(), 1500);
+            // A paid wrapper: say once for each payment whether its price is seen (read from its first gift's coins).
+            for (const pay of pays) {
+                const first = states[pay.idx[0]!];
+                if (pay.stampAsked || offer.kind !== 'paid' || !def || !first || first.kind !== 'funded') continue;
+                pay.stampAsked = true;
+                const e = await entitlement({ chain: ctx.chain, coins: first.coins, wrapper: def.id, place: named![pay.idx[0]!]!, offer, budgetMs: 8000 }).catch(() => 'unknown' as const);
                 if (disposed) return;
-                if (e === 'unknown') stampAsked = false;
-                stampNote.hidden = e === 'unknown';
-                stampNote.textContent = e === 'paid' || e === 'owned' ? t('created.stamp.paid') : e === 'unpaid' ? t('batch.stamp.unpaid') : '';
+                if (e === 'unknown') pay.stampAsked = false;
+                pay.stampNote.hidden = e === 'unknown';
+                pay.stampNote.textContent = e === 'paid' || e === 'owned' ? t('created.stamp.paid') : e === 'unpaid' ? t('batch.stamp.unpaid') : '';
             }
         } finally {
             reading = false;
@@ -670,8 +822,9 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
     }
     let unwatch: () => void = () => {};
     try {
-        // One request funds all of them, so the first gift's address tells of the whole batch.
-        unwatch = ctx.chain.watch(named![0]!.address, () => void refresh());
+        // One request funds all the gifts of a payment, so its first gift's address tells of the whole payment. More than
+        // one payment: one socket for the first address of each.
+        unwatch = ctx.chain.watch(many ? pays.map(p => named![p.idx[0]!]!.address) : named![0]!.address, () => void refresh());
     } catch {
         /* the list then updates on the timer only */
     }
@@ -684,7 +837,7 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
         clearTimeout(timer);
         if (disposed || document.hidden) return;
         // A token on its way to the gifts is waited for at the usual pace: only the first gift is watched live.
-        const tokenDue = batch!.tokenSent !== undefined && !states.every(s => s !== null && s !== undefined && (s.hasToken || s.kind === 'taken'));
+        const tokenDue = anyTokSent() && !states.every(s => s !== null && s !== undefined && (s.hasToken || s.kind === 'taken'));
         // Token-only gifts are waited on the same way until each holds its token, whoever sends it and from where.
         const calm = ready() && !tokenDue;
         // Each calm wait that ran its course makes the next one longer; anything else starts over.
@@ -744,25 +897,18 @@ export function mountCreatedBatch(root: HTMLElement, ctx: Ctx): Dispose {
                 plate: plate(card, def, { tag: t('created.preview') }),
                 body: [
                     amountBlock({ text: formatXec(total, lang), label: t('batch.total.label'), size: 'small' }),
-                    offer.kind === 'paid' ? h('p', { class: 'note' }, t('batch.total.price', { gifts: formatXec(giftSum, lang), price: formatXec(offer.sats, lang) })) : null,
+                    // A paid wrapper: its price once for each payment, said in figures (more than nine gifts: k payments, k prices).
+                    offer.kind === 'paid'
+                        ? h('p', { class: 'note' }, many ? t('batch.total.price.per', { gifts: formatXec(giftSum, lang), price: formatXec(offer.sats, lang), k: sizes.length, all: formatXec(price * BigInt(sizes.length), lang) }) : t('batch.total.price', { gifts: formatXec(giftSum, lang), price: formatXec(offer.sats, lang) }))
+                        : null,
                     gate?.note,
-                    h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), stampNote, twoKinds, tokenNext),
+                    h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), many ? null : pays[0]!.stampNote, twoKinds, tokenNext),
                     stepRow(1, t(one ? 'created.step1.title' : 'batch.step1.title'), ...saveStep, riddleNote),
                     stepRow(
                         2,
-                        t('batch.step2.title'),
-                        h('p', null, t('batch.step2.body', { n, total: formatXec(total, lang) })),
-                        keepOpen,
-                        gate?.warn,
-                        webBtn,
-                        fundHint,
-                        h('div', { class: 'btn-row btn-row--equal' }, appBtn, qrBtn),
-                        openAsk,
-                        skip,
-                        skipAsk,
-                        qrHost,
-                        demoBtn,
-                        topUpHost,
+                        t(many ? 'batch.step2.title.per' : 'batch.step2.title', { k: sizes.length }),
+                        ...(many ? [h('p', null, t('batch.step2.body.per', { n, k: sizes.length, total: formatXec(total, lang) })), keepOpen, gate?.warn ?? null, h('p', { class: 'warning' }, t('batch.pay.once')), h('p', { class: 'warning batch-pay-lost' }, t('batch.pay.lost'))] : []),
+                        ...pays.flatMap(p => p.el),
                         recoveryFold(),
                     ),
                     tokStep,

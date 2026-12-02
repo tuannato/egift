@@ -2,7 +2,7 @@ import { applyTheme } from '../theme';
 import type { WrapperDef } from '../../stage';
 import type { Recipe, RecipeFace } from '../../core';
 import { coversFee, oneLinkPref, setCoversFee, setShowAmountPref, showAmountPref } from '../prefs';
-import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
+import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, paymentSizes, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
 import { WRAPPERS, offerOf, wrapperById, inLang } from '../../wrappers';
 import { thumbUrl } from '../../wrappers/artUrl';
 import { ACCENTS, COLOURWAYS, accentFor, colourwaysOf, dressed } from '../../wrappers/looks';
@@ -260,7 +260,18 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         h('p', { class: 'warning danger' }, t('create.riddle.forget')),
     );
     riddleFields.hidden = !draft.riddleOn;
+    /** More rows than a riddle may have: the riddle is refused, with the reason and the rows to remove. */
+    const tooManyForRiddle = (): number => (people.active() ? Math.max(0, people.rows().length - REQUEST_MAX) : 0);
+    const riddleCap = h('p', { class: 'field-msg field-msg--bad riddle-cap', role: 'alert', hidden: true });
     riddleBox.addEventListener('change', () => {
+        if (riddleBox.checked && tooManyForRiddle() > 0) {
+            riddleBox.checked = false;
+            riddleCap.textContent = t('people.riddle.remove', { max: REQUEST_MAX, k: tooManyForRiddle() });
+            riddleCap.hidden = false;
+            people.focusLast();
+            return;
+        }
+        riddleCap.hidden = true;
         draft.riddleOn = riddleBox.checked;
         riddleFields.hidden = !draft.riddleOn;
         validate();
@@ -298,7 +309,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         people.clear();
         validate();
         peopleBtn.focus();
-    }, people.el);
+    }, people.el, riddleCap);
     const tokenOnlyRow = h('div', { class: 'opt-row' }, tokenOnlyBtn);
     const tokenPanel = optPanel(
         'token',
@@ -396,6 +407,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     });
     const riddleBtn = optButton('riddle', t('create.riddle.toggle'), () => {
         if (!riddleBox.checked) riddleBox.click();
+        // Refused (more than nine rows): the reason stands under the buttons and the caret is in the rows.
+        if (!riddleBox.checked) return;
         reveal(riddlePanel, question);
     });
     const amountBeat = h('div', { class: 'beat' }, amountField, chips, amountMsg, feeNote, feeRow);
@@ -618,7 +631,10 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         if (draft.riddleOn && noShared && own.some(a => a !== '')) own.forEach((a, i) => (a === '' ? badAnswers.add(i) : undefined));
         const allOwn = several && own.every(a => a !== '');
         const sharedOk = same || (allOwn && noShared);
-        const riddleOk = !draft.riddleOn || (qBytes > 0 && !qOver && sharedOk);
+        // A riddle holds at most nine gifts (the rows cannot grow past that while it is on; this is the last word on it).
+        const riddleRows = draft.riddleOn && multi && people.rows().length > REQUEST_MAX;
+        if (!riddleRows || tooManyForRiddle() === 0) riddleCap.hidden = true;
+        const riddleOk = !draft.riddleOn || (qBytes > 0 && !qOver && sharedOk && !riddleRows);
         answerLabel.textContent = t(several ? 'create.riddle.a.shared' : 'create.riddle.a.label');
         answer2Label.textContent = t(several ? 'create.riddle.a2.shared' : 'create.riddle.a2.label');
         people.sync({ riddleOn: draft.riddleOn, working, badAmounts, badAnswers, tried, shared: answer.value });
@@ -658,6 +674,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             }
             if (!wishOk) return { text: t('create.need.wish'), field: () => wish };
             if (riddleOk) return opensAt === null ? { text: timed?.state().why ?? t('create.timed.checking'), field: () => timed?.field ?? null } : null;
+            if (riddleRows) return { text: t('people.riddle.remove', { max: REQUEST_MAX, k: people.rows().length - REQUEST_MAX }), field: () => people.field('amount', people.rows().length - 1) };
             if (qBytes === 0 || qOver) return { text: t(qOver ? 'create.need.question.long' : 'create.need.question'), field: () => question };
             const lacks = Math.min(...badAnswers);
             if (badAnswers.size > 0) return { text: t('people.need.answer', { n: lacks + 1 }), field: () => people.field('answer', lacks) };
@@ -671,7 +688,16 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const chosen = wrapperById(draft.wrapper);
         const offer = chosen ? offerOf(chosen) : ({ kind: 'free' } as const);
         priceNote.hidden = offer.kind !== 'paid';
-        priceNote.textContent = offer.kind !== 'paid' ? '' : several ? t('people.price.once', { price: formatXec(offer.sats, lang) }) : t('create.price', { price: formatXec(offer.sats, lang) });
+        // More than nine gifts are funded in several payments, and a paid wrapper is paid in each: said in figures.
+        const payCount = several ? paymentSizes(people.rows().length).length : 1;
+        priceNote.textContent =
+            offer.kind !== 'paid'
+                ? ''
+                : payCount > 1
+                  ? t('people.price.per', { price: formatXec(offer.sats, lang), k: payCount, all: formatXec(offer.sats * BigInt(payCount), lang) })
+                  : several
+                    ? t('people.price.once', { price: formatXec(offer.sats, lang) })
+                    : t('create.price', { price: formatXec(offer.sats, lang) });
         priceChip.textContent = chosen ? priceOf(chosen) : '';
         priceChip.hidden = !chosen;
         // The folded picker's one line follows the choice, however it was made (a case, an arrow, a swipe of the stage).
@@ -1204,6 +1230,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const riddle = draft.riddleOn ? question.value.trim() : undefined;
             const recipe = formatRecipe(parseRecipe(draft.recipe));
             const one = people.one();
+            // A riddle holds at most nine gifts, and a package at most 45: never made otherwise, whatever the form said.
+            if (typed.length > GIFTS_MAX || (riddle !== undefined && typed.length > REQUEST_MAX)) throw new Error('Too many gifts');
             // One link with no riddle: whoever opens it takes the next gift in line. The line is drawn by chance here,
             // once, so which gift comes first is luck and not the order the giver happened to type them in.
             const open = one && riddle === undefined;
@@ -1250,7 +1278,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 // One link for all carries no address: there are several.
                 // Locked, and unless the giver hides it, the link names where every gift is, so that a page can say how
                 // many are left. (With no riddle the link itself gives every gift's key: it has no need to name them.)
-                ...(one ? { link: encodeLink({ ...common, secret: shared!, many: true, ...(open || draft.riddleHide ? {} : { spots: gifts.map(g => g.place.hash) }) }, location.origin) } : {}),
+                // More than nine behind one link with no riddle: the link says how many (tag 0x04), and only then.
+                ...(one ? { link: encodeLink({ ...common, secret: shared!, many: true, ...(open || draft.riddleHide ? {} : { spots: gifts.map(g => g.place.hash) }), ...(open && gifts.length > REQUEST_MAX ? { count: gifts.length } : {}) }, location.origin) } : {}),
                 wrapper,
                 ...(recipe !== undefined ? { recipe } : {}),
                 ...(text !== '' ? { wish: text } : {}),
@@ -1352,6 +1381,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 one ? h('p', { class: 'warning' }, t(draft.riddleOn ? 'people.one.lock' : 'people.one.warn')) : null,
                 one && draft.riddleOn && people.rows().some((_, i) => sameAs(i) > 1) ? h('p', { class: 'warning' }, t('people.one.same')) : null,
                 one && !draft.riddleOn ? h('p', { class: 'note' }, t('people.one.open')) : null,
+                // More than nine: how many payments, and a paid wrapper's price in each of them.
+                ...payLines(rowSats.length),
                 draft.tokenOnly ? h('p', { class: 'note' }, t('create.tokenonly.note', { min: formatXec(FLOOR_SATS, lang) })) : null,
                 ...timedLines(),
                 ...shownLines(),
@@ -1363,6 +1394,18 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         );
         form.classList.add('is-confirming');
         (anyOwn ? wrote : hold).focus();
+    }
+
+    /** More than nine gifts, read back: they are funded in several payments, and a paid wrapper is paid in each. */
+    function payLines(n: number): HTMLElement[] {
+        const k = paymentSizes(n).length;
+        if (k < 2) return [];
+        const chosen = wrapperById(draft.wrapper);
+        const offer = chosen ? offerOf(chosen) : ({ kind: 'free' } as const);
+        return [
+            h('p', { class: 'note' }, t('people.pays', { n, k })),
+            ...(offer.kind === 'paid' ? [h('p', { class: 'note' }, t('people.price.per', { price: formatXec(offer.sats, lang), k, all: formatXec(offer.sats * BigInt(k), lang) }))] : []),
+        ];
     }
 
     /** The time of a timed gift, read back before the press: the two lines every screen says, and about which block. */

@@ -1,4 +1,4 @@
-import { BATCH_MAX, FLOOR_SATS, cryptoRandom, formatXec, normaliseAnswer, parseXec, splitEven, splitRandom } from '../core';
+import { FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, cryptoRandom, paymentSizes, formatXec, normaliseAnswer, parseXec, splitEven, splitRandom } from '../core';
 import { getLang, t } from '../i18n';
 import { h } from './dom';
 import { draft } from './draft';
@@ -32,6 +32,8 @@ export interface PeopleBlock {
     open(): void;
     /** Empty the table and close it: the gift is one gift again. */
     clear(): void;
+    /** Put the caret in the last row (where rows are removed from, when there are too many for a riddle). */
+    focusLast(): void;
     /** Draw the rows again from what is kept (after something outside emptied a field of theirs). */
     redraw(): void;
     /** Hold every row at this amount (a gift that is only a token), or let the rows go again with what they held before. */
@@ -106,7 +108,14 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         totalMsg,
     );
 
-    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, totalBlock, h('p', { class: 'note people-lead' }, t('people.lead', { max: BATCH_MAX })), list, add, oneOpen, oneStatus, sameWarn);
+    // How many rows there may be: up to 45 gifts, and nine with a riddle (said under the button when that is why it is off).
+    const lead = h('p', { class: 'note people-lead' }, t('people.lead', { max: GIFTS_MAX }));
+    const capNote = h('p', { class: 'note people-cap-note', hidden: true }, t('people.riddle.max', { max: REQUEST_MAX }));
+    // More than nine: funded in several payments of up to nine, said as soon as it is so.
+    const paysNote = h('p', { class: 'note people-pays', hidden: true });
+    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, totalBlock, lead, list, add, capNote, paysNote, oneOpen, oneStatus, sameWarn);
+    /** The most rows: nine with a riddle, else 45. */
+    const most = (): number => (riddleOn ? REQUEST_MAX : GIFTS_MAX);
     const mark = h('span', { class: 'people-mark', 'aria-hidden': 'true' }, draft.peopleOpen ? '−' : '+');
     const toggle = h(
         'button',
@@ -201,7 +210,13 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     }
     function paintState(bad: ReadonlySet<number> = new Set(), badAnswers: ReadonlySet<number> = new Set()): void {
         const n = draft.people.length;
-        add.disabled = working || n >= BATCH_MAX;
+        add.disabled = working || n >= most();
+        lead.textContent = t('people.lead', { max: most() });
+        // Off because of the riddle (not because 45 is the most there is): said why, under the button.
+        capNote.hidden = !(riddleOn && n >= REQUEST_MAX);
+        const k = paymentSizes(n).length;
+        paysNote.hidden = k < 2;
+        if (k >= 2) paysNote.textContent = t('people.pays', { n, k });
         // One link for all is a choice about several gifts: one row is one gift with its one link.
         const one = draft.oneLink && n >= 2;
         mode.hidden = n < 2;
@@ -297,7 +312,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         if (draft.peopleOpen) (list.querySelector('.people-name') as HTMLInputElement | null)?.focus();
     });
     add.addEventListener('click', () => {
-        if (draft.people.length >= BATCH_MAX) return;
+        if (draft.people.length >= most()) return;
         // Still an untouched split: the same total is shared out again, the same way, with the new row in it.
         // Once a row was typed by hand, a new row comes empty and the total follows the rows.
         const was = sum();
@@ -318,6 +333,9 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         el,
         active: () => draft.peopleOpen && draft.people.length > 0,
         rows: () => draft.people,
+        focusLast() {
+            rowParts[rowParts.length - 1]?.name.focus();
+        },
         one: () => draft.peopleOpen && draft.oneLink && draft.people.length >= 2,
         open() {
             if (!draft.peopleOpen) toggle.click();

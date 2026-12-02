@@ -97,6 +97,25 @@ describe('the recovery tool, against the fixed vectors', () => {
         expect(locked.found.filter(f => namedByLink(locked.link, f)).map(f => f.place.address)).toEqual(before.riddle.keys.map(k => k.address));
     }, 60000);
 
+    it('a link of more than nine gifts lists exactly the places its count says (timed: each with its plain address); one without a count, nine', async () => {
+        for (const n of [10, 12, 45]) {
+            const link = encodeLink({ version: 1, secret: s0, wrapper: 'snowbox', many: true, count: n }, 'https://egift.cash');
+            const found = await gifts(link);
+            expect(found.length).toBe(n);
+            expect(found.map(f => f.index)).toEqual(Array.from({ length: n }, (_, i) => i));
+            expect(found.map(f => f.place.address)).toEqual(Array.from({ length: n }, (_, i) => plainPlace(deriveKey(s0, i)).address));
+            // The first three are the very addresses the nine-gift link of the same secret names.
+            expect(found.slice(0, 3).map(f => f.place.address)).toEqual(before.keys[0]!.map(k => k.address));
+            const timed = await gifts(encodeLink({ version: 1, secret: s0, wrapper: 'snowbox', many: true, count: n, opensAt: T_2027 }, 'https://egift.cash'));
+            expect(timed.length).toBe(2 * n);
+            expect(timed.filter(f => f.kind === 'timed').map(f => f.place.address)).toEqual(Array.from({ length: n }, (_, i) => lockedPlace(deriveKey(s0, i), T_2027).address));
+        }
+        expect((await gifts(before.links.manyOpen)).length).toBe(9);
+        // A count this tool does not know is a newer page's link: said so, never read as far as it goes.
+        const b64 = (b: Uint8Array): string => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        expect((await findGifts(`https://egift.cash/#1.96.${b64(s0)}.snowbox.${b64(Uint8Array.from([4, 1, 46]))}`)).kind).toBe('newer');
+    }, 60000);
+
     it('never to a place of the same link: the timed address when the plain one is swept, the reverse, and another gift of a shared link', async () => {
         const found = await gifts(TIMED);
         const code = (run: () => unknown): string => {

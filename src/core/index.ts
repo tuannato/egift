@@ -3,9 +3,9 @@
  * deeper. Each function is specified where it is implemented.
  */
 export * from './types';
-export { FLOOR_SATS, CAP_SATS, CONFIRM_SATS, DUST_SATS, FEE_PER_KB, WISH_MAX_BYTES, RIDDLE_MAX_BYTES, RIDDLE_ROUNDS, DEFAULT_WRAPPER, MAX_SWEEP_INPUTS, MAX_TOKEN_INPUTS, LOCK_MIN_TIME, LOCK_MAX_TIME, isLockTime } from './limits';
+export { FLOOR_SATS, CAP_SATS, CONFIRM_SATS, DUST_SATS, FEE_PER_KB, WISH_MAX_BYTES, RIDDLE_MAX_BYTES, RIDDLE_ROUNDS, DEFAULT_WRAPPER, MAX_SWEEP_INPUTS, MAX_TOKEN_INPUTS, LOCK_MIN_TIME, LOCK_MAX_TIME, isLockTime, GIFTS_MAX, REQUEST_MAX, paymentSizes } from './limits';
 export { TIMED_GIFTS, timedGifts, setTimedGiftsForTests } from './gate';
-export { newSecret, encodeLink, decodeFragment, readFragment, wishBytes, riddleBytes, type LinkReading } from './link';
+export { newSecret, encodeLink, decodeFragment, readFragment, wishBytes, riddleBytes, giftsOf, type LinkReading } from './link';
 export { parseRecipe, formatRecipe, type Recipe, type RecipeFace } from './recipe';
 export { deriveKey } from './keys';
 export { plainPlace, lockedPlace, placeOf, placeOfHash, samePlace, isSoundPlace, isOpen, blocksNeeded, opensAroundBlock } from './lock';

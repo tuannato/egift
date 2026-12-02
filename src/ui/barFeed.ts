@@ -92,7 +92,9 @@ export function giftBar(link: PackageLink, states: readonly (PackageState | null
 export function barRows(link: PackageLink, places: readonly Place[], states: readonly (PackageState | null)[], seen: ReadonlyMap<string, bigint> = new Map()): BarRow[] | null {
     if (link.many !== true || places.length !== states.length) return null;
     const shows = link.showAmount === true;
-    const named = link.spots !== undefined;
+    // A link that names its gifts, or says how many it holds: every place is a gift, read or not (a list of a fixed
+    // length, even while a large link is still being read).
+    const named = link.spots !== undefined || link.count !== undefined;
     let lastKnown = -1;
     states.forEach((s, i) => {
         if (s !== null && ((s.kind === 'funded' && s.xecSats >= FLOOR_SATS) || s.kind === 'taken')) lastKnown = i;

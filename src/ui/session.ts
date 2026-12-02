@@ -98,6 +98,13 @@ export interface MadeBatch {
     opened: boolean;
     /** The token request a wallet was last opened with (token id and quantity), so the same one is asked about before it is sent again. */
     tokenSent?: string;
+    /**
+     * More than nine gifts are funded by several payments (`paymentSizes`): which of them a wallet was opened with, by
+     * their order. (One payment uses `opened`.)
+     */
+    openedPays?: boolean[];
+    /** The same for each payment's token request. (One payment uses `tokenSent`.) */
+    tokenSentPays?: (string | undefined)[];
 }
 
 let batch: MadeBatch | null = null;

@@ -108,10 +108,12 @@ describe('several people on the create step', () => {
         expect(app.root.textContent).toContain(t('people.need.floor', { n: 2, min: '10' }));
         type(all<HTMLInputElement>('.people-amount')[1]!, '60');
         expect($<HTMLButtonElement>('button[type=submit]').disabled).toBe(false);
-        // Nine at most.
-        for (let i = 0; i < 12; i++) $<HTMLButtonElement>('.people-add').click();
-        expect(all('.people-row').length).toBe(9);
+        // 45 at most without a riddle (owner, 2 Dec 2026; nine before), funded in payments of up to nine.
+        for (let i = 0; i < 50; i++) $<HTMLButtonElement>('.people-add').click();
+        expect(all('.people-row').length).toBe(45);
         expect($<HTMLButtonElement>('.people-add').disabled).toBe(true);
+        expect($('.people-lead').textContent).toBe(t('people.lead', { max: 45 }));
+        expect($('.people-pays').textContent).toBe(t('people.pays', { n: 45, k: 5 }));
         expect(newSecret).not.toHaveBeenCalled();
         expect(getBatch()).toBeNull();
     });

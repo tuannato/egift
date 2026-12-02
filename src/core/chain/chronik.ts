@@ -124,6 +124,13 @@ const WATCH_BEAT_MS = 25_000;
 const STALE_SOCKET_MS = 30_000;
 /** After a message at a watched address, read again this long after it. */
 const FOLLOW_UPS_MS: readonly number[] = [800, 2000, 5000, 12000];
+/**
+ * The same for a watch over more than nine addresses (a link of more than nine gifts): two follow-ups, not four. Every
+ * message there is a read of every place not known taken, by every receiver who has the link open.
+ */
+const FOLLOW_UPS_MANY_MS: readonly number[] = [2000, 8000];
+/** More addresses than this on one watch are a large shared link (`FOLLOW_UPS_MANY_MS`). */
+const WATCH_MANY = 9;
 /** After a broadcast, ask about the tx this long after it, before settling into the slower recheck. */
 const EARLY_CHECKS_MS: readonly number[] = [1000, 2000, 3000, 4500, 6500, 9000, 12000];
 
@@ -731,7 +738,7 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
         const changed = (): void => {
             if (closed) return;
             followUps.forEach(clearTimeout);
-            followUps = FOLLOW_UPS_MS.map(ms => setTimeout(() => call(), ms));
+            followUps = (addrs.length > WATCH_MANY ? FOLLOW_UPS_MANY_MS : FOLLOW_UPS_MS).map(ms => setTimeout(() => call(), ms));
             call();
         };
         /** Open a socket for the address, in place of the one before (if any). Only the newest one is listened to. */

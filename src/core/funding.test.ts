@@ -72,6 +72,27 @@ describe('fundingPlaces: where the written link says the gifts are', () => {
         }
     });
 
+    it("one link for more than nine gifts: funded only when the link's count is the number of keys, never more keys than a link says", async () => {
+        for (const n of [10, 12, 19, 45]) {
+            const keys = Array.from({ length: n }, (_, i) => deriveKey(SECRET, i));
+            for (const time of [{}, { opensAt: T }]) {
+                const link = encodeLink({ ...base, many: true, count: n, ...time }, ORIGIN);
+                const named = fundingPlaces(link, keys);
+                expect(named?.length, `${n}`).toBe(n);
+                expect(sameFunding(named, keys.map(k => placeOf({ ...time }, k)))).toBe(true);
+                // One key fewer or one more than the count: the receiver would look at other places than the ones funded.
+                expect(fundingPlaces(link, keys.slice(0, n - 1))).toBeNull();
+                expect(fundingPlaces(link, [...keys, deriveKey(SECRET, n)])).toBeNull();
+            }
+            // The same keys behind a link with no count: its readers look at nine places, so more than nine are refused.
+            expect(fundingPlaces(encodeLink({ ...base, many: true }, ORIGIN), keys)).toBeNull();
+        }
+        // A link with no count still funds two to nine, as before; a count of twelve does not fund nine.
+        const nine = Array.from({ length: 9 }, (_, i) => deriveKey(SECRET, i));
+        expect(fundingPlaces(encodeLink({ ...base, many: true }, ORIGIN), nine)?.length).toBe(9);
+        expect(fundingPlaces(encodeLink({ ...base, many: true, count: 12 }, ORIGIN), nine)).toBeNull();
+    });
+
     it('several gifts with a link each: each link names its own gift', async () => {
         const secrets = [1, 2, 3].map(i => new Uint8Array(16).fill(i));
         const gifts = secrets.map(secret => {

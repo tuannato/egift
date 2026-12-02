@@ -1,6 +1,6 @@
 import { timedGifts } from './gate';
 import { deriveKey, getEcc } from './keys';
-import { decodeFragment } from './link';
+import { decodeFragment, giftsOf } from './link';
 import { isSoundPlace, placeOf, samePlace } from './lock';
 import { BATCH_MAX } from './stamp';
 import type { PackageKey, Place } from './types';
@@ -31,7 +31,8 @@ function soundKey(k: PackageKey): boolean {
  * Where the gifts of a written link are: the link string decoded again, and each gift's place made from what the
  * decoded link says (its lock time above all) and that gift's key.
  *
- * `keys`: the keys of the gifts behind the link, in their order (one, or two to nine for a link shared by several).
+ * `keys`: the keys of the gifts behind the link, in their order (one, or two to nine for a link shared by several; a
+ * shared link without a riddle that says its count, exactly that many: never more keys than the receiver will look at).
  * - A link with no riddle gives its keys itself. They are derived again from the decoded secret, and `keys` must be
  *   those very keys.
  * - A riddle link's keys come from the answer, which is nowhere, so the given keys are used; where the link names
@@ -50,7 +51,8 @@ export function fundingPlaces(link: string, keys: readonly PackageKey[], secret?
         // (for a riddle link, whose keys cannot be derived again here) the receiver would look somewhere else.
         if (secret !== undefined && !sameBytes(secret, decoded.secret)) return null;
         if (decoded.opensAt !== undefined && !timedGifts()) return null;
-        if (decoded.many === true ? keys.length < 2 || keys.length > BATCH_MAX : keys.length !== 1) return null;
+        // A link with a count holds exactly that many gifts; one without holds two to nine, and its readers look at nine.
+        if (decoded.many === true ? keys.length < 2 || (decoded.count !== undefined ? keys.length !== giftsOf(decoded) : keys.length > BATCH_MAX) : keys.length !== 1) return null;
         let places: Place[];
         if (decoded.riddle === undefined) {
             const own = keys.map((_, i) => deriveKey(decoded.secret, i));

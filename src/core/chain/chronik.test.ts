@@ -448,6 +448,35 @@ describe('watch', () => {
         }
     });
 
+    it('a watch over more than nine addresses (a link of up to 45 gifts) is one socket with every address, and two follow-ups, not four', async () => {
+        vi.useFakeTimers();
+        try {
+            const f = fake();
+            const many = Array.from({ length: 45 }, (_, i) => plainGift(new Uint8Array(16).fill(3), i).address);
+            let n = 0;
+            const stop = f.chain.watch(many, () => n++);
+            await vi.advanceTimersByTimeAsync(5);
+            expect(f.sockets.length).toBe(1);
+            expect(f.sockets[0]!.subs).toEqual(many);
+            f.sockets[0]!.emit(txMsg(otherTxid, 'TX_FINALIZED'));
+            expect(n).toBe(1);
+            await vi.advanceTimersByTimeAsync(12000);
+            expect(n).toBe(3);
+            stop();
+            // Nine addresses keep the four follow-ups they always had.
+            const nine = many.slice(0, 9);
+            let m = 0;
+            const stop9 = f.chain.watch(nine, () => m++);
+            await vi.advanceTimersByTimeAsync(5);
+            f.sockets[1]!.emit(txMsg(otherTxid, 'TX_FINALIZED'));
+            await vi.advanceTimersByTimeAsync(12000);
+            expect(m).toBe(5);
+            stop9();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('a flood of messages is not a flood of reads, and a dead socket still gets a slow beat', async () => {
         vi.useFakeTimers();
         try {

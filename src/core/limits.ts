@@ -67,3 +67,27 @@ export const LOCK_MAX_TIME = 2_147_483_647;
 export function isLockTime(t: unknown): t is number {
     return typeof t === 'number' && Number.isInteger(t) && t >= LOCK_MIN_TIME && t <= LOCK_MAX_TIME && t % 60 === 0;
 }
+
+/**
+ * The most gifts one press makes (one package of several), when the package has no riddle. With a riddle the most is
+ * `REQUEST_MAX`: an answer's gifts are found by trying its slots one after another, and a link that names its gifts
+ * names at most nine.
+ */
+export const GIFTS_MAX = 45;
+
+/**
+ * The most gifts one payment funds: a paid wrapper's marker names at most nine packages (`stamp.ts`, `BATCH_MAX`), and a
+ * wallet's request is never longer than it was before larger packages came in. More gifts are funded by more payments.
+ */
+export const REQUEST_MAX = 9;
+
+/**
+ * How `n` gifts are shared out over payments: as few payments as `REQUEST_MAX` allows, as even as can be, the larger
+ * ones first (10 is 5 + 5, 19 is 7 + 6 + 6, 45 is five payments of 9). The sizes, in order; they add up to `n`.
+ */
+export function paymentSizes(n: number): number[] {
+    if (!Number.isInteger(n) || n < 1) return [];
+    const k = Math.ceil(n / REQUEST_MAX);
+    const base = Math.floor(n / k);
+    return Array.from({ length: k }, (_, i) => base + (i < n % k ? 1 : 0));
+}

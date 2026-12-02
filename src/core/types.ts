@@ -29,7 +29,7 @@ export interface PackageLink {
      * Never with a single spot: this one link holds several gifts, opened one at a time.
      * With a riddle, each right answer opens one of them, and the mark changes no key: it only lets the page say so
      * to whoever opens the link. Without a riddle the gifts are the keys the secret gives at index 0, 1, 2 …
-     * (`deriveKey(secret, index)`), two to nine of them: whoever has the link can open every one.
+     * (`deriveKey(secret, index)`), two to nine of them (more only with `count`): whoever has the link can open every one.
      */
     readonly many?: true;
     /**
@@ -61,6 +61,11 @@ export interface PackageLink {
      * amount, a token's name) before it is opened. It changes no key and no address: it is only the page's manner.
      */
     readonly showAmount?: true;
+    /**
+     * Only with `many`, no riddle and more than nine gifts: how many gifts the link holds, 10 to `GIFTS_MAX` (the keys at
+     * index 0 to count - 1). Absent from every link of nine gifts or fewer, which holds at most nine (`giftsOf`).
+     */
+    readonly count?: number;
 }
 
 /**

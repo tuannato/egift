@@ -115,6 +115,31 @@ describe('links are forever', () => {
         expect(placeOf(shownMany!, deriveKey(shownMany!.secret, 0)).address).toBe('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e');
     }, 30000);
 
+    // Links of more than nine gifts (tag 0x04 "count", 2 December 2026): one link for all, no riddle. Frozen here as
+    // they were first written: the same bytes must always name the same gifts, and the first nine of them are the very
+    // places the nine-gift link of the same secret names.
+    it('a link of 12 and of 45 gifts written in December 2026 still reads the same and names the same addresses', () => {
+        const nine = decodeFragment('#1.32.AAECAwQFBgcICQoLDA0ODw.snowbox')!;
+        const cases = [
+            ['#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BAEM', 12, 'ecash:qptszven57dndw4z8cxy725yml97uha3w5ey9630pz'],
+            ['#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BAEt', 45, 'ecash:qq765esv3nfsdeathjy4vw284xt5c2dj6s0ypxcyf5'],
+        ] as const;
+        for (const [frag, n, last] of cases) {
+            const link = decodeFragment(frag);
+            expect(link).not.toBeNull();
+            expect(link!.many).toBe(true);
+            expect(link!.count).toBe(n);
+            expect(encodeLink(link!, 'https://egift.cash')).toBe('https://egift.cash/snowbox/' + frag);
+            expect(placeOf(link!, deriveKey(link!.secret, 9)).address).toBe('ecash:qquge34fmlrg98yw6pc7kcyg9h29nu66huymxet902');
+            expect(placeOf(link!, deriveKey(link!.secret, n - 1)).address).toBe(last);
+            for (let i = 0; i < BATCH_MAX; i++) expect(placeOf(link!, deriveKey(link!.secret, i)).address).toBe(placeOf(nine, deriveKey(nine.secret, i)).address);
+        }
+        // Timed and showing its amount: the time comes first, then the mark, then the count.
+        const timed = decodeFragment('#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyAAwAEAS0')!;
+        expect([timed.opensAt, timed.showAmount, timed.count]).toEqual([1798761600, true, 45]);
+        expect(placeOf(timed, deriveKey(timed.secret, 44)).address).toBe('ecash:ppypp3rsvlr88kvlmxqxzwcyltal92juxq4xjm405n');
+    });
+
     // The shared accents, as they went out on 15 November 2026. A recipe names an accent by its place here
     // (`ca` the first): add new ones after the last line, never move one, never change a shade.
     it('the shared accents keep their places and their shades', () => {

@@ -2,7 +2,7 @@
  * Development-only helpers for `?demo`. Every use in the app is guarded by
  * `import.meta.env.DEV`, so none of this reaches a production build.
  */
-import { DEFAULT_WRAPPER, FLOOR_SATS, deriveKey, encodeLink, lockedPlace, parseXec, plainPlace, riddleRoot, stampOpReturnRaw } from '../core';
+import { DEFAULT_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, deriveKey, encodeLink, lockedPlace, parseXec, plainPlace, riddleRoot, stampOpReturnRaw } from '../core';
 import type { DemoChain, PackageKey, Place } from '../core';
 import { LAG_SECONDS, setClockSource } from './timed';
 import { whenValue } from './timedPanel';
@@ -119,8 +119,9 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         };
         // `&many=3`: one link with three gifts and no question (the keys the secret gives at 0, 1, 2), each a little
         // larger than the one before it. `&gone=1`: the first of them was already taken.
-        // With `&riddle=1` the three gifts are behind the one answer, and the link names where they are.
-        const shared = Math.min(9, Number(params.get('many') ?? 0));
+        // With `&riddle=1` the three gifts are behind the one answer, and the link names where they are. Without a riddle
+        // up to 45 (`&many=45`: a link that says its count), with one up to nine.
+        const shared = Math.min(riddle === undefined ? GIFTS_MAX : REQUEST_MAX, Number(params.get('many') ?? 0) || 0);
         const many = riddle === undefined ? shared : 0;
         if (riddle !== undefined) void riddleRoot(DEMO_SECRET, lang === 'vi' ? 'mèo' : 'cat').then(root => {
                 const ks = Array.from({ length: Math.max(1, shared) }, (_, i) => placeFor(deriveKey(root, i)));
@@ -144,7 +145,7 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
                 if (i < Number(params.get('gone') ?? 0)) chain.steal(k.address);
             }
         else fund(key.address);
-        const shown = many >= 2 ? encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, many: true, opensAt, ...shownIf(true) }, location.origin) : link;
+        const shown = many >= 2 ? encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, many: true, ...(many > REQUEST_MAX ? { count: many } : {}), opensAt, ...shownIf(true) }, location.origin) : link;
         history.replaceState(null, '', location.pathname + location.search + shown.slice(shown.indexOf('#')));
         return 'package';
     }
@@ -158,6 +159,12 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
             draft.when = whenValue(Math.ceil((Date.now() / 1000 + Number(asked0) * 60) / 300) * 300);
             if (params.get('amount') !== null) draft.amount = params.get('amount') ?? '';
             if (params.has('wish')) draft.wish = params.get('wish') ?? '';
+        }
+        // `&people=<n>`: the "several people" table open with n rows of 10 XEC (up to 45).
+        const rows = Math.min(GIFTS_MAX, Number(params.get('people') ?? 0) || 0);
+        if (rows >= 2) {
+            draft.peopleOpen = true;
+            draft.people = Array.from({ length: rows }, () => ({ name: '', amount: '10', answer: '' }));
         }
         return 'create';
     }

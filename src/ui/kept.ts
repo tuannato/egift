@@ -23,7 +23,7 @@
  */
 import { formatAtoms, formatXec } from '../core/money';
 import { formatRecipe, parseRecipe } from '../core/recipe';
-import { isLockTime } from '../core/limits';
+import { GIFTS_MAX, isLockTime } from '../core/limits';
 import { localeOf, t } from '../i18n';
 import type { Lang } from '../i18n';
 import { cleanUserText } from './text';
@@ -209,7 +209,7 @@ export interface Sent {
     readonly dress?: string;
     /** What the giver called this gift (their own word for it, never a link). */
     readonly name?: string;
-    /** Its place in a batch made by one press, as "3/9". */
+    /** Its place in a batch made by one press, as "3/9" or "12/45". */
     readonly part?: string;
     /** A timed gift: the time before which nobody can take it, unix seconds. Public: it is in the gift's own script once the gift is taken. */
     readonly opensAt?: number;
@@ -225,9 +225,18 @@ export function keepableName(name: string | undefined): string | undefined {
 }
 /** The longest name kept for a gift, in characters. */
 export const NAME_MAX = 40;
-const PART = /^[1-9]\/[2-9]$/;
-/** More sent gifts are kept than received ones: a batch is up to nine at once. */
-export const SENT_MAX = 120;
+/** A place in a batch: "k/n", k from 1, n from 2 to 45, no leading zero. */
+const PART = /^([1-9]\d?)\/([2-9]|[1-4]\d)$/;
+/** "k/n" as numbers, when it is a place in a batch this page could have made (k no greater than n, n at most 45). */
+export function partOf(part: string | undefined): { k: number; n: number } | null {
+    const m = PART.exec(part ?? '');
+    if (!m) return null;
+    const k = Number(m[1]);
+    const n = Number(m[2]);
+    return k <= n && n <= GIFTS_MAX ? { k, n } : null;
+}
+/** More sent gifts are kept than received ones: a batch is up to 45 at once. */
+export const SENT_MAX = 200;
 
 function cleanSent(x: unknown): Sent | null {
     if (typeof x !== 'object' || x === null) return null;
@@ -246,7 +255,7 @@ function cleanSent(x: unknown): Sent | null {
         ...(dressOf(r.dress) !== undefined ? { dress: dressOf(r.dress)! } : {}),
         ...(typeof r.name === 'string' && keepableName(r.name) !== undefined ? { name: keepableName(r.name)! } : {}),
         // A place in a batch is "k/n" with k no greater than n: anything else is dropped.
-        ...(typeof r.part === 'string' && PART.test(r.part) && Number(r.part[0]) <= Number(r.part[2]) ? { part: r.part } : {}),
+        ...(typeof r.part === 'string' && partOf(r.part) !== null ? { part: r.part } : {}),
         // Only a time a link could carry: anything else is dropped.
         ...(isLockTime(r.opensAt) ? { opensAt: r.opensAt } : {}),
     };

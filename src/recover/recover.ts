@@ -7,7 +7,7 @@
  * It refuses nothing on account of time: a timed gift's transaction is built whenever asked, and the network
  * decides whether its time has come. It never returns a secret key.
  */
-import { BATCH_MAX, SweepError, buildGiftSweep, buildSweep, deriveKey, holdings, placeOf, plainPlace, readFragment, riddleRoot } from '../core';
+import { SweepError, buildGiftSweep, buildSweep, deriveKey, giftsOf, holdings, placeOf, plainPlace, readFragment, riddleRoot } from '../core';
 import type { Coin, PackageKey, PackageLink, Place, Sweep, TokenKind } from '../core';
 
 /** One place a gift of the link may be at. The key stays inside this module's values and is never shown. */
@@ -36,7 +36,7 @@ const fragmentOf = (text: string): string => {
 
 /**
  * Where the gifts of a link are. One try of an answer at a time, through the same slow hash as the page. For a link
- * with several gifts every place it may use is listed (nine); for a timed link each key's plain address is listed
+ * with several gifts every place it may use is listed (nine, or the count the link says); for a timed link each key's plain address is listed
  * beside its timed one.
  */
 export async function findGifts(pasted: string, answer?: string): Promise<Reading> {
@@ -48,7 +48,7 @@ export async function findGifts(pasted: string, answer?: string): Promise<Readin
         if (answer === undefined || answer.trim() === '') return { kind: 'answer', link };
         root = await riddleRoot(link.secret, answer);
     }
-    const n = link.many === true ? BATCH_MAX : 1;
+    const n = giftsOf(link);
     const found: Found[] = [];
     for (let index = 0; index < n; index++) {
         const key = deriveKey(root, index);
