@@ -285,6 +285,9 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .slide-fill { position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--accent) 26%, transparent); transform-origin: 0 50%; transform: scaleX(calc(0.2 + var(--p) * 0.8)); opacity: calc(var(--p) * 1.4); transition: transform 520ms var(--bounce), opacity 300ms linear; }
 .slide-hint {
     position: absolute; inset: 0; display: grid; place-items: center; padding-left: 40px; font: 600 15px / 1 var(--text); letter-spacing: -0.005em;
+    /* The label is centred where it always was; a longer one keeps clear of the knob (left) and the arrows (right) and
+       wraps to two centred lines rather than run under them. The empty ::before/::after are the two gutters. */
+    grid-template-columns: minmax(26px, 1fr) auto minmax(62px, 1fr); text-align: center;
     color: transparent; opacity: calc(1 - var(--p) * 2.2);
     background: linear-gradient(100deg, var(--mute) 0 38%, var(--ink) 50%, var(--mute) 62% 100%) 0 0 / 240% 100%;
     -webkit-background-clip: text; background-clip: text; animation: slide-shine 2600ms linear infinite;
@@ -298,6 +301,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 }
 .slide-knob svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .slide.is-dragging .slide-knob, .slide.is-dragging .slide-fill { transition: none; cursor: grabbing; }
+.slide-hint::before, .slide-hint::after { content: ""; }
 .slide.is-done .slide-hint { opacity: 0; }
 
 /* ---------- Wide: the gift stands left of centre, the capsule floats beside it ---------- */
@@ -683,6 +687,8 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 }
 :root[data-material="plate"] .slide::after { color: var(--accent); font-weight: 800; }
 .slide.is-done::after { opacity: 0; }
+/* Two lines of a long label need a little leading (a material's own font shorthand sets it back to 1). */
+:root .slide > .slide-hint { line-height: calc(1em + 2px); }
 
 /* ---------- Wide: the stage has the room; the islands stay over it; the room beyond is lit by the gift ---------- */
 @media (min-width: 960px) {

@@ -323,8 +323,9 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 .btn-small { min-height: 48px; }
 .btn-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .btn-row .btn { flex: 1 1 auto; }
-.btn-row--equal { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.btn-row--equal .btn { padding-left: var(--s2); padding-right: var(--s2); min-height: 48px; }
+/* Equal widths while every label fits; a button never gets narrower than its longest word, and one that cannot
+   fit beside the others goes to a line of its own (a long German or Russian word at 320 px). */
+.btn-row--equal .btn { flex: 1 1 0; padding-left: var(--s2); padding-right: var(--s2); min-height: 48px; line-height: calc(1em + 2px); }
 .btn-col { display: flex; flex-direction: column; gap: 10px; }
 .btn-col .btn { width: 100%; }
 .btn-col .btn-quiet { width: auto; align-self: flex-start; }
