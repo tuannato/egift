@@ -1,5 +1,6 @@
 /** Helpers for the UI tests. Not part of the app: nothing imports this but tests. */
-import { createDemoChain, forgetSweeps, setAbsentWaitForTests } from '../core';
+import { createDemoChain, forgetSweeps, setAbsentWaitForTests, setLostWaitForTests } from '../core';
+import { setSwitchJitterForTests } from './screens/switch';
 import { forgetTakes } from './screens/takeHome';
 import { forgetPackages } from './screens/package';
 import { resetCreate } from './screens/create';
@@ -48,6 +49,8 @@ export function resetPage(lang: Lang = 'en'): void {
     resetSound();
     forgetSweeps();
     setAbsentWaitForTests(0);
+    setLostWaitForTests(0);
+    setSwitchJitterForTests(0, 0);
     resetBusy();
     resetFolds();
     history.replaceState(null, '', '/');

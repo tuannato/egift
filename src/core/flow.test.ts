@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { toHex } from 'ecash-lib';
-import { forgetSweeps, setAbsentWaitForTests, takeHome } from './flow';
+import { forgetSweeps, lostFor, setAbsentWaitForTests, setLostWaitForTests, signedHere, takeHome } from './flow';
 import { createDemoChain } from './chain/demo';
 import { decodeFragment, encodeLink, newSecret } from './link';
 import { CAP_SATS } from './limits';
@@ -74,7 +74,9 @@ describe('takeHome', () => {
         demo.nextVerdict('invalid', 10);
         const start = Date.now();
         const { chain, calls } = spy(demo);
-        expect(await takeHome({ chain, key, place: key.place, to, marker: 'home' })).toEqual({ kind: 'lost' });
+        // The lost result names our own sweep and the coins it spent: what `lostFor` asks about.
+        const lost = await takeHome({ chain, key, place: key.place, to, marker: 'home' });
+        expect(lost).toMatchObject({ kind: 'lost', txid: expect.stringMatching(/^[0-9a-f]{64}$/), spent: [expect.objectContaining({ outIdx: 0 })] });
         expect(calls.broadcast).toBe(1);
         expect(Date.now() - start).toBeLessThan(2000); // from the invalidation, not the 60 s timeout
 
@@ -91,7 +93,7 @@ describe('takeHome', () => {
         demo.fund(key.address, 10000n);
         demo.nextVerdict('conflict'); // the thief's tx spent our coin
         const a = spy(demo);
-        expect(await takeHome({ chain: a.chain, key, place: key.place, to, marker: 'home' })).toEqual({ kind: 'lost' });
+        expect(await takeHome({ chain: a.chain, key, place: key.place, to, marker: 'home' })).toMatchObject({ kind: 'lost', txid: expect.any(String) });
         expect(a.calls.broadcast).toBe(1);
 
         // "Missing inputs" because the node has not seen the funding tx yet:
@@ -609,5 +611,97 @@ describe('taking a timed gift home', () => {
             },
         };
         expect(await takeHome({ chain: deaf, key, place, to, marker: null, tokenId: ID })).toMatchObject({ kind: 'error', code: 'offline' });
+    });
+});
+
+describe('a lost race, before another gift is taken for the same person (lostFor)', () => {
+    beforeEach(() => setLostWaitForTests(0));
+    const lose = async (demo: ReturnType<typeof createDemoChain>, key: ReturnType<typeof freshKey>, dest = to) => {
+        demo.fund(key.address, 10000n);
+        demo.nextVerdict('conflict');
+        const r = await takeHome({ chain: demo, key, place: key.place, to: dest, marker: null });
+        expect(r.kind).toBe('lost');
+        return r as { kind: 'lost'; txid?: string; spent?: readonly { txid: string; outIdx: number }[] };
+    };
+
+    it('gone: someone else\'s transaction spent our coin and is final, and pays elsewhere', async () => {
+        const demo = createDemoChain({ delayMs: 5 });
+        const key = freshKey();
+        const r = await lose(demo, key);
+        expect(await lostFor(demo, key.address, r, to)).toBe('gone');
+    });
+
+    it('unsure: the other transaction is not final (asked five times), or the chain cannot say, or cannot show it', async () => {
+        const demo = createDemoChain({ delayMs: 5 });
+        const key = freshKey();
+        const r = await lose(demo, key);
+        let asked = 0;
+        expect(await lostFor({ ...demo, spender: async () => (asked++, null) }, key.address, r, to)).toBe('unsure');
+        expect(asked).toBe(5);
+        expect(await lostFor({ ...demo, spender: async () => Promise.reject(new Error('offline')) }, key.address, r, to)).toBe('unsure');
+        expect(await lostFor({ ...demo, spender: undefined }, key.address, r, to)).toBe('unsure');
+        expect(await lostFor({ ...demo, detail: async () => null }, key.address, r, to)).toBe('unsure');
+        expect(await lostFor({ ...demo, detail: async () => Promise.reject(new Error('offline')) }, key.address, r, to)).toBe('unsure');
+    });
+
+    it('mine: the final spender is a sweep this tab signed, or pays the very address asked for', async () => {
+        const demo = createDemoChain({ delayMs: 5 });
+        const key = freshKey();
+        const r = await lose(demo, key);
+        const home = plainGift(new Uint8Array(16).fill(252));
+        expect(await lostFor({ ...demo, detail: async () => ({ inputs: [], outputs: [{ sats: 1n, script: home.place.script }] }) }, key.address, r, home.address)).toBe('mine');
+        // Our own earlier sweep of the same gift, final after all.
+        expect(await lostFor({ ...demo, spender: async () => r.txid! }, key.address, { txid: 'ab'.repeat(32), spent: r.spent! }, to)).toBe('mine');
+    });
+
+    it('nothing signed here (the gift read as taken): gone, unless its newest transaction pays the address asked for; anything ever signed here is unsure', async () => {
+        const demo = createDemoChain({ delayMs: 5 });
+        const key = freshKey();
+        demo.fund(key.address, 10000n);
+        demo.steal(key.address);
+        expect(await takeHome({ chain: demo, key, place: key.place, to, marker: null })).toEqual({ kind: 'lost' });
+        expect(signedHere(key.address)).toBe(false);
+        expect(await lostFor(demo, key.address, {}, to)).toBe('gone');
+        // The history cannot be read: nothing of ours can be out there.
+        expect(await lostFor({ ...demo, past: async () => Promise.reject(new Error('offline')) }, key.address, {}, to)).toBe('gone');
+        // The newest transaction spends the gift to the person's own address: theirs.
+        const home = plainGift(new Uint8Array(16).fill(253));
+        expect(await lostFor({ ...demo, past: async () => [{ inputs: [key.place.script], outputs: [{ sats: 9000n, script: home.place.script }] }] }, key.address, {}, home.address)).toBe('mine');
+        // A gift this tab once signed for: a lost race without our txid is never believed.
+        const k2 = freshKey();
+        await lose(demo, k2);
+        expect(signedHere(k2.address)).toBe(true);
+        expect(await lostFor(demo, k2.address, {}, to)).toBe('unsure');
+    });
+});
+
+describe('a take that may carry only what was agreed to (strictToken)', () => {
+    const ID = 'a1'.repeat(32);
+    const SPAM = 'b2'.repeat(32);
+    const tok = (tokenId: string, atoms = 5n): CoinToken => ({ tokenId, kind: 'alp', atoms, baton: false });
+
+    it('a token that would stay behind, or one nobody asked for, stops it: nothing is signed or sent', async () => {
+        const demo = createDemoChain({ delayMs: 5 });
+        const key = freshKey();
+        demo.fund(key.address, 10000n);
+        demo.fund(key.address, 546n, { tokenInfo: tok(ID) });
+        demo.fund(key.address, 546n, { tokenInfo: tok(SPAM) });
+        const s = spy(demo);
+        expect(await takeHome({ chain: s.chain, key, place: key.place, to, marker: null, tokenId: ID, strictToken: true })).toMatchObject({ kind: 'error', code: 'token' });
+        expect(await takeHome({ chain: s.chain, key, place: key.place, to, marker: null, tokenId: null, strictToken: true })).toMatchObject({ kind: 'error', code: 'token' });
+        expect(s.calls.broadcast).toBe(0);
+        expect(signedHere(key.address)).toBe(false);
+        // Without it, the same take goes, and says the other token stayed.
+        expect(await takeHome({ chain: s.chain, key, place: key.place, to, marker: null, tokenId: ID })).toMatchObject({ kind: 'done', tokenLeft: true });
+    });
+
+    it('the token asked for, all of it, with the XEC: it goes', async () => {
+        const demo = createDemoChain({ delayMs: 5 });
+        const key = freshKey();
+        demo.fund(key.address, 10000n);
+        demo.fund(key.address, 546n, { tokenInfo: tok(ID) });
+        const r = await takeHome({ chain: demo, key, place: key.place, to, marker: null, tokenId: ID, strictToken: true });
+        expect(r).toMatchObject({ kind: 'done', token: { tokenId: ID, atoms: 5n } });
+        expect((r as { tokenLeft?: boolean }).tokenLeft).toBeUndefined();
     });
 });

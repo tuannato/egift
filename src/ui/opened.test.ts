@@ -466,8 +466,14 @@ describe('a link with several gifts and no question', () => {
         }
     });
 
-    it('a take that lost the race says so in the heading and offers a slide to the next gift, which opens with its own scene and amount; nothing is taken without a press', async () => {
+    /** The chain cannot prove that a race was lost for good (no word on the other transaction's finality). */
+    const noProof = (chain: DemoChain): void => {
+        (chain as { spender?: unknown }).spender = undefined;
+    };
+
+    it('a take that lost the race, when the loss cannot be proved, says so in the heading and offers a slide to the next gift, which opens with its own scene and amount; nothing is taken without a press', async () => {
         const chain = createDemoChain({ delayMs: 5 });
+        noProof(chain);
         const l = shared(chain, [5_000n, 6_000n, 7_000n]);
         const a = openAt(l.frag, chain);
         await until(() => main(a).querySelector('.tap') !== null);
@@ -581,6 +587,7 @@ describe('a link with several gifts and no question', () => {
 
     it('the slide to the next gift and a look that fails: it says the network could not be reached, opens nothing, and can be slid again', async () => {
         const chain = createDemoChain({ delayMs: 5 });
+        noProof(chain);
         const l = shared(chain, [5_000n, 6_000n, 7_000n]);
         const a = openAt(l.frag, chain);
         await until(() => main(a).querySelector('.tap') !== null);
@@ -612,6 +619,7 @@ describe('a link with several gifts and no question', () => {
 
     it('the slide to the next gift is not swallowed by a look the chain asked for meanwhile: the pressed look opens the next gift', async () => {
         const chain = createDemoChain({ delayMs: 5 });
+        noProof(chain);
         const l = shared(chain, [5_000n, 6_000n, 7_000n]);
         const a = openAt(l.frag, chain);
         await until(() => main(a).querySelector('.tap') !== null);
@@ -663,6 +671,50 @@ describe('a link with several gifts and no question', () => {
             chain.fund(l.keys[6]!.address, 1n);
             await vi.advanceTimersByTimeAsync(200);
             expect(reads.mock.calls.slice(open).filter(c => c[0] !== l.keys[0]!.address)).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('a change of the gift on screen (onState) reads the link again only while the bar is on the page; a gift gone is read at once, never held back by the thirty-second gap', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            const chain = createDemoChain();
+            // What this proves is the gift screen's own path (`SharedPart.onState`) alone. The link's own watch is a second,
+            // separate path that still reads every gift on each event while the bar is on the page (live updates, by the
+            // owner's rule; its cost is the next plan's): it is left out here, so that it does not hide what this path does.
+            const watch = chain.watch.bind(chain);
+            chain.watch = (address, fn) => (typeof address === 'string' ? watch(address, fn) : () => {});
+            const l = shared(chain, [5_000n, 6_000n]);
+            chain.steal(l.keys[1]!.address);
+            const a = openAt(l.frag, chain);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(main(a).querySelector('.tap')).not.toBeNull();
+            const reads = vi.spyOn(chain, 'read');
+            // A place never funded is read only by a look at the whole link.
+            const looks = (): number => reads.mock.calls.filter(c => c[0] === l.keys[5]!.address).length;
+            chain.steal(l.keys[0]!.address);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.many.none'));
+            expect(looks()).toBe(1);
+            // Back: the gift is shown open (its scene was put at its end when it was gone), so the bar is off the page,
+            // and the change reads nothing of the link, then or later.
+            chain.fund(l.keys[0]!.address, 4_000n);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(main(a).querySelector('.amount-block')).not.toBeNull();
+            expect(main(a).querySelector('.sbar')).toBeNull();
+            await vi.advanceTimersByTimeAsync(31_000);
+            expect(looks()).toBe(1);
+            // Gone: read at once, for the slide to the next gift.
+            chain.steal(l.keys[0]!.address);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(looks()).toBe(2);
+            // Back and gone again a moment later: gone is read at once still, never held back by the thirty seconds.
+            chain.fund(l.keys[0]!.address, 4_000n);
+            await vi.advanceTimersByTimeAsync(200);
+            chain.steal(l.keys[0]!.address);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(looks()).toBe(3);
         } finally {
             vi.useRealTimers();
         }

@@ -29,10 +29,21 @@ interface Remembered {
 
 const memory = new Map<string, Remembered>();
 const inFlight = new Map<string, { asked: string; run: Promise<TakeResult> }>();
+/**
+ * Every sweep this tab ever signed, by the address it spends from: never forgotten while the tab lives. A later "lost"
+ * is believed without proof only for an address with nothing in it (`lostFor`).
+ */
+const signed = new Map<string, Set<string>>();
 
 /** Forget every remembered sweep. For tests; the app never needs it. */
 export function forgetSweeps(): void {
     memory.clear();
+    signed.clear();
+}
+
+/** This tab signed a sweep of this address at some time. */
+export function signedHere(address: string): boolean {
+    return signed.has(address);
 }
 
 const op = (o: OutPointRef): string => `${o.txid}:${o.outIdx}`;
@@ -67,7 +78,7 @@ async function settleRemembered(chain: Chain, address: string, r: Remembered): P
     }
     if (v === 'invalid') {
         memory.delete(address);
-        return { kind: 'lost' };
+        return { kind: 'lost', txid: r.txid, spent: r.spent };
     }
     return pending(r);
 }
@@ -165,10 +176,22 @@ async function send(chain: Chain, address: string, r: Remembered, onSent?: () =>
     return settleRemembered(chain, address, r);
 }
 
+interface TakeParams {
+    chain: Chain;
+    key: PackageKey;
+    place: Place;
+    to: string;
+    marker: SweepMarker;
+    tokenId?: string | null;
+    onSent?: () => void;
+    avoid?: readonly string[];
+    strictToken?: boolean;
+}
+
 /** What a take says when the network refused it because the gift's time has not come. Never "lost", never "rejected". */
 const NOT_OPEN: TakeResult = { kind: 'error', code: 'early', message: 'The gift is not open yet; nothing was sent and nothing is lost' };
 
-async function takeHomeOnce(p: { chain: Chain; key: PackageKey; place: Place; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void; avoid?: readonly string[] }): Promise<TakeResult> {
+async function takeHomeOnce(p: TakeParams): Promise<TakeResult> {
     const { chain, key, place, to, marker } = p;
     const wanted = p.tokenId ?? null;
     // Everything about a gift is asked and remembered under the address of its place: a timed gift's own, not its key's plain one.
@@ -224,7 +247,8 @@ async function takeHomeOnce(p: { chain: Chain; key: PackageKey; place: Place; to
             if (!(e instanceof SweepError)) return { kind: 'error', code: 'rejected', message: 'The package could not be read correctly' };
             if (e.code !== 'dust') return { kind: 'error', code: e.code, message: e.message };
             // A re-key that cannot carry the token moves nothing: the token must not be left under the old key alone.
-            if (marker === 'rekey') return { kind: 'error', code: 'dust', message: e.message };
+            // Nor does a take that may only carry what the person agreed to (`strictToken`): the XEC never goes alone.
+            if (marker === 'rekey' || p.strictToken === true) return { kind: 'error', code: 'dust', message: e.message };
             tokenLeft = true;
         }
         if (sweep !== undefined && chain.validate !== undefined) {
@@ -253,6 +277,8 @@ async function takeHomeOnce(p: { chain: Chain; key: PackageKey; place: Place; to
     // does not spend stays at the package, and the caller must not treat the gift as gone.
     const spent = new Set(sweep.spent.map(op));
     if (state.coins.some(c => c.token === true && !spent.has(op(c)))) tokenLeft = true;
+    // Asked to carry exactly what was agreed to: a token that would stay behind (or one nobody asked about) stops it.
+    if (tokenLeft && p.strictToken === true) return { kind: 'error', code: 'token', message: 'A node would not carry the token safely; nothing was sent' };
 
     // Remember BEFORE broadcasting: from here on the tx may exist.
     const r: Remembered = {
@@ -268,6 +294,7 @@ async function takeHomeOnce(p: { chain: Chain; key: PackageKey; place: Place; to
         ...(tokenLeft ? { tokenLeft: true } : {}),
     };
     memory.set(address, r);
+    signed.set(address, (signed.get(address) ?? new Set()).add(r.txid));
     return send(chain, address, r, p.onSent);
 }
 
@@ -295,8 +322,11 @@ async function takeHomeOnce(p: { chain: Chain; key: PackageKey; place: Place; to
  * - `place`: where the gift is (`placeOf(link, key)`). Reads, the settlement and the one remembered sweep all go by
  *   its address. From a timed place, a take the network refuses because the time has not come ends as an `error`
  *   with code `early`: the gift is untouched, and calling again later is all there is to do.
+ * - `strictToken`: the take carries exactly what was asked: the token in full with the XEC, or (no token asked) the XEC
+ *   from a package that holds no token. Anything else ends as an `error` and nothing is sent. Every take made without a
+ *   press of its own (another gift of a shared link after a lost race) passes it.
  */
-export function takeHome(p: { chain: Chain; key: PackageKey; place: Place; to: string; marker: SweepMarker; tokenId?: string | null; onSent?: () => void; avoid?: readonly string[] }): Promise<TakeResult> {
+export function takeHome(p: TakeParams): Promise<TakeResult> {
     const address = p.place.address;
     const asked = `${p.to}|${p.marker}|${p.tokenId ?? ''}`;
     const running = inFlight.get(address);
@@ -308,4 +338,64 @@ export function takeHome(p: { chain: Chain; key: PackageKey; place: Place; to: s
     const run = takeHomeOnce(p).finally(() => inFlight.delete(address));
     inFlight.set(address, { asked, run });
     return run;
+}
+
+/** How long between the questions `lostFor` asks while it waits for the other transaction to be final. */
+let lostWaitMs = 2500;
+/** For tests: the wait between the questions of `lostFor`. */
+export function setLostWaitForTests(ms: number): void {
+    lostWaitMs = ms;
+}
+
+const scriptOf = (address: string): string | null => {
+    const a = parseEcashAddress(address);
+    if (a === null) return null;
+    const hash = [...a.hash].map(b => b.toString(16).padStart(2, '0')).join('');
+    return a.type === 'p2pkh' ? `76a914${hash}88ac` : `a914${hash}87`;
+};
+
+/**
+ * What a lost race at `address` means for another automatic take to `to`, before any is made:
+ *
+ * - `gone`: someone else has the gift for good. With our own sweep (`lost.txid`): one of its coins was spent by a
+ *   transaction that is not ours and that the network has made final (asked a few times over about ten seconds), and
+ *   that transaction pays nothing to `to`. Without one: this tab never signed anything here (the package simply read
+ *   as taken), and the newest transaction of the address does not pay `to` (or the history cannot be read).
+ * - `mine`: the gift went to `to` after all (this tab's own earlier sweep, or the person's other device).
+ * - `unsure`: anything less than that. Nothing more may be taken automatically: ours may still be the one that ends
+ *   final, and the person would have two gifts.
+ */
+export async function lostFor(chain: Chain, address: string, lost: { readonly txid?: string; readonly spent?: readonly OutPointRef[] }, to: string): Promise<'gone' | 'mine' | 'unsure'> {
+    const dest = scriptOf(to);
+    if (dest === null) return 'unsure';
+    if (lost.txid !== undefined) {
+        if (chain.spender === undefined || chain.detail === undefined || (lost.spent ?? []).length === 0) return 'unsure';
+        let by: string | null = null;
+        for (let i = 0; i < 5 && by === null; i++) {
+            if (i > 0) await new Promise(res => setTimeout(res, lostWaitMs));
+            try {
+                by = await chain.spender(lost.spent!, lost.txid);
+            } catch {
+                by = null;
+            }
+        }
+        if (by === null) return 'unsure';
+        if (signed.get(address)?.has(by) === true) return 'mine';
+        try {
+            const tx = await chain.detail(by);
+            if (tx === null) return 'unsure';
+            return tx.outputs.some(o => o.script === dest) ? 'mine' : 'gone';
+        } catch {
+            return 'unsure';
+        }
+    }
+    if (signed.has(address)) return 'unsure';
+    const own = scriptOf(address);
+    try {
+        const newest = chain.past ? (await chain.past(address))[0] : undefined;
+        if (newest !== undefined && own !== null && newest.inputs.includes(own) && newest.outputs.some(o => o.script === dest)) return 'mine';
+    } catch {
+        /* the history cannot be read: nothing was signed here, so nothing of ours can be out there */
+    }
+    return 'gone';
 }

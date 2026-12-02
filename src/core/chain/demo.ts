@@ -95,6 +95,8 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
     const queued: { v: Verdict; delayMs: number }[] = [];
     let fundCounter = 0;
     const details = new Map<string, TxDetail>();
+    // Someone else's spend pays someone else.
+    details.set(THIEF, { inputs: [], outputs: [{ sats: 0n, script: `76a914${'ee'.repeat(20)}88ac` }] });
     /** What was ever paid into an address, newest first: it outlives the coins. */
     const pasts = new Map<string, TxDetail[]>();
     const held = new Map<string, Set<string>>();
@@ -458,6 +460,17 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
 
         async detail(txid): Promise<TxDetail | null> {
             return details.get(txid) ?? null;
+        },
+
+        async spender(outpoints, ours): Promise<string | null> {
+            // Someone else's spend (THIEF) is final at once; a sweep of this chain is final once it settled so.
+            if (txs.get(ours)?.status === 'final') return null;
+            for (const op of outpoints) {
+                const by = spentBy.get(`${op.txid}:${op.outIdx}`);
+                if (by === undefined || by === ours) continue;
+                if (by === THIEF || txs.get(by)?.status === 'final') return by;
+            }
+            return null;
         },
 
         async lookup(txid): Promise<TxLookup> {

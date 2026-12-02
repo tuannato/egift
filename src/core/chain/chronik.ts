@@ -2,7 +2,7 @@ import { ChronikClient } from 'chronik-client';
 import type { WsMsgClient } from 'chronik-client';
 import { Tx } from 'ecash-lib';
 import { ChainError } from '../types';
-import type { Chain, ChainTime, Coin, CoinToken, PackageState, Settlement, SettleOptions, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
+import type { Chain, ChainTime, Coin, CoinToken, OutPointRef, PackageState, Settlement, SettleOptions, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
 import { parseEcashAddress } from '../tx';
 
 /** The chronik hosts this app may talk to. The CSP's `connect-src` lists exactly these. */
@@ -411,6 +411,51 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
             return tx.isFinal ? 'final' : 'seen';
         } catch (e) {
             return isNotFound(e) ? 'absent' : 'unknown';
+        }
+    }
+
+    /** What one node says spent one of the coins, when that is not ours and is final ('' otherwise). */
+    async function spenderOn(c: ChronikLike, outpoints: readonly OutPointRef[], ours: string): Promise<string> {
+        // Ours is final: nothing else can be.
+        if (knownFinal.has(ours)) return '';
+        try {
+            if ((await timed(c.tx(ours), 8_000)).isFinal) return '';
+        } catch {
+            /* not known to this node: no verdict on ours */
+        }
+        const parents = new Map<string, number[]>();
+        for (const o of outpoints) parents.set(o.txid, [...(parents.get(o.txid) ?? []), o.outIdx]);
+        for (const [parentId, idxs] of parents) {
+            let parent: ChronikTxLike;
+            try {
+                parent = await timed(c.tx(parentId), 8_000);
+            } catch {
+                continue;
+            }
+            for (const idx of idxs) {
+                const by = parent.outputs[idx]?.spentBy?.txid;
+                if (by === undefined || by === ours || !TXID_RE.test(by)) continue;
+                if (knownFinal.has(by)) return by;
+                try {
+                    if ((await timed(c.tx(by), 8_000)).isFinal) return by;
+                } catch {
+                    /* not known: not proof */
+                }
+            }
+        }
+        return '';
+    }
+
+    /** See `Chain.spender`. With more than one node that must agree, they must agree on the very same spender. */
+    async function spender(outpoints: readonly OutPointRef[], ours: string): Promise<string | null> {
+        if (typeof ours !== 'string' || !TXID_RE.test(ours)) return null;
+        const given = outpoints.filter(o => typeof o.txid === 'string' && TXID_RE.test(o.txid) && Number.isInteger(o.outIdx) && o.outIdx >= 0);
+        if (given.length === 0) return null;
+        try {
+            const by = need < 2 ? await spenderOn(getClient(), given, ours) : await agreed(c => spenderOn(c, given, ours), v => v);
+            return by === '' ? null : by;
+        } catch {
+            return null;
         }
     }
 
@@ -918,5 +963,5 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
         };
     }
 
-    return { read, readChecked, broadcast, settle, lookup, detail, past, holders, everSpent, tokenMeta, validate, watch, watchBeats: true, chainTime, onBlock };
+    return { read, readChecked, broadcast, settle, lookup, spender, detail, past, holders, everSpent, tokenMeta, validate, watch, watchBeats: true, chainTime, onBlock };
 }

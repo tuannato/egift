@@ -635,7 +635,7 @@ describe('take home', () => {
         expect(main(a).querySelector('.done-mark')).toBeNull();
     });
 
-    it('a take that lost the race is said: this tab pressed take-home and another transaction won, so the screen leads with "someone else took this gift first"', async () => {
+    it('a take that lost the race is said: this tab pressed take-home and another transaction won, so the screen leads with "someone else took this gift first"; a link to one gift takes nothing else', async () => {
         for (const verdict of ['invalid', 'conflict'] as const) {
             resetPage('en');
             const a = await openTake(linkFor());
@@ -647,6 +647,11 @@ describe('take home', () => {
             expect(main(a).querySelector('.panel-take'), verdict).toBeNull();
             expect(main(a).querySelector('.state-title')?.textContent, verdict).toBe(t('pkg.taken.lost'));
             expect(main(a).querySelector('.done-mark')).toBeNull();
+            // A link to one gift has no other to go on to: one take, and nothing is said of another.
+            await flush(20);
+            expect(vi.mocked(takeHome), verdict).toHaveBeenCalledTimes(1);
+            expect(main(a).textContent, verdict).not.toContain(t('take.switching'));
+            vi.mocked(takeHome).mockClear();
             a.stop();
             app = null;
         }

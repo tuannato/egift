@@ -822,6 +822,11 @@ describe('losing a race is said where the page knows it', () => {
         buttonByText(main(a).querySelector('.panel-take') as HTMLElement, t('take.go')).click();
         await until(() => main(a).querySelector('.state-title') !== null);
         expect(main(a).querySelector('.state-title')!.textContent).toBe(t('pkg.taken.lost'));
+        // One gift: there is no other to take in its place, and nothing is said of one.
+        await flush(20);
+        expect(text(a)).not.toContain(t('take.switching'));
+        expect(text(a)).not.toContain(t('take.lost.tried', { n: 2 }));
+        expect(main(a).querySelector('.panel-take')).toBeNull();
     });
 });
 

@@ -492,7 +492,7 @@ describe('the receiver of one link for 45 gifts', () => {
         expect(amounts.size).toBeGreaterThan(1);
     });
 
-    it('the gift drawn by chance, taken by someone else: its screen says so and offers the next; drawn again it is the same gift', async () => {
+    it('the gift drawn by chance, taken by someone else while it is looked at: another gift still there takes its place, said with its amount; drawn again it is that gift', async () => {
         const chain = createDemoChain();
         const l = shared45(chain);
         const a = openAt(l.frag, chain);
@@ -500,19 +500,26 @@ describe('the receiver of one link for 45 gifts', () => {
         (main(a).querySelector('.tap') as HTMLButtonElement).click();
         await flush();
         // The figure alone: the block also shows the gift's address, whose digits could look like another amount.
-        const shownAmount = main(a).querySelector('.amount-block .amount')!.textContent ?? '';
+        const figure = (): string => main(a).querySelector('.amount-block .amount')?.textContent ?? '';
+        const shownAmount = figure();
         const slot = Array.from({ length: 45 }, (_, i) => i).find(i => shownAmount === formatXec(2_000n + BigInt(i) * 100n, 'en'))!;
         expect(slot).toBeGreaterThanOrEqual(0);
+        const reads = vi.spyOn(chain, 'read');
         chain.steal(l.keys[slot]!.address);
-        const more = (): boolean => main(a).querySelector('.many-more .slide') !== null && main(a).querySelector('.many-more')!.closest('[hidden]') === null;
-        await until(more);
+        await until(() => figure() !== '' && figure() !== shownAmount);
+        const next = figure();
+        expect(main(a).textContent).toContain(t('pkg.many.switched', { amount: next }));
+        // Found by reading a few gifts, never the whole link.
+        expect(new Set(reads.mock.calls.map(c => c[0])).size).toBeLessThanOrEqual(5);
         setLang('de');
         await flush(12);
         setLang('en');
         await flush(12);
-        // The same gift's screen: no other gift was opened in its place without a press.
-        expect(more()).toBe(true);
+        // The same gift's screen, open: nothing was taken, and no slide is offered beside a gift that is there.
+        await until(() => figure() !== '');
+        expect(figure()).toBe(next);
         expect(main(a).querySelector('.tap')).toBeNull();
+        expect(main(a).querySelector('.state-title')).toBeNull();
     });
 
     it('before its time, a timed link of 45: the waiting screen reads exactly the 45 places of the count, never a 46th', async () => {

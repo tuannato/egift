@@ -5,6 +5,7 @@ import type { ChronikLike, ChronikTxLike, ChronikUtxoLike, ChronikWsConfigLike }
 import { toHex } from 'ecash-lib';
 import { encodeLink } from '../link';
 import { buildSweep } from '../tx';
+import { lostFor, setLostWaitForTests } from '../flow';
 import { ChainError } from '../types';
 import { T_2027, plainGift } from '../testkit';
 import { lockedPlace } from '../lock';
@@ -1004,5 +1005,61 @@ describe('the chain\'s clock', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe('a lost race is proved only by a final transaction that is not ours (spender, lostFor)', () => {
+    const spent = [{ txid: parentTxid, outIdx: 1 }];
+    const parentSpentBy = (by: string): ChronikTxLike => chronikTx(parentTxid, true, { inputs: [], outputs: [{}, { spentBy: { txid: by } }] });
+
+    it('one node says another transaction spent our coin while ours later turns final: never "gone", nothing more is sent', async () => {
+        setLostWaitForTests(0);
+        const ops = [fake(), fake()];
+        // The node the page talks to holds the competitor, not final; it does not know ours.
+        ops[0]!.st.txs.set(parentTxid, parentSpentBy(otherTxid));
+        ops[0]!.st.txs.set(otherTxid, chronikTx(otherTxid, false));
+        // The other operator holds ours.
+        ops[1]!.st.txs.set(parentTxid, parentSpentBy(txid));
+        ops[1]!.st.txs.set(txid, chronikTx(txid, false));
+        const chain = createChronikChain({ client: ops[0]!.client, peers: ops.map(o => o.client) });
+        let asks = 0;
+        const real = chain.spender!;
+        chain.spender = async (o, ours) => {
+            // Avalanche finalises ours while the page is still asking.
+            if (++asks === 3) ops[0]!.st.txs.set(txid, chronikTx(txid, true));
+            return real(o, ours);
+        };
+        expect(await lostFor(chain, key.address, { txid, spent }, dest.address)).toBe('unsure');
+        expect(asks).toBe(5);
+        expect(ops[0]!.calls.broadcast + ops[1]!.calls.broadcast).toBe(0);
+        // Once ours is final, the spender is never named, whatever a node says of the parent.
+        expect(await chain.spender!(spent, txid)).toBeNull();
+    });
+
+    it('ours final: no spender is ever named, even when a node says a final competitor spent the coin', async () => {
+        const f = fake();
+        f.st.txs.set(parentTxid, parentSpentBy(otherTxid));
+        f.st.txs.set(otherTxid, chronikTx(otherTxid, true));
+        f.st.txs.set(txid, chronikTx(txid, true));
+        expect(await f.chain.spender!(spent, txid)).toBeNull();
+    });
+
+    it('the competitor final: named, and "gone" when it pays someone else; operators that must agree must name the same one', async () => {
+        setLostWaitForTests(0);
+        const f = fake();
+        f.st.txs.set(parentTxid, parentSpentBy(otherTxid));
+        f.st.txs.set(otherTxid, chronikTx(otherTxid, true));
+        expect(await f.chain.spender!(spent, txid)).toBe(otherTxid);
+        expect(await lostFor(f.chain, key.address, { txid, spent }, dest.address)).toBe('gone');
+        // Two operators must agree, and one of them holds ours: no proof.
+        const ops = [fake(), fake()];
+        ops[0]!.st.txs.set(parentTxid, parentSpentBy(otherTxid));
+        ops[0]!.st.txs.set(otherTxid, chronikTx(otherTxid, true));
+        ops[1]!.st.txs.set(parentTxid, parentSpentBy(txid));
+        ops[1]!.st.txs.set(txid, chronikTx(txid, false));
+        expect(await createChronikChain({ client: ops[0]!.client, peers: ops.map(o => o.client), agree: 2 }).spender!(spent, txid)).toBeNull();
+        ops[1]!.st.txs.set(parentTxid, parentSpentBy(otherTxid));
+        ops[1]!.st.txs.set(otherTxid, chronikTx(otherTxid, true));
+        expect(await createChronikChain({ client: ops[0]!.client, peers: ops.map(o => o.client), agree: 2 }).spender!(spent, txid)).toBe(otherTxid);
     });
 });

@@ -25,9 +25,11 @@ const LIMITS = {
     // the library. They stood at 133 kB, and 1287 kB together, when the limits were set. The first was raised from 150
     // to 153 kB (2026-12-02, approved by the owner) for the list behind the status bar, then to 155 kB (2026-12-02,
     // approved by the owner) for packages of up to 45 gifts: payments of up to nine on the funding screen, then to
-    // 156 kB (2026-12-02, approved by the owner) so that a gift of a shared link is never sent to another gift's place.
-    heavyOwnGzip: 156 * KB,
-    heavyGzip: 1310 * KB,
+    // 156 kB (2026-12-02, approved by the owner) so that a gift of a shared link is never sent to another gift's place,
+    // then to 159 kB, and the whole to 1313 kB (2026-12-02, approved by the owner), so that a gift of a shared link that
+    // goes to someone else is followed by another of the same link without starting again (`ui/screens/switch.ts`).
+    heavyOwnGzip: 159 * KB,
+    heavyGzip: 1313 * KB,
     // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
     // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
     wrappersGzip: 150 * KB,

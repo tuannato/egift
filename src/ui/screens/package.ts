@@ -1,4 +1,4 @@
-import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, deriveKey, encodeLink, entitlement, isStamp, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
+import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, tokenOnly, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, deriveKey, encodeLink, entitlement, isStamp, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
 import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
 import { offerOf, wrapperById, inLang, LOCK_WRAPPER } from '../../wrappers';
@@ -27,7 +27,9 @@ import { autoKeep, downloadKeepsake, dressOf, isKept, keep, keepableWish, keptId
 import type { Kept, KeptToken } from '../kept';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
-import { previewSweep, resetTakeChoice, takeHolds, takeHomePanel, takeLost } from './takeHome';
+import { giveDraft, lostTries, pressedHere, previewSweep, resetTakeChoice, takeDraft, takeHolds, takeHomePanel, takeLost, wentToEntered } from './takeHome';
+import { autoFailed, autoLive, autoStarted, goneAtMount, lostAt, makeGroup, seenTaken, settledAt, switching } from './switch';
+import type { Carry, Group, GroupView } from './switch';
 import { forgetClock, timedWatch } from '../timed';
 import { barFeed, sharedView } from '../barFeed';
 import type { SharedView } from '../barFeed';
@@ -190,9 +192,11 @@ function invalidPage(root: HTMLElement, ctx: Ctx, newer = false): Dispose {
  * - nothing at all: "not this one" (a wrong answer, or a gift not funded yet —
  *   the two cannot be told apart, and the screen says so).
  */
-function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: (key: PackageKey, root?: Uint8Array) => void, timed?: TimedWatch): Dispose {
+function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: (key: PackageKey, root?: Uint8Array, seen?: ReadonlyMap<string, PackageState>) => void, timed?: TimedWatch): Dispose {
     /** The answer's own root, for a link with several gifts: which of its gifts is opened is looked at again when a timed gift opens. */
     let answerRoot: Uint8Array | undefined;
+    /** What the answer's slots read, by address: another of its gifts is looked for among those not known gone (`switch.ts`). */
+    const seen = new Map<string, PackageState>();
     // Every locked gift wears the same wrapper before the answer, a lock: the giver's own comes after it.
     const def = LOCK_WRAPPER;
     const card = stageCard(def);
@@ -327,6 +331,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                 // a slot with only crumbs in it (less than the least gift) is passed over, so it cannot block the rest.
                 const root = await track(riddleRoot(link.secret, answer.value));
                 answerRoot = root;
+                seen.clear();
                 let taken: PackageKey | null = null;
                 /** Some slot so far was funded at some time: this is an answer of the link, and every slot is looked at. */
                 let used = false;
@@ -341,6 +346,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                     if (spotsHex.size > 0 && !spotsHex.has(hexOf(at.hash))) continue;
                     if (keepsAsking && spotsHex.size > 0) matched = matched ?? k;
                     const state = await track(ctx.chain.read(at.address));
+                    seen.set(at.address, state);
                     if (state.kind === 'funded' && state.xecSats >= FLOOR_SATS) {
                         key = k;
                         outcome = 'right';
@@ -399,7 +405,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             // The right answer to a gift that is no longer (or not yet) there: on to its own screen, which says so.
             // (Not for a link with several gifts: the next person to open it must be asked again.)
             if (link.many !== true) unlocked.set(secretId(link.secret), key);
-            onUnlocked(key, answerRoot);
+            onUnlocked(key, answerRoot, seen);
             return;
         }
         if (outcome === 'right' && key) {
@@ -417,7 +423,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
                 /* the gift is shown whether or not the lock could be played */
             }
             if (disposed) return;
-            onUnlocked(key, answerRoot);
+            onUnlocked(key, answerRoot, seen);
             return;
         }
         if (outcome === 'taken' && key) {
@@ -714,18 +720,30 @@ const paidFor = (address: string, wrapper: string): string => `${address} ${wrap
 /** After the first answer, how long to wait before each further look when the chain could not say. */
 const ENTITLE_RETRIES_MS = [2000, 6000, 15000];
 
-/** `net`: the keys whose plain addresses the safety net of a timed gift looks at (by default, the gift's own key). */
-function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part?: SharedPart, net?: readonly PackageKey[]): Dispose {
+/** A gift that is one of a group that may take each other's place (`switch.ts`): which, and what it was handed. */
+interface Member {
+    readonly grp: Group;
+    readonly gi: number;
+    readonly carry?: Carry;
+}
+
+/**
+ * `net`: the keys whose plain addresses the safety net of a timed gift looks at (by default, the gift's own key).
+ * `m.carry.def`: another gift of the same link takes the place of one on screen and is shown in the same wrapper: the
+ * first look (a paid wrapper's included) stands for the link, and is not asked for again (nor noted as paid for here).
+ */
+function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part?: SharedPart, net?: readonly PackageKey[], m?: Member): Dispose {
+    if (m?.carry?.def !== undefined) return openPackage(root, ctx, link, key, m.carry.def, part, net, m);
     const wanted = wrapperById(link.wrapper);
     const offer = wanted ? offerOf(wanted) : ({ kind: 'free' } as const);
     // The look the giver chose (the link's recipe) dresses the wrapper the link names, and only that one: the
     // default wrapper standing in for it, below, is shown as it is. The recipe is not signed; what it cannot
     // mean changes nothing.
     const worn = wanted ? dressed(wanted, link.recipe) : undefined;
-    if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part, net);
+    if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part, net, m);
     // Where the gift is: the link's lock time, when it has one, is part of the address.
     const place = placeOf(link, key);
-    if (ENTITLED.has(paidFor(place.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part, net);
+    if (ENTITLED.has(paidFor(place.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part, net, m);
     const fallback = wrapperById(DEFAULT_WRAPPER);
     const card = stageCard(fallback);
     root.append(
@@ -761,7 +779,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
         inner();
         destroyCapsules();
         clear(root);
-        inner = openPackage(root, ctx, link, key, def, part, net);
+        inner = openPackage(root, ctx, link, key, def, part, net, m);
     };
     /** The gift is still closed and nothing has been pressed: changing its wrapper now interrupts nobody. */
     const untouched = (): boolean => root.querySelector('.slide:not(.is-done)') !== null;
@@ -815,6 +833,34 @@ function mountPackageInner(root: HTMLElement, ctx: Ctx, link: PackageLink | null
     return link.opensAt !== undefined ? timedGate(root, ctx, link) : untimed(root, ctx, link);
 }
 
+/**
+ * The gifts of one answer to a link shared by several, as a group that may take each other's place (`switch.ts`): its
+ * slots the link names (or all of them), at their own places (a timed link's lock places; never the plain addresses
+ * of the safety net). `seen`: what the answer's slots read when it was given. A person's own answer has no other gift
+ * behind it, so nothing ever takes its place. `put`: gift `k` on screen.
+ */
+function answerGroup(ctx: Ctx, link: PackageLink, from: Uint8Array, key: PackageKey, seen: ReadonlyMap<string, PackageState> | undefined, put: (k: PackageKey, m: Member) => void): Member | undefined {
+    let keys: PackageKey[];
+    let places: Place[];
+    let at: number;
+    try {
+        keys = slotKeysOf(link, from);
+        places = keys.map(k => placeOf(link, k));
+        const own = placeOf(link, key).address;
+        at = places.findIndex(p => p.address === own);
+    } catch {
+        return undefined;
+    }
+    if (at < 0) return undefined;
+    const grp = makeGroup(ctx.chain, keys, places, true, places.map(p => seen?.get(p.address) ?? null));
+    grp.view = {
+        moveTo: (i, carry) => put(keys[i]!, { grp, gi: i, carry }),
+        ended: i => put(keys[i]!, { grp, gi: i }),
+        none: () => {},
+    };
+    return { grp, gi: at };
+}
+
 /** A gift with no time to wait for, or whose time has come: the screens every gift has. */
 function untimed(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     if (link.riddle !== undefined) {
@@ -823,16 +869,30 @@ function untimed(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         const known = link.many === true ? undefined : unlocked.get(secretId(link.secret));
         if (known) return entitledPackage(root, ctx, link, known);
         // The locked screen hands over to the gift's own screen in place, once the answer has opened it.
-        let inner: Dispose = lockedPage(root, ctx, link, (key, from) => {
+        let grp: Group | undefined;
+        let inner: Dispose = lockedPage(root, ctx, link, (key, from, seen) => {
             inner();
             destroyCapsules();
             clear(root);
             // A link shared by several: the gift is never sent to another of the answer's gifts (or one the link names).
             if (link.many === true && from !== undefined) noteSameLink(link, slotKeysOf(link, from));
             // A timed gift found empty looks at the plain address of every key of the answer (the safety net).
-            inner = entitledPackage(root, ctx, link, key, undefined, link.opensAt !== undefined && from !== undefined ? slotKeysOf(link, from) : undefined);
+            const net = link.opensAt !== undefined && from !== undefined ? slotKeysOf(link, from) : undefined;
+            // Another gift of the same answer may take this one's place (`switch.ts`).
+            const put = (k: PackageKey, m: Member): void => {
+                inner();
+                destroyCapsules();
+                clear(root);
+                inner = entitledPackage(root, ctx, link, k, undefined, net, m);
+            };
+            const m = link.many === true && from !== undefined ? answerGroup(ctx, link, from, key, seen, put) : undefined;
+            grp = m?.grp;
+            inner = entitledPackage(root, ctx, link, key, undefined, net, m);
         });
-        return () => inner();
+        return () => {
+            if (grp !== undefined) grp.view = null;
+            inner();
+        };
     }
     // Several gifts and no question: the secret gives a key for each of them.
     if (link.many === true) return sharedPage(root, ctx, link);
@@ -897,6 +957,15 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
 
     /** The keys the safety net looks behind: the gift's own, or every slot of the answer to a link shared by several. */
     const netOf = (keys: readonly PackageKey[]): readonly PackageKey[] => (answerRoot !== undefined ? slotKeysOf(link, answerRoot) : keys);
+    /** The answer's gifts as a group, once its gift is on screen (`answerGroup`). */
+    let grp: Group | undefined;
+    /** The answered gift's own screen, now that it is open: one of its answer's group when the link is shared by several. */
+    const gift = (k: PackageKey, seen?: ReadonlyMap<string, PackageState>): Dispose => {
+        if (grp !== undefined) grp.view = null;
+        const m = answerRoot !== undefined ? answerGroup(ctx, link, answerRoot, k, seen, (k2, m2) => swap(() => entitledPackage(root, ctx, link, k2, undefined, netOf([k2]), m2))) : undefined;
+        grp = m?.grp;
+        return entitledPackage(root, ctx, link, k, undefined, netOf([k]), m);
+    };
 
     /** The sealed wrapper and the time. `k`: the gift's key, when known; then the page also looks whether the gift is there. */
     const waitPage = (k: PackageKey | undefined): Dispose => {
@@ -1112,11 +1181,11 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             root,
             ctx,
             link,
-            (answered, from) => {
+            (answered, from, seen) => {
                 asking = false;
                 // Open by now: on to the gift. Else the gift waits, answered.
                 answerRoot = link.many === true ? from : undefined;
-                if (watch.open) swap(() => entitledPackage(root, ctx, link, answered, undefined, netOf([answered])));
+                if (watch.open) swap(() => gift(answered, seen));
                 else {
                     key = answered;
                     swap(() => waitPage(answered));
@@ -1132,7 +1201,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         // The time has come by the chain's clock: the gift's own screens take over. (An answer given before is kept.)
         const k = key;
         const show = (with_: PackageKey | undefined): void =>
-            swap(() => (link.riddle !== undefined && with_ !== undefined ? entitledPackage(root, ctx, link, with_, undefined, netOf([with_])) : untimed(root, ctx, link)));
+            swap(() => (link.riddle !== undefined && with_ !== undefined ? gift(with_) : untimed(root, ctx, link)));
         // One link for several, answered before the time: the answerer is not held to the gift that was first then.
         // The first gift of that answer still there is looked for again now, as an answer given now would find it.
         if (answerRoot !== undefined) {
@@ -1145,6 +1214,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     });
     return () => {
         gone = true;
+        if (grp !== undefined) grp.view = null;
         watch.stop();
         inner();
     };
@@ -1178,8 +1248,14 @@ interface SharedMemory {
     none?: boolean;
     /** What the status bar said last: drawn again at once by a screen that is drawn again. */
     bar?: BarState;
+    /** What the gift on screen was handed when it took another's place: handed again to a screen drawn again. */
+    carry?: Carry;
 }
 const sharedAt = new WeakMap<PackageLink, SharedMemory>();
+/** The link's gifts as a group that may take each other's place (`switch.ts`): kept with the link, as `sharedAt` is. */
+const groups = new WeakMap<PackageLink, Group>();
+/** The relook a change of the gift on screen asks for: at most once in this long, and only while the bar is on the page. */
+const RELOOK_GAP_MS = 30_000;
 
 /** How many of a shared link's gifts are asked about at once: nine questions at once is nine connections on a phone. */
 const PARTS_AT_ONCE = 3;
@@ -1228,6 +1304,8 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         return invalidPage(root, ctx);
     }
     const feed = barFeed(ctx.chain, link);
+    const grp = groups.get(link) ?? makeGroup(ctx.chain, keys, places, false);
+    groups.set(link, grp);
     /**
      * A link of more than nine gifts (it says its count). Up to 45 places, and as many people opening it at once: the
      * page opens a gift chosen by chance among those there (not the first, which everyone would race for), as soon as
@@ -1237,7 +1315,6 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     const large = link.count !== undefined;
     /** Places of a large link seen taken: a gift taken stays taken, and is not asked about again. */
     const takenAt = new Set<number>();
-    let lastStates: (PackageState | null)[] = places.map(() => null);
     /** A gift that is there, by the link's own rule: the first (nine or fewer), or one by chance (more). */
     const openOf = (v: SharedView): number => (!large ? v.open : v.there.length === 0 ? -1 : v.there[cryptoRandom() % v.there.length]!);
     const hasOpen = (v: SharedView): boolean => (large ? v.there.length > 0 : v.open >= 0);
@@ -1281,7 +1358,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             // In an order drawn by chance, and not the places known taken: the first gift found there is a gift by
             // chance, and it may be opened before the rest are read.
             const todo = shuffled(places.map((_, i) => i).filter(i => !takenAt.has(i)), cryptoRandom);
-            states = places.map((_, i) => (takenAt.has(i) ? lastStates[i]! : null));
+            states = places.map((_, i) => (takenAt.has(i) ? grp.last[i]! : null));
             let found = false;
             await readParts(
                 ctx.chain,
@@ -1299,8 +1376,11 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             states.forEach((st, i) => {
                 if (st?.kind === 'taken') takenAt.add(i);
             });
-            lastStates = states;
         }
+        // What each gift was last seen as: where another gift is looked for when one is lost (`switch.ts`).
+        states.forEach((st, i) => {
+            if (st !== null) grp.last[i] = st;
+        });
         if (gone || mine !== seq) return null;
         const v = sharedView(states);
         if (v.unknown === 0) mem.k = v.there.length;
@@ -1326,13 +1406,14 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         root.append(h('section', { class: 'screen screen-package' }, layout({ kind: 'package', plate: plate(card, free), body })));
         inner = () => card.destroy();
     };
-    const mount = (slot: number, kind: PackageState['kind']): void => {
+    const mount = (slot: number, kind: PackageState['kind'], carry?: Carry): void => {
         inner();
         destroyCapsules();
         clear(root);
         screen = 'part';
         mem.slot = slot;
         mem.kind = kind;
+        mem.carry = carry;
         sharedAt.set(link, mem);
         more.hidden = !(kind === 'taken' && (mem.k ?? 0) > 0);
         said.textContent = '';
@@ -1341,8 +1422,33 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         // the places already made, when a gift is first shown (not before the first paint).
         if (!noted) noteSameLink(link, keys, places);
         noted = true;
-        inner = entitledPackage(root, ctx, link, keys[slot]!, part);
+        inner = entitledPackage(root, ctx, link, keys[slot]!, part, undefined, { grp, gi: slot, ...(carry !== undefined ? { carry } : {}) });
     };
+    /** What the gifts were last seen as, said in the bar: no read. */
+    const giveLast = (): void => {
+        feed.give(places, grp.last);
+        mem.bar = feed.current() ?? undefined;
+        const v = sharedView(grp.last);
+        if (v.unknown === 0) mem.k = v.there.length;
+    };
+    const view: GroupView = {
+        moveTo(i, carry) {
+            if (gone) return;
+            giveLast();
+            mem.none = false;
+            mount(i, 'funded', carry);
+        },
+        ended(i) {
+            if (gone) return;
+            giveLast();
+            mount(i, 'taken');
+        },
+        none() {
+            mem.none = true;
+            giveLast();
+        },
+    };
+    grp.view = view;
     /** Show what a look found: the first gift still there; or that every gift is gone; or that none was ever there. */
     const show = (v: SharedView): void => {
         const at = openOf(v);
@@ -1370,8 +1476,10 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     async function relook(round = 0): Promise<void> {
         if (again !== undefined) clearTimeout(again);
         again = undefined;
+        // Another gift is being taken home for the person: nothing on screen moves meanwhile.
+        if (switching(grp)) return;
         const v = await look();
-        if (!v || mem.kind !== 'empty') return;
+        if (!v || mem.kind !== 'empty' || switching(grp)) return;
         if (hasOpen(v) || (v.unknown === 0 && v.taken.length > 0)) return show(v);
         if (round < 20 && !beats) again = setTimeout(() => void relook(round + 1), 15000);
     }
@@ -1398,6 +1506,21 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         if (mem.kind === 'empty' && screen === 'part' && !beats) again = setTimeout(() => void relook(1), 15000);
     }
 
+    let relookedAt = -Infinity;
+    let trailing: ReturnType<typeof setTimeout> | undefined;
+    const gatedRelook = (): void => {
+        if (gone || !feed.bar.el.isConnected) return;
+        const wait = relookedAt + RELOOK_GAP_MS - Date.now();
+        if (wait > 0) {
+            trailing ??= setTimeout(() => {
+                trailing = undefined;
+                gatedRelook();
+            }, wait);
+            return;
+        }
+        relookedAt = Date.now();
+        void relook();
+    };
     const part: SharedPart = {
         lead,
         bar: feed.bar,
@@ -1414,8 +1537,14 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             if (kind === mem.kind) return;
             mem.kind = kind;
             if (kind !== 'taken') more.hidden = true;
-            // The gift on screen arrived, or went: how many are left has changed with it.
-            void relook();
+            // The gift on screen arrived, or went: how many are left has changed with it. Gone: read at once, so that the
+            // slide to the next gift is there without delay. Otherwise read again only while the bar that says so is on
+            // the page (looked at once the screen is drawn), and not more than once in a while. (This path only: the
+            // link's own watch, below, still reads every gift on each of its events while the bar is on the page.)
+            if (kind === 'taken') {
+                relookedAt = Date.now();
+                void relook();
+            } else setTimeout(gatedRelook, 0);
         },
     };
     /**
@@ -1435,13 +1564,14 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 onCommit: () => {
                     cue.scrubEnd();
                     said.textContent = '';
+                    if (switching(grp)) return setSlide();
                     pressing = true;
                     void track(look(true)).then(v => {
                         pressing = false;
                         if (gone) return;
                         // Superseded after all (it should not be): the slide is set again rather than left spent.
                         if (!v) return setSlide();
-                        if (hasOpen(v)) {
+                        if (hasOpen(v) && !switching(grp)) {
                             opening = true;
                             return show(v);
                         }
@@ -1481,7 +1611,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     if (mem.slot >= 0) {
         // Drawn again (a change of language): the same gift, and what was known of the others.
         paintBar();
-        mount(mem.slot, mem.kind ?? 'funded');
+        mount(mem.slot, mem.kind ?? 'funded', mem.carry);
         if (mem.kind === 'empty' && !beats) again = setTimeout(() => void relook(1), 15000);
     } else void arrive();
     // Come back to, or the network returned: a screen that could not read the gifts asks again; one that waits for
@@ -1495,7 +1625,9 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     window.addEventListener('online', back);
     return () => {
         gone = true;
+        if (grp.view === view) grp.view = null;
         if (again !== undefined) clearTimeout(again);
+        if (trailing !== undefined) clearTimeout(trailing);
         document.removeEventListener('visibilitychange', back);
         window.removeEventListener('online', back);
         unwatch();
@@ -1504,7 +1636,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     };
 }
 
-function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, def: WrapperDef | undefined, part?: SharedPart, behind?: readonly PackageKey[]): Dispose {
+function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, def: WrapperDef | undefined, part?: SharedPart, behind?: readonly PackageKey[], m?: Member): Dispose {
     const lang = getLang();
     // Where the gift is. Everything this screen reads, watches, remembers, shows as a reference or takes home goes
     // by this place, never by the key alone: a timed gift is not at its key's plain address.
@@ -1525,6 +1657,20 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     const counted = new Set<string>();
     const mem: PkgMemory = memory.get(place.address) ?? { panel: null, finished: false, lastFunded: null };
     memory.set(place.address, mem);
+    const grp = m?.grp;
+    const gi = m?.gi ?? -1;
+    const carry = m?.carry;
+    // Another gift of the same link has taken the place of the one on screen: shown as that one was (open, with its
+    // panel), and what was typed in its address box comes along.
+    if (carry?.opened === true) openedFor = place.address;
+    if (carry?.take === true && mem.panel === null) mem.panel = 'take';
+    if (carry?.draft !== undefined && carry.draft !== '') giveDraft(place.address, carry.draft);
+    /** Its automatic take waits for this screen's first read of the gift (`switch.ts`). */
+    let autoWait = carry?.auto !== undefined && grp !== undefined;
+    /** Found gone before its automatic take: the chain decides what comes next, this screen shows nothing more. */
+    let parked = false;
+    /** (a) was asked once for this screen: a gift seen gone is shown gone after that. */
+    let peeked = false;
     const holds = takeHolds(place.address);
     let opened = openedFor === place.address;
     let revealed = opened;
@@ -1560,7 +1706,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     let tokenSig = '';
     let tokensReady = true;
     /** undefined: the default (the giver's token). A token id or null: the reader's own choice. */
-    let pick: string | null | undefined;
+    let pick: string | null | undefined = carry?.auto !== undefined ? carry.auto.asked : undefined;
     const chosen = (): string | null => {
         if (pick !== undefined && (pick === null || tokens.some(tk => tk.tokenId === pick))) return pick;
         return tokens.find(tk => tk.origin === 'giver')?.tokenId ?? null;
@@ -1733,6 +1879,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 tokenId: chosen(),
                 ...(sameLink.has(place.address) ? { avoid: sameLink.get(place.address)!.filter(a => a !== place.address) } : {}),
                 ...(link.many === true ? { several: true } : {}),
+                ...(grp !== undefined ? takeLinks(grp, s) : {}),
+                ...(carry?.notice === true ? { hold: true } : {}),
                 onBusy: busy,
                 onDone: (sats, left, tokenLeft, more) => {
                     finished = true;
@@ -1791,6 +1939,26 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             if (el.isConnected) el.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
         }, 0);
         return el;
+    }
+
+    /** One of a group: a lost race goes on to another gift (`switch.ts`), and this gift may be the one it goes on to. */
+    function takeLinks(g: Group, s: PackageState): Pick<Parameters<typeof takeHomePanel>[0], 'onLost' | 'onSettled' | 'auto'> {
+        const a = carry?.auto;
+        return {
+            onLost: (lost, ask) => lostAt(g, gi, lost, ask, def, tokenOnly(s)),
+            onSettled: () => settledAt(g, gi),
+            ...(a !== undefined
+                ? {
+                      auto: {
+                          to: a.to,
+                          asked: a.asked,
+                          live: () => autoLive(g, gi),
+                          started: () => autoStarted(g, gi),
+                          failed: () => autoFailed(g, gi),
+                      },
+                  }
+                : {}),
+        };
     }
 
     function actions(): HTMLElement {
@@ -1943,6 +2111,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             return;
         }
         const gift = h('div', { class: 'gift' });
+        // Not the gift that was on screen a moment ago: said, with what this one holds.
+        if (carry?.notice === true || carry?.auto !== undefined) gift.append(h('p', { class: 'strong', role: 'status' }, t('pkg.many.switched', { amount: formatXec(s.xecSats, lang) })));
         // A gift that is a token: the package holds only the least XEC, there to pay the way home. Then the
         // token leads and the XEC is the small print. Read from the chain alone; the link says nothing of it.
         const lead = s.hasToken && s.xecSats <= FLOOR_SATS ? (tokensReady ? tokens.find(tk => tk.tokenId === chosen() && tk.origin === 'giver') : null) : undefined;
@@ -2106,8 +2276,11 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             // someone else"). Found already gone when the page loaded: the plain heading, as ever. Kept in this
             // tab's memory only, so a reload is the plain case. (Of a shared link found with every gift gone, it
             // says that.)
-            const how = part?.none() ? 'pkg.many.none' : takeLost(place.address) ? 'pkg.taken.lost' : mem.seen === true && !mem.finished ? 'pkg.taken.elsewhere' : 'pkg.taken';
+            const how = wentToEntered(place.address) ? 'take.mine' : part?.none() ? 'pkg.many.none' : takeLost(place.address) ? 'pkg.taken.lost' : mem.seen === true && !mem.finished ? 'pkg.taken.elsewhere' : 'pkg.taken';
             below.append(h('p', { class: 'state-title' }, t(how)), h('p', { class: 'state-next' }, t('pkg.taken.next')));
+            // Other gifts were tried for the same address after the race was lost, and were all taken first too.
+            const tried = lostTries(place.address);
+            if (tried > 0) below.append(h('p', { class: 'note' }, t('take.lost.tried', { n: tried })));
             // One of several gifts behind a link without a question: how many are left, and the slide that opens the
             // next while there is one. The next one is opened and shown: nothing is taken without a press.
             if (part) {
@@ -2129,6 +2302,40 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     }
 
     function apply(s: PackageState): void {
+        if (grp !== undefined && autoWait) {
+            autoWait = false;
+            // The gift the chain moved to was taken between its look and this read: the chain goes on, and this screen
+            // shows nothing meanwhile (the next gift, or this one said lost, takes its place).
+            if (s.kind !== 'funded' && autoLive(grp, gi)) {
+                parked = true;
+                goneAtMount(grp, gi);
+                return;
+            }
+        }
+        if (parked) return;
+        // (a) Seen there, now gone, and nothing pressed for it here: another gift of the link takes its place.
+        if (s.kind === 'taken' && grp !== undefined && !peeked && mem.seen === true && !finished && !frozen && carry?.auto === undefined && !switching(grp) && !pressedHere(place.address)) {
+            peeked = true;
+            frozen = true;
+            const now = (): Carry => ({
+                ...(def !== undefined ? { def } : {}),
+                opened,
+                take: panel === 'take',
+                draft: takeDraft(place.address),
+                // The amount was on screen: the next one's is said with the switch.
+                notice: revealed && state?.kind === 'funded',
+            });
+            void seenTaken(grp, gi, now).then(r => {
+                if (disposed || r === 'moved') return;
+                // A press made meanwhile holds the screen: its own answer says what became of the gift.
+                // (None left: a link without a question says so of all its gifts, `GroupView.none`. A riddle's answer never
+                // does: other people's answers may still have theirs.)
+                frozen = locked;
+                if (locked) return;
+                apply(s);
+            });
+            return;
+        }
         const tsig = s.kind === 'funded' ? s.coins.filter(c => c.token).map(c => `${c.txid}:${c.outIdx}:${c.final}`).sort().join(',') : '';
         const sig = `${s.kind}|${s.xecSats}|${s.allFinal}|${s.hasToken}|${tsig}`;
         const changed = sig !== lastSig;

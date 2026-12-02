@@ -95,7 +95,7 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         // `&riddle=1`: a locked gift. The question is in the link; the answer is "mèo".
         const riddle = params.get('riddle') === '1' ? (lang === 'vi' ? 'Con gì kêu meo meo?' : 'What says meow?') : undefined;
         const link = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...timedBody, ...shownIf(riddle !== undefined || opensAt !== undefined) }, location.origin);
-        const fund = (to: string, pkh: Uint8Array = key.hash): void => {
+        const fund = (to: string, pkh: Uint8Array = key.hash, stealable = true): void => {
             const address = moved.get(to) ?? to;
             if (state === 'funded' || state === 'taken') chain.fund(address, xecSats, stampTx(pkh));
             // `&token=alp|slp|nft`: the giver's token rides along. `&spam=1`: a stranger's token too.
@@ -113,9 +113,10 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
             }
             if (state === 'unfinal') chain.fund(address, sats, { final: false });
             if (state === 'taken') chain.steal(address);
-            // `&steal=<seconds>`: the gift is taken from somewhere else that long after the page loads.
+            // `&steal=<seconds>`: the gift is taken from somewhere else that long after the page loads (of a shared link,
+            // the first gift still there: the one on screen).
             const after = Number(params.get('steal') ?? NaN);
-            if (state === 'funded' && Number.isFinite(after) && after >= 0) setTimeout(() => chain.steal(address), after * 1000);
+            if (stealable && state === 'funded' && Number.isFinite(after) && after >= 0) setTimeout(() => chain.steal(address), after * 1000);
         };
         // `&many=3`: one link with three gifts and no question (the keys the secret gives at 0, 1, 2), each a little
         // larger than the one before it. `&gone=1`: the first of them was already taken.
@@ -140,7 +141,7 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         else if (many >= 2)
             for (let i = 0; i < many; i++) {
                 const k = placeFor(deriveKey(DEMO_SECRET, i));
-                fund(k.address, k.hash);
+                fund(k.address, k.hash, i === (Number(params.get('gone') ?? 0) || 0));
                 if (state === 'funded' && i > 0) chain.fund(k.address, BigInt(i) * 10_000n);
                 if (i < Number(params.get('gone') ?? 0)) chain.steal(k.address);
             }

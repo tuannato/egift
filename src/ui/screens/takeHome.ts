@@ -1,5 +1,5 @@
-import { buildGiftSweep, buildSweep, formatXec, holdings, isValidDestination, plainPlace, takeHome } from '../../core';
-import type { Chain, PackageKey, PackageState, Place, SweepErrorCode, ChainErrorCode, TakeResult } from '../../core';
+import { buildGiftSweep, buildSweep, formatXec, holdings, isValidDestination, plainPlace, signedHere, takeHome } from '../../core';
+import type { Chain, OutPointRef, PackageKey, PackageState, Place, SweepErrorCode, ChainErrorCode, TakeResult } from '../../core';
 import { clear, h, openOut } from '../dom';
 import { explorerButton } from '../explorer';
 import { fold } from '../layout';
@@ -79,9 +79,25 @@ export interface TakeHomeOpts {
     /** The gift arrived and the network settled it. `left` > 0: coins remain for another round. `tokenLeft`: a token is still at the package. */
     /** `more`: the fee when it is the one that was shown, and the token that went home with the XEC. */
     onDone(sentSats: bigint, left: number, tokenLeft: boolean, more: { txid?: string; fee?: bigint; token?: { tokenId: string; atoms: bigint } }): void;
+    /**
+     * One of several gifts behind a link: a lost race is handed on here, and the panel says it is taking another gift
+     * home to the same address (`switch.ts`). The panel stays busy until that ends. Absent: the plain "lost".
+     */
+    onLost?(lost: { readonly txid?: string; readonly spent?: readonly OutPointRef[] }, ask: { readonly to: string; readonly asked: string | null; readonly auto: boolean }): void;
+    /** Every verdict that ends a take here (a lost race handed on to `onLost` is not one). */
+    onSettled?(kind: TakeResult['kind']): void;
+    /**
+     * Take this gift home without a press of its own, once, to exactly this address and with exactly this token
+     * (`asked`): the next gift of a lost race. Any doubt (the address is refused here, the token is not the one, a
+     * token would stay behind, a token is there that nobody agreed to) sends nothing: `failed`, and the form stays.
+     * `live`: the chain that asked is still the one running.
+     */
+    auto?: { readonly to: string; readonly asked: string | null; started(): void; failed(): void; live(): boolean };
+    /** The gift on screen has just taken the place of another: the button waits a moment before it can be pressed. */
+    hold?: boolean;
 }
 
-type TakePhase = 'form' | 'working' | 'pending' | 'done' | 'lost' | 'error';
+type TakePhase = 'form' | 'working' | 'pending' | 'done' | 'lost' | 'error' | 'switching';
 
 /**
  * A take-home in progress, kept in memory per package address so that a
@@ -119,6 +135,16 @@ interface TakeSession {
     tokenLeft?: boolean;
     /** The panel currently on screen, told when the answer arrives. `tell`: the answer is news, to be brought into view. */
     view?: { o: TakeHomeOpts; paint(tell?: boolean): void };
+    /** This take was made without a press of its own (`TakeHomeOpts.auto`): done, it says it took another gift. */
+    auto?: boolean;
+    /** The automatic take was tried once (made, or refused): never again. */
+    autoTried?: boolean;
+    /** The automatic takes of a lost race ended here after this many tries. */
+    tried?: number;
+    /** The race ended with the gift gone to the very address entered here (`lostFor`: `mine`). */
+    mine?: boolean;
+    /** Not pressed before this moment (`performance.now()`): the gift on screen has just changed. */
+    holdUntil?: number;
 }
 
 const takes = new Map<string, TakeSession>();
@@ -126,7 +152,7 @@ const takes = new Map<string, TakeSession>();
 /** The reader picked another token (or none): an earlier "XEC only" choice no longer stands. */
 export function resetTakeChoice(address: string): void {
     const s = takes.get(address);
-    if (s && s.phase !== 'working' && s.phase !== 'pending') s.xecOnly = false;
+    if (s && s.phase !== 'working' && s.phase !== 'pending' && s.phase !== 'switching') s.xecOnly = false;
 }
 
 /** For tests. */
@@ -137,7 +163,45 @@ export function forgetTakes(): void {
 /** True while this package's take-home holds the screen (in flight, unsettled or finished). */
 export function takeHolds(address: string): boolean {
     const s = takes.get(address);
-    return !!s && (s.phase === 'working' || s.phase === 'pending' || s.phase === 'done');
+    return !!s && (s.phase === 'working' || s.phase === 'pending' || s.phase === 'done' || s.phase === 'switching');
+}
+
+/**
+ * This tab did something about this gift: a take was pressed (whatever came of it) or a sweep of it was signed. Such a
+ * gift is never left for another one without a word when it turns out taken (`switch.ts`): it may be ours.
+ */
+export function pressedHere(address: string): boolean {
+    const s = takes.get(address);
+    return (s !== undefined && (s.phase !== 'form' || s.asked !== undefined)) || signedHere(address);
+}
+
+/** A lost race that is over: said as lost, after `tried` automatic takes when there were some. Nothing is sent. */
+export function markLost(address: string, tried = 0, mine = false): void {
+    const s = session(address);
+    s.phase = 'lost';
+    if (tried > 0) s.tried = tried;
+    if (mine) s.mine = true;
+}
+
+/** The race here ended with the gift gone to the address entered here: not said as lost (it may be the person's own). */
+export function wentToEntered(address: string): boolean {
+    return takes.get(address)?.mine === true;
+}
+
+/** How many gifts the automatic takes of a lost race ending here tried, all told (0: none). */
+export function lostTries(address: string): number {
+    return takes.get(address)?.tried ?? 0;
+}
+
+/** What is typed in the address box of a gift. */
+export function takeDraft(address: string): string {
+    return takes.get(address)?.draft ?? '';
+}
+
+/** Another gift takes the place of one on screen: what was typed comes along (only that: no choice, no press). */
+export function giveDraft(address: string, draft: string): void {
+    const s = session(address);
+    if (s.phase === 'form' && s.draft.trim() === '') s.draft = draft;
 }
 
 /** This tab pressed take-home for this package, and another transaction won. Memory only: a reload does not know. */
@@ -192,6 +256,13 @@ function run(s: TakeSession, o: TakeHomeOpts, timed: boolean): void {
         } else if (r.kind === 'pending') {
             s.phase = 'pending';
         } else if (r.kind === 'lost') {
+            // One of several gifts: another may go to the same address. The panel stays busy and says so.
+            if (cur.onLost) {
+                s.phase = 'switching';
+                s.view?.paint();
+                cur.onLost(r, { to: s.sweptTo, asked: s.asked ?? null, auto: s.auto === true });
+                return;
+            }
             s.phase = 'lost';
             cur.onBusy(false);
         } else {
@@ -200,6 +271,7 @@ function run(s: TakeSession, o: TakeHomeOpts, timed: boolean): void {
             cur.onBusy(false);
         }
         s.view?.paint(true);
+        cur.onSettled?.(r.kind);
     };
     // One function for the life of the session: "check again" is `takeHome` with the very same arguments.
     s.onSent ??= (): void => {
@@ -208,7 +280,8 @@ function run(s: TakeSession, o: TakeHomeOpts, timed: boolean): void {
         s.view?.paint();
     };
     const onSent = s.onSent;
-    track(takeHome({ chain: o.chain, key: o.key, place: o.place, to: s.sweptTo, marker: null, tokenId: wanted, onSent, ...(o.avoid ? { avoid: o.avoid } : {}) })).then(settle, () =>
+    // A take made without a press carries exactly what was agreed to, or nothing (`strictToken`); so does its "check again".
+    track(takeHome({ chain: o.chain, key: o.key, place: o.place, to: s.sweptTo, marker: null, tokenId: wanted, onSent, ...(o.avoid ? { avoid: o.avoid } : {}), ...(s.auto === true ? { strictToken: true } : {}) })).then(settle, () =>
         settle({ kind: 'error', code: 'offline', message: '' }),
     );
 }
@@ -272,7 +345,10 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
         t('take.withtoken'),
     );
 
+    /** The preview of the take the button would make now: null while it cannot be pressed. */
+    let preview: { sentSats: bigint; feeSats: bigint; tokenLeft?: boolean; fused?: boolean } | null = null;
     function validate(): void {
+        preview = null;
         const to = input.value.trim();
         s.draft = input.value;
         // The kept address is offered only while the box is empty: it never replaces what the person typed.
@@ -319,8 +395,15 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
             ' ' +
             // What happens to a token is always said before the press: it goes along, or it stays.
             (wants() !== null ? t(p.tokenLeft === true ? 'take.confirm.tokenleft' : p.fused === true ? 'take.confirm.fused' : 'take.confirm.token') : holdings(o.state.coins).length > 0 ? t('take.confirm.tokenstay') : '');
-        go.disabled = false;
+        preview = p;
         goWhy.hidden = true;
+        // Another gift has just taken the place of the one on screen: a press meant for that one waits a moment.
+        const wait = (s.holdUntil ?? 0) - performance.now();
+        if (wait > 0) {
+            setTimeout(() => s.view?.o === o && s.phase === 'form' && validate(), wait + 10);
+            return;
+        }
+        go.disabled = false;
     }
     input.addEventListener('input', validate);
 
@@ -452,6 +535,8 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
                 h(
                     'div',
                     { class: 'done' },
+                    // Not the gift that was pressed for: said first, with what arrived.
+                    s.auto === true ? h('p', { class: 'strong', role: 'status' }, t('take.switched', { amount: formatXec(s.sats ?? 0n, lang) }) + (s.tokenHome === true ? ' ' + t('take.switched.tokensame') : '')) : null,
                     h('p', { class: 'done-head' }, h('span', { class: 'done-mark', 'aria-hidden': 'true' }, '✓'), h('span', { class: 'done-title' }, t('take.done.title'))),
                     amountBlock({ text: formatXec(s.sats ?? 0n, lang), size: 'small' }),
                     // The fee is said only when it is the one that was shown before the press.
@@ -464,6 +549,8 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
                     rest ? h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => run(s, o, true) }, t('rest.take')) : null,
                 ),
             );
+        } else if (s.phase === 'switching') {
+            result.append(h('div', { class: 'working' }, h('p', null, t('take.switching'))));
         } else if (s.phase === 'pending') {
             result.append(
                 h('p', { class: 'warning' }, t('take.pending')),
@@ -519,7 +606,29 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
         goWhy,
     );
     s.view = { o, paint };
+    if (o.hold === true && s.phase === 'form' && s.holdUntil === undefined) s.holdUntil = performance.now() + 1000;
     if (s.phase === 'form' && s.draft.trim() !== '') validate();
     paint();
+    const auto = o.auto;
+    if (auto !== undefined) {
+        // After this panel is on the page (a press made from inside its own drawing would draw the screen twice over).
+        setTimeout(() => {
+            // Drawn again meanwhile (a change of language): the panel on the page now decides, once.
+            // Off the page (the person went elsewhere): nothing is taken without a screen that shows it.
+            if (s.view?.o !== o || !input.isConnected || !auto.live()) return;
+            // Tried already, or something is under way here: never a second take, and the chain does not wait on it.
+            if (s.autoTried === true || s.phase !== 'form') return auto.failed();
+            s.autoTried = true;
+            input.value = auto.to;
+            validate();
+            const p = preview;
+            // Exactly the address and the token agreed to at the press, all of it, or nothing at all.
+            if (p === null || go.disabled || s.sweptTo !== auto.to || wants() !== auto.asked || p.tokenLeft === true || (auto.asked === null && o.state.hasToken)) return auto.failed();
+            s.asked = auto.asked;
+            s.auto = true;
+            auto.started();
+            run(s, o, true);
+        }, 0);
+    }
     return h('div', { class: 'panel stack panel-take' }, title, form, result);
 }
