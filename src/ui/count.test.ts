@@ -1,6 +1,6 @@
 /*
  * The count of gifts in "several people" (owner, 2 Dec 2026, C1c): a number with − / + where the add button was,
- * taken on change, kept within 2 … 45 (9 with a riddle) with the reason said, and asked first before rows with
+ * taken on change, kept within 2 … 100 (9 with a riddle) with the reason said, and asked first before rows with
  * something typed in them go. Past six rows the rows sit in a box that scrolls.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -110,20 +110,20 @@ describe('the count of gifts', () => {
         expect($('.people-row')).toBe(first);
     });
 
-    it('kept within 2 … 45: more is set to 45, fewer to 2, each with the reason; + is off at 45 with a quiet line', async () => {
+    it('kept within 2 … 100: more is set to 100, fewer to 2, each with the reason; + is off at 100 with a quiet line', async () => {
         await open();
-        setCount('60');
-        expect(rows()).toBe(45);
-        expect(count().value).toBe('45');
-        expect(msg()).toBe(t('people.count.clamp.max', { max: 45 }));
+        setCount('120');
+        expect(rows()).toBe(100);
+        expect(count().value).toBe('100');
+        expect(msg()).toBe(t('people.count.clamp.max', { max: 100 }));
         expect(inc().disabled).toBe(true);
         inc().click();
-        expect(rows()).toBe(45);
+        expect(rows()).toBe(100);
         dec().click();
-        expect(rows()).toBe(44);
+        expect(rows()).toBe(99);
         expect(msg()).toBe('');
         inc().click();
-        expect(msg()).toBe(t('people.count.max', { max: 45 }));
+        expect(msg()).toBe(t('people.count.max', { max: 100 }));
         setCount('1');
         expect(rows()).toBe(2);
         expect(msg()).toBe(t('people.count.clamp.min', { min: 2 }));
@@ -303,11 +303,11 @@ describe('the count of gifts', () => {
 
     it('the live line under the box is not written again while the rows are typed in', async () => {
         await open();
-        setCount('45');
+        setCount('100');
         inc();
         dec().click();
         inc().click();
-        expect(msg()).toBe(t('people.count.max', { max: 45 }));
+        expect(msg()).toBe(t('people.count.max', { max: 100 }));
         // The changes are read back at once (`takeRecords`), not waited for: nothing here depends on when they arrive.
         let writes = 0;
         const seen = new MutationObserver(m => (writes += m.length));
@@ -317,14 +317,14 @@ describe('the count of gifts', () => {
         type(all<HTMLInputElement>('.people-amount')[0]!, '30');
         expect(written()).toBe(0);
         // A clamp is said; the same clamp again is said again (the line is emptied, then written).
-        setCount('60');
+        setCount('120');
         expect(written()).toBeGreaterThan(0);
-        expect(msg()).toBe(t('people.count.clamp.max', { max: 45 }));
+        expect(msg()).toBe(t('people.count.clamp.max', { max: 100 }));
         const before = written();
-        setCount('70');
+        setCount('130');
         expect(written()).toBeGreaterThan(before);
         seen.disconnect();
-        expect(msg()).toBe(t('people.count.clamp.max', { max: 45 }));
+        expect(msg()).toBe(t('people.count.clamp.max', { max: 100 }));
     });
 
     it('speaks every language: the label and the line in German', async () => {

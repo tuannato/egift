@@ -497,6 +497,7 @@ export const en: Record<keyof typeof vi, string> = {
     'people.confirm.slot': "{n} rows share this answer: each right answer opens one of them.",
     'people.confirm.price': "Plus {price} XEC for the wrapper, paid once in the same payment: {all} XEC before the network fee.",
     'people.confirm.folded': "{k} more lines are folded: press the button under the list to read them before you hold.",
+    'people.confirm.folded1': "{k} more line is folded: press the button under the list to read it before you hold.",
     'pkg.many.left': "{k} of {n} gifts are still here.",
     'pkg.many.none': "Every gift in this link was already taken.",
     'pkg.many.switched': "The gift you were looking at has just been taken home. This is another one: {amount} XEC.",
@@ -716,4 +717,6 @@ export const en: Record<keyof typeof vi, string> = {
     'batch.split.warn': "Only if your wallet refused the payment. First close the wallet tab that holds the long request: if it is still sent as well, the gifts are funded twice. A split is for good, and a paid wrapper is then paid in each payment.",
     'batch.split.wait': "Possible about two minutes after your wallet was opened, once the page has seen that nothing arrived.",
     'batch.split.sure': "Split now: the long request is closed",
+    'batch.split.cost': "Split into {k} payments, the wrapper is paid {k} times: {sum} XEC instead of {once} XEC.",
+    'batch.split.sure.paid': "Press again to split: the wrapper is paid {k} times",
 };

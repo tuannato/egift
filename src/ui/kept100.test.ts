@@ -1,10 +1,8 @@
 /*
- * The place of a gift in a batch ("k/n") as the record keeps it, with the most a page may make raised to 100 for
- * this file only (`GIFTS_MAX` mocked): the rule itself reaches 100, and only the page's own most holds it back.
+ * The place of a gift in a batch ("k/n") as the record keeps it, up to the most a page may make (100 since 3 Dec
+ * 2026, `GIFTS_MAX`): the rule reaches 100, and the page's own most holds it there.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('../core/limits', async orig => ({ ...(await orig<typeof import('../core/limits')>()), GIFTS_MAX: 100 }));
 
 import { loadSent, partOf, rememberSentMany } from './kept';
 import { plainGift } from '../core/testkit';

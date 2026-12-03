@@ -120,8 +120,8 @@ describe('batchFundLinks: one payment for the whole package', () => {
         return out;
     };
 
-    it('10 and 45 gifts: one request, every gift in order, the 0x12 marker first after the first gift, the price once and last', () => {
-        for (const n of [10, 45]) {
+    it('10, 45 and 100 gifts: one request, every gift in order, the 0x12 marker first after the first gift, the price once and last', () => {
+        for (const n of [10, 45, 100]) {
             const l = batchFundLinks({ gifts: gifts(n), paid: { wrapper: 'mecha', offer } });
             const want = gifts(n).map((g, i) => `${at(i + 1).address}=${bip21Amount(g.sats)}`);
             expect(outputs(l.bip21)).toEqual([want[0], `data:${stampAllOpReturnRaw('mecha')}`, ...want.slice(1), `${maker.address}=500.00`]);
@@ -132,12 +132,14 @@ describe('batchFundLinks: one payment for the whole package', () => {
         }
     });
 
-    it('nine paid gifts still carry the 0x11 marker that names them, byte for byte; 46 are refused', () => {
+    it('nine paid gifts still carry the 0x11 marker that names them, byte for byte; 101 are refused, free or paid', () => {
         const l = batchFundLinks({ gifts: gifts(9), paid: { wrapper: 'mecha', offer } });
         expect(outputs(l.bip21)[1]).toBe(`data:${batchOpReturnRaw('mecha', gifts(9).map((_, i) => at(i + 1).pkh))}`);
-        expect(PAY_MAX).toBe(45);
-        expect(() => batchFundLinks({ gifts: gifts(46) })).toThrow();
-        expect(() => batchFundLinks({ gifts: gifts(46), paid: { wrapper: 'mecha', offer } })).toThrow();
+        expect(PAY_MAX).toBe(100);
+        expect(() => batchFundLinks({ gifts: gifts(100) })).not.toThrow();
+        expect(() => batchFundLinks({ gifts: gifts(100), paid: { wrapper: 'mecha', offer } })).not.toThrow();
+        expect(() => batchFundLinks({ gifts: gifts(101) })).toThrow();
+        expect(() => batchFundLinks({ gifts: gifts(101), paid: { wrapper: 'mecha', offer } })).toThrow();
     });
 });
 

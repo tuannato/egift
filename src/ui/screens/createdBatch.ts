@@ -326,7 +326,12 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     // Said only when a wallet was opened with the long request: then the wait, and the warning to close that wallet's tab.
     const splitWait = h('p', { class: 'btn-reason' }, t('batch.split.wait'));
     const splitWarn = h('p', { class: 'warning' }, t('batch.split.warn'));
-    /** The long request was opened: a first press arms, a second one at least `SPLIT_ARM_MS` later splits. */
+    // A paid wrapper is paid in every payment of a split: its real cost said above the button, always (also before any
+    // wallet was opened), and the split then always takes two presses. `splitK` is the count `resplit` makes.
+    const paidSplit = offer.kind === 'paid';
+    const splitK = paymentSizes(n, SPLIT_MAX).length;
+    const splitCost = paidSplit ? h('p', { class: 'note batch-split-cost' }, t('batch.split.cost', { k: splitK, sum: formatXec(price * BigInt(splitK), lang), once: formatXec(price, lang) })) : null;
+    /** The long request was opened, or the wrapper is paid: a first press arms, a second one at least `SPLIT_ARM_MS` later splits. */
     let armedAt = -1;
     const splitBtn = h(
         'button',
@@ -338,9 +343,9 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
                 if (!splitOk()) return;
                 // The long request may still be open in a wallet: the warning stands in view, and the split takes a
                 // second, unhurried press (never a dialog: some apps' browsers answer every dialog "no").
-                if (batch.opened && (armedAt < 0 || Date.now() - armedAt < SPLIT_ARM_MS)) {
+                if ((batch.opened || paidSplit) && (armedAt < 0 || Date.now() - armedAt < SPLIT_ARM_MS)) {
                     if (armedAt < 0) armedAt = Date.now();
-                    splitBtn.textContent = t('batch.split.sure');
+                    splitBtn.textContent = batch.opened ? t('batch.split.sure') : t('batch.split.sure.paid', { k: splitK });
                     return;
                 }
                 batch.split = true;
@@ -349,7 +354,7 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         },
         t('batch.split'),
     );
-    const splitBox = h('div', { class: 'stack batch-split', hidden: true }, splitWarn, splitBtn, splitWait);
+    const splitBox = h('div', { class: 'stack batch-split', hidden: true }, splitWarn, splitCost, splitBtn, splitWait);
     function paintSplit(): void {
         splitBox.hidden = many || fundedCount() > 0 || !batch!.saved;
         splitBtn.disabled = !splitOk();
@@ -446,7 +451,8 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         }
         if (!many) {
             // One payment: the step reads as it always has.
-            if (!can.app && isPhone()) splitBtn.classList.replace('btn-secondary', 'btn-primary');
+            // A free wrapper only: with a paid one Cashtab Web stays the way, as a split pays the wrapper in every payment.
+            if (!can.app && isPhone() && !paidSplit) splitBtn.classList.replace('btn-secondary', 'btn-primary');
             pay.el.push(
                 h('p', null, t('batch.step2.body', { n, total: formatXec(total, lang) })),
                 keepOpen,

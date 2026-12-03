@@ -497,6 +497,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'people.confirm.slot': "{n} 行がこの答えを共有しています。正しく答えるたびに、そのうちの 1 つが開きます。",
     'people.confirm.price': "ラッピング代 {price} XEC を同じ支払いで 1 回だけ足して {all} XEC です(ネットワーク手数料は別)。",
     'people.confirm.folded': "まだ {k} 行が折りたたまれています。長押しする前に、一覧の下のボタンで確認してください。",
+    'people.confirm.folded1': "まだ {k} 行が折りたたまれています。長押しする前に、一覧の下のボタンで確認してください。",
     'pkg.many.left': "{n} 個中 {k} 個のギフトがまだ残っています。",
     'pkg.many.none': "このリンクのギフトはすべて取り出し済みです。",
     'pkg.many.switched': "見ていたギフトはたった今受け取られました。こちらは別のギフトです：{amount} XEC。",
@@ -716,4 +717,6 @@ export const ja: Record<keyof typeof vi, string> = {
     'batch.split.warn': "ウォレットが入金を断ったときだけです。先に、長いリクエストを開いたウォレットのタブを閉じてください。それも送られると、ギフトに 2 回入金されます。分けると元に戻せず、有料のラッピングは入金ごとに支払います。",
     'batch.split.wait': "ウォレットを開いてから約 2 分後、何も届いていないことをページが確かめてから使えます。",
     'batch.split.sure': "今すぐ分ける:長いリクエストは閉じました",
+    'batch.split.cost': "{k} 回に分けると、ラッピング代も {k} 回払います:合計 {sum} XEC({once} XEC ではなく)。",
+    'batch.split.sure.paid': "もう一度押すと分けます:ラッピング代 {k} 回",
 };

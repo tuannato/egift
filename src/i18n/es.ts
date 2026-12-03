@@ -497,6 +497,7 @@ export const es: Record<keyof typeof vi, string> = {
     'people.confirm.slot': "{n} filas comparten esta respuesta: cada respuesta correcta abre una de ellas.",
     'people.confirm.price': "Más {price} XEC por el envoltorio, pagados una vez en el mismo pago: {all} XEC sin la comisión de red.",
     'people.confirm.folded': "Hay {k} líneas más plegadas: pulsa el botón bajo la lista para leerlas antes de mantener.",
+    'people.confirm.folded1': "Hay {k} línea más plegada: pulsa el botón bajo la lista para leerla antes de mantener.",
     'pkg.many.left': "Siguen aquí: {k} de {n} regalos.",
     'pkg.many.none': "Todos los regalos de este enlace ya fueron retirados.",
     'pkg.many.switched': "El regalo que estabas viendo acaba de ser retirado. Este es otro: {amount} XEC.",
@@ -716,4 +717,6 @@ export const es: Record<keyof typeof vi, string> = {
     'batch.split.warn': "Solo si tu billetera rechazó el pago. Cierra primero la pestaña de la billetera con la solicitud larga: si también se envía, los regalos se cargan dos veces. Dividir es definitivo, y un envoltorio de pago se paga entonces en cada pago.",
     'batch.split.wait': "Posible unos dos minutos después de abrir tu billetera, cuando la página haya visto que no llegó nada.",
     'batch.split.sure': "Dividir ya: la solicitud larga está cerrada",
+    'batch.split.cost': "En {k} pagos, el envoltorio se paga {k} veces: {sum} XEC en lugar de {once} XEC.",
+    'batch.split.sure.paid': "Pulsa otra vez para dividir: envoltorio pagado {k} veces",
 };

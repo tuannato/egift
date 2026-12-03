@@ -98,7 +98,7 @@ describe('the recovery tool, against the fixed vectors', () => {
     }, 60000);
 
     it('a link of more than nine gifts lists exactly the places its count says (timed: each with its plain address); one without a count, nine', async () => {
-        for (const n of [10, 12, 45]) {
+        for (const n of [10, 12, 45, 46, 100]) {
             const link = encodeLink({ version: 1, secret: s0, wrapper: 'snowbox', many: true, count: n }, 'https://egift.cash');
             const found = await gifts(link);
             expect(found.length).toBe(n);
@@ -113,7 +113,8 @@ describe('the recovery tool, against the fixed vectors', () => {
         expect((await gifts(before.links.manyOpen)).length).toBe(9);
         // A count this tool does not know is a newer page's link: said so, never read as far as it goes.
         const b64 = (b: Uint8Array): string => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        expect((await findGifts(`https://egift.cash/#1.96.${b64(s0)}.snowbox.${b64(Uint8Array.from([4, 1, 46]))}`)).kind).toBe('newer');
+        expect((await findGifts(`https://egift.cash/#1.96.${b64(s0)}.snowbox.${b64(Uint8Array.from([4, 1, 101]))}`)).kind).toBe('newer');
+        expect((await findGifts(`https://egift.cash/#1.96.${b64(s0)}.snowbox.${b64(Uint8Array.from([4, 1, 255]))}`)).kind).toBe('newer');
     }, 60000);
 
     it('never to a place of the same link: the timed address when the plain one is swept, the reverse, and another gift of a shared link', async () => {
@@ -136,9 +137,9 @@ describe('the recovery tool, against the fixed vectors', () => {
         const many = await gifts(before.links.manyOpen);
         expect(code(() => sweepOf(many[0]!, c, many[4]!.place.address, many))).toBe('bad-address');
         expect(code(() => sweepOf(many[0]!, c, home, many))).toBe('signed');
-        // A link of 45 (its count): every other gift of it.
-        const big = await gifts(encodeLink({ version: 1, secret: s0, wrapper: 'signal', many: true, count: 45 }, 'https://egift.cash'));
-        expect(big).toHaveLength(45);
+        // A link of 100 (its count, the most): every other gift of it.
+        const big = await gifts(encodeLink({ version: 1, secret: s0, wrapper: 'signal', many: true, count: 100 }, 'https://egift.cash'));
+        expect(big).toHaveLength(100);
         for (const g of big.slice(1)) expect(code(() => sweepOf(big[0]!, c, g.place.address, big))).toBe('bad-address');
         // A riddle link shared by several that names its gifts: a gift of another answer is one of the link's too.
         const one = await riddleRoot(s0, 'cat');

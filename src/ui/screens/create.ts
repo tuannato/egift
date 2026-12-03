@@ -1361,7 +1361,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const paintMore = (shown: number): void => {
             moreLines.hidden = shown >= lines.length;
             folded.hidden = moreLines.hidden;
-            folded.textContent = moreLines.hidden ? '' : t('people.confirm.folded', { k: lines.length - shown });
+            folded.textContent = moreLines.hidden ? '' : t(lines.length - shown === 1 ? 'people.confirm.folded1' : 'people.confirm.folded', { k: lines.length - shown });
             moreLines.textContent = t('sent.group.more', { n: Math.min(READBACK_STEP, lines.length - shown) });
         };
         let shownRows = firstRows;

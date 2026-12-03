@@ -497,6 +497,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'people.confirm.slot': "{n}개 줄이 이 정답을 함께 써요. 정답을 맞힐 때마다 그중 하나가 열려요.",
     'people.confirm.price': "포장 값 {price} XEC를 같은 결제에서 한 번만 더해 {all} XEC예요(네트워크 수수료 별도).",
     'people.confirm.folded': "{k}줄이 더 접혀 있어요. 길게 누르기 전에 목록 아래 버튼을 눌러 읽어 보세요.",
+    'people.confirm.folded1': "{k}줄이 더 접혀 있어요. 길게 누르기 전에 목록 아래 버튼을 눌러 읽어 보세요.",
     'pkg.many.left': "선물 {n}개 중 {k}개가 아직 남아 있어요.",
     'pkg.many.none': "이 링크의 선물은 모두 이미 가져갔어요.",
     'pkg.many.switched': "보고 있던 선물이 방금 받아졌어요. 이건 다른 선물이에요: {amount} XEC.",
@@ -716,4 +717,6 @@ export const ko: Record<keyof typeof vi, string> = {
     'batch.split.warn': "지갑이 입금을 거절했을 때만 쓰세요. 먼저 긴 요청이 열린 지갑 탭을 닫으세요: 그것도 보내지면 선물에 두 번 입금됩니다. 나누기는 되돌릴 수 없으며, 유료 포장은 입금마다 냅니다.",
     'batch.split.wait': "지갑을 연 지 약 2분 뒤, 아무것도 도착하지 않았음을 페이지가 확인한 뒤에 할 수 있습니다.",
     'batch.split.sure': "지금 나누기: 긴 요청은 닫았습니다",
+    'batch.split.cost': "{k}번으로 나누면 포장 값도 {k}번 냅니다: {once} XEC 대신 모두 {sum} XEC.",
+    'batch.split.sure.paid': "한 번 더 누르면 나눕니다: 포장 값 {k}번",
 };

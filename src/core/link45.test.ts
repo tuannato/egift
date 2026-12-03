@@ -29,7 +29,7 @@ const SHAPES: readonly Omit<PackageLink, 'version' | 'secret'>[] = [
 ];
 
 describe('tag 0x04: how many gifts a shared link without a riddle holds', () => {
-    it('round-trips every count from 10 to 45, with and without a time and the mark that shows the amount', () => {
+    it('round-trips every count from 10 to the most (100), with and without a time and the mark that shows the amount', () => {
         for (let n = 10; n <= GIFTS_MAX; n++) {
             for (const shape of SHAPES) {
                 const link: PackageLink = { version: 1, secret, ...shape, count: n };
@@ -95,10 +95,11 @@ describe('tag 0x04: how many gifts a shared link without a riddle holds', () => 
         const more = (...bytes: number[]): string => head + b64(Uint8Array.from(bytes));
         expect(readFragment(more(4, 1, 10)).kind).toBe('link');
         expect(readFragment(more(4, 1, 45)).kind).toBe('link');
+        expect(readFragment(more(4, 1, 100)).kind).toBe('link');
         // Nine or fewer is the link without the tag.
         for (const n of [0, 1, 2, 9]) expect(readFragment(more(4, 1, n)), `${n}`).toEqual({ kind: 'none' });
         // More than this page holds: a later page's link.
-        for (const n of [46, 100, 255]) expect(readFragment(more(4, 1, n)), `${n}`).toEqual({ kind: 'newer' });
+        for (const n of [101, 102, 255]) expect(readFragment(more(4, 1, n)), `${n}`).toEqual({ kind: 'newer' });
         // One byte, always.
         expect(readFragment(more(4, 0)).kind).toBe('none');
         expect(readFragment(more(4, 2, 0, 12)).kind).toBe('none');
@@ -120,7 +121,7 @@ describe('tag 0x04: how many gifts a shared link without a riddle holds', () => 
     it('the encoder refuses what the decoder would refuse', () => {
         const base = { version: 1 as const, secret, wrapper: 'signal' };
         const bad: PackageLink[] = [
-            { ...base, many: true, count: 46 },
+            { ...base, many: true, count: 101 },
             { ...base, many: true, count: 255 },
             { ...base, many: true, count: 10.5 },
             { ...base, many: true, count: Number.NaN },

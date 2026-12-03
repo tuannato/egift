@@ -1,5 +1,5 @@
 /*
- * Ready for 100 (step 4a of the one-payment plan; the most is still 45): the giver's records written in one go, the
+ * Ready for 100 (step 4a of the one-payment plan; the most became 100 in step 4b): the giver's records written in one go, the
  * funding screen's reads after the payment lands, its rows built only when opened and shown 20 at a time, and the
  * read-back of a long list shown 10 at a time with its total and price always in view.
  */
@@ -95,11 +95,10 @@ const sentWrites = () => {
 describe('the giver\'s records: written in one go', () => {
     const rec = (i: number, over: Partial<Sent> = {}): Sent => ({ address: plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? 3 : j === 1 ? i : 0))).address, at: 5_000 + i, wrapper: 'lixi', sats: '1000', ...over });
 
-    it('a place "k/n" up to 100 is written as such; what this page could not have made (n past its most, 45 today) is dropped', () => {
-        for (const p of ['1/45', '45/45', '9/10']) expect(partOf(p), p).not.toBeNull();
-        // Well formed, but past this page's most: not a place.
-        for (const p of ['46/46', '100/100', '1/100']) expect(partOf(p), p).toBeNull();
-        for (const p of ['101/101', '0/100', '100/99', '010/100', '1/1', '1/0100']) expect(partOf(p), p).toBeNull();
+    it('a place "k/n" up to 100 (the most) is written as such; what this page could not have made is dropped', () => {
+        for (const p of ['1/45', '45/45', '9/10', '46/46', '100/100', '1/100', '99/100']) expect(partOf(p), p).not.toBeNull();
+        expect(partOf('100/100')).toEqual({ k: 100, n: 100 });
+        for (const p of ['101/101', '1/101', '0/100', '100/99', '010/100', '1/1', '1/0100']) expect(partOf(p), p).toBeNull();
     });
 
     it('a hundred records are one write, and the oldest go past 400', () => {
@@ -367,6 +366,20 @@ describe('the read-back of a long list', () => {
         await flush(10);
         expect(getBatch()).toBeNull();
         expect($('.confirm-step')).toBeNull();
+    });
+
+    it('one row folded away is said as one line (its own words), not "1 more lines"', async () => {
+        app = boot();
+        await flush();
+        people(11);
+        feeOff();
+        submit();
+        const folded = $('.confirm-folded');
+        expect(folded.hidden).toBe(false);
+        expect(folded.textContent).toBe(t('people.confirm.folded1', { k: 1 }));
+        expect(folded.textContent).toBe('1 more line is folded: press the button under the list to read it before you hold.');
+        buttonByText($('.confirm-step'), t('sent.group.more', { n: 1 })).click();
+        expect(folded.hidden).toBe(true);
     });
 
     it('ten or fewer rows: all of them, no "show more"; a free wrapper has no price line', async () => {

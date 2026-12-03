@@ -497,6 +497,7 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'people.confirm.slot': "有 {n} 行共用这个答案：每答对一次，就打开其中一份。",
     'people.confirm.price': "另加封套 {price} XEC，在同一笔付款中只付一次：共 {all} XEC，不含网络手续费。",
     'people.confirm.folded': "还有 {k} 行已折叠：长按前，请点列表下方的按钮读完。",
+    'people.confirm.folded1': "还有 {k} 行已折叠：长按前，请点列表下方的按钮读完。",
     'pkg.many.left': "{n} 份礼物中还有 {k} 份在这里。",
     'pkg.many.none': "这个链接里的礼物都已被领走。",
     'pkg.many.switched': "你正在看的礼物刚被领走了。这是另一份：{amount} XEC。",
@@ -716,4 +717,6 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'batch.split.warn': "仅在钱包拒绝了这笔付款时使用。请先关闭含有长请求的钱包标签页：如果它也被发送，礼物会被存入两次。拆分后无法撤回，付费封套将在每笔付款中各付一次。",
     'batch.split.wait': "钱包打开约两分钟后、页面确认没有任何款项到达时才可使用。",
     'batch.split.sure': "立即拆分：长请求已关闭",
+    'batch.split.cost': "拆成 {k} 笔付款，封套要付 {k} 次：共 {sum} XEC，而不是 {once} XEC。",
+    'batch.split.sure.paid': "再按一次拆分：封套付 {k} 次",
 };

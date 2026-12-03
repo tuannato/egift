@@ -76,7 +76,7 @@ export function isLockTime(t: unknown): t is number {
  * `REQUEST_MAX`: an answer's gifts are found by trying its slots one after another, and a link that names its gifts
  * names at most nine.
  */
-export const GIFTS_MAX = 45;
+export const GIFTS_MAX = 100;
 
 /** How many transactions of an address's history are read at once (`Chain.past`, one page). A full page may not hold the oldest. */
 export const PAST_MAX = 100;
@@ -87,7 +87,11 @@ export const PAST_MAX = 100;
  */
 export const REQUEST_MAX = 9;
 
-/** The most gifts one payment funds: every gift of a package, in one request (`batchFundLinks`). */
+/**
+ * The most gifts one payment funds: every gift of a package, in one request (`batchFundLinks`). Paid, that payment is
+ * the marker, the gifts, the price and the change: `PAY_MAX + 3` must stay within `STAMP_ALL_MAX_OUTPUTS` (103, fixed
+ * forever), or the stamp would be written where no page reads it. At 100 there is no spare output (`pay100.test.ts`).
+ */
 export const PAY_MAX = GIFTS_MAX;
 
 /**

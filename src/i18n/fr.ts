@@ -497,6 +497,7 @@ export const fr: Record<keyof typeof vi, string> = {
     'people.confirm.slot': "{n} lignes partagent cette réponse : chaque bonne réponse ouvre l'une d'elles.",
     'people.confirm.price': "Plus {price} XEC pour l'emballage, payés une fois dans le même paiement : {all} XEC hors frais de réseau.",
     'people.confirm.folded': "{k} lignes de plus sont repliées : appuyez sur le bouton sous la liste pour les lire avant de maintenir.",
+    'people.confirm.folded1': "{k} ligne de plus est repliée : appuyez sur le bouton sous la liste pour la lire avant de maintenir.",
     'pkg.many.left': "Encore là : {k} cadeaux sur {n}.",
     'pkg.many.none': "Tous les cadeaux de ce lien ont déjà été récupérés.",
     'pkg.many.switched': "Le cadeau que vous regardiez vient d'être récupéré. En voici un autre : {amount} XEC.",
@@ -716,4 +717,6 @@ export const fr: Record<keyof typeof vi, string> = {
     'batch.split.warn': "Seulement si votre portefeuille a refusé le paiement. Fermez d'abord l'onglet du portefeuille qui contient la longue demande : si elle est envoyée quand même, les cadeaux sont approvisionnés deux fois. La division est définitive, et un emballage payant est alors payé dans chaque paiement.",
     'batch.split.wait': "Possible environ deux minutes après l'ouverture de votre portefeuille, une fois que la page a vu que rien n'est arrivé.",
     'batch.split.sure': "Diviser maintenant : la longue demande est fermée",
+    'batch.split.cost': "En {k} paiements, l'emballage est payé {k} fois : {sum} XEC au lieu de {once} XEC.",
+    'batch.split.sure.paid': "Appuyez encore pour diviser : emballage payé {k} fois",
 };

@@ -93,7 +93,7 @@ was sent keeps naming the same address.
   told nothing about this page, and a gift's link is never part of what is
   opened. On the giver's own "created" screens the reference copies the
   package's address instead.
-- Several gifts made together, up to the page's maximum (45 today), are funded by one transaction, so
+- Several gifts made together, up to the page's maximum (100 today), are funded by one transaction, so
   anyone can see on the chain that they belong together. With a paid wrapper
   the wrapper is paid once in it: for two to nine gifts its marker also lists
   the address of each gift (`EGIF 00 11`, as before); for ten or more it
@@ -105,10 +105,13 @@ was sent keeps naming the same address.
   funding transaction itself, read whole, does not pay: a node that answers
   late or wrongly that an address is empty never leads to a second payment.
   If that transaction cannot be read, nothing more is asked for.
-- One link for more than nine gifts (up to the page's maximum, 45 today, never
+- One link for more than nine gifts (up to the page's maximum, 100 today, never
   with a riddle) says how
   many gifts it holds. A page from before that release refuses such a link
-  as made by a newer page rather than show only nine of them. Whoever opens
+  as made by a newer page rather than show only nine of them. In the same
+  way a page or recovery file from when the maximum was 45 refuses a link of
+  46 to 100 gifts as made by a newer page, rather than show only part of it:
+  keep the recovery file that the funding screen offers with each package. Whoever opens
   it is given one of the gifts still there by chance, not the first, so
   opening the link again (a reload) may land on another gift.
 - A wallet that refuses so long a request: for more than nine gifts, with

@@ -495,6 +495,7 @@ export const vi = {
     'people.confirm.slot': "{n} dòng dùng chung đáp án này: mỗi lần trả lời đúng mở một phần.",
     'people.confirm.price': "Cộng {price} XEC tiền vỏ, trả một lần trong cùng lần nạp: {all} XEC, chưa kể phí mạng lưới.",
     'people.confirm.folded': "Còn {k} dòng đang thu gọn: bấm nút dưới danh sách để đọc hết trước khi giữ nút tạo.",
+    'people.confirm.folded1': "Còn {k} dòng đang thu gọn: bấm nút dưới danh sách để đọc trước khi giữ nút tạo.",
     'pkg.many.left': "Còn {k}/{n} phần quà chưa được mang về.",
     'pkg.many.none': "Mọi phần quà trong link này đã được mang về.",
     'pkg.many.switched': "Phần quà bạn đang xem vừa được mang về. Đây là một phần quà khác: {amount} XEC.",
@@ -714,4 +715,6 @@ export const vi = {
     'batch.split.warn': "Chỉ khi ví đã từ chối lần nạp. Trước hết hãy đóng thẻ ví đang giữ yêu cầu dài: nếu nó vẫn được gửi đi, các quà bị nạp hai lần. Chia là không đổi lại được, và vỏ trả phí khi đó được trả trong mỗi lần nạp.",
     'batch.split.wait': "Làm được khoảng hai phút sau khi ví được mở, khi trang đã thấy là chưa có gì tới.",
     'batch.split.sure': "Chia ngay: yêu cầu dài đã đóng",
+    'batch.split.cost': "Chia thành {k} lần nạp thì vỏ trả phí bị trả {k} lần: tổng {sum} XEC thay vì {once} XEC.",
+    'batch.split.sure.paid': "Bấm lần nữa để chia: vỏ bị trả {k} lần",
 } as const;

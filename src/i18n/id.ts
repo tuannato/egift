@@ -497,6 +497,7 @@ export const id: Record<keyof typeof vi, string> = {
     'people.confirm.slot': "{n} baris memakai jawaban ini bersama: tiap jawaban yang benar membuka salah satunya.",
     'people.confirm.price': "Ditambah {price} XEC untuk bungkus, dibayar sekali dalam pembayaran yang sama: {all} XEC belum termasuk biaya jaringan.",
     'people.confirm.folded': "Masih ada {k} baris yang dilipat: tekan tombol di bawah daftar untuk membacanya sebelum menahan.",
+    'people.confirm.folded1': "Masih ada {k} baris yang dilipat: tekan tombol di bawah daftar untuk membacanya sebelum menahan.",
     'pkg.many.left': "{k} dari {n} hadiah masih ada.",
     'pkg.many.none': "Semua hadiah di tautan ini sudah diambil.",
     'pkg.many.switched': "Hadiah yang kamu lihat baru saja diambil. Ini hadiah lain: {amount} XEC.",
@@ -716,4 +717,6 @@ export const id: Record<keyof typeof vi, string> = {
     'batch.split.warn': "Hanya jika dompet Anda menolak pembayaran. Tutup dulu tab dompet yang berisi permintaan panjang: jika tetap terkirim juga, hadiah terisi dua kali. Pembagian ini permanen, dan bungkus berbayar lalu dibayar di setiap pembayaran.",
     'batch.split.wait': "Bisa sekitar dua menit setelah dompet Anda dibuka, setelah halaman melihat bahwa tidak ada yang masuk.",
     'batch.split.sure': "Bagi sekarang: permintaan panjang sudah ditutup",
+    'batch.split.cost': "Dibagi jadi {k} pembayaran, bungkus dibayar {k} kali: {sum} XEC, bukan {once} XEC.",
+    'batch.split.sure.paid': "Tekan lagi untuk membagi: bungkus dibayar {k} kali",
 };

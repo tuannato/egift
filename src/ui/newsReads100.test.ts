@@ -1,7 +1,7 @@
 /*
  * A link of 9, 45 and 100 gifts on the real chain client (`createChronikChain`, a fake node, fake timers): what a take by
  * someone else costs a receiver whose bar is on the page, with the follow-ups the socket makes after each message.
- * The 100 is this test's own (the page allows 45 today): the reads per take are what matters before the limit is raised.
+ * 100 is the page's most since 3 Dec 2026 (it was 45): the reads per take at the most.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WsMsgClient } from 'chronik-client';
@@ -11,7 +11,6 @@ vi.mock('../stage', async orig => {
     const { fakeMountStage } = await import('./fakestage');
     return { ...real, mountStage: fakeMountStage };
 });
-vi.mock('../core/limits', async orig => ({ ...(await orig<typeof import('../core/limits')>()), GIFTS_MAX: 100 }));
 
 import { createChronikChain, encodeLink, newSecret } from '../core';
 import type { Chain, DemoChain } from '../core';

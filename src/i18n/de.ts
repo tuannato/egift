@@ -497,6 +497,7 @@ export const de: Record<keyof typeof vi, string> = {
     'people.confirm.slot': "{n} Zeilen teilen sich diese Antwort: Jede richtige Antwort öffnet eine davon.",
     'people.confirm.price': "Dazu {price} XEC für die Hülle, einmal in derselben Zahlung: {all} XEC ohne die Netzwerkgebühr.",
     'people.confirm.folded': "{k} weitere Zeilen sind eingeklappt: Drücke den Knopf unter der Liste, um sie vor dem Halten zu lesen.",
+    'people.confirm.folded1': "{k} weitere Zeile ist eingeklappt: Drücke den Knopf unter der Liste, um sie vor dem Halten zu lesen.",
     'pkg.many.left': "Noch da: {k} von {n} Geschenken.",
     'pkg.many.none': "Alle Geschenke in diesem Link wurden schon geholt.",
     'pkg.many.switched': "Das Geschenk, das du angesehen hast, wurde gerade geholt. Hier ist ein anderes: {amount} XEC.",
@@ -716,4 +717,6 @@ export const de: Record<keyof typeof vi, string> = {
     'batch.split.warn': "Nur wenn dein Wallet die Zahlung abgelehnt hat. Schließe zuerst den Wallet-Tab mit der langen Anfrage: Wird sie trotzdem gesendet, sind die Geschenke doppelt eingezahlt. Das Aufteilen gilt endgültig, und eine bezahlte Hülle wird dann in jeder Zahlung bezahlt.",
     'batch.split.wait': "Möglich etwa zwei Minuten nachdem dein Wallet geöffnet wurde, sobald die Seite gesehen hat, dass nichts angekommen ist.",
     'batch.split.sure': "Jetzt aufteilen: Die lange Anfrage ist geschlossen",
+    'batch.split.cost': "In {k} Zahlungen aufgeteilt, wird die Hülle {k}-mal bezahlt: {sum} XEC statt {once} XEC.",
+    'batch.split.sure.paid': "Nochmals drücken zum Aufteilen: Hülle {k}-mal bezahlt",
 };

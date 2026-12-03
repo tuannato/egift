@@ -1,5 +1,5 @@
 /*
- * More than nine gifts in one package (up to 45, only without a riddle; owner, 2 Dec 2026): the create step and its
+ * More than nine gifts in one package (45 here; the most is 100 since 3 Dec 2026, 45 before; only without a riddle): the create step and its
  * riddle cap, the funding screen (one payment for all; split into payments of up to nine only by hand), the receiver
  * of one link for all, and the list of gifts sent.
  */
@@ -84,8 +84,8 @@ const opens = (): string[] => {
     return opened;
 };
 
-describe('the create step: up to 45 gifts, nine with a riddle', () => {
-    it('with a riddle the rows stop at nine and say why; without one they go on to 45', async () => {
+describe('the create step: 45 gifts (the most is 100), nine with a riddle', () => {
+    it('with a riddle the rows stop at nine and say why; without one they go on to the most', async () => {
         app = boot();
         await flush();
         people(2);
@@ -102,7 +102,7 @@ describe('the create step: up to 45 gifts, nine with a riddle', () => {
         box.dispatchEvent(new Event('change', { bubbles: true }));
         expect($<HTMLButtonElement>('.people-inc').disabled).toBe(false);
         expect($('.people-cap-note').hidden).toBe(true);
-        expect($('.people-lead').textContent).toBe(t('people.lead', { max: 45 }));
+        expect($('.people-lead').textContent).toBe(t('people.lead', { max: 100 }));
     });
 
     it('a riddle asked for with more than nine rows is refused, with the rows to remove, and the caret goes to the rows', async () => {
@@ -148,10 +148,10 @@ describe('the create step: up to 45 gifts, nine with a riddle', () => {
         expect(getBatch()).toBeNull();
     });
 
-    it('more than 45 rows (however they came to be) are never made: the press says it failed and nothing is held', async () => {
+    it('more than 100 rows (however they came to be) are never made: the press says it failed and nothing is held', async () => {
         app = boot();
         await flush();
-        people(45);
+        people(100);
         feeOff();
         draft.people.push({ name: '', amount: '10', answer: '' });
         type(all<HTMLInputElement>('.people-amount')[0]!, '10');
@@ -473,11 +473,22 @@ describe('the funding screen: one payment for the whole package (split into paym
         expect(text()).toContain(t('batch.total.price', { gifts: '100', price: '500' }));
         await save();
         const confirm = vi.spyOn(window, 'confirm');
+        const realNow = Date.now.bind(Date);
+        let skew = 0;
+        vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
         await until(() => !buttonByText(app!.root, t('batch.split')).disabled);
-        // No wallet was opened: no wait, no warning, and one press splits.
+        // No wallet was opened: no wait and no warning; the wrapper is paid, so the cost of a split is said above it.
         expect(visible($('.batch-split .warning'))).toBe(false);
         expect(visible($('.batch-split .btn-reason'))).toBe(false);
-        buttonByText(app!.root, t('batch.split')).click();
+        expect($('.batch-split-cost').textContent).toBe(t('batch.split.cost', { k: 2, sum: '1,000', once: '500' }));
+        // A paid wrapper: two presses, the second at least a second after the first.
+        const split = buttonByText(app!.root, t('batch.split'));
+        split.click();
+        await flush();
+        expect(blocks()).toHaveLength(0);
+        expect(split.textContent).toBe(t('batch.split.sure.paid', { k: 2 }));
+        skew += 1_100;
+        split.click();
         await flush();
         expect(confirm).not.toHaveBeenCalled();
         expect(blocks()).toHaveLength(2);
@@ -511,8 +522,15 @@ describe('the funding screen: one payment for the whole package (split into paym
         await made(10, 'each', chain);
         const b = getBatch()!;
         await save();
+        const realNow = Date.now.bind(Date);
+        let skew = 0;
+        vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
         await until(() => !buttonByText(app!.root, t('batch.split')).disabled);
-        buttonByText(app!.root, t('batch.split')).click();
+        // A paid wrapper: two presses.
+        const split = buttonByText(app!.root, t('batch.split'));
+        split.click();
+        skew += 1_100;
+        split.click();
         await flush();
         const [one, two] = blocks() as [HTMLElement, HTMLElement];
         // Block 1 arrives without gifts 3 and 4; block 2 whole.
@@ -837,7 +855,7 @@ describe('the demo routes', () => {
 describe('gifts sent: a group of 45', () => {
     it('two-digit places are kept; places that cannot be are dropped; 400 records are kept', () => {
         const addr = (i: number): string => plainGift(new Uint8Array(16).fill(i)).address;
-        for (const [part, ok] of [['12/45', true], ['45/45', true], ['1/10', true], ['3/9', true], ['3/1', false], ['19/18', false], ['0/5', false], ['46/46', false], ['1/46', false], ['01/12', false], ['5/05', false]] as const) {
+        for (const [part, ok] of [['12/45', true], ['45/45', true], ['1/10', true], ['3/9', true], ['3/1', false], ['19/18', false], ['0/5', false], ['46/46', true], ['100/100', true], ['101/101', false], ['1/101', false], ['01/12', false], ['5/05', false]] as const) {
             resetPage('en');
             rememberSent({ address: addr(1), at: 1_000, wrapper: 'lixi', sats: '1000', part });
             expect(loadSent()[0]?.part, part).toBe(ok ? part : undefined);

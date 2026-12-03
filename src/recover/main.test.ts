@@ -1,11 +1,9 @@
 /**
  * The recovery tool's page (`main.ts`), as a person uses it: a link pasted, an address typed, "Find the gift"
- * pressed. The eCash network is a fake here (`createChronikChain` replaced); the count a link may hold is raised to
- * 100 for these tests only, so that a link of 100 gifts can be made and read.
+ * pressed. The eCash network is a fake here (`createChronikChain` replaced). A link of 100 gifts (the most since
+ * 3 Dec 2026) is made and read.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('../core/limits', async orig => ({ ...(await orig<typeof import('../core/limits')>()), GIFTS_MAX: 100 }));
 
 /** The fake network: what each address holds, and how a read goes. */
 const net = vi.hoisted(() => ({

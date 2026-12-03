@@ -497,6 +497,7 @@ export const pt: Record<keyof typeof vi, string> = {
     'people.confirm.slot': "{n} linhas usam esta mesma resposta: cada resposta certa abre uma delas.",
     'people.confirm.price': "Mais {price} XEC pelo embrulho, pagos uma vez no mesmo pagamento: {all} XEC sem a taxa de rede.",
     'people.confirm.folded': "Há mais {k} linhas recolhidas: toque no botão abaixo da lista para lê-las antes de segurar.",
+    'people.confirm.folded1': "Há mais {k} linha recolhida: toque no botão abaixo da lista para lê-la antes de segurar.",
     'pkg.many.left': "Ainda aqui: {k} de {n} presentes.",
     'pkg.many.none': "Todos os presentes deste link já foram levados.",
     'pkg.many.switched': "O presente que você estava vendo acabou de ser levado. Este é outro: {amount} XEC.",
@@ -716,4 +717,6 @@ export const pt: Record<keyof typeof vi, string> = {
     'batch.split.warn': "Só se sua carteira recusou o pagamento. Feche antes a aba da carteira com o pedido longo: se ele também for enviado, os presentes são abastecidos duas vezes. Dividir é definitivo, e uma embalagem paga é então paga em cada pagamento.",
     'batch.split.wait': "Possível cerca de dois minutos depois de abrir sua carteira, quando a página tiver visto que nada chegou.",
     'batch.split.sure': "Dividir agora: o pedido longo está fechado",
+    'batch.split.cost': "Em {k} pagamentos, a embalagem é paga {k} vezes: {sum} XEC em vez de {once} XEC.",
+    'batch.split.sure.paid': "Toque de novo para dividir: embalagem paga {k} vezes",
 };
