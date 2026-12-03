@@ -242,7 +242,24 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     let known = false;
     /** The look at one gift has said "checking" once: a later look is quiet. */
     let looked = false;
-    let counting = 0;
+    /**
+     * One count at a time, as on the timed page: a count asked for while one is under way owes the places whose read had
+     * begun before it, read again narrowly once it ends and merged into what it found (never shown alone).
+     */
+    let counting = false;
+    let cBegun = new Set<number>();
+    const cOwed = new Set<number>();
+    let cOwedAsk = false;
+    let cOwedRound = 0;
+    /** A count asked for during a narrow count (or what it says after): every place is read again. */
+    let cOwedAll = false;
+    /** The pass under way is narrow (or is being said). */
+    let cNarrow = false;
+    /** Every place as the last count left it. */
+    let cLast: (PackageState | null)[] | null = null;
+    let cPass = 0;
+    let countAgain: ReturnType<typeof setTimeout> | undefined;
+    let cEarly: { found(): void; end(): void } | null = null;
     /**
      * A watch that reads on its own slow beat, and when the page or the network comes back (`Chain.watchBeats`): the
      * page then sets no beat of its own and does not read again on return, so one beat is all there is.
@@ -255,15 +272,29 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     /** Beats since the last read, while a timed gift's time is far (`FAR_BEATS`). */
     let gap = 0;
     /** "Look again in a while", unless the watch's beat already does. */
-    const later = (fn: () => void): void => {
-        if (!beats) again = setTimeout(fn, 15000);
+    const later = (fn: () => void, count = false): void => {
+        // The count and the look at one gift each keep their own timer: neither cancels the other's.
+        if (count) {
+            if (countAgain !== undefined) clearTimeout(countAgain);
+            countAgain = beats ? undefined : setTimeout(fn, 15000);
+            return;
+        }
+        if (again !== undefined) clearTimeout(again);
+        again = beats ? undefined : setTimeout(fn, 15000);
     };
     async function countLeft(round = 0): Promise<void> {
-        if (link.many !== true || link.spots === undefined) return;
-        // A later count wins: an earlier one that comes back after it says nothing.
-        const mine = ++counting;
-        if (again !== undefined) clearTimeout(again);
-        again = undefined;
+        if (link.many !== true || link.spots === undefined || disposed) return;
+        if (counting) {
+            // During the first, full count: the places begun before it. During a narrow one: every place, since those
+            // the full count read before this news are not in the narrow one's list.
+            if (cNarrow) cOwedAll = true;
+            else cBegun.forEach(i => cOwed.add(i));
+            cOwedAsk = true;
+            cOwedRound = round;
+            return;
+        }
+        if (countAgain !== undefined) clearTimeout(countAgain);
+        countAgain = undefined;
         if (!known) feed.reading(true);
         let places: Place[];
         try {
@@ -273,16 +304,80 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             if (!known) feed.clear();
             return;
         }
+        counting = true;
+        try {
+            let only: number[] | null = null;
+            let r = round;
+            for (;;) {
+                cOwedAsk = false;
+                cNarrow = only !== null && cLast !== null;
+                const states = await countPass(places, only);
+                if (disposed) return;
+                counted(places, states, r);
+                if (!cOwedAsk || (cOwed.size === 0 && !cOwedAll)) return;
+                only = cOwedAll ? null : [...cOwed].sort((a, b) => a - b);
+                cOwed.clear();
+                cOwedAll = false;
+                r = cOwedRound;
+            }
+        } finally {
+            counting = false;
+            cNarrow = false;
+        }
+    }
+    /** Read every place (`only` null), or those, merged into the last count; a full count says "at least" meanwhile. */
+    async function countPass(places: readonly Place[], only: readonly number[] | null): Promise<(PackageState | null)[]> {
+        const mine = ++cPass;
+        const full = only === null || cLast === null;
+        const idx = full ? places.map((_, i) => i) : only!;
+        if (full) cOwed.clear();
+        if (full) cOwedAll = false;
+        cBegun = new Set();
+        const got: (PackageState | null)[] = places.map(() => null);
+        cEarly?.end();
+        // Only the page's first count says "at least" as it goes: a later one keeps what the bar says until its own
+        // count (else a place that keeps failing would make the count start over from 1 at every look).
+        cEarly =
+            full && places.length > 1 && cLast === null
+                ? earlyGives(
+                      () => {
+                          known = true;
+                          feed.give(places, [...got], undefined, true);
+                      },
+                      () => !disposed && mine === cPass,
+                  )
+                : null;
+        const bar = cEarly;
         // A few at a time: nine questions at once is nine connections on a phone.
-        const states = await readParts(ctx.chain, places);
-        if (disposed || mine !== counting) return;
-        unsure = states.some(x => x === null);
+        const res = await readParts(
+            ctx.chain,
+            idx.map(i => places[i]!),
+            (j, st) => {
+                if (disposed || !full) return;
+                got[j] = st;
+                if (st !== null && st.kind === 'funded' && st.xecSats >= FLOOR_SATS) bar?.found();
+            },
+            () => disposed,
+            j => cBegun.add(idx[j]!),
+        );
+        bar?.end();
+        if (full) return res;
+        const states = [...cLast!];
+        idx.forEach((i, j) => {
+            if (res[j] !== null) states[i] = res[j]!;
+            else cOwed.add(i);
+        });
+        return states;
+    }
+    function counted(places: readonly Place[], states: (PackageState | null)[], round: number): void {
+        cLast = states;
+        unsure = states.some(x => x === null) || cOwed.size > 0;
         const never = states.filter(x => x?.kind === 'empty').length;
         // Not known now: nothing is said rather than something wrong (what was known before stays).
         if (states.every(x => x === null)) {
             if (!known) feed.clear();
             // A screen that is waiting for the gifts keeps looking.
-            if (waiting && round < 20) later(() => void countLeft(round + 1));
+            if (waiting && round < 20) later(() => void countLeft(round + 1), true);
             return;
         }
         // Nothing was ever put at any of them: the gifts are not funded yet, which is not "all taken". The screen says
@@ -291,7 +386,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             known = true;
             feed.clear();
             showGone('empty');
-            if (round < 20) later(() => void countLeft(round + 1));
+            if (round < 20) later(() => void countLeft(round + 1), true);
             return;
         }
         const v = sharedView(states);
@@ -709,6 +804,8 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     return () => {
         disposed = true;
         if (again !== undefined) clearTimeout(again);
+        if (countAgain !== undefined) clearTimeout(countAgain);
+        cEarly?.end();
         document.removeEventListener('visibilitychange', relook);
         window.removeEventListener('online', relook);
         unwatch();
@@ -1071,7 +1168,9 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         // A riddle not answered yet keeps its wrapper hidden, as every locked gift does: it wears the lock.
         const locked = link.riddle !== undefined && k === undefined;
         const def = locked ? LOCK_WRAPPER : wanted && (offer.kind === 'free' || seenPaid) ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
-        const card = stageCard(def);
+        /** The wrapper on stage: the paid one takes its place where it stands (`dress`). */
+        let card = stageCard(def);
+        let fig = plate(card, def);
         const said = h('div', { class: 'stack timed-state', role: 'status', 'aria-live': 'polite' });
         // The status bar: the gift's state (and, when the giver chose so, its amount) before the time, and the blocks the
         // network still needs once the time has come. A link with several gifts says so right under the title: it is what
@@ -1089,7 +1188,8 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         /**
          * A paid wrapper, waited for as the opened gift waits for it: the funding's stamp, or the owner's licence, of
          * the first place found funded (`at`, with its coins, when a look already read it). Asked once, beside
-         * everything else, and never before anything: found, the same screen is drawn again in the paid wrapper;
+         * everything else, and never before anything: found, the paid wrapper takes the default one's place where it
+         * stands (the page is not drawn again: that would read every place once more, and blank the bar meanwhile);
          * not found, or not read, the default wrapper stays. Nothing about the money waits on it.
          */
         let dressAsked = !(wanted !== undefined && offer.kind === 'paid' && !seenPaid && known.length > 0);
@@ -1110,15 +1210,38 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 const e = await entitlement({ chain: ctx.chain, coins: found.state.coins, wrapper: wanted.id, place: found.place, offer, budgetMs: 8000 });
                 if (stopped || (e !== 'paid' && e !== 'owned')) return;
                 ENTITLED.add(paidFor(found.place.address, wanted.id));
-                swap(() => waitPage(k));
+                const worn = dressed(wanted, link.recipe);
+                const next = stageCard(worn);
+                const nextFig = plate(next, worn);
+                fig.replaceWith(nextFig);
+                card.destroy();
+                card = next;
+                fig = nextFig;
             } catch {
                 /* not known: the default wrapper stays */
             }
         }
         // The heading may have been put away by the question's screen (a gift not there yet, then the right answer).
         watch.title.hidden = false;
-        /** A later look wins: an earlier one that comes back after it paints nothing. */
-        let lookSeq = 0;
+        /** The pass of reads under way (a full look, or the narrow one after it): a late bar update of an older one does nothing. */
+        let pass = 0;
+        /**
+         * One look at a time. A look asked for while one is under way (news, a beat, a press) does not start another:
+         * it owes the places whose read had begun before it (`owed`), read again narrowly once the look ends. A place
+         * whose read begins after the news reads what the news was about anyway.
+         */
+        let running = false;
+        let begun = new Set<number>();
+        const owed = new Set<number>();
+        let owedAsk = false;
+        let owedRound = 0;
+        /** A look asked for during a narrow pass (or while it is said): every place is read again. */
+        let owedAll = false;
+        /** The pass under way is narrow (or is being said). */
+        let narrow = false;
+        /** Every place as the last pass left it: a narrow pass is merged into it, never shown alone. */
+        let last: (PackageState | null)[] | null = null;
+        let early: { found(): void; end(): void } | null = null;
         /** The watch reads on its own slow beat (`Chain.watchBeats`): the page sets none of its own. */
         let beats = false;
         /** The last look could not read everything, or found nothing yet: a beat is worth a read. */
@@ -1146,30 +1269,121 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             } }, t('pkg.open'));
             said.replaceChildren(h('p', { class: 'strong' }, t('pkg.timed.plain')), h('div', null, open));
         };
+        // No key to look with (a riddle that waits for the time): the places the link names are read for the bar alone.
+        const lookAt = keys.length > 0 ? keys.map(x => placeOf(link, x)) : known;
+        // One key (a shared riddle answered before its time): that gift alone, "still here", never "1 of 1".
+        const one = keys.length === 0 ? undefined : keys.length === 1;
         async function look(round = 0): Promise<void> {
+            const places = lookAt;
+            if (places.length === 0 || stopped) return;
+            if (running) {
+                // During the full pass (or while it is said): the places begun before this. During a narrow one:
+                // every place, since those the full pass read before this are not in the narrow one's list.
+                if (narrow) owedAll = true;
+                else begun.forEach(i => owed.add(i));
+                owedAsk = true;
+                owedRound = round;
+                return;
+            }
             if (again !== undefined) clearTimeout(again);
             again = undefined;
-            // No key to look with (a riddle that waits for the time): the places the link names are read for the bar alone.
-            const places = keys.length > 0 ? keys.map(x => placeOf(link, x)) : known;
-            if (places.length === 0) return;
-            const mine = ++lookSeq;
-            const states = await readParts(ctx.chain, places);
-            if (stopped || mine !== lookSeq) return;
-            // Settled once every place was read and a gift is there: keys never funded stay "empty" for good.
-            blind = states.some(x => x === null);
+            running = true;
+            try {
+                let only: number[] | null = null;
+                let r = round;
+                for (;;) {
+                    owedAsk = false;
+                    narrow = only !== null && last !== null;
+                    const states = await readPass(places, only);
+                    if (stopped) return;
+                    await settle(places, states, r);
+                    if (stopped || !owedAsk || (owed.size === 0 && !owedAll)) return;
+                    only = owedAll ? null : [...owed].sort((a, b) => a - b);
+                    owed.clear();
+                    owedAll = false;
+                    r = owedRound;
+                }
+            } finally {
+                running = false;
+                narrow = false;
+            }
+        }
+        /**
+         * Read every place (`only` null), or those, merged into what the last pass left. A full pass says on the bar
+         * what it has found so far ("at least"), and asks for the paid wrapper as soon as the first funded place is
+         * known to be the first (every place before it read, and not funded): the same place the whole look would pick.
+         */
+        async function readPass(places: readonly Place[], only: readonly number[] | null): Promise<(PackageState | null)[]> {
+            const mine = ++pass;
+            const full = only === null || last === null;
+            const idx = full ? places.map((_, i) => i) : only!;
+            if (full) {
+                owed.clear();
+                owedAll = false;
+            }
+            begun = new Set();
+            const got: (PackageState | null | undefined)[] = places.map(() => undefined);
+            let lo = 0;
+            early?.end();
+            // Only the page's first look says "at least" as it goes: a later one keeps what the bar says until its own
+            // count (else a place that keeps failing would make the count start over from 1 at every look).
+            early =
+                full && places.length > 1 && last === null
+                    ? earlyGives(
+                          () => {
+                              feed.give(places, got.map(x => x ?? null), one, true);
+                              many.hidden = false;
+                          },
+                          () => !stopped && mine === pass,
+                      )
+                    : null;
+            const bar = early;
+            const res = await readParts(
+                ctx.chain,
+                idx.map(i => places[i]!),
+                (j, st) => {
+                    if (stopped || !full) return;
+                    got[j] = st;
+                    if (keys.length > 0 && !dressAsked) {
+                        while (lo < places.length && got[lo] !== undefined && got[lo] !== null && got[lo]!.kind !== 'funded') lo++;
+                        const at = got[lo];
+                        if (at?.kind === 'funded') void dress({ place: places[lo]!, state: at });
+                    }
+                    if (st !== null && st.kind === 'funded' && st.xecSats >= FLOOR_SATS) bar?.found();
+                },
+                () => stopped,
+                j => begun.add(idx[j]!),
+            );
+            bar?.end();
+            if (full) return res;
+            // Narrow: merged into the last pass. A place that could not be read stays as last seen, and stays owed.
+            const states = [...last!];
+            idx.forEach((i, j) => {
+                if (res[j] !== null) states[i] = res[j]!;
+                else owed.add(i);
+            });
+            return states;
+        }
+        /** What a pass found, said: the bar, the wrapper, the gift's state, and the safety net. */
+        async function settle(places: readonly Place[], states: (PackageState | null)[], round: number): Promise<void> {
+            last = states;
+            // Settled once every place was read and a gift is there: keys never funded stay "empty" for good. A place
+            // a narrow pass could not read again is still to read.
+            blind = states.some(x => x === null) || owed.size > 0;
             unsure = blind || !states.some(x => x?.kind === 'funded');
             const later = (): void => {
+                if (again !== undefined) clearTimeout(again);
+                again = undefined;
                 if (round < 20 && !beats) again = setTimeout(() => void look(round + 1), 15000);
             };
-            // One key (a shared riddle answered before its time): that gift alone, "still here", never "1 of 1".
-            const one = keys.length === 1;
             if (keys.length === 0) {
                 feed.give(places, states);
                 many.hidden = feed.current() === null && watch.gate() === null;
-                if (states.some(x => x === null)) later();
+                if (blind) later();
                 return;
             }
             if (states.some(x => x?.kind === 'funded')) {
+                // Not asked yet (a read before the first funded place failed): the first one found, as ever.
                 const i = states.findIndex(x => x?.kind === 'funded');
                 void dress({ place: placeOf(link, keys[i]!), state: states[i]! });
                 // There: nothing of it is said before its time, but whether it is, how many gifts a shared link still holds,
@@ -1178,10 +1392,11 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 many.hidden = false;
                 if (saying !== 'none') said.replaceChildren();
                 saying = 'none';
+                if (owed.size > 0) later();
                 return;
             }
             // Not known now: nothing is said rather than something wrong.
-            if (states.some(x => x === null)) return later();
+            if (blind) return later();
             // Gone already (it cannot be by the network's rule before the time, but the page says what it reads):
             // never "nothing here yet". The gift's own screens say "taken", as for any gift.
             if (states.some(x => x?.kind === 'taken')) {
@@ -1196,12 +1411,12 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 said.replaceChildren(h('p', { class: 'state-title' }, t('pkg.empty')), h('p', { class: 'state-next' }, t('pkg.empty.next')), check);
             }
             // The safety net, once it has an answer: the same key has a plain address too, and money put there by
-            // mistake is not behind the lock. It is said plainly, and can be opened and taken like any gift. A read
-            // overtaken by a later look is asked again by the next look; a key not answered, by every look until it is.
+            // mistake is not behind the lock. It is said plainly, and can be opened and taken like any gift. A key
+            // not answered is asked by every look until it is.
             if (netLeft.length > 0) {
                 const asked = netLeft;
-                const plain = await readParts(ctx.chain, asked.map(i => plainPlace(netKeys[i]!)));
-                if (stopped || mine !== lookSeq) return;
+                const plain = await readParts(ctx.chain, asked.map(i => plainPlace(netKeys[i]!)), undefined, () => stopped);
+                if (stopped) return;
                 netLeft = asked.filter((_, j) => plain[j] === null);
                 const j = plain.findIndex(x => x?.kind === 'funded');
                 if (j >= 0) return (plainAt = asked[j]!), sayPlain();
@@ -1216,7 +1431,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 { class: 'screen screen-package screen-timed' },
                 layout({
                     kind: 'package',
-                    plate: plate(card, def),
+                    plate: fig,
                     body: [
                         watch.title,
                         many,
@@ -1264,6 +1479,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         return () => {
             stopped = true;
             if (again !== undefined) clearTimeout(again);
+            early?.end();
             unwatch();
             feed.destroy();
             card.destroy();
@@ -1370,7 +1586,13 @@ const TX_SEEN_MAX = 64;
  * Ask about every gift a shared link may hold, a few at a time. A question that fails is asked once more; if that
  * fails too its answer is "not known" (null), which is never read as "nothing there".
  */
-async function readParts(chain: Chain, places: readonly Place[], onRead?: (i: number, state: PackageState | null, t: number) => void, stop?: () => boolean): Promise<(PackageState | null)[]> {
+async function readParts(
+    chain: Chain,
+    places: readonly Place[],
+    onRead?: (i: number, state: PackageState | null, t: number) => void,
+    stop?: () => boolean,
+    onAsk?: (i: number) => void,
+): Promise<(PackageState | null)[]> {
     const out: (PackageState | null)[] = places.map(() => null);
     let next = 0;
     const ask = (address: string): Promise<PackageState> => Promise.resolve().then(() => chain.read(address));
@@ -1378,6 +1600,7 @@ async function readParts(chain: Chain, places: readonly Place[], onRead?: (i: nu
         // `stop`: the reads are no longer wanted (a later look, or the screen gone): no new one is begun.
         while (next < places.length && stop?.() !== true) {
             const i = next++;
+            onAsk?.(i);
             const address = places[i]!.address;
             // The ticket of the read that answered: a second try is a newer read.
             let t = ticket();
@@ -1389,6 +1612,36 @@ async function readParts(chain: Chain, places: readonly Place[], onRead?: (i: nu
     };
     await Promise.all(Array.from({ length: PARTS_AT_ONCE }, worker));
     return out;
+}
+
+/** While a long look is under way, the bar's "at least" count is said again at most this often (a polite live region). */
+const BAR_EVERY_MS = 3000;
+
+/**
+ * The bar's count while a look of many places is under way: said at the first gift found, then at most once every
+ * `BAR_EVERY_MS`, and never once `live` says no (a later pass, or the screen gone). Only a page's first look uses it.
+ */
+function earlyGives(give: () => void, live: () => boolean): { found(): void; end(): void } {
+    let gave = false;
+    let at = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const now = (): void => {
+        timer = undefined;
+        if (!live()) return;
+        gave = true;
+        at = Date.now();
+        give();
+    };
+    return {
+        found() {
+            if (!gave) return now();
+            timer ??= setTimeout(now, Math.max(0, at + BAR_EVERY_MS - Date.now()));
+        },
+        end() {
+            if (timer !== undefined) clearTimeout(timer);
+            timer = undefined;
+        },
+    };
 }
 
 /**

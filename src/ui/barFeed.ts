@@ -118,9 +118,10 @@ export interface BarFeed {
     clear(): void;
     /**
      * What was read of the gifts (`places` and `states` in step; `one`: see `giftBar`). Nothing read at all: what was
-     * said before stays. Something read that says nothing for certain: the bar steps aside.
+     * said before stays. Something read that says nothing for certain: the bar steps aside. `early`: a count made
+     * while the look is still under way; the token's stage 1 waits for the look's own count (one ask, not one per update).
      */
-    give(places: readonly Place[], states: readonly (PackageState | null)[], one?: boolean): void;
+    give(places: readonly Place[], states: readonly (PackageState | null)[], one?: boolean, early?: boolean): void;
     /** The gate (the time's blocks) moved: paint again. */
     repaint(): void;
     /** What the bar said last (to draw it again after a remount). */
@@ -167,7 +168,7 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
             forget();
             paint();
         },
-        give(places, states, one) {
+        give(places, states, one, early) {
             const next = giftBar(link, states, one);
             if (next === null) {
                 // Something was read and nothing can be said for certain from it (the places read hold no gift while
@@ -191,7 +192,8 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
             const fresh = sig !== asked;
             if (fresh) {
                 forget();
-                asked = sig;
+                // An early count leaves the parts unasked: the look's own count asks for them.
+                asked = early === true ? '' : sig;
                 settled = parts.length === 0;
             }
             states.forEach((s, i) => {
@@ -202,7 +204,7 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
             cur = list === null ? next : { ...next, list };
             paint();
             // Stage 1 of the token, after what is known of the XEC has been drawn, never before it.
-            if (!fresh || parts.length === 0) return;
+            if (!fresh || parts.length === 0 || early === true) return;
             const mine = seq;
             void barToken(chain, parts).then(token => {
                 if (gone || mine !== seq) return;

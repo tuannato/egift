@@ -869,12 +869,17 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
         // A socket that was out of sight for a while (a phone that slept, a tab left behind), or that lived through a
         // loss of network, may be dead without having said so: the client only opens a new one when the old one
         // closes. So coming back opens a fresh socket, and then reads.
-        let awayAt: number | undefined;
+        // A page opened out of sight (a tab opened in the background) starts "away", so its first view reads.
+        let awayAt: number | undefined = visible() ? undefined : Date.now();
         const back = (e?: Event): void => {
             if (!visible()) {
                 awayAt ??= Date.now();
                 return;
             }
+            // Only a real return counts: a "visible" that was never hidden first, or the pageshow of a first load,
+            // is the page arriving, and the page has just read on its own.
+            if (e?.type === 'visibilitychange' && awayAt === undefined) return;
+            if (e?.type === 'pageshow' && (e as PageTransitionEvent).persisted !== true) return;
             const away = awayAt === undefined ? 0 : Date.now() - awayAt;
             awayAt = undefined;
             if (e?.type === 'online' || away >= STALE_SOCKET_MS || (e?.type === 'pageshow' && (e as PageTransitionEvent).persisted === true)) open();
@@ -972,8 +977,16 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
         const beat = setInterval(() => {
             if (visible()) call();
         }, WATCH_BEAT_MS);
+        // As with a watched address: a "visible" counts only after a real hide, and a page opened out of sight
+        // starts hidden, so its first view asks.
+        let hid = !visible();
         const back = (e?: Event): void => {
-            if (!visible()) return;
+            if (!visible()) {
+                hid = true;
+                return;
+            }
+            if (e?.type === 'visibilitychange' && !hid) return;
+            hid = false;
             if (e?.type === 'online') open();
             call();
         };

@@ -751,7 +751,9 @@ describe('several gifts on the created step', () => {
                 Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
                 document.dispatchEvent(new Event('visibilitychange'));
             };
-            // In sight: both gifts are asked about every twenty seconds.
+            // In sight: both gifts are asked about every twenty seconds. (A return to the tab sets the screen's timer
+            // under the fake clock: hidden first, as a "visible" never hidden is not a return.)
+            hide(true);
             hide(false);
             await vi.advanceTimersByTimeAsync(100);
             read.mockClear();

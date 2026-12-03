@@ -234,18 +234,34 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
     }
 
     let off: () => void = () => {};
+    /** The chain's ticks started: they already read when the page or the network comes back, so the page does not. */
+    let ticks = false;
     try {
-        off = chain.onBlock?.(() => void read()) ?? off;
+        const o = chain.onBlock?.(() => void read());
+        if (o !== undefined) {
+            off = o;
+            ticks = true;
+        }
     } catch {
         /* no ticks: the page still reads when it is come back to */
     }
     // Once a minute is all a countdown without seconds needs.
     const beat = setInterval(paint, 60_000);
-    const back = (): void => {
-        if (document.visibilityState !== 'hidden') void read();
+    // A "visible" counts only after a real hide: a page opened out of sight starts hidden, so its first view reads.
+    let hid = document.visibilityState === 'hidden';
+    const back = (e?: Event): void => {
+        if (document.visibilityState === 'hidden') {
+            hid = true;
+            return;
+        }
+        if (e?.type === 'visibilitychange' && !hid) return;
+        hid = false;
+        void read();
     };
-    document.addEventListener('visibilitychange', back);
-    window.addEventListener('online', back);
+    if (!ticks) {
+        document.addEventListener('visibilitychange', back);
+        window.addEventListener('online', back);
+    }
     function stop(): void {
         stopped = true;
         clearInterval(beat);

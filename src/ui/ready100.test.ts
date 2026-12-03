@@ -25,6 +25,14 @@ import { chooseWrapper } from './draft';
 import { boot, buttonByText, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
 import { plainGift } from '../core/testkit';
 
+/** A return to the tab: hidden, then in sight again (a "visible" that was never hidden is not a return). */
+function comeBack(): void {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete (document as { hidden?: boolean }).hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+}
+
 let app: Booted | null = null;
 beforeEach(() => {
     resetPage('en');
@@ -183,7 +191,7 @@ describe('the funding screen of 45: the reads after the payment lands', () => {
         await until(() => text().includes(t('batch.status.all', { n: 45 })));
         read.mockClear();
         // Every gift ready: the next round reads them all, and the lagging node says "empty" for 44 of them.
-        document.dispatchEvent(new Event('visibilitychange'));
+        comeBack();
         await until(() => read.mock.calls.length >= 45);
         await flush(10);
         expect($('.batch-topup').hidden).toBe(true);

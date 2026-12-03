@@ -1119,10 +1119,18 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
             next(true);
         }, calm ? QUIET_MS[quiet]! : POLL_MS);
     }
+    // A "visible" counts only after a real hide (a tab opened in the background starts hidden): a stray one is not a
+    // return, and the page has just read on its own.
+    let hid = document.hidden;
     const onSight = (): void => {
         // Put out of sight: what is queued is written now (a phone may close a hidden tab without a word).
-        if (document.hidden) flush();
-        else void refresh();
+        if (document.hidden) {
+            hid = true;
+            flush();
+        } else if (hid) {
+            hid = false;
+            void refresh();
+        } else return;
         next();
     };
     document.addEventListener('visibilitychange', onSight);

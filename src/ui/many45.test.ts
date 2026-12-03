@@ -28,6 +28,14 @@ import { boot, buttonByText, flush, resetPage, stubClipboard, type, type Booted 
 import { T_2027, plainGift } from '../core/testkit';
 import { setClockSource } from './timed';
 
+/** A return to the tab: hidden, then in sight again (a "visible" that was never hidden is not a return). */
+function comeBack(): void {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete (document as { hidden?: boolean }).hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+}
+
 let app: Booted | null = null;
 beforeEach(() => {
     resetPage('en');
@@ -359,7 +367,7 @@ describe('the funding screen: one payment for the whole package (split into paym
         await flush(10);
         expect($('.batch-topup').hidden).toBe(true);
         down = false;
-        document.dispatchEvent(new Event('visibilitychange'));
+        comeBack();
         await until(() => !$('.batch-topup').hidden, 8000);
         // Read whole, the payment pays gift 5: only gift 10 is asked for.
         expect(text()).toContain(t('batch.status.some', { k: 9, n: 10 }));
@@ -401,7 +409,7 @@ describe('the funding screen: one payment for the whole package (split into paym
         const reads = vi.spyOn(chain, 'read');
         const round = async (): Promise<void> => {
             const before = reads.mock.calls.length;
-            document.dispatchEvent(new Event('visibilitychange'));
+            comeBack();
             // A round reads at least two gifts (a thin one: the first of each block, 0 and 6); then it ends.
             await until(() => reads.mock.calls.length >= before + 2);
             await flush(8);
@@ -651,7 +659,7 @@ describe('the funding screen: one payment for the whole package (split into paym
         vi.useFakeTimers();
         try {
             // The screen's timer set again under the fake clock (as a return to the tab does), and its read let finish.
-            document.dispatchEvent(new Event('visibilitychange'));
+            comeBack();
             await vi.advanceTimersByTimeAsync(100);
             const counts: number[] = [];
             for (let r = 0; r < 4; r++) {

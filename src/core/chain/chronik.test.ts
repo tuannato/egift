@@ -552,6 +552,69 @@ describe('watch', () => {
         }
     });
 
+    it('only a real return reads: a first-load pageshow or a "visible" never hidden does not; a background tab reads on first view', async () => {
+        vi.useFakeTimers();
+        const set = (state: 'hidden' | 'visible'): void => void Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+        const show = (persisted: boolean): void => {
+            const e = new Event('pageshow');
+            Object.defineProperty(e, 'persisted', { value: persisted });
+            window.dispatchEvent(e);
+        };
+        try {
+            // A page opened in view: neither its first pageshow nor a stray "visible" is a return.
+            const f = fake();
+            let n = 0;
+            const stop = f.chain.watch(key.address, () => n++);
+            let ticks = 0;
+            const offB = f.chain.onBlock!(() => ticks++);
+            await vi.advanceTimersByTimeAsync(5);
+            show(false);
+            document.dispatchEvent(new Event('visibilitychange'));
+            await vi.advanceTimersByTimeAsync(5);
+            expect(n).toBe(0);
+            expect(ticks).toBe(0);
+            expect(f.sockets.length).toBe(2);
+            // A real hide and show: one read each.
+            set('hidden');
+            document.dispatchEvent(new Event('visibilitychange'));
+            set('visible');
+            document.dispatchEvent(new Event('visibilitychange'));
+            expect(n).toBe(1);
+            expect(ticks).toBe(1);
+            // A page restored from the back-forward cache: a fresh socket and a read.
+            show(true);
+            await vi.advanceTimersByTimeAsync(1_000); // past the gap between two reads
+            expect(n).toBe(2);
+            // (the second socket was the block ticks', closed at once: this fake cannot subscribe to blocks)
+            expect(f.sockets.length).toBe(3);
+            expect(f.sockets[0]!.closed).toBe(true);
+            expect(f.sockets[2]!.subs).toEqual([key.address]);
+            stop();
+            offB();
+            // A tab opened in the background: its first view reads.
+            set('hidden');
+            const g = fake();
+            let m = 0;
+            const stop2 = g.chain.watch(key.address, () => m++);
+            let ticks2 = 0;
+            const offB2 = g.chain.onBlock!(() => ticks2++);
+            await vi.advanceTimersByTimeAsync(5);
+            set('visible');
+            document.dispatchEvent(new Event('visibilitychange'));
+            expect(m).toBe(1);
+            expect(ticks2).toBe(1);
+            // ... once: a second "visible" with no hide between is not a return.
+            document.dispatchEvent(new Event('visibilitychange'));
+            expect(m).toBe(1);
+            expect(ticks2).toBe(1);
+            stop2();
+            offB2();
+        } finally {
+            set('visible');
+            vi.useRealTimers();
+        }
+    });
+
     it('several addresses share one socket and one callback, and an empty list is refused', async () => {
         const f = fake();
         const other = plainGift(new Uint8Array(16).fill(6));
@@ -624,6 +687,10 @@ describe('watch: what each call is about (news)', () => {
             await toPhase(1000);
             expect(got).toEqual([{ beat: true, txids: null }]);
             got.length = 0;
+            // Only a real return reads: the page was hidden first.
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+            document.dispatchEvent(new Event('visibilitychange'));
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
             document.dispatchEvent(new Event('visibilitychange'));
             expect(got).toEqual([{ beat: false, txids: null }]);
             // A "finalized" heard here is still the network's verdict for a settle elsewhere on the page.
