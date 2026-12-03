@@ -1262,6 +1262,8 @@ interface SharedPart {
     onState(kind: PackageState['kind']): void;
     /** The person asked to look again (the gift on screen holds nothing yet): every gift of the link is read. */
     check(): void;
+    /** The person began to open the gift on screen (its slide moved, or it opened): it is theirs to keep on screen. */
+    hold(): void;
 }
 
 /**
@@ -1359,6 +1361,14 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     const more = h('div', { class: 'stack many-more', hidden: true });
     /** The person slid on from a gift that was gone: the gift that is mounted next opens itself, once. */
     let opening = false;
+    /**
+     * A large link: the gift on screen stood in while nothing was there (slot 0, "nothing here yet") and has just been
+     * seen funded. It is not settled on: a look of every gift chooses the gift that opens, as on arrival (else everyone
+     * who waited would open gift 0). Meanwhile `mem.kind` stays 'empty', so a screen drawn again chooses too.
+     */
+    let picking = false;
+    /** The person began to open the gift on screen (`SharedPart.hold`): it stays. */
+    let held = false;
     const mem: SharedMemory = sharedAt.get(link) ?? { slot: -1 };
     /** The link's places were noted as one (`noteSameLink`). */
     let noted = false;
@@ -1523,6 +1533,8 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         destroyCapsules();
         clear(root);
         screen = 'part';
+        picking = false;
+        held = false;
         mem.slot = slot;
         mem.kind = kind;
         mem.carry = carry;
@@ -1581,20 +1593,72 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         mount(mem.none ? v.last : 0, mem.none ? 'taken' : 'empty');
     };
     /**
+     * The gift that stood in for an empty large link may still give way to one chosen by chance: nothing was pressed
+     * or begun on it (not opened, no slide moved, no take, nothing typed), and no other gift is being taken meanwhile.
+     */
+    const still = (): boolean => {
+        if (gone || held || pressing || opening || screen !== 'part' || switching(grp) || mem.carry !== undefined) return false;
+        const at = places[mem.slot]?.address;
+        return at !== undefined && openedFor !== at && !pressedHere(at) && !takeHolds(at) && takeDraft(at).trim() === '';
+    };
+    /** The choice by chance is given up: the gift on screen, seen funded, is the one shown. */
+    const settle = (): void => {
+        if (!picking) return;
+        picking = false;
+        mem.kind = 'funded';
+        mem.none = false;
+        more.hidden = true;
+    };
+    /**
      * A look made without a press. The status bar follows it; the screen changes only where it says "nothing here yet",
      * which has nothing to press: a gift that has arrived is shown. That screen looks again now and then, quietly,
-     * for five minutes.
+     * for five minutes. (Or where the gift standing in for an empty large link was just seen funded, and nothing was
+     * pressed on it: `picking`.)
      */
     async function relook(round = 0, only?: ReadonlySet<number>): Promise<void> {
         if (again !== undefined) clearTimeout(again);
         again = undefined;
         // Another gift is being taken home for the person: nothing on screen moves meanwhile (and what this look was
         // to read is owed to the next).
-        if (switching(grp)) return owe(only);
-        const v = await look(false, undefined, only);
-        if (!v || mem.kind !== 'empty' || switching(grp)) return;
+        if (switching(grp)) {
+            settle();
+            return owe(only);
+        }
+        // A large link waiting for its gifts: the first gift found there opens at once, as on arrival, whether or not
+        // the gift standing in has already seen it funded (its own read may answer after this look's first). Not over
+        // anything begun on that one.
+        const early =
+            large && only === undefined && mem.kind === 'empty'
+                ? (slot: number): void => {
+                      if (mem.kind !== 'empty') return;
+                      if (!still()) return settle();
+                      if (slot === mem.slot && picking) return settle();
+                      mem.none = false;
+                      mount(slot, 'funded');
+                  }
+                : undefined;
+        let v: SharedView | null;
+        try {
+            v = await look(false, early, only);
+        } catch {
+            v = null;
+            flight = null;
+        }
+        // Superseded: the later look decides. With none under way, the gift on screen stays.
+        if (!v) return void (flight === null && settle());
+        if (mem.kind !== 'empty') return;
+        if (switching(grp)) return settle();
         // A narrow look never chooses the gift that opens: a look of every gift does.
         if (only !== undefined) return relook(round);
+        if (picking) {
+            // Chosen among the gifts there, the one on screen included; seen nowhere (a look that could not read them
+            // all), or begun on meanwhile: the one on screen, which is funded.
+            if (!still() || !hasOpen(v)) return settle();
+            const at = openOf(v);
+            if (at === mem.slot) return settle();
+            mem.none = false;
+            return mount(at, 'funded');
+        }
         if (hasOpen(v) || (v.unknown === 0 && v.taken.length > 0)) return show(v);
         if (round < 20 && !beats) again = setTimeout(() => void relook(round + 1), 15000);
     }
@@ -1649,7 +1713,19 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         onState(kind) {
             // Only a gift that is there is opened by the slide that led to it.
             if (kind !== 'funded') opening = false;
+            // Funded no longer (the payment dropped) while the gift that opens was being chosen: waiting again.
+            if (picking && kind !== 'funded') picking = false;
+            if (picking && kind === 'funded') return;
             if (kind === mem.kind) return;
+            // A large link: the gift that stood in while nothing was there is funded now. Which gift opens is chosen as
+            // on arrival, by a look of every gift (the one under way, if any), unless something was begun on this one.
+            if (kind === 'funded' && large && mem.kind === 'empty' && still()) {
+                picking = true;
+                relookedAt = Date.now();
+                if (flight === null) void relook();
+                return;
+            }
+            picking = false;
             mem.kind = kind;
             if (kind !== 'taken') more.hidden = true;
             // The gift on screen arrived, or went: how many are left has changed with it. Gone: read at once, so that the
@@ -1664,6 +1740,10 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         },
         check() {
             if (!gone && !pressing) void relook();
+        },
+        hold() {
+            held = true;
+            settle();
         },
     };
     /**
@@ -1957,6 +2037,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
 
     function tapToOpen(): void {
         if (opened) return;
+        part?.hold();
         // The opening plays on from where the scene stands, not from where the thumb got to.
         stopFollow();
         opened = true;
@@ -1992,6 +2073,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             hint: t('pkg.slide'),
             label: t('pkg.open'),
             onScrub: p => {
+                part?.hold();
                 cue.scrub(p);
                 follow(Math.max(1, p * scrubMs));
             },
@@ -2629,6 +2711,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     syncLook();
     const capEl = section.querySelector('.capsule');
     lookBtn.addEventListener('click', () => {
+        part?.hold();
         if (!capEl) return;
         const on = lookBtn.getAttribute('aria-pressed') !== 'true';
         const funded = state?.kind === 'funded';
