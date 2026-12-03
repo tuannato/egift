@@ -210,7 +210,9 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     const lab = h('span', { class: 'sbar-lab' });
     const fig = h('span', { class: 'sbar-fig' });
     const unit = h('span', { class: 'sbar-unit' }, 'XEC');
-    const l2 = h('div', { class: 'sbar-l2', 'aria-hidden': 'true', hidden: true }, lab, fig, unit);
+    // The figure and its unit in one piece, so that where line 2 wraps (fit b) the unit never stands alone.
+    const amt = h('span', { class: 'sbar-amt' }, fig, unit);
+    const l2 = h('div', { class: 'sbar-l2', 'aria-hidden': 'true', hidden: true }, lab, amt);
     const slot = h('span', { class: 'sbar-slot', 'aria-hidden': 'true' }, h('span', { class: 'sbar-ph' }, '◆'));
     // Not in the live sentence (see `sentenceOf`): plain text, read where it stands. The picture is aria-hidden.
     const tray = h('div', { class: 'sbar-tray', hidden: true }, slot);

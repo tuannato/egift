@@ -31,6 +31,8 @@
 .sbar-l2[hidden] { display: none; }
 .sbar-fig { color: var(--ink); font-weight: 650; }
 .sbar-unit { font-size: 11px; letter-spacing: 0.06em; }
+/* The figure and its unit: one piece, the same 5 px apart as line 2's own items, never broken by a wrap. */
+.sbar-amt { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
 .sbar[data-fit="a-short"] .sbar-lab { display: none; }
 .sbar[data-fit="a-small"] .sbar-lab { display: none; }
 .sbar[data-fit="a-small"] .sbar-l2 { font-size: 12px; }
@@ -84,6 +86,9 @@
 .sbar[data-fit="b"] > .sbar-more { position: absolute; top: 7px; right: 8px; margin: 0; }
 .sbar[data-fit="b"] > .sbar-more::after { inset: -7px -8px; }
 .sbar[data-fit="b"]:has(> .sbar-more:not([hidden])) .sbar-zone { padding-right: 34px; }
+/* The gate's row too ("4/6 blocks" at its end): its right edge is the bar's padding edge, like the zone's, so the same
+   34 px leave 10 px between it and the 30 px button. */
+.sbar[data-fit="b"]:has(> .sbar-more:not([hidden])) .sbar-gate { padding-right: 34px; }
 /* The card: above the bar, as wide as it, never under the top bar; its rows scroll inside it. Placed by custom
    properties (`barList.ts`). */
 .sbl { position: fixed; z-index: 6; left: var(--sbl-left, var(--edge)); bottom: var(--sbl-bottom, 50%); width: var(--sbl-w, calc(100vw - var(--edge) * 2)); max-height: var(--sbl-max, 60svh); box-sizing: border-box; display: flex; flex-direction: column; padding: 4px 12px; border-radius: var(--r-field); background: var(--surface); color: var(--ink); font-family: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 30px -10px var(--accent), 0 18px 44px rgba(0, 0, 0, 0.5); }

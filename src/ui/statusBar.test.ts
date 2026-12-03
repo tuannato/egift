@@ -6,6 +6,8 @@
 import { showAmountPref } from './prefs';
 import { draft } from './draft';
 import { resetCreate } from './screens/create';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../stage', async orig => {
@@ -131,6 +133,10 @@ describe('a riddle link that names its gift', () => {
         expect(line2(app).hidden).toBe(false);
         expect(line2(app).textContent).toContain('88.88');
         expect(line2(app).textContent).toContain('XEC');
+        // The figure and its unit are one piece, figure first, so a wrap in fit b never leaves "XEC" alone.
+        const amt = line2(app).querySelector('.sbar-amt')!;
+        expect([...amt.children].map(c => c.className)).toEqual(['sbar-fig', 'sbar-unit']);
+        expect(amt.children[0]!.textContent).toContain('88.88');
         expect(main(app).querySelector('.scam')).not.toBeNull();
         expect(main(app).querySelector('a')).toBeNull();
         expect(localStorage.length).toBe(0);
@@ -472,5 +478,14 @@ describe('the create step\'s switch', () => {
         type(q('#f-amount'), '88');
         change(q('#f-riddle'), true);
         expect(q('#f-show').checked).toBe(true);
+    });
+});
+
+describe('fit b beside the list\'s button', () => {
+    it('the gate\'s row is kept clear of the button like the zone, and the amount never breaks from its unit', () => {
+        const css = readFileSync(join(process.cwd(), 'src/styles/bar.css'), 'utf8');
+        expect(css).toContain('.sbar[data-fit="b"]:has(> .sbar-more:not([hidden])) .sbar-gate { padding-right: 34px; }');
+        expect(css).toContain('.sbar[data-fit="b"]:has(> .sbar-more:not([hidden])) .sbar-zone { padding-right: 34px; }');
+        expect(css).toMatch(/\.sbar-amt \{[^}]*white-space: nowrap;/);
     });
 });
