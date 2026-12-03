@@ -495,6 +495,8 @@ export const ko: Record<keyof typeof vi, string> = {
     'pkg.many.next': "다음 선물 열기",
     'pkg.many.slide': "밀어서 다음 선물 열기",
     'people.confirm.slot': "{n}개 줄이 이 정답을 함께 써요. 정답을 맞힐 때마다 그중 하나가 열려요.",
+    'people.confirm.price': "포장 값 {price} XEC를 같은 결제에서 한 번만 더해 {all} XEC예요(네트워크 수수료 별도).",
+    'people.confirm.folded': "{k}줄이 더 접혀 있어요. 길게 누르기 전에 목록 아래 버튼을 눌러 읽어 보세요.",
     'pkg.many.left': "선물 {n}개 중 {k}개가 아직 남아 있어요.",
     'pkg.many.none': "이 링크의 선물은 모두 이미 가져갔어요.",
     'pkg.many.switched': "보고 있던 선물이 방금 받아졌어요. 이건 다른 선물이에요: {amount} XEC.",

@@ -1340,7 +1340,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     const grp = groups.get(link) ?? makeGroup(ctx.chain, keys, places, false);
     groups.set(link, grp);
     /**
-     * A link of more than nine gifts (it says its count). Up to 45 places, and as many people opening it at once: the
+     * A link of more than nine gifts (it says its count). Up to `GIFTS_MAX` places, and as many people opening it at once: the
      * page opens a gift chosen by chance among those there (not the first, which everyone would race for), as soon as
      * one is found while the others are still read (the bar then says "at least"); places known taken are not read
      * again. A link of nine or fewer is read and opened as it always was: the first gift still there.

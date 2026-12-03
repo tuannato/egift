@@ -495,6 +495,8 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'pkg.many.next': "打开下一份礼物",
     'pkg.many.slide': "滑动打开下一份",
     'people.confirm.slot': "有 {n} 行共用这个答案：每答对一次，就打开其中一份。",
+    'people.confirm.price': "另加封套 {price} XEC，在同一笔付款中只付一次：共 {all} XEC，不含网络手续费。",
+    'people.confirm.folded': "还有 {k} 行已折叠：长按前，请点列表下方的按钮读完。",
     'pkg.many.left': "{n} 份礼物中还有 {k} 份在这里。",
     'pkg.many.none': "这个链接里的礼物都已被领走。",
     'pkg.many.switched': "你正在看的礼物刚被领走了。这是另一份：{amount} XEC。",

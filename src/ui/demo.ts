@@ -121,7 +121,7 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         // `&many=3`: one link with three gifts and no question (the keys the secret gives at 0, 1, 2), each a little
         // larger than the one before it. `&gone=1`: the first of them was already taken.
         // With `&riddle=1` the three gifts are behind the one answer, and the link names where they are. Without a riddle
-        // up to 45 (`&many=45`: a link that says its count), with one up to nine.
+        // up to `GIFTS_MAX` (`&many=45`: a link that says its count), with one up to nine.
         const shared = Math.min(riddle === undefined ? GIFTS_MAX : REQUEST_MAX, Number(params.get('many') ?? 0) || 0);
         const many = riddle === undefined ? shared : 0;
         if (riddle !== undefined) void riddleRoot(DEMO_SECRET, lang === 'vi' ? 'mèo' : 'cat').then(root => {
@@ -161,7 +161,7 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
             if (params.get('amount') !== null) draft.amount = params.get('amount') ?? '';
             if (params.has('wish')) draft.wish = params.get('wish') ?? '';
         }
-        // `&people=<n>`: the "several people" table open with n rows of 10 XEC (up to 45).
+        // `&people=<n>`: the "several people" table open with n rows of 10 XEC (up to `GIFTS_MAX`).
         const rows = Math.min(GIFTS_MAX, Number(params.get('people') ?? 0) || 0);
         if (rows >= 2) {
             draft.peopleOpen = true;

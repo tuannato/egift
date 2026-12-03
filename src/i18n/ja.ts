@@ -495,6 +495,8 @@ export const ja: Record<keyof typeof vi, string> = {
     'pkg.many.next': "次のギフトを開く",
     'pkg.many.slide': "スライドして次を開く",
     'people.confirm.slot': "{n} 行がこの答えを共有しています。正しく答えるたびに、そのうちの 1 つが開きます。",
+    'people.confirm.price': "ラッピング代 {price} XEC を同じ支払いで 1 回だけ足して {all} XEC です(ネットワーク手数料は別)。",
+    'people.confirm.folded': "まだ {k} 行が折りたたまれています。長押しする前に、一覧の下のボタンで確認してください。",
     'pkg.many.left': "{n} 個中 {k} 個のギフトがまだ残っています。",
     'pkg.many.none': "このリンクのギフトはすべて取り出し済みです。",
     'pkg.many.switched': "見ていたギフトはたった今受け取られました。こちらは別のギフトです：{amount} XEC。",

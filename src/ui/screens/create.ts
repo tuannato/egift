@@ -69,6 +69,9 @@ const QUICK = [8_800n, 88_800n, 888_800n, 8_888_800n] as const;
 const FACES: readonly RecipeFace[] = ['grotesk', 'tech', 'mono', 'serif', 'poster', 'slab'];
 /** Two colours a glance cannot tell apart (distance in sRGB, of 442): a shared accent this near the wrapper's own is not offered twice. */
 const NEAR = 40;
+/** A read-back of more gifts than this shows this many rows first, then `READBACK_STEP` more at each press. */
+export const READBACK_FIRST = 10;
+const READBACK_STEP = 25;
 function near(a: string, b: string): boolean {
     const ch = (c: string, i: number): number => parseInt(c.slice(1 + i * 2, 3 + i * 2), 16);
     return Math.hypot(ch(a, 0) - ch(b, 0), ch(a, 1) - ch(b, 1), ch(a, 2) - ch(b, 2)) < NEAR;
@@ -1222,7 +1225,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const riddle = draft.riddleOn ? question.value.trim() : undefined;
             const recipe = formatRecipe(parseRecipe(draft.recipe));
             const one = people.one();
-            // A riddle holds at most nine gifts, and a package at most 45: never made otherwise, whatever the form said.
+            // A riddle holds at most nine gifts, and a package at most `GIFTS_MAX`: never made otherwise, whatever the form said.
             if (typed.length > GIFTS_MAX || (riddle !== undefined && typed.length > REQUEST_MAX)) throw new Error('Too many gifts');
             // One link with no riddle: whoever opens it takes the next gift in line. The line is drawn by chance here,
             // once, so which gift comes first is luck and not the order the giver happened to type them in.
@@ -1348,6 +1351,32 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 one && draft.riddleOn && sameAs(i) > 1 ? h('span', { class: 'confirm-ans' }, t('people.confirm.slot', { n: sameAs(i) })) : null,
             );
         });
+        // A long list is read back ten rows at first, then 25 more at each press. The count and the total (in the body
+        // line and the last row), and the wrapper's price, are always in view; the press still holds every row
+        // (`tableSig`), shown or not.
+        const firstRows = lines.length > READBACK_FIRST ? READBACK_FIRST : lines.length;
+        const moreLines = h('button', { type: 'button', class: 'btn btn-quiet btn-small confirm-more' });
+        // While rows are folded away the read-back says so, under its first line: the giver knows there is more to read.
+        const folded = h('p', { class: 'note confirm-folded' });
+        const paintMore = (shown: number): void => {
+            moreLines.hidden = shown >= lines.length;
+            folded.hidden = moreLines.hidden;
+            folded.textContent = moreLines.hidden ? '' : t('people.confirm.folded', { k: lines.length - shown });
+            moreLines.textContent = t('sent.group.more', { n: Math.min(READBACK_STEP, lines.length - shown) });
+        };
+        let shownRows = firstRows;
+        paintMore(shownRows);
+        moreLines.addEventListener('click', () => {
+            const from = shownRows;
+            shownRows = Math.min(shownRows + READBACK_STEP, lines.length);
+            for (const li of lines.slice(from, shownRows)) totalRow.before(li);
+            paintMore(shownRows);
+            // The keyboard goes on from the first new row (a list item takes focus only for this).
+            lines[from]?.setAttribute('tabindex', '-1');
+            lines[from]?.focus({ preventScroll: true });
+        });
+        const chosen = wrapperById(draft.wrapper);
+        const offer = chosen ? offerOf(chosen) : ({ kind: 'free' } as const);
         const totalRow = h(
             'li',
             { class: 'confirm-row confirm-total' },
@@ -1368,7 +1397,11 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 { class: 'confirm-step', role: 'group', 'aria-label': t('create.confirm.title') },
                 label(t('create.confirm.title')),
                 h('p', { class: 'confirm-body' }, t('people.confirm.body', { n: rowSats.length, total: formatXec(total, lang), wrapper: nameOf(wrapperById(draft.wrapper)) })),
-                h('ol', { class: 'confirm-list' }, ...lines, totalRow),
+                folded,
+                h('ol', { class: 'confirm-list' }, ...lines.slice(0, firstRows), totalRow),
+                moreLines,
+                // A paid wrapper: its price, once, beside the total of the gifts (the total above is the gifts and their fee).
+                offer.kind === 'paid' ? h('p', { class: 'note confirm-price' }, t('people.confirm.price', { price: formatXec(offer.sats, lang), all: formatXec(total + offer.sats, lang) })) : null,
                 // One link for all: what that costs is read once more before the press, and (with no riddle) how the gifts are handed out.
                 one ? h('p', { class: 'warning' }, t(draft.riddleOn ? 'people.one.lock' : 'people.one.warn')) : null,
                 one && draft.riddleOn && people.rows().some((_, i) => sameAs(i) > 1) ? h('p', { class: 'warning' }, t('people.one.same')) : null,

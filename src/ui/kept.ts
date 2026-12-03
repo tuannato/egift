@@ -225,9 +225,9 @@ export function keepableName(name: string | undefined): string | undefined {
 }
 /** The longest name kept for a gift, in characters. */
 export const NAME_MAX = 40;
-/** A place in a batch: "k/n", k from 1, n from 2 to 45, no leading zero. */
-const PART = /^([1-9]\d?)\/([2-9]|[1-4]\d)$/;
-/** "k/n" as numbers, when it is a place in a batch this page could have made (k no greater than n, n at most 45). */
+/** A place in a batch: "k/n", k from 1, n from 2 to 100, no leading zero (what this page can make is bounded below). */
+const PART = /^([1-9]\d?|100)\/([2-9]|[1-9]\d|100)$/;
+/** "k/n" as numbers, when it is a place in a batch this page could have made (k no greater than n, n at most `GIFTS_MAX`). */
 export function partOf(part: string | undefined): { k: number; n: number } | null {
     const m = PART.exec(part ?? '');
     if (!m) return null;
@@ -235,8 +235,11 @@ export function partOf(part: string | undefined): { k: number; n: number } | nul
     const n = Number(m[2]);
     return k <= n && n <= GIFTS_MAX ? { k, n } : null;
 }
-/** More sent gifts are kept than received ones: a batch is up to 45 at once. */
-export const SENT_MAX = 200;
+/**
+ * More sent gifts are kept than received ones: a batch is up to `GIFTS_MAX` at once. (A tab of an older page, still
+ * open, keeps only 200 and drops a place past its own maximum when it next writes: it reads the list as it knew it.)
+ */
+export const SENT_MAX = 400;
 
 function cleanSent(x: unknown): Sent | null {
     if (typeof x !== 'object' || x === null) return null;
@@ -270,11 +273,29 @@ export function loadSent(): Sent[] {
         .slice(0, SENT_MAX);
 }
 
+/**
+ * Remember gifts, in one write: a batch of a hundred is one write, not a hundred. One per package: for an address
+ * named twice the last record wins, and each replaces what was kept for its address. The list is read again here, at
+ * the moment of writing, so that what another tab wrote meanwhile is kept. False when the browser would not store it
+ * (or nothing in `records` is a record).
+ */
+export function rememberSentMany(records: readonly Sent[]): boolean {
+    const fresh = new Map<string, Sent>();
+    for (const r of records) {
+        const k = cleanSent(r);
+        if (k === null) continue;
+        fresh.delete(k.address);
+        fresh.set(k.address, k);
+    }
+    if (fresh.size === 0) return false;
+    const list = [...fresh.values(), ...loadSent().filter(x => !fresh.has(x.address))];
+    // Stable: a record just written stays ahead of an older one of the same time.
+    return write(SENT_KEY, list.sort((a, b) => b.at - a.at).slice(0, SENT_MAX));
+}
+
 /** Remember a gift. One per package. False when the browser would not store it. */
 export function rememberSent(record: Sent): boolean {
-    const k = cleanSent(record);
-    if (k === null) return false;
-    return write(SENT_KEY, [k, ...loadSent().filter(x => x.address !== k.address)].slice(0, SENT_MAX));
+    return rememberSentMany([record]);
 }
 
 export function isSentRemembered(address: string): boolean {
@@ -282,7 +303,13 @@ export function isSentRemembered(address: string): boolean {
 }
 
 export function forgetSent(address: string): void {
-    write(SENT_KEY, loadSent().filter(k => k.address !== address));
+    forgetSentMany([address]);
+}
+
+/** Forget several gifts in one write (a whole group at once). */
+export function forgetSentMany(addresses: readonly string[]): void {
+    const gone = new Set(addresses);
+    write(SENT_KEY, loadSent().filter(k => !gone.has(k.address)));
 }
 
 /** Keep a record. One per package: keeping again replaces it. False when the browser would not store it. */

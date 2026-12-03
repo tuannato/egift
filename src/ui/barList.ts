@@ -180,8 +180,8 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
             }
             fill(lis[i]!, cur[i]!, i, n);
         }
-        // Wider numbers when there are ten or more.
-        ul.dataset.wide = n >= 10 ? 'yes' : 'no';
+        // Wider numbers when there are ten or more, wider still at a hundred ("100/100").
+        ul.dataset.wide = n >= 100 ? 'xl' : n >= 10 ? 'yes' : 'no';
         ul.dataset.amt = cur.some(r => r.sats !== null) ? 'yes' : 'no';
         more.hidden = shown >= n;
         if (!more.hidden) more.replaceChildren(t('pkg.bar.list.more', { n: n - shown }), icon(DOWN, 14, 1.8));

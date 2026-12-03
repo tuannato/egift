@@ -78,7 +78,10 @@ was sent keeps naming the same address.
   the network fee and, if the gift held a token, which token and how much.
   For a gift you made it also holds the name you gave it, if you gave one,
   and its place among gifts made together ("3/9", "12/45"). Anyone who uses the same
-  browser can read these.
+  browser can read these. The browser keeps up to 400 records of gifts made;
+  a tab of an older page still open keeps only 200 when it next writes the
+  list, and drops a place it cannot have made (past its own maximum): what it
+  drops is gone from this browser for good.
 - While a gift's page is open, its link is in the address bar. The browser's
   history keeps it like any other address, and a history that is synced
   between devices carries it there too. Open a gift on a device you trust,
@@ -90,7 +93,7 @@ was sent keeps naming the same address.
   told nothing about this page, and a gift's link is never part of what is
   opened. On the giver's own "created" screens the reference copies the
   package's address instead.
-- Several gifts made together, up to 45, are funded by one transaction, so
+- Several gifts made together, up to the page's maximum (45 today), are funded by one transaction, so
   anyone can see on the chain that they belong together. With a paid wrapper
   the wrapper is paid once in it: for two to nine gifts its marker also lists
   the address of each gift (`EGIF 00 11`, as before); for ten or more it
@@ -102,7 +105,8 @@ was sent keeps naming the same address.
   funding transaction itself, read whole, does not pay: a node that answers
   late or wrongly that an address is empty never leads to a second payment.
   If that transaction cannot be read, nothing more is asked for.
-- One link for more than nine gifts (up to 45, never with a riddle) says how
+- One link for more than nine gifts (up to the page's maximum, 45 today, never
+  with a riddle) says how
   many gifts it holds. A page from before that release refuses such a link
   as made by a newer page rather than show only nine of them. Whoever opens
   it is given one of the gifts still there by chance, not the first, so

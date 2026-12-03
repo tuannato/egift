@@ -495,6 +495,8 @@ export const id: Record<keyof typeof vi, string> = {
     'pkg.many.next': "Buka hadiah berikutnya",
     'pkg.many.slide': "Geser untuk membuka berikutnya",
     'people.confirm.slot': "{n} baris memakai jawaban ini bersama: tiap jawaban yang benar membuka salah satunya.",
+    'people.confirm.price': "Ditambah {price} XEC untuk bungkus, dibayar sekali dalam pembayaran yang sama: {all} XEC belum termasuk biaya jaringan.",
+    'people.confirm.folded': "Masih ada {k} baris yang dilipat: tekan tombol di bawah daftar untuk membacanya sebelum menahan.",
     'pkg.many.left': "{k} dari {n} hadiah masih ada.",
     'pkg.many.none': "Semua hadiah di tautan ini sudah diambil.",
     'pkg.many.switched': "Hadiah yang kamu lihat baru saja diambil. Ini hadiah lain: {amount} XEC.",

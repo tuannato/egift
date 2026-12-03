@@ -1,7 +1,8 @@
 import { DEFAULT_WRAPPER, SPLIT_MAX, TOKEN_REQUEST_MAX, batchFundLinks, batchTokenFundLinks, entitlement, formatXec, fundLinks, fundingPlaces, paymentSizes, sameFunding, stampedFundLinks, takeFeeEstimate, tokenFundLinks } from '../../core';
 import type { FundLinks, PackageState, Place, TokenMeta, TxDetail } from '../../core';
 import { cutTokenText, tokenIcon, tokenIdRef } from '../tokens';
-import { autoKeep, dressOf, rememberSent } from '../kept';
+import { autoKeep, dressOf, rememberSentMany } from '../kept';
+import type { Sent } from '../kept';
 import { offerOf, wrapperById } from '../../wrappers';
 import { appRoad, isInAppBrowser, isPhone } from '../inapp';
 import { dressed } from '../../wrappers/looks';
@@ -39,11 +40,13 @@ const SPLIT_ARM_MS = 1000;
 const POLL_MS = 20_000;
 /** Once every gift is funded, the waits between reads: each longer than the last, the last one kept. */
 const QUIET_MS = [60_000, 120_000, 300_000] as const;
+/** More gifts than this: the list shows this many rows, and as many more at each press. */
+export const ROWS_STEP = 20;
 
 /**
  * Screen B for several gifts made by one press. Only reachable in the session that made the keys.
  *
- * One request funds them all, up to 45 (and pays a paid wrapper once): there is no funding of one gift by itself,
+ * One request funds them all, up to `GIFTS_MAX` (and pays a paid wrapper once): there is no funding of one gift by itself,
  * except for a gift the wallet left out. A wallet that refuses so long a request: the giver may split it, for good,
  * into requests of up to nine (`SPLIT_MAX`), each a block of its own with its own lock, warning, top-up and wrapper
  * price. The gifts are a list of rows; a row holds its own link (or, when all share one
@@ -120,13 +123,16 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
      */
     const txRead = new Set<string>();
     let txAll = false;
-    const paidBy = (d: TxDetail): void =>
+    const paidBy = (d: TxDetail): void => {
         named!.forEach((p, i) => {
             if (!seenFunded[i] && d.outputs.some(o => o.script === p.script && o.sats >= batch.gifts[i]!.sats)) {
                 seenFunded[i] = true;
                 record(i);
             }
         });
+        // Every gift one transaction funds is remembered in one write, not one write each.
+        flush();
+    };
     // Gifts that are only a token are not ready when their XEC is in: each has to hold its token too. Whoever opened
     // one before that would take the XEC, and the token sent afterwards would be stuck at an emptied address.
     const tokenOnly = batch.tokenOnly === true;
@@ -664,7 +670,8 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         const left: BatchGift[] = [];
         for (const pay of pays) {
             const missing = pay.idx.filter(i => states[i] !== null && !seenFunded[i]).map(i => batch!.gifts[i]!);
-            const known = txAll && pay.settled && pay.idx.every(i => states[i] !== null);
+            // A gift already seen funded need not be read again for this: only those not seen funded must be known.
+            const known = txAll && pay.settled && pay.idx.every(i => seenFunded[i] || states[i] !== null);
             // Only once some gift of this payment is funded, every one of its gifts was read afterwards, and every
             // transaction that funds them was read whole and pays none of these: a payment still arriving, or a read
             // that lags, leaves nothing out. A payment not sent at all is no top-up: it has its own buttons.
@@ -702,8 +709,12 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
                 });
                 return b;
             };
+            // Which gifts, by place and name: a row past the first ones shown in the list is still named here.
+            const who = h('p', { class: 'note batch-topup-who' });
+            setUserText(who, missing.map(g => `${batch!.gifts.indexOf(g) + 1}/${n} ${label(g, batch!.gifts.indexOf(g))}`).join(', '));
             pay.topUpHost.replaceChildren(
                 h('p', { class: 'warning' }, t(offer.kind === 'paid' ? 'batch.topup.paid' : 'batch.topup.body', { n: missing.length })),
+                who,
                 h('div', { class: 'btn-row btn-row--equal' }, topBtn(t('created.fund.web'), () => more.web), can.app ? topBtn(t('created.fund.app'), () => appRoad(more)) : null),
                 ...(can.app ? [] : [h('p', { class: 'note' }, t('batch.fund.webonly'))]),
                 ask,
@@ -732,7 +743,14 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     }
 
     // ---- The list ----
-    const rows = batch.gifts.map((g, i) => {
+    // More than nine gifts: a row's body (its link box, buttons, QR) is built only when the row is first opened, and
+    // past ROWS_STEP rows the rest come at a press. Nine or fewer: every row whole from the start, as ever. The file
+    // and the copy of all links (step 1) are made from the batch itself, never from the rows: they hold every gift.
+    interface Row {
+        readonly el: HTMLDetailsElement;
+        readonly state: HTMLElement;
+    }
+    const makeRow = (g: BatchGift, i: number): Row => {
         const state = h('span', { class: 'batch-state' }, t('batch.row.waiting'));
         const sent = h('span', { class: 'batch-sent' }, '');
         const who = h('span', { class: 'batch-who' });
@@ -746,46 +764,92 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
             state,
         );
         const body = h('div', { class: 'stack batch-body' });
-        if (g.link !== undefined) {
-            const box = h('p', { class: 'linkbox batch-link mono' });
-            setUserText(box, g.link);
-            const markSent = (): void => {
-                sent.textContent = t('batch.row.copied');
-            };
-            // The link as a QR, for handing a gift over face to face: drawn only when asked for.
-            const qrHost = h('div', { class: 'qr-host' });
-            let qrShown = false;
-            const link = g.link;
-            const qr = h('button', { type: 'button', class: 'btn btn-quiet', 'aria-expanded': 'false' }, t('link.qr.show'));
-            qr.addEventListener('click', () => {
-                qrShown = !qrShown;
-                qr.setAttribute('aria-expanded', String(qrShown));
-                qr.textContent = t(qrShown ? 'link.qr.hide' : 'link.qr.show');
-                qr.classList.toggle('btn-back', qrShown);
-                qrHost.replaceChildren(...(qrShown ? [qrPanel({ text: link, title: t('qr.title.link'), warning: t('link.qr.warn'), print: true })] : []));
-            });
-            // The card and the full-screen QR of this gift, with its name on the card. Neither marks the link as sent.
-            body.append(box, linkButtons({ link: g.link, onSaved: markSent }), sent, qrActions({ link: g.link, name: g.name }), qr, qrHost);
-        } else {
-            // Through the one link: by this gift's own answer, by the answer all share, or (no riddle) in its turn.
-            body.append(h('p', { class: 'note' }, t(batch.kind === 'open' ? 'batch.row.open' : g.own === true ? 'batch.row.answer' : 'batch.row.common')));
-        }
-        // Where this gift is on the chain: public, and a press copies it.
-        body.append(h('p', { class: 'note batch-ref' }, `${t('gift.ref.label')} `, copyRef(placeOfGift(g).address, shortId(placeOfGift(g).address))));
-        // Which answer opens it, never the answer itself: the page does not keep answers.
-        if (batch.riddle !== undefined && batch.kind === 'links') body.append(h('p', { class: 'note' }, t(g.own === true ? 'batch.row.own' : 'batch.row.shared')));
         const el = h('details', { class: 'batch-row' }, head, body);
+        const fill = (): void => {
+            if (g.link !== undefined) {
+                const box = h('p', { class: 'linkbox batch-link mono' });
+                setUserText(box, g.link);
+                const markSent = (): void => {
+                    sent.textContent = t('batch.row.copied');
+                };
+                // The link as a QR, for handing a gift over face to face: drawn only when asked for.
+                const qrHost = h('div', { class: 'qr-host' });
+                let qrShown = false;
+                const link = g.link;
+                const qr = h('button', { type: 'button', class: 'btn btn-quiet', 'aria-expanded': 'false' }, t('link.qr.show'));
+                qr.addEventListener('click', () => {
+                    qrShown = !qrShown;
+                    qr.setAttribute('aria-expanded', String(qrShown));
+                    qr.textContent = t(qrShown ? 'link.qr.hide' : 'link.qr.show');
+                    qr.classList.toggle('btn-back', qrShown);
+                    qrHost.replaceChildren(...(qrShown ? [qrPanel({ text: link, title: t('qr.title.link'), warning: t('link.qr.warn'), print: true })] : []));
+                });
+                // The card and the full-screen QR of this gift, with its name on the card. Neither marks the link as sent.
+                body.append(box, linkButtons({ link: g.link, onSaved: markSent }), sent, qrActions({ link: g.link, name: g.name }), qr, qrHost);
+            } else {
+                // Through the one link: by this gift's own answer, by the answer all share, or (no riddle) in its turn.
+                body.append(h('p', { class: 'note' }, t(batch.kind === 'open' ? 'batch.row.open' : g.own === true ? 'batch.row.answer' : 'batch.row.common')));
+            }
+            // Where this gift is on the chain: public, and a press copies it.
+            body.append(h('p', { class: 'note batch-ref' }, `${t('gift.ref.label')} `, copyRef(placeOfGift(g).address, shortId(placeOfGift(g).address))));
+            // Which answer opens it, never the answer itself: the page does not keep answers.
+            if (batch.riddle !== undefined && batch.kind === 'links') body.append(h('p', { class: 'note' }, t(g.own === true ? 'batch.row.own' : 'batch.row.shared')));
+        };
+        if (!big) fill();
+        else {
+            // Built before the row opens (a press, or Enter or Space on its summary), so that a screen reader never
+            // meets an open, empty panel; `toggle` is the way in for anything else that opens it.
+            let filled = false;
+            const once = (): void => {
+                if (filled) return;
+                filled = true;
+                fill();
+            };
+            head.addEventListener('click', once);
+            head.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') once();
+            });
+            el.addEventListener('toggle', () => {
+                if (el.open) once();
+            });
+        }
         return { el, state };
+    };
+    /** The rows built so far, in order: all of them for nine or fewer. */
+    const rows: Row[] = [];
+    const rowList = h('section', { class: 'batch-list', 'aria-label': t('batch.list.label') }, h('p', { class: 'label' }, t('batch.list.label')));
+    const moreRows = h('button', { type: 'button', class: 'btn btn-quiet btn-small batch-more', hidden: true });
+    /** Build and show rows up to `upto`; the new ones are painted at once. */
+    const showRows = (upto: number): void => {
+        const from = rows.length;
+        for (let i = from; i < Math.min(upto, n); i++) {
+            rows.push(makeRow(batch.gifts[i]!, i));
+            rowList.append(rows[i]!.el);
+        }
+        paintRows(from);
+        moreRows.hidden = rows.length >= n;
+        moreRows.textContent = t('sent.group.more', { n: Math.min(ROWS_STEP, n - rows.length) });
+    };
+    moreRows.addEventListener('click', () => {
+        const from = rows.length;
+        showRows(from + ROWS_STEP);
+        // The first new row takes the keyboard, so that the list goes on where the press was.
+        rows[from]?.el.querySelector('summary')?.focus({ preventScroll: true });
     });
-
-    function paint(): void {
-        const k = fundedCount();
-        rows.forEach((r, i) => {
+    /** Each built row from `from` on says what the chain says of its gift. */
+    function paintRows(from = 0): void {
+        for (let i = from; i < rows.length; i++) {
+            const r = rows[i]!;
             const s = states[i];
             const key = s?.kind === 'taken' ? 'batch.row.taken' : seenFunded[i] ? 'batch.row.funded' : 'batch.row.waiting';
             r.state.textContent = t(key) + (s !== null && s !== undefined && s.hasToken ? ' · ' + t(kindsIn(s) > 1 ? 'batch.row.tokens' : 'batch.row.token') : '');
             r.el.dataset.state = key.slice('batch.row.'.length);
-        });
+        }
+    }
+
+    function paint(): void {
+        const k = fundedCount();
+        paintRows();
         const all = k === n;
         const full = ready();
         // Ready is said only once every gift has all that was meant for it: until then these are links to packages
@@ -819,12 +883,14 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         gate?.refresh();
     }
 
-    // The giver's own record of each gift, once it is seen funded: never a link, never an answer.
+    // The giver's own record of each gift, once it is seen funded: never a link, never an answer. Queued, and written
+    // in one go (`flush`): at the end of each round, of each funding transaction read, and when the page is put away.
+    const queued: Sent[] = [];
     function record(i: number): void {
         if (recorded[i] || !autoKeep()) return;
         recorded[i] = true;
         const g = batch!.gifts[i]!;
-        rememberSent({
+        queued.push({
             address: placeOfGift(g).address,
             // A timed gift's record keeps its time, so that the list can say why it is not taken yet.
             ...(placeOfGift(g).opensAt !== undefined ? { opensAt: placeOfGift(g).opensAt! } : {}),
@@ -838,19 +904,29 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
             part: `${i + 1}/${n}`,
         });
     }
+    /** Write what is queued, in one write. The queue is let go only once the write was tried. */
+    function flush(): void {
+        if (queued.length === 0) return;
+        const these = queued.slice();
+        try {
+            rememberSentMany(these);
+        } finally {
+            queued.splice(0, these.length);
+        }
+    }
 
     let disposed = false;
     let reading = false;
     let again = false;
     /**
-     * Whether a gift is worth a read this round. Nine or fewer: every gift, every round, as ever. More: until every gift
-     * holds what was meant for it, only the gifts not yet seen with it (a gift once funded stays counted as funded);
-     * then every gift, at the slow pace, to see who has taken theirs.
+     * Whether a gift is worth a read this round (more than nine). Until every gift holds what was meant for it, only
+     * the gifts not yet seen funded (a gift once funded, by its own read or by the transaction that pays it, stays
+     * counted as funded), and those still waiting for their token; then every gift, at the slow pace, to see who has
+     * taken theirs. `wide`: this round reads every gift (it began with all ready, or it is a full round).
      */
-    const worthReading = (i: number): boolean => !big || ready() || fullRound || states[i] === null || !seenFunded[i] || ((tokenOnly || anyTokSent()) && !seenToken[i]);
+    const worthReading = (i: number, wide: boolean): boolean => wide || !seenFunded[i] || ((tokenOnly || anyTokSent()) && !seenToken[i]);
     /** Rounds so far: every fourth reads every gift, so that one taken (or emptied) before the rest are funded is seen. */
     let rounds = 0;
-    let fullRound = false;
     /** Read one gift; false when it could not be read. */
     async function readOne(i: number): Promise<boolean> {
         try {
@@ -880,6 +956,28 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         const fundedAtStart = pays.map(p => fundedIn(p) > 0);
         const startedAt = Date.now();
         let clean = true;
+        /** Read these gifts, three at a time. */
+        const readAll = async (todo: readonly number[]): Promise<void> => {
+            let at = 0;
+            const worker = async (): Promise<void> => {
+                while (at < todo.length && !disposed) if (!(await readOne(todo[at++]!))) clean = false;
+            };
+            await Promise.all([worker(), worker(), worker()]);
+        };
+        /** Every transaction behind a gift's coins not yet read whole, read whole once: what it pays is funded (`txRead`). True when none failed. */
+        const readTxs = async (): Promise<boolean> => {
+            let whole = true;
+            for (const id of new Set(states.flatMap(x => (x ? x.coins.filter(c => !c.token && !txRead.has(c.txid)).map(c => c.txid) : [])))) {
+                const d = await ctx.chain.detail?.(id).catch(() => null);
+                if (disposed) return whole;
+                if (!d) whole = false;
+                else {
+                    txRead.add(id);
+                    paidBy(d);
+                }
+            }
+            return whole;
+        };
         try {
             if (!big) {
                 // One after another: nine questions at once is nine connections on a phone.
@@ -887,29 +985,29 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
                     if (disposed) return;
                     if (!(await readOne(i))) clean = false;
                 }
+                // What this pass found funded is written now: a tab killed later loses at most one pass.
+                flush();
             } else {
-                // Up to 45: three at a time, and only what is still worth asking.
-                fullRound = rounds++ % 4 === 3;
-                const todo = batch!.gifts.map((_, i) => i).filter(worthReading);
-                let at = 0;
-                const worker = async (): Promise<void> => {
-                    while (at < todo.length && !disposed) if (!(await readOne(todo[at++]!))) clean = false;
-                };
-                await Promise.all([worker(), worker(), worker()]);
+                // More than nine: the first gift of each payment first (one request pays them all, so it tells of the
+                // whole payment), then the transaction that funds it, read whole; then only what is still worth asking.
+                // A gift seen funded is not asked about again until a wide round, so a node that lags behind and still
+                // answers "empty" for it is not even asked; were it asked, the gift stays funded (and is never topped up).
+                const full = rounds++ % 4 === 3;
+                const wide = ready() || full;
+                const heads = pays.map(p => p.idx[0]!).filter(i => worthReading(i, wide));
+                await readAll(heads);
+                flush();
+                if (disposed) return;
+                txAll = await readTxs();
+                if (disposed) return;
+                // What the first reads found is said at once; the rest of the round follows.
+                paint();
+                await readAll(batch!.gifts.map((_, i) => i).filter(i => !heads.includes(i) && worthReading(i, wide)));
+                flush();
             }
             if (disposed) return;
-            // Every transaction behind a funded gift's coins, read whole once: what it pays is funded (`txRead`).
-            let whole = true;
-            for (const id of new Set(states.flatMap(x => (x ? x.coins.filter(c => !c.token && !txRead.has(c.txid)).map(c => c.txid) : [])))) {
-                const d = await ctx.chain.detail?.(id).catch(() => null);
-                if (disposed) return;
-                if (!d) whole = false;
-                else {
-                    txRead.add(id);
-                    paidBy(d);
-                }
-            }
-            txAll = whole;
+            txAll = await readTxs();
+            if (disposed) return;
             // Nothing funded anywhere, every gift read (none failed): a split may follow once it began late enough.
             if (clean && fundedCount() === 0 && !again) cleanAt = startedAt;
             pays.forEach((pay, p) => {
@@ -936,6 +1034,7 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
             }
         } finally {
             reading = false;
+            flush();
             if (again && !disposed) {
                 again = false;
                 void refresh();
@@ -970,10 +1069,14 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         }, calm ? QUIET_MS[quiet]! : POLL_MS);
     }
     const onSight = (): void => {
-        if (!document.hidden) void refresh();
+        // Put out of sight: what is queued is written now (a phone may close a hidden tab without a word).
+        if (document.hidden) flush();
+        else void refresh();
         next();
     };
     document.addEventListener('visibilitychange', onSight);
+    // `beforeunload` is not to be counted on (iOS); `pagehide` is.
+    window.addEventListener('pagehide', flush);
     void refresh();
     next();
 
@@ -1008,6 +1111,7 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         riddleNote = h('div', { class: 'riddle-note' }, h('p', { class: 'label' }, t('created.riddle.label')), q, h('p', { class: 'warning' }, t(one ? 'batch.riddle.one' : 'batch.riddle.body')));
     }
 
+    showRows(n > ROWS_STEP ? ROWS_STEP : n);
     if (batch.saved) unlock();
     root.append(
         h(
@@ -1035,7 +1139,8 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
                     ),
                     tokStep,
                     sendStep,
-                    h('section', { class: 'batch-list', 'aria-label': t('batch.list.label') }, h('p', { class: 'label' }, t('batch.list.label')), ...rows.map(r => r.el)),
+                    rowList,
+                    moreRows,
                     h('div', { class: 'startover' }, startOver),
                 ],
             }),
@@ -1045,8 +1150,10 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
 
     return () => {
         disposed = true;
+        flush();
         clearTimeout(timer);
         document.removeEventListener('visibilitychange', onSight);
+        window.removeEventListener('pagehide', flush);
         unwatch();
         watchMissing([]);
         window.removeEventListener('beforeunload', onLeave);

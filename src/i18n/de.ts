@@ -495,6 +495,8 @@ export const de: Record<keyof typeof vi, string> = {
     'pkg.many.next': "Nächstes Geschenk öffnen",
     'pkg.many.slide': "Schieben für das nächste",
     'people.confirm.slot': "{n} Zeilen teilen sich diese Antwort: Jede richtige Antwort öffnet eine davon.",
+    'people.confirm.price': "Dazu {price} XEC für die Hülle, einmal in derselben Zahlung: {all} XEC ohne die Netzwerkgebühr.",
+    'people.confirm.folded': "{k} weitere Zeilen sind eingeklappt: Drücke den Knopf unter der Liste, um sie vor dem Halten zu lesen.",
     'pkg.many.left': "Noch da: {k} von {n} Geschenken.",
     'pkg.many.none': "Alle Geschenke in diesem Link wurden schon geholt.",
     'pkg.many.switched': "Das Geschenk, das du angesehen hast, wurde gerade geholt. Hier ist ein anderes: {amount} XEC.",

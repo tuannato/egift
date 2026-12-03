@@ -37,6 +37,10 @@ const TEXT = {
         taken: 'already taken',
         offline: 'No eCash host answered. Look the address up in a block explorer and type its coins by hand, one to a line: txid:index:sats (a token coin: txid:index:sats:tokenid:kind:atoms, kind alp, slp or nft).',
         coins: 'Coins at this address',
+        readOf: 'Read {k} of {n} places.',
+        partly: 'Read {k} of {n} places; then no eCash host answered. Press “Find the gift” to try the rest again.',
+        byHand: 'Or look an address up in a block explorer and type its coins by hand, one to a line: txid:index:sats (a token coin: txid:index:sats:tokenid:kind:atoms, kind alp, slp or nft).',
+        typeCoins: 'Type its coins by hand',
         sign: 'Sign',
         badCoins: 'Those lines are not coins.',
         raw: 'Signed transaction (hex)',
@@ -83,6 +87,10 @@ const TEXT = {
         taken: 'đã được mang về',
         offline: 'Không máy chủ eCash nào trả lời. Hãy tra địa chỉ trên một trang xem khối rồi nhập tay các đồng coin của nó, mỗi dòng một đồng: txid:index:sats (coin token: txid:index:sats:tokenid:kind:atoms, kind là alp, slp hoặc nft).',
         coins: 'Các coin ở địa chỉ này',
+        readOf: 'Đã đọc {k}/{n} địa chỉ.',
+        partly: 'Đã đọc {k}/{n} địa chỉ; sau đó không máy chủ eCash nào trả lời. Bấm “Tìm món quà” để thử lại phần còn lại.',
+        byHand: 'Hoặc tra địa chỉ trên một trang xem khối rồi nhập tay các đồng coin của nó, mỗi dòng một đồng: txid:index:sats (coin token: txid:index:sats:tokenid:kind:atoms, kind là alp, slp hoặc nft).',
+        typeCoins: 'Nhập tay các coin của nó',
         sign: 'Ký',
         badCoins: 'Các dòng này không phải coin.',
         raw: 'Giao dịch đã ký (hex)',
@@ -191,50 +199,98 @@ async function run(out: HTMLElement, draft: { link: string; answer: string; to: 
     const opensAt = r.link.opensAt;
     if (opensAt !== undefined) out.append(note('note', say('when', { time: new Date(opensAt * 1000).toString() })));
     out.append(el('h2', '', say('where')));
-    let offline = false;
-    for (const f of found) {
+    // A link with many places to look at: a place nothing was ever put at is not listed, and one that cannot be read
+    // is typed by hand only when asked for (a box for each of a hundred places would bury the one that matters).
+    const many = found.length > 2;
+    const progress = el('p', 'state progress');
+    out.append(progress);
+    // Every place has its box from the start, in the link's order: a reader fills it; nothing is read twice or skipped.
+    const rows = found.map(f => {
         const box = el('div', 'place');
         const title = `${r.link.many === true ? `${say('gift')} ${f.index + 1} · ` : ''}${say(f.kind)}`;
         const addr = el('code', 'addr', f.place.address);
         const state = el('p', 'state');
         const result = el('div', 'result');
         box.append(el('p', 'label', title), addr, state, result);
-        let s: PackageState | null = null;
-        if (!offline) {
+        out.append(box);
+        return { f, box, state, result };
+    });
+    type Row = (typeof rows)[number];
+    let done = 0;
+    const paintProgress = (): void => void (progress.textContent = say('readOf', { k: String(done), n: String(found.length) }));
+    paintProgress();
+    let offline = false;
+    /** One read, asked again once if it fails, unless the tool already went offline. */
+    const readPlace = async (address: string): Promise<PackageState> => {
+        try {
+            return await getChain().read(address);
+        } catch (e) {
+            if (offline) throw e;
+            return await getChain().read(address);
+        }
+    };
+    const fill = (row: Row, s: PackageState): void => {
+        row.state.textContent = s.kind === 'funded' ? say('holds', { x: formatXec(s.xecSats, lang) }) + (s.hasToken ? ' ' + say('token') : '') : say(s.kind === 'taken' ? 'taken' : 'empty');
+        if (s.kind === 'empty' && many) row.box.remove();
+        else if (s.kind === 'funded') sign(row.result, row.f, s.coins, to, true);
+    };
+    // No host: the coins are typed by hand, and the transaction is signed for somebody else to broadcast.
+    const byHand = (row: Row): void => {
+        const open = (): HTMLTextAreaElement => {
+            const coins = el('textarea');
+            coins.rows = 3;
+            coins.spellcheck = false;
+            const btn = el('button', '', say('sign'));
+            btn.type = 'button';
+            btn.addEventListener('click', () => {
+                const list = parseCoins(coins.value);
+                if (list === null) return void row.result.replaceChildren(note('bad', say('badCoins')));
+                sign(row.result, row.f, list, to, false);
+            });
+            const l = el('label', 'field');
+            l.append(el('span', 'label', say('coins')), coins);
+            row.box.insertBefore(l, row.result);
+            row.box.insertBefore(btn, row.result);
+            return coins;
+        };
+        if (!many) return void open();
+        const ask = el('button', 'quiet', say('typeCoins'));
+        ask.type = 'button';
+        ask.addEventListener('click', () => {
+            ask.remove();
+            open().focus();
+        });
+        row.box.insertBefore(ask, row.result);
+    };
+    // Three readers, each taking the next place in order. Once offline, none takes another.
+    let at = 0;
+    const reader = async (): Promise<void> => {
+        while (!offline && at < rows.length) {
+            const row = rows[at++]!;
+            let s: PackageState | null = null;
             try {
-                s = await getChain().read(f.place.address);
+                s = await readPlace(row.f.place.address);
             } catch {
                 offline = true;
             }
+            if (s === null) byHand(row);
+            else {
+                fill(row, s);
+                done++;
+                paintProgress();
+            }
         }
-        if (s !== null) {
-            state.textContent = s.kind === 'funded' ? say('holds', { x: formatXec(s.xecSats, lang) }) + (s.hasToken ? ' ' + say('token') : '') : say(s.kind === 'taken' ? 'taken' : 'empty');
-            // A place nothing was ever put at is not listed for a link with many places to look at.
-            if (s.kind === 'empty' && found.length > 2) continue;
-            out.append(box);
-            if (s.kind === 'funded') sign(result, f, s.coins, to, true);
-            continue;
-        }
-        // No host: the coins are typed by hand, and the transaction is signed for somebody else to broadcast.
-        const coins = el('textarea');
-        coins.rows = 3;
-        coins.spellcheck = false;
-        const btn = el('button', '', say('sign'));
-        btn.type = 'button';
-        btn.addEventListener('click', () => {
-            const list = parseCoins(coins.value);
-            if (list === null) return void result.replaceChildren(note('bad', say('badCoins')));
-            sign(result, f, list, to, false);
-        });
-        const l = el('label', 'field');
-        l.append(el('span', 'label', say('coins')), coins);
-        box.insertBefore(l, result);
-        box.insertBefore(btn, result);
-        out.append(box);
-    }
+    };
+    await Promise.all([reader(), reader(), reader()]);
+    // The places no reader took (the tool went offline first).
+    for (const row of rows.slice(at)) byHand(row);
     if (offline) {
         out.insertBefore(note('bad', say('burn')), out.firstChild);
-        out.insertBefore(note('bad', say('offline')), out.firstChild);
+        // Some places were read: said as that (not "no host answered"), with the way to try the rest again.
+        if (done > 0) {
+            out.insertBefore(note('bad', say('byHand')), out.firstChild);
+            out.insertBefore(note('bad', say('partly', { k: String(done), n: String(found.length) })), out.firstChild);
+        } else out.insertBefore(note('bad', say('offline')), out.firstChild);
     }
 
     function sign(host: HTMLElement, f: Found, coins: readonly Coin[], dest: string, canSend: boolean): void {

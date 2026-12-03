@@ -2,7 +2,7 @@ import { shortId } from '../amount';
 import { aroundOf, fmtWhen } from '../timedText';
 import { explorerRef } from '../explorer';
 import { rich } from '../ecash';
-import { downloadKeepsake, forgetSent, keptRef, keptTokenText, keptWhen, loadKept, loadSent, partOf, removeKept } from '../kept';
+import { downloadKeepsake, forgetSent, forgetSentMany, keptRef, keptTokenText, keptWhen, loadKept, loadSent, partOf, removeKept } from '../kept';
 import type { Sent } from '../kept';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
@@ -730,7 +730,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 status.lastElementChild!.textContent = t('sent.group.reading');
                 status.className = 'status status--waiting';
                 readBtn.hidden = true;
-                // One after another, and only the rows shown: a batch is up to 45 questions.
+                // One after another, and only the rows shown: a batch is up to `GIFTS_MAX` questions.
                 void (async () => {
                     let there = 0;
                     let failed = false;
@@ -790,10 +790,9 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                             class: 'btn btn-quiet btn-small btn-back',
                             onclick: () => {
                                 if (!window.confirm(t('sent.group.forget.confirm', { n: sorted.length }))) return;
-                                for (const k of sorted) {
-                                    forgetSent(k.address);
-                                    sentStates.delete(k.address);
-                                }
+                                // One write for the whole group, not one per gift.
+                                forgetSentMany(sorted.map(k => k.address));
+                                for (const k of sorted) sentStates.delete(k.address);
                                 if (loadSent().length === 0) view = 'shelf';
                                 renderBody();
                             },

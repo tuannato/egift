@@ -495,6 +495,8 @@ export const es: Record<keyof typeof vi, string> = {
     'pkg.many.next': "Abrir el siguiente regalo",
     'pkg.many.slide': "Desliza y abre el siguiente",
     'people.confirm.slot': "{n} filas comparten esta respuesta: cada respuesta correcta abre una de ellas.",
+    'people.confirm.price': "Más {price} XEC por el envoltorio, pagados una vez en el mismo pago: {all} XEC sin la comisión de red.",
+    'people.confirm.folded': "Hay {k} líneas más plegadas: pulsa el botón bajo la lista para leerlas antes de mantener.",
     'pkg.many.left': "Siguen aquí: {k} de {n} regalos.",
     'pkg.many.none': "Todos los regalos de este enlace ya fueron retirados.",
     'pkg.many.switched': "El regalo que estabas viendo acaba de ser retirado. Este es otro: {amount} XEC.",

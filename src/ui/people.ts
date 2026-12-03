@@ -112,7 +112,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         totalMsg,
     );
 
-    // How many rows there may be: up to 45 gifts, and nine with a riddle (said under the button when that is why it is off).
+    // How many rows there may be: up to `GIFTS_MAX` gifts, and nine with a riddle (said under the button when that is why it is off).
     const lead = h('p', { class: 'note people-lead' }, t('people.lead', { max: GIFTS_MAX }));
     const capNote = h('p', { class: 'note people-cap-note', hidden: true }, t('people.riddle.max', { max: REQUEST_MAX }));
 
@@ -141,7 +141,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         ask,
     );
     const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, totalBlock, lead, list, countBar, capNote, oneOpen, oneStatus, sameWarn);
-    /** The most rows: nine with a riddle, else 45. */
+    /** The most rows: nine with a riddle, else `GIFTS_MAX`. */
     const most = (): number => (riddleOn ? REQUEST_MAX : GIFTS_MAX);
     const mark = h('span', { class: 'people-mark', 'aria-hidden': 'true' }, draft.peopleOpen ? '−' : '+');
     const toggle = h(
@@ -254,7 +254,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         const n = draft.people.length;
         paintCount(n);
         lead.textContent = t('people.lead', { max: most() });
-        // Off because of the riddle (not because 45 is the most there is): said why, under the button.
+        // Off because of the riddle (not because `GIFTS_MAX` is the most there is): said why, under the button.
         capNote.hidden = !(riddleOn && n >= REQUEST_MAX);
         // One link for all is a choice about several gifts: one row is one gift with its one link.
         const one = draft.oneLink && n >= 2;

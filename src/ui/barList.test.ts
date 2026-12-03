@@ -317,6 +317,20 @@ describe('a long list', () => {
             list.destroy();
         }
     });
+    it('the number column is wide enough for its widest number: "9/9", "45/45", "100/100"', async () => {
+        const { readFileSync } = await import('node:fs');
+        const css = readFileSync(process.cwd() + '/src/styles/bar.css', 'utf8');
+        const width = (wide: string): number => Number(new RegExp(`\\.sbl-list\\[data-wide="${wide}"\\] \\{ --sbl-nw: (\\d+)px; \\}`).exec(css)?.[1]);
+        // 12px monospace: about 0.6 of 12px a character, at most.
+        const fits = (s: string): number => Math.ceil(s.length * 0.6 * 12);
+        for (const [n, wide] of [[9, 'no'], [45, 'yes'], [99, 'yes'], [100, 'xl']] as const) {
+            const list = barList('sbl-t', many(n), () => {});
+            expect(list.el.querySelector<HTMLElement>('.sbl-list')!.dataset.wide, String(n)).toBe(wide);
+            if (wide !== 'no') expect(width(wide), String(n)).toBeGreaterThanOrEqual(fits(`${n}/${n}`));
+            list.destroy();
+        }
+        expect(width('yes')).toBeLessThan(fits('100/100'));
+    });
     it('nine or fewer: no "show more"', () => {
         const list = barList('sbl-t', many(9), () => {});
         expect(list.el.querySelectorAll('.sbl-row')).toHaveLength(9);

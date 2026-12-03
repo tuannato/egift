@@ -21,7 +21,7 @@ import { mountCreated } from './screens/all';
 import type { BatchGift } from './session';
 import { APP_URI_MAX, FUND_QR_MAX_CHARS, roadsOf } from './screens/createdBatch';
 import { chooseWrapper, draft } from './draft';
-import { SENT_MAX, loadSent, partOf, rememberSent } from './kept';
+import { SENT_MAX, loadSent, partOf, rememberSent, rememberSentMany } from './kept';
 import { barRows, giftBar } from './barFeed';
 import { prepareDemo } from './demo';
 import { boot, buttonByText, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
@@ -177,8 +177,15 @@ describe('the create step: up to 45 gifts, nine with a riddle', () => {
         submit();
         const read = $('.confirm-step');
         expect(read.textContent).not.toContain(formatXec(5n * 50_000n, 'en'));
-        // The read-back stays a list, one line for each gift.
-        expect(all('.confirm-list .confirm-row:not(.confirm-total)', read).length).toBe(45);
+        // The read-back stays a list, one line for each gift: ten at first, then 25 more at each press.
+        const shown = (): number => all('.confirm-list .confirm-row:not(.confirm-total)', read).length;
+        expect(shown()).toBe(10);
+        buttonByText(read, t('sent.group.more', { n: 25 })).click();
+        expect(shown()).toBe(35);
+        buttonByText(read, t('sent.group.more', { n: 10 })).click();
+        expect(shown()).toBe(45);
+        // The price, once, beside the total of the gifts.
+        expect($('.confirm-price').textContent).toBe(t('people.confirm.price', { price: '500', all: formatXec(45n * 1000n + 50_000n, 'en') }));
     });
 });
 
@@ -828,7 +835,7 @@ describe('the demo routes', () => {
 });
 
 describe('gifts sent: a group of 45', () => {
-    it('two-digit places are kept; places that cannot be are dropped; 200 records are kept', () => {
+    it('two-digit places are kept; places that cannot be are dropped; 400 records are kept', () => {
         const addr = (i: number): string => plainGift(new Uint8Array(16).fill(i)).address;
         for (const [part, ok] of [['12/45', true], ['45/45', true], ['1/10', true], ['3/9', true], ['3/1', false], ['19/18', false], ['0/5', false], ['46/46', false], ['1/46', false], ['01/12', false], ['5/05', false]] as const) {
             resetPage('en');
@@ -836,10 +843,14 @@ describe('gifts sent: a group of 45', () => {
             expect(loadSent()[0]?.part, part).toBe(ok ? part : undefined);
         }
         expect(partOf('12/45')).toEqual({ k: 12, n: 45 });
-        expect(SENT_MAX).toBe(200);
+        expect(SENT_MAX).toBe(400);
         resetPage('en');
-        for (let i = 0; i < 205; i++) rememberSent({ address: plainGift(new Uint8Array(16).fill(i % 256).map((b, j) => (j === 0 ? i >> 8 : b))).address, at: 1_000 + i, wrapper: 'lixi', sats: '1000' });
-        expect(loadSent().length).toBe(200);
+        // 400 in one write, then five more in another: the oldest five go.
+        const rec = (i: number) => ({ address: plainGift(new Uint8Array(16).fill(i % 256).map((b, j) => (j === 0 ? i >> 8 : b))).address, at: 1_000 + i, wrapper: 'lixi', sats: '1000' });
+        expect(rememberSentMany(Array.from({ length: 400 }, (_, i) => rec(i)))).toBe(true);
+        expect(rememberSentMany(Array.from({ length: 5 }, (_, i) => rec(400 + i)))).toBe(true);
+        expect(loadSent().length).toBe(400);
+        expect(loadSent().at(-1)!.at).toBe(1_005);
     });
 
     it('shows nine rows, then nine more at each press, reading only the rows shown; "at least" until all are shown', async () => {

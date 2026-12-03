@@ -495,6 +495,8 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'pkg.many.next': "打開下一份禮物",
     'pkg.many.slide': "滑動打開下一份",
     'people.confirm.slot': "有 {n} 行共用這個答案：每答對一次，就打開其中一份。",
+    'people.confirm.price': "另加封套 {price} XEC，在同一筆付款中只付一次：共 {all} XEC，不含網路手續費。",
+    'people.confirm.folded': "還有 {k} 行已摺疊：長按前，請點列表下方的按鈕讀完。",
     'pkg.many.left': "{n} 份禮物中還有 {k} 份在這裡。",
     'pkg.many.none': "這個連結裡的禮物都已被領走。",
     'pkg.many.switched': "你正在看的禮物剛被領走了。這是另一份：{amount} XEC。",

@@ -493,6 +493,8 @@ export const vi = {
     'pkg.many.next': "Mở phần kế",
     'pkg.many.slide': "Trượt để mở phần kế",
     'people.confirm.slot': "{n} dòng dùng chung đáp án này: mỗi lần trả lời đúng mở một phần.",
+    'people.confirm.price': "Cộng {price} XEC tiền vỏ, trả một lần trong cùng lần nạp: {all} XEC, chưa kể phí mạng lưới.",
+    'people.confirm.folded': "Còn {k} dòng đang thu gọn: bấm nút dưới danh sách để đọc hết trước khi giữ nút tạo.",
     'pkg.many.left': "Còn {k}/{n} phần quà chưa được mang về.",
     'pkg.many.none': "Mọi phần quà trong link này đã được mang về.",
     'pkg.many.switched': "Phần quà bạn đang xem vừa được mang về. Đây là một phần quà khác: {amount} XEC.",
