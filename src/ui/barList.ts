@@ -106,7 +106,8 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
         li.dataset.st = r.st;
         const amt = r.sats !== null;
         li.dataset.amt = amt ? 'yes' : 'no';
-        const [num, st, fig, addr, cp] = li.children as unknown as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLButtonElement];
+        const [num, st, line, cp] = li.children as unknown as [HTMLElement, HTMLElement, HTMLElement, HTMLButtonElement];
+        const [addr, fig] = line.children as unknown as [HTMLElement, HTMLElement];
         num.textContent = label(i, n);
         st.replaceChildren(stateGlyph(r.st), t(STATE_KEY[r.st]));
         fig.hidden = !amt;
@@ -123,7 +124,10 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
     function rowAt(): HTMLLIElement {
         const cp = h('button', { type: 'button', class: 'sbl-cp' });
         cp.addEventListener('click', () => void copyRow(cp.dataset.address ?? ''));
-        const li = h('li', { class: 'sbl-row' }, h('span', { class: 'sbl-n' }), h('span', { class: 'sbl-st' }), h('span', { class: 'sbl-amt' }), h('span', { class: 'sbl-addr' }), cp);
+        // The state on its own line; under it, the short address and the amount on one line (the amount goes under the
+        // address when both cannot stand side by side: the address is never cut away).
+        const line = h('span', { class: 'sbl-line' }, h('span', { class: 'sbl-addr' }), h('span', { class: 'sbl-amt' }));
+        const li = h('li', { class: 'sbl-row' }, h('span', { class: 'sbl-n' }), h('span', { class: 'sbl-st' }), line, cp);
         return li;
     }
 
@@ -150,8 +154,8 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
         }, ok ? COPIED_MS : COPIED_MS * 2);
     }
     function mark(li: HTMLLIElement, ok: boolean): void {
-        const addr = li.children[3] as HTMLElement;
-        const cp = li.children[4] as HTMLElement;
+        const addr = li.querySelector('.sbl-addr') as HTMLElement;
+        const cp = li.children[3] as HTMLElement;
         li.dataset.copied = ok ? 'yes' : 'no';
         if (ok) {
             addr.replaceChildren(icon(CHECK, 12, 2), t('pkg.bar.list.copied'));
@@ -191,7 +195,7 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
         all = true;
         draw();
         // The button is gone: the focus goes on to the first row it brought.
-        (lis[from]?.children[4] as HTMLElement | undefined)?.focus();
+        (lis[from]?.children[3] as HTMLElement | undefined)?.focus();
     });
     draw();
 
@@ -215,7 +219,7 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
             el.style.setProperty('--sbl-max', `${Math.max(0, Math.round(bar.top - 10 - floor))}px`);
             el.style.setProperty('--sbl-caret', `${Math.round(at.left + at.width / 2 - bar.left - 6)}px`);
         },
-        first: () => (lis[0]?.children[4] as HTMLElement | undefined) ?? null,
+        first: () => (lis[0]?.children[3] as HTMLElement | undefined) ?? null,
         destroy() {
             gone = true;
             clearTimeout(back);

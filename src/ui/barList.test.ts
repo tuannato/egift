@@ -331,6 +331,41 @@ describe('a long list', () => {
         }
         expect(width('yes')).toBeLessThan(fits('100/100'));
     });
+    it('a row: the state on its own line; under it one line holds the short address, then the amount; with no amounts that line lays its two out in the row itself', async () => {
+        const shown = many(100).map((r, i) => ({ ...r, sats: i === 1 ? null : 416_694n }));
+        const list = barList('sbl-t', shown, () => {});
+        const ul = list.el.querySelector<HTMLElement>('.sbl-list')!;
+        expect(ul.dataset.amt).toBe('yes');
+        const row = (i: number): HTMLElement => list.el.querySelectorAll<HTMLElement>('.sbl-row')[i]!;
+        // Number, state, the line, the copy button: in that order, nothing else.
+        expect([...row(0).children].map(c => c.className)).toEqual(['sbl-n', 'sbl-st', 'sbl-line', 'sbl-cp']);
+        const line = cell(row(0), '.sbl-line');
+        expect([...line.children].map(c => c.className)).toEqual(['sbl-addr', 'sbl-amt']);
+        expect(cell(line, '.sbl-addr').textContent).toBe(shortId(shown[0]!.address));
+        expect(cell(line, '.sbl-amt').hidden).toBe(false);
+        expect(cell(line, '.sbl-amt').textContent).toBe(`${formatXec(416_694n, 'en')} XEC`);
+        // A gift whose figure is not known: the address alone on its line.
+        expect(cell(row(1), '.sbl-amt').hidden).toBe(true);
+        expect(cell(row(1), '.sbl-addr').textContent).toBe(shortId(shown[1]!.address));
+        expect(list.first()).toBe(cell(row(0), '.sbl-cp'));
+        list.destroy();
+        // No amounts: the same nodes; the stylesheet lets the line's address stand in the row's own grid, beside the state.
+        const plain = barList('sbl-t', many(3), () => {});
+        expect(plain.el.querySelector<HTMLElement>('.sbl-list')!.dataset.amt).toBe('no');
+        for (const r of plain.el.querySelectorAll<HTMLElement>('.sbl-row')) {
+            expect([...r.children].map(c => c.className)).toEqual(['sbl-n', 'sbl-st', 'sbl-line', 'sbl-cp']);
+            expect(cell(r, '.sbl-amt').hidden).toBe(true);
+        }
+        plain.destroy();
+        const { readFileSync } = await import('node:fs');
+        const css = readFileSync(process.cwd() + '/src/styles/bar.css', 'utf8');
+        expect(css).toContain('.sbl-list[data-amt="no"] .sbl-line { display: contents; }');
+        expect(css).toContain('.sbl-list[data-amt="no"] .sbl-st { grid-column: 2; }');
+        expect(css).toContain('.sbl-list[data-amt="no"] .sbl-addr { grid-row: 1; grid-column: 3; }');
+        // With amounts the state spans to the copy button, and the line sits under it.
+        expect(css).toMatch(/\.sbl-st \{ grid-row: 1; grid-column: 2 \/ 4;/);
+        expect(css).toMatch(/\.sbl-line \{ grid-row: 2; grid-column: 2 \/ 4; display: flex; flex-wrap: wrap;/);
+    });
     it('nine or fewer: no "show more"', () => {
         const list = barList('sbl-t', many(9), () => {});
         expect(list.el.querySelectorAll('.sbl-row')).toHaveLength(9);
