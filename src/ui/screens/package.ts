@@ -730,8 +730,24 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
 const ENTITLED = new Set<string>();
 /** The name a paid gift is remembered under: its address and the wrapper that was paid for. */
 const paidFor = (address: string, wrapper: string): string => `${address} ${wrapper}`;
+/** A screen drawn again in another wrapper from what was shown reads the gift again this long after (`Turn.seed`). */
+const SEED_REREAD_MS = 800;
 /** After the first answer, how long to wait before each further look when the chain could not say. */
 const ENTITLE_RETRIES_MS = [2000, 6000, 15000];
+
+/**
+ * Between `entitledPackage` and the gift's screen it mounts. The screen writes `now` (the state it shows), `reading` and `began`
+ * (the person moved the slide, opened, or asked to look at the wrapper). `funded`: told of every funded state the
+ * screen applies. `seed`: a state already on screen, shown at once in place of a first read (a change of wrapper).
+ */
+interface Turn {
+    began: boolean;
+    now: PackageState | null;
+    /** Reads of the gift under way: while there is one, what is shown may be about to change. */
+    reading: number;
+    readonly funded?: (s: PackageState) => void;
+    readonly seed?: PackageState;
+}
 
 /** A gift that is one of a group that may take each other's place (`switch.ts`): which, and what it was handed. */
 interface Member {
@@ -769,8 +785,11 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
     let gone = false;
     let inner: Dispose = () => card.destroy();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    /** `paid`, `unpaid` (a verdict: stop asking), or `unknown` (the chain could not say in time). */
-    const ask = async (budgetMs: number): Promise<'paid' | 'unpaid' | 'unknown'> => {
+    /**
+     * `paid`, `unpaid` (a verdict: stop asking), `unknown` (the chain could not say in time), or `empty` (nothing
+     * there yet to learn from: not a verdict, and not asked again by a timer; the screen tells when the gift arrives).
+     */
+    const ask = async (budgetMs: number): Promise<'paid' | 'unpaid' | 'unknown' | 'empty'> => {
         try {
             const s = await ctx.chain.read(place.address);
             // A gift already taken home has no coins to read a payment from, but its history still holds the
@@ -780,41 +799,93 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
                 if (txs === null) return 'unknown';
                 return stampedIn(txs, wanted.id, place, offer) ? 'paid' : 'unpaid';
             }
-            // An empty package has nothing to learn from.
+            // An empty package has nothing to learn from yet.
+            if (s.kind === 'empty') return 'empty';
             if (s.kind !== 'funded') return 'unpaid';
+            return await asked(s, budgetMs);
+        } catch {
+            return 'unknown';
+        }
+    };
+    /** The question itself, of a gift seen funded. */
+    const asked = async (s: PackageState, budgetMs: number): Promise<'paid' | 'unpaid' | 'unknown'> => {
+        try {
             const e = await entitlement({ chain: ctx.chain, coins: s.coins, wrapper: wanted.id, place, offer, budgetMs });
             return e === 'paid' || e === 'owned' ? 'paid' : e === 'unpaid' ? 'unpaid' : 'unknown';
         } catch {
             return 'unknown';
         }
     };
+    /**
+     * What passes between this and the gift's screen: what it shows now, whether anything was begun on it, and (while
+     * the default wrapper stands in for a gift seen empty) word of it arriving.
+     */
+    let turn: Turn = { began: false, now: null, reading: 0 };
+    /** The gift was seen empty: when the screen sees it funded, the question is asked once more (`arrived`). */
+    let sawEmpty = false;
+    let turnAsked = false;
     const show = (def: WrapperDef | undefined): void => {
+        // A screen that already shows the gift funded, and is not reading it again, is drawn again from what it shows:
+        // no "reading", no second read.
+        const seed = turn.now?.kind === 'funded' && turn.reading === 0 ? turn.now : undefined;
         inner();
         destroyCapsules();
         clear(root);
-        inner = openPackage(root, ctx, link, key, def, part, net, m);
+        turn = { began: false, now: null, reading: 0, ...(seed !== undefined ? { seed } : {}), ...(def === fallback ? { funded: arrived } : {}) };
+        inner = openPackage(root, ctx, link, key, def, part, net, m, turn);
     };
     /** The gift is still closed and nothing has been pressed: changing its wrapper now interrupts nobody. */
     const untouched = (): boolean => root.querySelector('.slide:not(.is-done)') !== null;
+    /**
+     * As `untouched`, and nothing at all was begun on it: no slide moved, no look, no take, nothing typed; and no other
+     * gift of its group is being taken home for the person meanwhile.
+     */
+    const unbegun = (): boolean =>
+        untouched() &&
+        root.querySelector('.slide.is-dragging') === null &&
+        !turn.began &&
+        openedFor !== place.address &&
+        !takeHolds(place.address) &&
+        !pressedHere(place.address) &&
+        takeDraft(place.address).trim() === '' &&
+        !(m !== undefined && switching(m.grp));
+    const paidNow = (): void => {
+        ENTITLED.add(paidFor(place.address, wanted.id));
+        // Shown at once while the gift is still closed; otherwise from the next time this screen is drawn.
+        if (unbegun()) show(worn);
+    };
     const again = (n: number): void => {
         const wait = ENTITLE_RETRIES_MS[n];
         if (gone || wait === undefined) return;
         timer = setTimeout(() => {
             void ask(12000).then(v => {
                 if (gone) return;
-                if (v === 'paid') {
-                    ENTITLED.add(paidFor(place.address, wanted.id));
-                    // Shown at once while the gift is still closed; otherwise from the next time this screen is drawn.
-                    if (untouched()) show(worn);
-                } else if (v === 'unknown') again(n + 1);
+                if (v === 'paid') paidNow();
+                else if (v === 'unknown') again(n + 1);
+                // Empty after all: asked again when the screen sees the gift arrive.
+                else if (v === 'empty') sawEmpty = true;
             });
         }, wait);
     };
+    /**
+     * The gift on screen, seen empty, is funded now: the question is asked once more, of the coins the screen read (no
+     * read of the gift's own). Paid: the wrapper the link names, if nothing was begun on the gift meanwhile.
+     */
+    function arrived(s: PackageState): void {
+        if (gone || !sawEmpty || turnAsked || s.kind !== 'funded') return;
+        turnAsked = true;
+        void asked(s, 12000).then(v => {
+            if (gone) return;
+            if (v === 'paid') paidNow();
+            else if (v === 'unknown') again(0);
+        });
+    }
     void (async () => {
         // Four seconds at most before something is shown: the gift never waits long on a wrapper.
         const v = await ask(4000);
         if (gone) return;
         if (v === 'paid') ENTITLED.add(paidFor(place.address, wanted.id));
+        if (v === 'empty') sawEmpty = true;
         show(v === 'paid' ? worn : fallback);
         // A slow network is not a verdict: the page looks again a few times, quietly.
         if (v === 'unknown') again(0);
@@ -1850,7 +1921,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     };
 }
 
-function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, def: WrapperDef | undefined, part?: SharedPart, behind?: readonly PackageKey[], m?: Member): Dispose {
+function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, def: WrapperDef | undefined, part?: SharedPart, behind?: readonly PackageKey[], m?: Member, turn?: Turn): Dispose {
     const lang = getLang();
     // Where the gift is. Everything this screen reads, watches, remembers, shows as a reference or takes home goes
     // by this place, never by the key alone: a timed gift is not at its key's plain address.
@@ -2038,6 +2109,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     function tapToOpen(): void {
         if (opened) return;
         part?.hold();
+        if (turn) turn.began = true;
         // The opening plays on from where the scene stands, not from where the thumb got to.
         stopFollow();
         opened = true;
@@ -2074,6 +2146,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             label: t('pkg.open'),
             onScrub: p => {
                 part?.hold();
+                if (turn) turn.began = true;
                 cue.scrub(p);
                 follow(Math.max(1, p * scrubMs));
             },
@@ -2558,6 +2631,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     }
 
     function apply(s: PackageState): void {
+        // What the screen stands on, whatever it does with it next (a gift seen gone may be held while the link decides).
+        if (turn) turn.now = s;
         if (grp !== undefined && autoWait) {
             autoWait = false;
             // The gift the chain moved to was taken between its look and this read: the chain goes on, and this screen
@@ -2635,6 +2710,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         if (changed || was) renderBelow();
         // Slid to from a gift of the same link that was gone: this one opens as its own slide would open it.
         if (s.kind === 'funded' && !opened && part?.opens()) tapToOpen();
+        if (s.kind === 'funded') turn?.funded?.(s);
     }
 
     /** Development stills: `&still=<ms>` and `&panel=take|qr`. */
@@ -2672,6 +2748,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             loading = true;
             renderBelow();
         }
+        if (turn) turn.reading++;
         try {
             let s = await ctx.chain.read(place.address);
             // "Empty" or "taken" on one node's word is not shown: someone might throw away a link that is still
@@ -2692,6 +2769,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 loading = false;
                 renderBelow();
             }
+        } finally {
+            if (turn) turn.reading--;
         }
     }
 
@@ -2712,6 +2791,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     const capEl = section.querySelector('.capsule');
     lookBtn.addEventListener('click', () => {
         part?.hold();
+        if (turn) turn.began = true;
         if (!capEl) return;
         const on = lookBtn.getAttribute('aria-pressed') !== 'true';
         const funded = state?.kind === 'funded';
@@ -2742,9 +2822,18 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         }
     }
     renderBelow();
-    void load(true);
+    // Drawn again in another wrapper over a gift already shown funded: what was shown stands, and is read again quietly a
+    // moment later. The screen it replaced may have had a read owed (news held back by the watch's throttle, or its
+    // follow-ups), which went with its watch; the new watch's socket may miss news while it opens. Not at once: a node a
+    // step behind could still say "empty" just after the funding.
+    let reread: ReturnType<typeof setTimeout> | undefined;
+    if (turn?.seed !== undefined) {
+        apply(turn.seed);
+        reread = setTimeout(() => void load(true), SEED_REREAD_MS);
+    } else void load(true);
     function leave(): void {
         disposed = true;
+        if (reread !== undefined) clearTimeout(reread);
         cue.scrubEnd();
         score.stop();
         unwatch();
