@@ -402,7 +402,8 @@ describe('the funding screen: one payment for the whole package (split into paym
         const round = async (): Promise<void> => {
             const before = reads.mock.calls.length;
             document.dispatchEvent(new Event('visibilitychange'));
-            await until(() => reads.mock.calls.length >= before + 12);
+            // A round reads at least two gifts (a thin one: the first of each block, 0 and 6); then it ends.
+            await until(() => reads.mock.calls.length >= before + 2);
             await flush(8);
         };
         // 60 s: too soon, though nothing arrived.

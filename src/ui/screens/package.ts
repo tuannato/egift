@@ -1169,7 +1169,8 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                     // The slow beat reads only while something may be stale (a place unread or not funded yet); news always.
                     // Far from the time, a beat reads every ten minutes at most (nothing can be taken yet, and news still
                     // reads); a gift not there yet every 4th (~100 s), so a funding missed by a dead socket shows soon.
-                    if (beat === true && !blind && (watch.far() ? ++gap < (unsure ? 4 : FAR_BEATS) : !unsure && ++quiet % 4)) return;
+                    // More than nine places and nothing there yet: near the time too, every 4th beat reads them all.
+                    if (beat === true && !blind && (watch.far() ? ++gap < (unsure ? 4 : FAR_BEATS) : (!unsure || at.length > 9) && ++quiet % 4)) return;
                     gap = 0;
                     void look();
                 });
@@ -1259,6 +1260,8 @@ interface SharedPart {
     opens(): boolean;
     /** What the network says of the gift on screen, each time it says so. */
     onState(kind: PackageState['kind']): void;
+    /** The person asked to look again (the gift on screen holds nothing yet): every gift of the link is read. */
+    check(): void;
 }
 
 /**
@@ -1659,6 +1662,9 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 void relook();
             } else setTimeout(gatedRelook, 0);
         },
+        check() {
+            if (!gone && !pressing) void relook();
+        },
     };
     /**
      * The way on from a gift that is gone: the slide that opens a gift, for the next one. Slid (or its knob
@@ -1714,8 +1720,9 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         unwatch = ctx.chain.watch(places.map(p => p.address), (beat, news) => {
             if (gone) return;
             if (document.visibilityState === 'hidden') return oweNews(beat, news);
-            // The slow beat reads the nine only while something may be stale; news always.
-            if (beat === true && mem.kind !== 'empty' && !unsure && ++quiet % 4) return;
+            // The slow beat reads the nine only while something may be stale; news always. A large link that holds
+            // nothing yet is read in full on every 4th beat too (the gift on screen reads its own place on each).
+            if (beat === true && (large || mem.kind !== 'empty') && !unsure && ++quiet % 4) return;
             if (!worth()) return oweNews(beat, news);
             // The beat, news of anything, and a screen that may still open a gift read every gift. News of a few
             // transactions reads only the places they touch (and what is owed): the bar stays live at a few reads.
@@ -2426,7 +2433,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 h('p', { class: 'state-title' }, t('pkg.empty')),
                 h('p', { class: 'state-next' }, t('pkg.empty.next')),
                 // The giver may be funding it this minute: a press looks again, without a reload of the page.
-                h('div', null, h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => { loading = true; renderBelow(); void load(true); } }, t('take.check'))),
+                h('div', null, h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => { loading = true; renderBelow(); void load(true); part?.check(); } }, t('take.check'))),
                 h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')),
             );
             if (state.hasToken) below.append(h('p', { class: 'note token' }, t('pkg.token')));

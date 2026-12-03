@@ -1,4 +1,4 @@
-import { DEFAULT_WRAPPER, SPLIT_MAX, TOKEN_REQUEST_MAX, batchFundLinks, batchTokenFundLinks, entitlement, formatXec, fundLinks, fundingPlaces, paymentSizes, sameFunding, stampedFundLinks, takeFeeEstimate, tokenFundLinks } from '../../core';
+import { DEFAULT_WRAPPER, SPLIT_MAX, TOKEN_REQUEST_MAX, batchFundLinks, batchTokenFundLinks, entitlement, formatXec, fundLinks, fundingPlaces, paymentSizes, sameFunding, splitHeads, stampedFundLinks, takeFeeEstimate, tokenFundLinks } from '../../core';
 import type { FundLinks, PackageState, Place, TokenMeta, TxDetail } from '../../core';
 import { cutTokenText, tokenIcon, tokenIdRef } from '../tokens';
 import { autoKeep, dressOf, rememberSentMany } from '../kept';
@@ -322,7 +322,11 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     // a whole read begun after that found nothing. Should it land anyway, every block is locked (`fundedIn`) ----
     /** When the latest whole read that found nothing funded, and failed nowhere, began (-1: none yet). */
     let cleanAt = -1;
-    const splitOk = (): boolean => canFund() && fundedCount() === 0 && cleanAt >= (batch.opened ? (batch.openedAt ?? Infinity) + SPLIT_WAIT_MS : 0);
+    /** How late the clean read a split waits for must have begun. */
+    const cleanFrom = (): number => (batch.opened ? (batch.openedAt ?? Infinity) + SPLIT_WAIT_MS : 0);
+    const splitOk = (): boolean => canFund() && fundedCount() === 0 && cleanAt >= cleanFrom();
+    /** The split could be asked for now but for a whole clean read begun late enough: the next round is whole. */
+    const needClean = (): boolean => !many && batch.saved && fundedCount() === 0 && cleanAt < cleanFrom() && Date.now() >= cleanFrom();
     // Said only when a wallet was opened with the long request: then the wait, and the warning to close that wallet's tab.
     const splitWait = h('p', { class: 'btn-reason' }, t('batch.split.wait'));
     const splitWarn = h('p', { class: 'warning' }, t('batch.split.warn'));
@@ -732,6 +736,16 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         if (sig !== watchedSig) watchMissing(left);
     }
 
+    /** The screen's timer (`next`) is set and has not fired. */
+    let armed = false;
+    /**
+     * What a watch says. News reads at once. The slow beat alone does not: the screen's own timer reads at its pace
+     * (and far less often once every gift is funded); a beat only sets that timer again should it not be set.
+     */
+    function heard(beat?: boolean): void {
+        if (beat !== true) void refresh();
+        else if (!armed) next();
+    }
     let unwatchMissing: (() => void)[] = [];
     let watchedSig = '';
     function watchMissing(missing: readonly BatchGift[]): void {
@@ -741,8 +755,8 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         if (missing.length === 0) return;
         try {
             // Nine or fewer: a watch for each, as ever. More: one socket for all of them.
-            if (!big) for (const g of missing) unwatchMissing.push(ctx.chain.watch(placeOfGift(g).address, () => void refresh()));
-            else unwatchMissing.push(ctx.chain.watch(missing.map(g => placeOfGift(g).address), () => void refresh()));
+            if (!big) for (const g of missing) unwatchMissing.push(ctx.chain.watch(placeOfGift(g).address, heard));
+            else unwatchMissing.push(ctx.chain.watch(missing.map(g => placeOfGift(g).address), heard));
         } catch {
             /* the timer still asks */
         }
@@ -933,6 +947,8 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     const worthReading = (i: number, wide: boolean): boolean => wide || !seenFunded[i] || ((tokenOnly || anyTokSent()) && !seenToken[i]);
     /** Rounds so far: every fourth reads every gift, so that one taken (or emptied) before the rest are funded is seen. */
     let rounds = 0;
+    /** The gifts a thin round reads: the first of each block the package is (or would be) split into. */
+    const probes = splitHeads(n);
     /** Read one gift; false when it could not be read. */
     async function readOne(i: number): Promise<boolean> {
         try {
@@ -962,6 +978,8 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         const fundedAtStart = pays.map(p => fundedIn(p) > 0);
         const startedAt = Date.now();
         let clean = true;
+        /** No gift was left unread this round (a thin round leaves most of them). */
+        let whole = true;
         /** Read these gifts, three at a time. */
         const readAll = async (todo: readonly number[]): Promise<void> => {
             let at = 0;
@@ -998,7 +1016,12 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
                 // whole payment), then the transaction that funds it, read whole; then only what is still worth asking.
                 // A gift seen funded is not asked about again until a wide round, so a node that lags behind and still
                 // answers "empty" for it is not even asked; were it asked, the gift stays funded (and is never topped up).
-                const full = rounds++ % 4 === 3;
+                const full = rounds % 4 === 3;
+                // Nothing funded yet: a round other than the first of this screen, every fourth, and the one a split
+                // waits for reads only the first gift of each block (and, split, every gift of a payment a wallet was
+                // opened with). Any of them funded, and the round reads everything after all.
+                const thin = rounds > 0 && !full && fundedCount() === 0 && !needClean();
+                rounds++;
                 const wide = ready() || full;
                 const heads = pays.map(p => p.idx[0]!).filter(i => worthReading(i, wide));
                 await readAll(heads);
@@ -1008,17 +1031,36 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
                 if (disposed) return;
                 // What the first reads found is said at once; the rest of the round follows.
                 paint();
-                await readAll(batch!.gifts.map((_, i) => i).filter(i => !heads.includes(i) && worthReading(i, wide)));
+                let rest = batch!.gifts.map((_, i) => i).filter(i => !heads.includes(i) && worthReading(i, wide));
+                if (thin && clean && fundedCount() === 0) {
+                    const more = probes.filter(i => !heads.includes(i));
+                    await readAll(more);
+                    flush();
+                    if (disposed) return;
+                    if (clean && fundedCount() === 0) {
+                        // A gift whose last read failed is read again all the same: "not known" is never left standing.
+                        const opened = many ? pays.filter(wasOpened).flatMap(p => p.idx) : [];
+                        rest = rest.filter(i => !more.includes(i) && (opened.includes(i) || states[i] === null));
+                        whole = rest.length + heads.length + more.length === n;
+                    } else {
+                        txAll = await readTxs();
+                        if (disposed) return;
+                        paint();
+                        // Gifts the transaction was read to pay are not asked about again; those it left out still are.
+                        rest = rest.filter(i => !more.includes(i) && worthReading(i, wide));
+                    }
+                }
+                await readAll(rest);
                 flush();
             }
             if (disposed) return;
             txAll = await readTxs();
             if (disposed) return;
             // Nothing funded anywhere, every gift read (none failed): a split may follow once it began late enough.
-            if (clean && fundedCount() === 0 && !again) cleanAt = startedAt;
+            if (whole && clean && fundedCount() === 0 && !again) cleanAt = startedAt;
             pays.forEach((pay, p) => {
                 if (fundedIn(pay) === 0) pay.settled = false;
-                else if (clean && fundedAtStart[p] && !again) pay.settled = true;
+                else if (whole && clean && fundedAtStart[p] && !again) pay.settled = true;
             });
             paint();
             // The first paint that knows what the chain holds: a batch found funded already (a reload, a change of
@@ -1051,7 +1093,7 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     try {
         // One request funds all the gifts of a payment, so its first gift's address tells of the whole payment. Split:
         // one socket for the first address of each block (the first of them is also the long request's).
-        unwatch = ctx.chain.watch(many ? pays.map(p => named![p.idx[0]!]!.address) : named![0]!.address, () => void refresh());
+        unwatch = ctx.chain.watch(many ? pays.map(p => named![p.idx[0]!]!.address) : named![0]!.address, heard);
     } catch {
         /* the list then updates on the timer only */
     }
@@ -1062,6 +1104,7 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     let quiet = -1;
     function next(fired = false): void {
         clearTimeout(timer);
+        armed = false;
         if (disposed || document.hidden) return;
         // A token on its way to the gifts is waited for at the usual pace: only the first gift is watched live.
         const tokenDue = anyTokSent() && !states.every(s => s !== null && s !== undefined && (s.hasToken || s.kind === 'taken'));
@@ -1069,7 +1112,9 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         const calm = ready() && !tokenDue;
         // Each calm wait that ran its course makes the next one longer; anything else starts over.
         quiet = !calm ? -1 : fired ? Math.min(quiet + 1, QUIET_MS.length - 1) : Math.max(quiet, 0);
+        armed = true;
         timer = setTimeout(() => {
+            armed = false;
             void refresh();
             next(true);
         }, calm ? QUIET_MS[quiet]! : POLL_MS);

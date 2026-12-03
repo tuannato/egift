@@ -113,3 +113,13 @@ export function paymentSizes(n: number, max: number = PAY_MAX): number[] {
     const base = Math.floor(n / k);
     return Array.from({ length: k }, (_, i) => base + (i < n % k ? 1 : 0));
 }
+
+/**
+ * The first gift of each payment a package of `n` would be split into (`paymentSizes(n, SPLIT_MAX)`): 0, 9, 18, ...
+ * One payment for all pays every one of them (a wallet that leaves out a gift still pays the others); a split one pays
+ * one each. So they are what is read while nothing is funded.
+ */
+export function splitHeads(n: number): number[] {
+    let at = 0;
+    return paymentSizes(n, SPLIT_MAX).map(s => ((at += s), at - s));
+}
