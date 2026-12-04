@@ -548,6 +548,101 @@ describe('adding a token to a gift', () => {
         expect(status.textContent).not.toContain('CAFE');
     });
 
+    /** A made 88.88 XEC gift, its status line, and a way to fund it from the giver. */
+    async function statusGift(): Promise<{ status: HTMLElement; address: string; sats: bigint }> {
+        stubClipboard();
+        app = boot();
+        await createGift(app.root, '88.88');
+        const made = getMade()!;
+        buttonByText(main(app), t('link.copy')).click();
+        await flush();
+        return { status: main(app).querySelector('.status') as HTMLElement, address: made.place.address, sats: made.sats };
+    }
+    const giverPays = (address: string, sats: bigint, height: number, tokenInfo?: CoinToken) =>
+        app!.chain.fund(address, sats, { ...(tokenInfo ? { tokenInfo } : {}), tx: { inputs: [GIVER], outputs: [] }, height });
+    const holdsXec = (got: string) => t('created.status.holds', { got, want: '88.88' });
+
+    it('the status sentence drops the token for two kinds, and once the package is emptied', async () => {
+        const { status, address, sats } = await statusGift();
+        app!.chain.describe(ID, { name: 'Cafe Points', ticker: 'CAFE', decimals: 2 });
+        giverPays(address, sats, 1);
+        giverPays(address, 546n, 2, info(ID, 1_250n));
+        await flush(16);
+        expect(status.textContent).toContain(t('created.status.holds.tok', { got: '88.88', want: '88.88', tok: '12.5 CAFE' }));
+        // A stranger adds a second kind: the page cannot say which goes home, so XEC only.
+        app!.chain.fund(address, 546n, { tokenInfo: info(SPAM, 9n), tx: { inputs: [STRANGER], outputs: [] }, height: 3 });
+        await flush(16);
+        expect(status.textContent).toContain(holdsXec('88.88'));
+        expect(status.textContent).not.toContain('CAFE');
+        // Emptied: the token is not named any more.
+        app!.chain.steal(address);
+        await flush(16);
+        expect(status.textContent).toContain(t('created.status.taken'));
+        expect(status.textContent).not.toContain('CAFE');
+    });
+
+    it('the partial and the "more" sentences name the token too', async () => {
+        const { status, address, sats } = await statusGift();
+        app!.chain.describe(ID, { name: 'Cafe Points', ticker: 'CAFE', decimals: 2 });
+        giverPays(address, 5_000n, 1);
+        giverPays(address, 546n, 2, info(ID, 1_250n));
+        await flush(16);
+        expect(status.textContent).toContain(t('created.status.partial.tok', { got: '50', want: '88.88', tok: '12.5 CAFE' }));
+        giverPays(address, sats, 3);
+        await flush(16);
+        expect(status.textContent).toContain(t('created.status.more.tok', { got: '138.88', want: '88.88', tok: '12.5 CAFE' }));
+    });
+
+    it('the status sentence says XEC only for a token whose decimals are not known', async () => {
+        const { status, address, sats } = await statusGift();
+        giverPays(address, sats, 1);
+        giverPays(address, 546n, 2, info(ID, 1_250n));
+        await flush(16);
+        expect(status.textContent).toContain(holdsXec('88.88'));
+    });
+
+    it('the status sentence says XEC only for a token with no ticker (the bar still shows it)', async () => {
+        const { status, address, sats } = await statusGift();
+        app!.chain.describe(ID, { name: 'Blank', ticker: '\u200B\u200B ', decimals: 0 });
+        giverPays(address, sats, 1);
+        giverPays(address, 546n, 2, info(ID, 3n));
+        await flush(16);
+        expect(status.textContent).toContain(holdsXec('88.88'));
+        expect(main(app!).querySelector('.hold')!.textContent).toContain('3');
+    });
+
+    it('the status sentence says XEC only when the token read fails', async () => {
+        const { status, address, sats } = await statusGift();
+        app!.chain.describe(ID, { name: 'Cafe Points', ticker: 'CAFE', decimals: 2 });
+        app!.chain.detail = () => Promise.reject(new Error('down'));
+        giverPays(address, sats, 1);
+        giverPays(address, 546n, 2, info(ID, 1_250n));
+        await flush(16);
+        expect(status.textContent).toContain(holdsXec('88.88'));
+        expect(status.textContent).not.toContain('CAFE');
+    });
+
+    it('a change in the coins drops the old token amount until the new read lands', async () => {
+        const { status, address, sats } = await statusGift();
+        app!.chain.describe(ID, { name: 'Cafe Points', ticker: 'CAFE', decimals: 2 });
+        giverPays(address, sats, 1);
+        giverPays(address, 546n, 2, info(ID, 1_250n));
+        await flush(16);
+        expect(status.textContent).toContain('12.5 CAFE');
+        // The next read is held back: the repaint after the top-up must not name the old amount.
+        const real = app!.chain.detail!.bind(app!.chain);
+        let release!: () => void;
+        const gate = new Promise<void>(r => (release = r));
+        app!.chain.detail = async id => (await gate, real(id));
+        giverPays(address, 546n, 3, info(ID, 1_250n));
+        await flush(16);
+        expect(status.textContent).toContain(holdsXec('88.88'));
+        expect(status.textContent).not.toContain('CAFE');
+        release();
+        await flush(16);
+        expect(status.textContent).toContain(t('created.status.holds.tok', { got: '88.88', want: '88.88', tok: '25 CAFE' }));
+    });
+
     it('a token-only gift: the least XEC as the fee, and the link is offered only once the token is in', async () => {
         stubClipboard();
         app = boot();

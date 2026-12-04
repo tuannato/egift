@@ -220,6 +220,12 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
      * kept across repaints until the next read says otherwise, so the sentence does not flicker on every poll.
      */
     let statusTok: string | null = null;
+    /**
+     * The coins `statusTok` was read from (every outpoint, not their finality). Any coin that comes or goes can
+     * change what the token is or whose it is: the name is dropped until the next read.
+     */
+    let statusTokCoins = '';
+    const coinsSig = (s: PackageState): string => s.coins.map(c => `${c.txid}:${c.outIdx}`).join(',');
     /** One of the "what is in the package" sentences, with the token added when one is known. */
     const holdsText = (key: 'created.status.holds' | 'created.status.more' | 'created.status.partial', got: string): string =>
         statusTok === null ? t(key, { got, want: amountText }) : t(`${key}.tok`, { got, want: amountText, tok: statusTok });
@@ -255,7 +261,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     }
 
     function paint(s: PackageState | null): void {
-        if (!(s !== null && s.kind === 'funded' && s.hasToken)) statusTok = null;
+        if (!(s !== null && s.kind === 'funded' && s.hasToken) || coinsSig(s) !== statusTokCoins) statusTok = null;
         const { msg, done, tone } = statusOf(s);
         statusText.textContent = msg;
         status.classList.toggle('status--ok', done);
@@ -508,10 +514,12 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         if (one !== null && one.tk.origin === 'giver' && one.meta !== null) {
             const { tk, meta } = one;
             // Chain text: cleaned and cut exactly as the holding bar does, and only ever set as textContent.
+            // A token with no ticker is not named in the sentence ("12.5 token" reads badly): the bar still shows it.
             const ticker = cleanUserText(cutTokenText(meta.ticker, 12));
-            tok = `${formatAtoms(tk.atoms, meta.decimals, lang)} ${ticker !== '' ? ticker : t(tk.kind === 'nft' ? 'created.hold.nft' : 'created.hold.token')}`;
+            if (ticker !== '') tok = `${formatAtoms(tk.atoms, meta.decimals, lang)} ${ticker}`;
         }
         statusTok = tok;
+        statusTokCoins = coinsSig(s);
         if (lastState === s) statusText.textContent = statusOf(s).msg;
     }
     let tokSeq = 0;

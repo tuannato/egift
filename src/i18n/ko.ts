@@ -193,7 +193,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'created.status.error': "아직 네트워크에 연결하지 못했어요. 다음 변화가 있을 때 다시 시도해요.",
     'created.status.partial': "꾸러미에 지금 {got} XEC가 있어요. 입금하려던 금액은 {want} XEC예요.",
     'created.status.holds.tok': "패키지에 {got} XEC가 있고, {tok}도 있어요.",
-    'created.status.more.tok': "패키지에 지금 {got} XEC가 있고, {tok}도 있어요. XEC가 넣으려던 {want} XEC보다 많아요. 선물을 여는 사람이 전부 가져가요.",
+    'created.status.more.tok': "패키지에 지금 {got} XEC가 있고, {tok}도 있어요. XEC는 넣으려던 {want} XEC보다 많아요. 선물을 여는 사람이 전부 가져가요.",
     'created.status.partial.tok': "꾸러미에 지금 {got} XEC가 있고, {tok}도 있어요. 입금하려던 금액은 {want} XEC예요.",
     'created.funded.send': "이제 링크를 보내도 돼요",
     'created.startover': "처음부터 다시",
