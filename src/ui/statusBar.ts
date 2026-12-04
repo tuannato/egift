@@ -20,7 +20,7 @@ import { LANG_INFO, getLang, t } from '../i18n';
 import { h, svg } from './dom';
 import { tokenIcon } from './tokens';
 import { LIST_ROOM, LIST_SIDE_ROOM, type ListSide, barList, listFloor, listIcon, listRooms, listViewBottom, pickSide } from './barList';
-import type { BarList, BarRow } from './barList';
+import type { BarList, BarRow, CardTab } from './barList';
 import { setUserText } from './text';
 import '../styles/bar.css';
 
@@ -73,6 +73,8 @@ export interface StatusBar {
     hide(): void;
     /** Whether the list of the gifts is open. */
     readonly open: boolean;
+    /** A second tab for the list's card (the receivers' board of a link of several gifts); null: none. */
+    setTab(tab: CardTab | null): void;
     destroy(): void;
 }
 
@@ -240,6 +242,7 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     let card: BarList | null = null;
     let isOpen = false;
     let frame = 0;
+    let tab: CardTab | null = null;
 
     let said = '';
     const hideTray = (): void => (own ? tray.removeAttribute('aria-hidden') : tray.setAttribute('aria-hidden', 'true'));
@@ -420,7 +423,10 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     /** `keys`: opened from the keyboard, so the focus goes to the first row's button; else to the card itself. */
     function open(keys = false): void {
         if (rows === null || isOpen) return;
-        if (!card) card = barList(listId, rows, () => close(true));
+        if (!card) {
+            card = barList(listId, rows, () => close(true));
+            card.setTab(tab);
+        }
         else card.set(rows);
         isOpen = true;
         const more = moreBtn();
@@ -474,6 +480,8 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         window.visualViewport?.removeEventListener('resize', onView);
         window.visualViewport?.removeEventListener('scroll', onView);
         scroller = null;
+        // Back on its first tab: the second (the receivers' board) reads nothing more.
+        card?.shut();
         card?.el.remove();
         if ((focus || inside) && more.isConnected) more.focus({ preventScroll: true });
     }
@@ -505,7 +513,7 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         if (e.key !== 'Tab' || !card || !more) return;
         // The card stands after the button for the keyboard, wherever it is in the page: back from its first control
         // is the button; on from its last is what follows the button.
-        const stops = [...card.el.querySelectorAll<HTMLElement>('button')].filter(b => !b.hidden);
+        const stops = [...card.el.querySelectorAll<HTMLElement>('button, [tabindex="0"]')].filter(b => !b.hidden && b.closest('[hidden]') === null && b.tabIndex >= 0);
         const at = document.activeElement;
         if (e.shiftKey && (at === stops[0] || at === card.el)) {
             e.preventDefault();
@@ -627,6 +635,10 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         },
         get open() {
             return isOpen;
+        },
+        setTab(next) {
+            tab = next;
+            card?.setTab(next);
         },
         destroy() {
             gone = true;

@@ -747,4 +747,5 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'board.aside.unverified': "未核实：无法追踪这笔钱",
     'board.tok.others': "还收到了其他种类的代币：这一列只显示其中一种。",
     'board.wallet.other': "其他",
+    'rboard.entry': "领取人",
 };

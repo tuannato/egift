@@ -95,9 +95,10 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         // `&riddle=1`: a locked gift. The question is in the link; the answer is "mèo".
         const riddle = params.get('riddle') === '1' ? (lang === 'vi' ? 'Con gì kêu meo meo?' : 'What says meow?') : undefined;
         const link = encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, riddle, ...timedBody, ...shownIf(riddle !== undefined || opensAt !== undefined) }, location.origin);
-        const fund = (to: string, pkh: Uint8Array = key.hash, stealable = true): void => {
+        // `extra`: more in the same payment (one funding transaction, as a real gift: its take then says where it went).
+        const fund = (to: string, pkh: Uint8Array = key.hash, stealable = true, extra = 0n): void => {
             const address = moved.get(to) ?? to;
-            if (state === 'funded' || state === 'taken') chain.fund(address, xecSats, stampTx(pkh));
+            if (state === 'funded' || state === 'taken') chain.fund(address, xecSats + extra, stampTx(pkh));
             // `&token=alp|slp|nft`: the giver's token rides along. `&spam=1`: a stranger's token too.
             const kind = params.get('token');
             if (kind === 'alp' || kind === 'slp' || kind === 'nft') {
@@ -153,8 +154,7 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         else if (many >= 2)
             for (let i = 0; i < many; i++) {
                 const k = placeFor(deriveKey(DEMO_SECRET, i));
-                fund(k.address, k.hash, i === gone);
-                if (state === 'funded' && i > 0) chain.fund(k.address, BigInt(i) * 10_000n);
+                fund(k.address, k.hash, i === gone, state === 'funded' ? BigInt(i) * 10_000n : 0n);
                 if (i < gone) take(k.address, i);
             }
         else fund(key.address);

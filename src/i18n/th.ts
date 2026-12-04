@@ -747,4 +747,5 @@ export const th: Record<keyof typeof vi, string> = {
     'board.aside.unverified': "ยังไม่ได้ตรวจ: ตามรอยเงินไม่ได้",
     'board.tok.others': "มีโทเคนชนิดอื่นที่ได้รับด้วย: คอลัมน์นี้แสดงเพียงชนิดเดียว",
     'board.wallet.other': "อื่น",
+    'rboard.entry': "ผู้รับ",
 };

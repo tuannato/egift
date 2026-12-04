@@ -747,4 +747,5 @@ export const ru: Record<keyof typeof vi, string> = {
     'board.aside.unverified': "Не проверено: не удалось проследить деньги",
     'board.tok.others': "Получены и другие виды токенов: в этом столбце показан только один.",
     'board.wallet.other': "другой",
+    'rboard.entry': "Получатели",
 };

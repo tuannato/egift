@@ -62,5 +62,8 @@ export function takenByOf(tx: TxDetail, own: ReadonlySet<string>): TakenBy | und
     if (s.script === '' || s.tokens.length > 1) return undefined;
     if (tx.outputs.some(o => o.token?.baton === true && !own.has(o.script))) return undefined;
     const tk = s.tokens[0];
-    return { script: s.script, sats: s.sats, ...(tk === undefined ? {} : { token: { tokenId: tk.tokenId, atoms: tk.atoms } }) };
+    // The funding: the one transaction every coin it spent came from, when the chain named them all.
+    const made = new Set((tx.prevOuts ?? []).map(p => p?.txid ?? ''));
+    const from = made.size === 1 && tx.prevOuts?.length === tx.inputs.length ? [...made][0]! : '';
+    return { script: s.script, sats: s.sats, ...(tk === undefined ? {} : { token: { tokenId: tk.tokenId, atoms: tk.atoms } }), ...(from === '' ? {} : { from }) };
 }

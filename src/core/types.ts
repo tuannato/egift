@@ -176,6 +176,12 @@ export interface TakenBy {
     readonly sats: bigint;
     /** The token that went along, when one did. */
     readonly token?: { readonly tokenId: string; readonly atoms: bigint };
+    /**
+     * The txid of the transaction that funded the gift (every coin the take spent was its output), when the take says.
+     * Free from the take's own inputs: what lets a board read that one transaction to tell a take back to the wallet
+     * that paid from a receiver's.
+     */
+    readonly from?: string;
 }
 
 /**

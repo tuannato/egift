@@ -747,4 +747,5 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'board.aside.unverified': "未核實：無法追蹤這筆錢",
     'board.tok.others': "還收到了其他種類的代幣：這一欄只顯示其中一種。",
     'board.wallet.other': "其他",
+    'rboard.entry': "領取人",
 };

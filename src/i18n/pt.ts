@@ -747,4 +747,5 @@ export const pt: Record<keyof typeof vi, string> = {
     'board.aside.unverified': "Não verificado: não foi possível seguir o dinheiro",
     'board.tok.others': "Outros tipos de token também foram recebidos: esta coluna mostra só um deles.",
     'board.wallet.other': "outra",
+    'rboard.entry': "Destinatários",
 };

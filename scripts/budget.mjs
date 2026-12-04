@@ -39,6 +39,12 @@ const LIMITS = {
     // fetched with a batch's card: never by the shop before it draws, never by a gift's recipient. It stood at 6 kB
     // when the limit was set (2026-12-04).
     boardGzip: 8 * KB,
+    // The receivers' board on a gift link's screens (`ui/receiverBoard.ts`, with the nicknames and the same rule), fetched
+    // only when its button is pressed: never by the shop, never before the receiver asks. The rule it shares with the
+    // giver's board is in a file of their own, weighed with each. It stood at 9 kB when the limit was set (2026-12-04).
+    receiverBoardGzip: 11 * KB,
+    // Each language's nickname list, fetched with the board, one language at a time. About 1 kB each.
+    nickGzip: 2 * KB,
     // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
     // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
     wrappersGzip: 150 * KB,
@@ -78,11 +84,25 @@ const gzFile = f => gzipSync(readFileSync(`dist/assets/${f}`)).length;
 const takesFiles = named(/^takes-.*\.js$/);
 if (takesFiles.length > 1) fail.push(`takes: expected at most one file, found ${takesFiles.length}`);
 const heavyOwn = heavyFiles.reduce((s, f) => s + gzFile(f), 0) + takesFiles.reduce((s, f) => s + gzFile(f), 0);
-// The receivers' board: one file of its own, fetched only with a batch's card on "Gifts sent".
+// The receivers' boards: the giver's (one file of its own, fetched only with a batch's card on "Gifts sent") and the
+// receiver's (fetched only when its button is pressed). What the two share (the rule behind them) the bundler puts in a
+// file of their own, named after one of its parts: found as what either board imports that is none of the page's known
+// pieces, and weighed with each board, so that a split hides no growth.
 const boardFiles = named(/^sentBoard-.*\.js$/);
+const receiverFiles = named(/^receiverBoard-.*\.js$/);
+const nickFiles = named(/^nick-.*\.js$/);
 if (boardFiles.length !== 1) fail.push(`receivers' board: expected one file, found ${boardFiles.length}`);
-if (eager.some(f => /\/(?:sentBoard|takes)-/.test(f))) fail.push("the shop fetches the receivers' board at once");
-const boardGz = boardFiles.reduce((s, f) => s + gzFile(f), 0);
+if (receiverFiles.length !== 1) fail.push(`receivers' board on a gift's screen: expected one file, found ${receiverFiles.length}`);
+if (nickFiles.length !== 13) fail.push(`nicknames: expected one file per language (13), found ${nickFiles.length}`);
+const KNOWN = /^(?:heavy|signing|takes|wrappers|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick)-/;
+const sharedOf = f => [...readFileSync(`dist/assets/${f}`, 'utf8').matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map(m => m[1]).filter(n => !KNOWN.test(n));
+const shared = [...new Set([...boardFiles, ...receiverFiles].flatMap(sharedOf))];
+if (shared.length > 1) fail.push(`receivers' boards: expected at most one file shared by them, found ${shared.join(', ')}`);
+if (eager.some(f => /\/(?:sentBoard|receiverBoard|nick|takes)-/.test(f) || shared.some(n => f.endsWith('/' + n)))) fail.push("the shop fetches a receivers' board at once");
+const sharedGz = shared.reduce((s, f) => s + gzFile(f), 0);
+const boardGz = boardFiles.reduce((s, f) => s + gzFile(f), 0) + sharedGz;
+const receiverGz = receiverFiles.reduce((s, f) => s + gzFile(f), 0) + sharedGz;
+const nickMax = Math.max(0, ...nickFiles.map(gzFile));
 const heavyAll = heavyOwn + signingFiles.reduce((s, f) => s + gzFile(f), 0);
 // The signing core must stay out of what the shop fetches, and must not lean on a file that changes with the page.
 if (eager.some(f => /\/(?:heavy|signing)-/.test(f))) fail.push('the shop fetches the heavy piece at once');
@@ -126,6 +146,8 @@ const lines = [
     `heavy piece, whole: ${check('heavy piece, whole (gzip)', heavyAll, LIMITS.heavyGzip)}`,
     `wrapper scenes, gzipped: ${check('wrapper scenes (gzip)', wrappersGz, LIMITS.wrappersGzip)}`,
     `receivers' board, gzipped: ${check("receivers' board (gzip)", boardGz, LIMITS.boardGzip)}`,
+    `receivers' board on a gift's screen, gzipped: ${check("receivers' board on a gift's screen (gzip)", receiverGz, LIMITS.receiverBoardGzip)}`,
+    `nicknames, largest language, gzipped: ${check('nicknames of one language (gzip)', nickMax, LIMITS.nickGzip)}`,
     `_headers rules: ${check('_headers rules', rules, LIMITS.headerRules, 'n')}`, `files: ${check('files in dist', files.length, LIMITS.files, 'n')}`,
 ];
 for (const id of readdirSync('dist/wrappers')) {

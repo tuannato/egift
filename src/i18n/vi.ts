@@ -745,4 +745,5 @@ export const vi = {
     'board.aside.unverified': "Chưa kiểm được: không lần theo được tiền",
     'board.tok.others': "Còn có loại token khác được nhận: cột này chỉ hiện một loại.",
     'board.wallet.other': "khác",
+    'rboard.entry': "Người nhận",
 } as const;

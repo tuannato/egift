@@ -747,4 +747,5 @@ export const es: Record<keyof typeof vi, string> = {
     'board.aside.unverified': "Sin comprobar: no se pudo seguir el dinero",
     'board.tok.others': "También llegaron otros tipos de token: esta columna muestra solo uno.",
     'board.wallet.other': "otra",
+    'rboard.entry': "Destinatarios",
 };

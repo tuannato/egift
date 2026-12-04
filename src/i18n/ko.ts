@@ -747,4 +747,5 @@ export const ko: Record<keyof typeof vi, string> = {
     'board.aside.unverified': "확인 못 함: 돈의 흐름을 따라갈 수 없었음",
     'board.tok.others': "다른 종류의 토큰도 받았어요. 이 열은 그중 하나만 보여 줘요.",
     'board.wallet.other': "기타",
+    'rboard.entry': "받은 사람",
 };

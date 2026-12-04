@@ -99,8 +99,27 @@ function stateGlyph(st: BarRow['st']): SVGElement {
 
 const STATE_KEY = { there: 'pkg.bar.list.there', taken: 'pkg.bar.list.taken', unknown: 'pkg.bar.list.unknown' } as const;
 
+/**
+ * A second tab of the card, beside its list of gifts: the receivers' board (`boardEntry.ts`), whose code is fetched the
+ * first time it is chosen. The list stays the first tab, and the one the card opens on.
+ */
+export interface CardTab {
+    /** Its label now ("Receivers 35"). */
+    label(): string;
+    /** `fn` is called whenever the label may have changed, until the returned function is called. */
+    listen(fn: () => void): () => void;
+    /** Shown, in `panel`: fills it and starts what it reads. */
+    show(panel: HTMLElement): void;
+    /** Shown no more (the other tab, or the card closed): nothing more is read. */
+    hide(): void;
+}
+
 export interface BarList {
     readonly el: HTMLElement;
+    /** Gives the card its second tab (null: none). */
+    setTab(tab: CardTab | null): void;
+    /** The card closed: back on its first tab, and the second reads nothing more. */
+    shut(): void;
     /** The rows, again (the bar was given new reads). */
     set(rows: readonly BarRow[]): void;
     /**
@@ -123,7 +142,41 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
     const shut = h('button', { type: 'button', class: 'sbl-shut', onclick: () => onShut() }, t('pkg.bar.list.close'));
     const caret = h('span', { class: 'sbl-caret', 'aria-hidden': 'true' });
     // Takes the focus when it is opened by a tap (no ring then): Esc and Tab work from it.
-    const el = h('div', { id, class: 'sbl', role: 'group', 'aria-label': t('pkg.bar.list.label'), tabindex: '-1' }, body, say, shut, caret);
+    // The tabs, when there is a second one: real tabs, the arrow keys move between them (and choose).
+    const tabGifts = h('button', { type: 'button', role: 'tab', class: 'sbl-tab', id: `${id}-tg`, 'aria-controls': `${id}-pg`, 'aria-selected': 'true' }, t('board.col.gifts'));
+    const tabWho = h('button', { type: 'button', role: 'tab', class: 'sbl-tab', id: `${id}-tw`, 'aria-controls': `${id}-pw`, 'aria-selected': 'false', tabindex: '-1' });
+    const tabs = h('div', { class: 'sbl-tabs', role: 'tablist', 'aria-label': t('pkg.bar.list.open'), hidden: true }, tabGifts, tabWho);
+    const who = h('div', { class: 'sbl-body sbl-rb', id: `${id}-pw`, role: 'tabpanel', 'aria-labelledby': `${id}-tw`, tabindex: '0', hidden: true });
+    const el = h('div', { id, class: 'sbl', role: 'group', 'aria-label': t('pkg.bar.list.label'), tabindex: '-1' }, tabs, body, who, say, shut, caret);
+    let second: CardTab | null = null;
+    let unlisten: (() => void) | null = null;
+    let onWho = false;
+    const relabel = (): void => {
+        if (second !== null) tabWho.textContent = second.label();
+    };
+    function choose(toWho: boolean, focus = false): void {
+        if (second === null) toWho = false;
+        if (toWho !== onWho) {
+            onWho = toWho;
+            if (toWho) second!.show(who);
+            else second?.hide();
+        }
+        tabGifts.setAttribute('aria-selected', String(!toWho));
+        tabWho.setAttribute('aria-selected', String(toWho));
+        tabGifts.tabIndex = toWho ? -1 : 0;
+        tabWho.tabIndex = toWho ? 0 : -1;
+        body.hidden = toWho;
+        who.hidden = !toWho;
+        if (focus) (toWho ? tabWho : tabGifts).focus();
+    }
+    tabGifts.addEventListener('click', () => choose(false));
+    tabWho.addEventListener('click', () => choose(true));
+    tabs.addEventListener('keydown', e => {
+        const k = e.key;
+        if (k !== 'ArrowLeft' && k !== 'ArrowRight' && k !== 'Home' && k !== 'End') return;
+        e.preventDefault();
+        choose(k === 'End' ? true : k === 'Home' ? false : !onWho, true);
+    });
     let all = false;
     let cur: readonly BarRow[] = rows;
     /** The address shown as "copied" just now (by address: rows may move under it), and when that ends. */
@@ -240,6 +293,28 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
 
     return {
         el,
+        setTab(tab) {
+            if (tab === second) return;
+            if (onWho) choose(false);
+            unlisten?.();
+            unlisten = null;
+            second = tab;
+            tabs.hidden = tab === null;
+            if (tab === null) {
+                body.removeAttribute('role');
+                body.removeAttribute('id');
+                body.removeAttribute('aria-labelledby');
+                return;
+            }
+            body.id = `${id}-pg`;
+            body.setAttribute('role', 'tabpanel');
+            body.setAttribute('aria-labelledby', `${id}-tg`);
+            unlisten = tab.listen(relabel);
+            relabel();
+        },
+        shut() {
+            choose(false);
+        },
         set(next) {
             cur = next;
             if (copied !== null && rowOf(copied) < 0) copied = null;
@@ -268,6 +343,9 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
         first: () => (lis[0]?.children[3] as HTMLElement | undefined) ?? null,
         destroy() {
             gone = true;
+            if (onWho) second?.hide();
+            unlisten?.();
+            unlisten = null;
             clearTimeout(back);
             el.remove();
         },

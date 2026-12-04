@@ -95,6 +95,8 @@ export interface TakeHomeOpts {
     auto?: { readonly to: string; readonly asked: string | null; started(): void; failed(): void; live(): boolean };
     /** The gift on screen has just taken the place of another: the button waits a moment before it can be pressed. */
     hold?: boolean;
+    /** A link of several gifts: the receivers' board's compact button, for the explorer button's line once it is done. */
+    board?: () => HTMLElement | null;
 }
 
 type TakePhase = 'form' | 'working' | 'pending' | 'done' | 'lost' | 'error' | 'switching';
@@ -110,6 +112,8 @@ interface TakeSession {
     sweptTo: string;
     /** The transaction that took the gift home, once it is final: public, shown as a way to the explorer. */
     txid?: string;
+    /** Where the money really went, once it is done (memory only: the receivers' board marks that row "You"). */
+    wentTo?: string;
     phase: TakePhase;
     t0: number;
     /** A node has accepted the transaction: the watch runs from then. */
@@ -183,6 +187,20 @@ export function markLost(address: string, tried = 0, mine = false): void {
     if (mine) s.mine = true;
 }
 
+/**
+ * The gift at this address was taken home from this tab: where to and how much arrived. Null otherwise. Memory only,
+ * for the receivers' board (the row of the reader's own wallet, and the gift just taken before the chain says so).
+ */
+export function takenHere(address: string): { readonly to: string; readonly sats: bigint } | null {
+    const s = takes.get(address);
+    return s?.phase === 'done' && s.wentTo !== undefined && s.wentTo !== '' ? { to: s.wentTo, sats: s.sats ?? 0n } : null;
+}
+
+/** Every address a gift was taken home to from this tab (memory only). */
+export function homesHere(): string[] {
+    return [...new Set([...takes.values()].flatMap(s => (s.phase === 'done' && s.wentTo ? [s.wentTo] : [])))];
+}
+
 /** The race here ended with the gift gone to the address entered here: not said as lost (it may be the person's own). */
 export function wentToEntered(address: string): boolean {
     return takes.get(address)?.mine === true;
@@ -245,6 +263,7 @@ function run(s: TakeSession, o: TakeHomeOpts, timed: boolean): void {
             // The address the money really went to (core says which: not always the one in the box now) is kept
             // for the next gift, unless the person switched that off.
             if (r.to !== undefined) rememberDest(r.to);
+            s.wentTo = r.to ?? s.sweptTo;
             tick();
             cue.final();
             s.txid = r.txid;
@@ -497,6 +516,15 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
         run(s, o, true);
     });
 
+    /**
+     * The way to the explorer, and beside it on the same line the receivers' board of a link that holds several gifts
+     * (`board`): it shares the line and never adds one, so the giver's words below stay where they were.
+     */
+    function doneOut(): HTMLElement | null {
+        const out = s.txid !== undefined ? explorerButton('tx', s.txid, t('take.done.explorer')) : null;
+        const rb = out === null ? null : (o.board?.() ?? null);
+        return out === null || rb === null ? out : h('div', { class: 'done-out' }, out, h('span', { class: 'done-out-div', 'aria-hidden': 'true' }), rb);
+    }
     function paint(tell = false): void {
         clear(result);
         // A take that failed says so where it can be seen: the screen was drawn again from its top, so the capsule
@@ -542,7 +570,7 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
                     // The fee is said only when it is the one that was shown before the press.
                     s.fee !== undefined && s.sats !== undefined && s.feeFor === s.sats ? h('p', null, t('take.done.fee', { amount: formatXec(s.sats, lang), fee: formatXec(s.fee, lang) })) : null,
                     h('p', null, t('take.done.body')),
-                    s.txid !== undefined ? explorerButton('tx', s.txid, t('take.done.explorer')) : null,
+                    doneOut(),
                     s.tokenHome === true ? h('p', { class: 'strong' }, t('take.done.token')) : null,
                     s.tokenLeft === true ? h('p', { class: 'warning' }, t((s.tokenRest ?? 0) > 0 ? 'take.done.tokenrest' : 'take.done.tokenleft')) : null,
                     rest ? h('p', { class: 'warning' }, t('rest.left', { n: s.left })) : null,

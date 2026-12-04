@@ -340,8 +340,8 @@ describe('takesOf: who took a gift', () => {
 describe('takenByOf: one transaction, plainly one script', () => {
     it('says the script, the sats and the token; nothing for several scripts, no spend, two tokens or a baton', () => {
         const g = [elsewhere(GIFT)];
-        expect(takenByOf(tx(2, 200, g, [{ sats: 0n, script: '6a50' }, { sats: 700n, script: BOB, token: tok(9n) }]), own)).toEqual({ script: BOB, sats: 700n, token: { tokenId: TOKEN, atoms: 9n } });
-        expect(takenByOf(tx(2, 200, g, [{ sats: 9_000n, script: ALICE }]), own)).toEqual({ script: ALICE, sats: 9_000n });
+        expect(takenByOf(tx(2, 200, g, [{ sats: 0n, script: '6a50' }, { sats: 700n, script: BOB, token: tok(9n) }]), own)).toEqual({ script: BOB, sats: 700n, token: { tokenId: TOKEN, atoms: 9n }, from: id(90_000) });
+        expect(takenByOf(tx(2, 200, g, [{ sats: 9_000n, script: ALICE }]), own)).toEqual({ script: ALICE, sats: 9_000n, from: id(90_000) });
         expect(takenByOf(tx(2, 200, g, [{ sats: 6_000n, script: SHOP }, { sats: 3_000n, script: ALICE }]), own)).toBeUndefined();
         expect(takenByOf(funding(1, 100), own)).toBeUndefined();
         const other: CoinToken = { tokenId: 'cd'.repeat(32), kind: 'slp', atoms: 1n, baton: false };

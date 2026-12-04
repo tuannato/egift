@@ -747,4 +747,5 @@ export const id: Record<keyof typeof vi, string> = {
     'board.aside.unverified': "Belum dicek: uangnya tidak bisa ditelusuri",
     'board.tok.others': "Ada jenis token lain yang juga diterima: kolom ini hanya menampilkan satu.",
     'board.wallet.other': "lain",
+    'rboard.entry': "Penerima",
 };

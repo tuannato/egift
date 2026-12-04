@@ -1378,7 +1378,7 @@ describe('takenBy: where a taken gift went, from the transaction already read fo
             ],
             numTxs: 2,
         };
-        expect((await f.chain.read(key.address)).takenBy).toEqual({ script: dest.place.script, sats: 9_546n, token: { tokenId: 'ab'.repeat(32), atoms: 7n } });
+        expect((await f.chain.read(key.address)).takenBy).toEqual({ script: dest.place.script, sats: 9_546n, token: { tokenId: 'ab'.repeat(32), atoms: 7n }, from: fundTxid });
         // The same take of coins made by two transactions (a token sent in a payment of its own, a top-up, someone
         // paying in first): nothing said, the board reads `past`.
         const two = take({ inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: own }, { prevOut: { txid: '02'.repeat(32), outIdx: 3 }, outputScript: own }] });
@@ -1429,9 +1429,9 @@ describe('takenBy: where a taken gift went, from the transaction already read fo
     it('change back to the gift is no one\'s share; a timed gift is read at its own script', async () => {
         const f = fake();
         f.st.history = { txs: [take({ outputs: [{ sats: 4_000n, outputScript: dest.place.script }, { sats: 100n, outputScript: own }] })], numTxs: 2 };
-        expect((await f.chain.read(key.address)).takenBy).toEqual({ script: dest.place.script, sats: 4_000n });
+        expect((await f.chain.read(key.address)).takenBy).toEqual({ script: dest.place.script, sats: 4_000n, from: fundTxid });
         const place = lockedPlace(key, T_2027);
-        expect(takenByFrom(take({ inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: place.script }] }), 2, place.address)).toEqual({ script: dest.place.script, sats: 9_800n });
+        expect(takenByFrom(take({ inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: place.script }] }), 2, place.address)).toEqual({ script: dest.place.script, sats: 9_800n, from: fundTxid });
         // The plain address of the same key does not spend from the lock place.
         expect(takenByFrom(take({ inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: place.script }] }), 2, key.address)).toBeUndefined();
     });

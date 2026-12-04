@@ -747,4 +747,5 @@ export const ja: Record<keyof typeof vi, string> = {
     'board.aside.unverified': "未確認:お金の流れをたどれませんでした",
     'board.tok.others': "ほかの種類のトークンも受け取られています。この列はそのうち 1 つだけを表示します。",
     'board.wallet.other': "その他",
+    'rboard.entry': "受け取った人",
 };

@@ -871,9 +871,9 @@ describe('the demo routes', () => {
         const gifts: GiftTakes[] = [];
         for (const [i, p] of places.entries()) {
             const st = await chain.read(p.address);
-            // A read says where a gift went only when it was paid once: here only the first (the demo pays each later
-            // gift a second time), so the others need their history.
-            if (i < 8) expect('takenBy' in st, String(i)).toBe(i === 0);
+            // A read says where a gift went when it was paid once and taken by one payment to one wallet, as the
+            // demo pays each gift (in one funding, as a real gift is): all but the hand sweep paying two (the fourth).
+            if (i < 8) expect('takenBy' in st, String(i)).toBe(i !== 3);
             // Read as Gifts sent will: the history of every taken gift (`takenBy` alone cannot tell the paying wallet).
             gifts.push(st.kind === 'taken' ? { kind: 'taken', takes: takesOf(await chain.past!(p.address), new Set([p.script])) } : giftOfState(st, false)!);
         }

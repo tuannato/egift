@@ -229,8 +229,11 @@ export type GiftTakes = { readonly kind: 'taken'; readonly takes: readonly Take[
  * One state is one place. A timed gift (`timed`) has two, its lock place and the plain safety-net address of the
  * same key, and one of them alone never says it: unless the gift is still there at this place (`waiting`), the
  * answer is null, and its takes come from `takesOf` over both places' histories (with `whole` given).
+ *
+ * `payers`: the input scripts of the transaction that funded the gift (`takenBy.from`), when read: a take to one of
+ * them goes back to the wallet that paid, set apart as the history would say.
  */
-export function giftOfState(state: PackageState | null, timed: boolean): GiftTakes | null {
+export function giftOfState(state: PackageState | null, timed: boolean, payers?: ReadonlySet<string>): GiftTakes | null {
     if (state === null) return { kind: 'unread' };
     if (state.kind === 'funded') return { kind: 'waiting' };
     if (timed) return null;
@@ -239,7 +242,7 @@ export function giftOfState(state: PackageState | null, timed: boolean): GiftTak
     if (by === undefined) return null;
     const take: Take = {
         ...(state.takenAt === undefined ? {} : { time: state.takenAt }),
-        to: [{ script: by.script, sats: by.sats, tokens: by.token === undefined ? [] : [by.token], raw: { sats: by.sats, tokens: by.token === undefined ? [] : [by.token] }, payer: false }],
+        to: [{ script: by.script, sats: by.sats, tokens: by.token === undefined ? [] : [by.token], raw: { sats: by.sats, tokens: by.token === undefined ? [] : [by.token] }, payer: payers?.has(by.script) === true }],
         unsure: false,
         credit: 'checked',
     };

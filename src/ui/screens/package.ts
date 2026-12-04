@@ -32,6 +32,8 @@ import { autoFailed, autoLive, autoStarted, goneAtMount, lostAt, makeGroup, note
 import type { Carry, Group, GroupView } from './switch';
 import { forgetClock, timedWatch } from '../timed';
 import { barFeed, sharedView } from '../barFeed';
+import { boardEntryFor, closeBoardFor } from '../boardEntry';
+import type { BoardEntry, BoardGift } from '../boardEntry';
 import type { SharedView } from '../barFeed';
 import type { BarState, StatusBar } from '../statusBar';
 import { cachedGiftTokens, cachedMeta, forgetBarTokens } from '../barToken';
@@ -1678,6 +1680,29 @@ function earlyGives(give: () => void, live: () => boolean): { found(): void; end
 }
 
 /**
+ * The receivers' board of a group of gifts (`boardEntry.ts`), made once per group: what it covers is the group's gifts,
+ * with their keys (a timed gift's plain address too), as the page last read them. A riddle link that names every gift
+ * (`spots`) covers them all, the answer's own with their keys; one that does not, only the answer's (and says so).
+ */
+function boardOf(chain: Chain, link: PackageLink, grp: Group): BoardEntry {
+    return boardEntryFor(grp, () => {
+        const ofGroup = (p: Place): number => grp.places.findIndex(q => q.address === p.address);
+        if (link.riddle !== undefined && (link.spots?.length ?? 0) > 0) {
+            try {
+                const named = link.spots!.map(sp => placeOfHash(link, sp));
+                const at = named.map(ofGroup);
+                const gifts: BoardGift[] = named.map((p, i) => (at[i]! >= 0 ? { place: grp.places[at[i]!]!, key: grp.keys[at[i]!]!, named: true } : { place: p, named: true }));
+                return { link, chain, gifts, state: i => (at[i]! >= 0 ? (grp.last[at[i]!] ?? null) : null), partial: false };
+            } catch {
+                /* a spot that names no place: the answer's gifts alone, as for a link that names none */
+            }
+        }
+        const gifts: BoardGift[] = grp.places.map((place, i) => ({ place, key: grp.keys[i]!, named: link.count !== undefined }));
+        return { link, chain, gifts, state: i => grp.last[i] ?? null, partial: link.riddle !== undefined };
+    });
+}
+
+/**
  * One link, several gifts, no question (`many` without a riddle). The gifts are the keys the secret gives at index
  * 0, 1, 2 …; whoever has the link can open every one of them. The page looks at all the places a gift may be and
  * opens the first one still there, in their order (not one at random: opened again, the link leads to the same
@@ -1701,6 +1726,10 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     const feed = barFeed(ctx.chain, link);
     const grp = groups.get(link) ?? makeGroup(ctx.chain, keys, places, false);
     groups.set(link, grp);
+    /** Who received the gifts: counted from the same reads as the bar, its board fetched only when pressed. */
+    const board = boardOf(ctx.chain, link, grp);
+    // Its board is the Details card's second tab.
+    feed.bar.setTab(board.tab);
     /**
      * A link of more than nine gifts (it says its count). Up to `GIFTS_MAX` places, and as many people opening it at once: the
      * page opens a gift chosen by chance among those there (not the first, which everyone would race for), as soon as
@@ -1850,6 +1879,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 // the look's own count, so one gift's sum is never shown as the link's.
                 feed.give(places, [...states], undefined, true);
                 mem.bar = feed.current() ?? undefined;
+                board.update();
                 early(i);
             },
             stale,
@@ -1869,6 +1899,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         // nothing known, the bar stays away rather than say something wrong).
         feed.give(places, states);
         mem.bar = feed.current() ?? undefined;
+        board.update();
         // Beside a gift that is gone: the way on shows while a gift is left, and stays as it is when that is not known.
         if (v.there.length > 0 || v.unknown === 0) more.hidden = !(mem.kind === 'taken' && v.there.length > 0);
         return v;
@@ -1910,6 +1941,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     const giveLast = (): void => {
         feed.give(places, grp.last);
         mem.bar = feed.current() ?? undefined;
+        board.update();
         const v = sharedView(grp.last);
         if (v.unknown === 0) mem.k = v.there.length;
     };
@@ -2203,6 +2235,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         document.removeEventListener('visibilitychange', back);
         window.removeEventListener('online', back);
         unwatch();
+        board.close();
         feed.destroy();
         inner();
     };
@@ -2467,6 +2500,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 ...(link.many === true ? { several: true } : {}),
                 ...(grp !== undefined ? takeLinks(grp, s) : {}),
                 ...(carry?.notice === true ? { hold: true } : {}),
+                // A link of several gifts: who received them, beside the way to the explorer once this one is taken.
+                ...(link.many === true && grp !== undefined ? { board: () => boardOf(ctx.chain, link, grp).compact() } : {}),
                 onBusy: busy,
                 onDone: (sats, left, tokenLeft, more) => {
                     finished = true;
@@ -3120,6 +3155,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     } else void load(true);
     function leave(): void {
         disposed = true;
+        // The receivers' board opened from this screen (a riddle's answer has no shared page to close it) goes with it.
+        if (grp !== undefined) closeBoardFor(grp);
         if (reread !== undefined) clearTimeout(reread);
         cue.scrubEnd();
         score.stop();

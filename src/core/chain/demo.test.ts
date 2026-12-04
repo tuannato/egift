@@ -352,7 +352,8 @@ describe('the pretend chain says who took a gift, as chronik does', () => {
         const sweep = buildSweep({ key, place: key.place, coins: (await chain.read(key.address)).coins, to: dest.address, marker: null });
         await chain.broadcast(sweep.raw);
         const s = await chain.read(key.address);
-        expect(s.takenBy).toEqual({ script: dest.place.script, sats: sweep.sentSats });
+        // The funding it spent from is named: the txid of the payment both coins came from.
+        expect(s.takenBy).toEqual({ script: dest.place.script, sats: sweep.sentSats, from: '0c'.repeat(32) });
         const past = await chain.past!(key.address);
         expect(past.length).toBe(2);
         expect(past[0]).toMatchObject({ txid: sweep.txid, inputs: [key.place.script, key.place.script] });
