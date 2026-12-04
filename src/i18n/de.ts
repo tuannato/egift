@@ -268,7 +268,7 @@ export const de: Record<keyof typeof vi, string> = {
     'pkg.timed.unread': "Die Uhr des Netzwerks ließ sich nicht lesen. Die Seite kann deshalb nicht sagen, ob das Geschenk schon offen ist.",
     'pkg.timed.far': "Diese Zeitsperre stammt nicht von dieser Seite: Sie öffnet sich gegen {time}, später, als diese Seite es je festlegt.",
     'pkg.timed.riddle.now': "Du kannst jetzt schon antworten; das Geschenk wartet trotzdem auf seine Zeit.",
-    'pkg.timed.riddle.go': "Du kannst jetzt schon antworten – zur Frage",
+    'pkg.timed.riddle.go': "Zur Frage",
     'pkg.timed.riddle.later': "Dieses Geschenk ist mit einem Rätsel verschlossen. Die Frage erscheint, sobald die Zeit da ist.",
     'pkg.timed.answered': "Richtige Antwort. Das Geschenk wartet jetzt auf seine Zeit.",
     'pkg.timed.plain': "Geld für dieses Geschenk ging an eine Adresse, die nicht auf die Zeit wartet. Es kann jetzt geöffnet und ins Wallet geholt werden.",

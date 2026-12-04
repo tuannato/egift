@@ -266,7 +266,7 @@ export const vi = {
     'pkg.timed.unread': "Chưa đọc được đồng hồ của mạng lưới, nên trang chưa biết quà đã mở hay chưa.",
     'pkg.timed.far': "Khoá hẹn giờ này không do trang này tạo: nó mở quanh {time}, xa hơn mọi mốc trang này cho đặt.",
     'pkg.timed.riddle.now': "Bạn có thể trả lời ngay; quà vẫn chờ tới giờ.",
-    'pkg.timed.riddle.go': "Bạn có thể trả lời ngay — tới câu hỏi",
+    'pkg.timed.riddle.go': "Tới câu hỏi",
     'pkg.timed.riddle.later': "Quà này khoá bằng một câu đố. Câu hỏi sẽ hiện khi tới giờ.",
     'pkg.timed.answered': "Đáp án đúng. Giờ quà chờ tới giờ mở.",
     'pkg.timed.plain': "Tiền của quà này đã được gửi vào một địa chỉ không chờ giờ. Bạn mở và mang về được ngay.",

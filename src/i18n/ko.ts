@@ -268,7 +268,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'pkg.timed.unread': "네트워크의 시계를 읽지 못해서, 선물이 열렸는지 아직 알 수 없어요.",
     'pkg.timed.far': "이 시간 잠금은 이 페이지에서 만든 것이 아니에요. {time}쯤 열리는데, 이 페이지에서 정할 수 있는 범위보다 멀어요.",
     'pkg.timed.riddle.now': "지금 답해도 돼요. 선물은 그래도 시간을 기다려요.",
-    'pkg.timed.riddle.go': "지금 답할 수 있어요 — 질문으로 가기",
+    'pkg.timed.riddle.go': "질문으로 가기",
     'pkg.timed.riddle.later': "이 선물은 수수께끼로 잠겨 있어요. 질문은 시간이 되면 나타나요.",
     'pkg.timed.answered': "정답이에요. 이제 선물이 시간을 기다려요.",
     'pkg.timed.plain': "이 선물의 돈이 시간을 기다리지 않는 주소로 보내졌어요. 지금 열어서 지갑으로 가져갈 수 있어요.",

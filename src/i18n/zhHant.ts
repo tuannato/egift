@@ -268,7 +268,7 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'pkg.timed.unread': "讀不到網路的時鐘，所以頁面還不知道禮物是否已經打開。",
     'pkg.timed.far': "這個時間鎖不是本頁面建立的：它大約在 {time} 打開，比本頁面允許設定的時間更遠。",
     'pkg.timed.riddle.now': "你現在就可以回答；禮物仍會等到時間。",
-    'pkg.timed.riddle.go': "現在就可以回答——前往問題",
+    'pkg.timed.riddle.go': "前往問題",
     'pkg.timed.riddle.later': "這份禮物用謎題上了鎖。時間到了，問題才會出現。",
     'pkg.timed.answered': "回答正確。現在禮物在等它的時間。",
     'pkg.timed.plain': "這份禮物的錢被發到了一個不等時間的地址。現在就可以打開並領到錢包。",

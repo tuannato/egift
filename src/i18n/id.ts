@@ -268,7 +268,7 @@ export const id: Record<keyof typeof vi, string> = {
     'pkg.timed.unread': "Jam jaringan tidak bisa dibaca, jadi halaman belum tahu apakah hadiah sudah terbuka.",
     'pkg.timed.far': "Kunci waktu ini tidak dibuat oleh halaman ini: terbuka sekitar {time}, lebih jauh daripada yang pernah ditetapkan halaman ini.",
     'pkg.timed.riddle.now': "Anda bisa menjawab sekarang; hadiah tetap menunggu waktunya.",
-    'pkg.timed.riddle.go': "Anda bisa menjawab sekarang — ke pertanyaan",
+    'pkg.timed.riddle.go': "Ke pertanyaan",
     'pkg.timed.riddle.later': "Hadiah ini dikunci dengan teka-teki. Pertanyaannya muncul setelah waktunya tiba.",
     'pkg.timed.answered': "Jawaban benar. Sekarang hadiah menunggu waktunya.",
     'pkg.timed.plain': "Uang untuk hadiah ini dikirim ke alamat yang tidak menunggu waktu. Bisa dibuka dan dibawa ke dompet sekarang.",
