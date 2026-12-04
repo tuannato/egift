@@ -509,6 +509,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'pkg.many.none.short': "ギフトはもうありません",
     'pkg.check.reading': "ギフトが残っているか確認中…",
     'pkg.check.reading.many': "ギフトがいくつ残っているか確認中…",
+    'pkg.check.reading.many.n': "ギフトを確認中… {k}/{n}",
     'pkg.check.there': "ギフトはまだあります",
     'pkg.bar.holding': "合計",
     'pkg.bar.holding.least': "合計 最低",

@@ -507,6 +507,7 @@ export const vi = {
     'pkg.many.none.short': "Đã hết quà",
     'pkg.check.reading': "Đang kiểm tình trạng quà…",
     'pkg.check.reading.many': "Đang kiểm còn bao nhiêu phần quà…",
+    'pkg.check.reading.many.n': "Đang kiểm quà… {k}/{n}",
     'pkg.check.there': "Quà vẫn còn",
     'pkg.bar.holding': "Gồm",
     'pkg.bar.holding.least': "Gồm ít nhất",

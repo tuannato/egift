@@ -102,6 +102,36 @@ describe('what the reads say', () => {
         feed.destroy();
         again.destroy();
     });
+    it('"checking" a link of several gifts shows how many places were read, for the eye only; anything else ignores it', () => {
+        const link = shownLink({ many: true });
+        const feed = barFeed(fakeChain({}).chain, link);
+        const words = (): string => feed.bar.el.querySelector('.sbar-words')!.textContent ?? '';
+        const said = (): string => feed.bar.el.querySelector('.sbar-say')?.textContent ?? '';
+        feed.reading(true);
+        const spoken = said();
+        expect(words()).toBe(t('pkg.check.reading.many'));
+        feed.progress(40, 100);
+        expect(words()).toBe(t('pkg.check.reading.many.n', { k: 40, n: 100 }));
+        expect(said()).toBe(spoken);
+        const glyph = feed.bar.el.querySelector('.sbar-l1')!.firstElementChild;
+        feed.progress(41, 100);
+        expect(words()).toBe(t('pkg.check.reading.many.n', { k: 41, n: 100 }));
+        // The waiting glyph is the same node (its pulse is not restarted), and the count never goes back.
+        expect(feed.bar.el.querySelector('.sbar-l1')!.firstElementChild).toBe(glyph);
+        feed.progress(3, 100);
+        expect(words()).toBe(t('pkg.check.reading.many.n', { k: 41, n: 100 }));
+        // Once a gift is found, the count of reads is no more the bar's business.
+        feed.give([plainGift(newSecret()).place, plainGift(newSecret()).place], [funded([xec(G, 5_000n)]), funded([xec(G2, 6_000n)])]);
+        feed.progress(42, 100);
+        expect(words()).toBe(t('pkg.many.left.short', { k: 2, n: 2 }));
+        // A single gift's "checking" never counts.
+        const one = barFeed(fakeChain({}).chain, shownLink());
+        one.reading(false);
+        one.progress(1, 1);
+        expect(one.bar.el.querySelector('.sbar-words')!.textContent).toBe(t('pkg.check.reading'));
+        feed.destroy();
+        one.destroy();
+    });
     it('a gift that is a token and the least XEC keeps a token row and no XEC figure', () => {
         const s = funded([xec(G, FLOOR_SATS), tok(G, 5n)]);
         expect(giftBar(shownLink(), [s])).toMatchObject({ g: 'there', line2: false, amount: null, tokenRoom: true });

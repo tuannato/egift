@@ -509,6 +509,7 @@ export const th: Record<keyof typeof vi, string> = {
     'pkg.many.none.short': "ของขวัญหมดแล้ว",
     'pkg.check.reading': "กำลังตรวจว่าของขวัญยังอยู่ไหม…",
     'pkg.check.reading.many': "กำลังตรวจว่าเหลือของขวัญกี่ชิ้น…",
+    'pkg.check.reading.many.n': "กำลังตรวจของขวัญ… {k}/{n}",
     'pkg.check.there': "ของขวัญยังอยู่",
     'pkg.bar.holding': "รวม",
     'pkg.bar.holding.least': "รวมอย่างน้อย",

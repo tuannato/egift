@@ -509,6 +509,7 @@ export const es: Record<keyof typeof vi, string> = {
     'pkg.many.none.short': "No quedan regalos",
     'pkg.check.reading': "Comprobando si el regalo sigue aquí…",
     'pkg.check.reading.many': "Comprobando cuántos regalos quedan…",
+    'pkg.check.reading.many.n': "Comprobando regalos… {k}/{n}",
     'pkg.check.there': "El regalo sigue aquí",
     'pkg.bar.holding': "en total",
     'pkg.bar.holding.least': "en total, al menos",

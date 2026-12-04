@@ -1912,6 +1912,8 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 states[i] = st;
                 if (st === null) return;
                 left.delete(i);
+                // While the bar still says "checking" (no gift found there yet): how far the look has gone.
+                if (!stale()) feed.progress(places.length - left.size, places.length);
                 // What each gift was last seen as: where another gift is looked for when one is lost (`switch.ts`).
                 const was = grp.last[i] ?? null;
                 note(grp, i, t, st);

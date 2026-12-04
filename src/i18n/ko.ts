@@ -509,6 +509,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'pkg.many.none.short': "선물이 모두 나갔습니다",
     'pkg.check.reading': "선물이 남아 있는지 확인하는 중…",
     'pkg.check.reading.many': "선물이 몇 개 남았는지 확인하는 중…",
+    'pkg.check.reading.many.n': "선물 확인 중… {k}/{n}",
     'pkg.check.there': "선물이 아직 있습니다",
     'pkg.bar.holding': "합계",
     'pkg.bar.holding.least': "합계 최소",

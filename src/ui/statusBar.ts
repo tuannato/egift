@@ -127,7 +127,8 @@ function wordsOf(s: BarState, short: boolean): string {
         case 'reading':
             return t('pkg.check.reading');
         case 'readingMany':
-            return t('pkg.check.reading.many');
+            // The count of places read so far is for the eye only: the spoken sentence stays the same while it grows.
+            return short && s.n !== undefined && s.k !== undefined && s.k > 0 ? t('pkg.check.reading.many.n', { k, n: s.n }) : t('pkg.check.reading.many');
         case 'there':
             return t('pkg.check.there');
         case 'none':
@@ -252,6 +253,8 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     let fitting = 0;
     let gone = false;
     let iconFor = '';
+    /** The kind of state the glyph on line 1 was made for. */
+    let glyphFor: BarState['g'] | undefined;
 
     const setTray = (tk: BarToken | null | undefined, room: boolean): void => {
         tray.hidden = !tk && !room;
@@ -303,8 +306,14 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         }
         zone.hidden = s.g === null;
         if (s.g !== null) {
-            l1.replaceChildren(glyph(s.g), words);
-            words.textContent = wordsOf(s, true);
+            // The glyph is made again only when the state's kind changes: a new one would restart the waiting pulse at
+            // every repaint (a count of places read grows several times a second).
+            if (glyphFor !== s.g) {
+                glyphFor = s.g;
+                l1.replaceChildren(glyph(s.g), words);
+            }
+            const said1 = wordsOf(s, true);
+            if (words.textContent !== said1) words.textContent = said1;
         }
         // Line 2 is kept (empty) whenever the link shows an amount, so a figure arriving shifts nothing; a gift with
         // none left has nothing to show.

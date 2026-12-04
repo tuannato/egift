@@ -118,6 +118,11 @@ export interface BarFeed {
     readonly shows: boolean;
     /** Grey, "checking". */
     reading(many: boolean): void;
+    /**
+     * While a link of several gifts is still "checking": how many of its `n` places have been read, shown beside the
+     * words (never in the spoken sentence, which would repeat at every read). Ignored once the bar says anything else.
+     */
+    progress(k: number, n: number): void;
     /** Nothing known: the bar steps aside (the gate stays, when there is one). */
     clear(): void;
     /**
@@ -196,6 +201,12 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
         shows,
         reading(many) {
             cur = { g: many ? 'readingMany' : 'reading', line2: shows };
+            paint();
+        },
+        progress(k, n) {
+            // Never back within one "checking": a look that supersedes another starts its own count over.
+            if (cur?.g !== 'readingMany' || n < 2 || (cur.n === n && cur.k !== undefined && k <= cur.k)) return;
+            cur = { ...cur, k, n };
             paint();
         },
         clear() {

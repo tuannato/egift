@@ -509,6 +509,7 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'pkg.many.none.short': "礼物已领完",
     'pkg.check.reading': "正在查看礼物是否还在…",
     'pkg.check.reading.many': "正在查看还剩多少份礼物…",
+    'pkg.check.reading.many.n': "正在查看礼物… {k}/{n}",
     'pkg.check.there': "礼物还在",
     'pkg.bar.holding': "共",
     'pkg.bar.holding.least': "至少共",
