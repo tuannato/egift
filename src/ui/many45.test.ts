@@ -24,6 +24,8 @@ import { chooseWrapper, draft } from './draft';
 import { SENT_MAX, loadSent, partOf, rememberSent, rememberSentMany } from './kept';
 import { barRows, giftBar } from './barFeed';
 import { prepareDemo } from './demo';
+import { board, byTaken, giftOfState, takesOf } from '../core/receivers';
+import type { GiftTakes } from '../core/receivers';
 import { boot, buttonByText, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
 import { T_2027, plainGift } from '../core/testkit';
 import { setClockSource } from './timed';
@@ -857,6 +859,43 @@ describe('the demo routes', () => {
         expect(draft.peopleOpen).toBe(true);
         draft.people = [];
         draft.peopleOpen = false;
+        history.replaceState(null, '', '/');
+    });
+
+    it('`&gone=8` takes the first eight gifts to a cast that shows every kind of row of the receivers\' board', async () => {
+        const chain = createDemoChain();
+        expect(prepareDemo(chain, new URLSearchParams('state=funded&many=9&gone=8'))).toBe('package');
+        const secret = new Uint8Array(16).fill(0x2a);
+        const wallet = (b: string): string => '76a914' + b.repeat(20) + '88ac';
+        const places = Array.from({ length: 9 }, (_, i) => plainGift(secret, i).place);
+        const gifts: GiftTakes[] = [];
+        for (const [i, p] of places.entries()) {
+            const st = await chain.read(p.address);
+            // A read says where a gift went only when it was paid once: here only the first (the demo pays each later
+            // gift a second time), so the others need their history.
+            if (i < 8) expect('takenBy' in st, String(i)).toBe(i === 0);
+            // Read as Gifts sent will: the history of every taken gift (`takenBy` alone cannot tell the paying wallet).
+            gifts.push(st.kind === 'taken' ? { kind: 'taken', takes: takesOf(await chain.past!(p.address), new Set([p.script])) } : giftOfState(st, false)!);
+        }
+        const b = board(gifts);
+        expect([b.taken, b.waiting, b.unread]).toEqual([8, 1, 0]);
+        expect(b.ranked[0]).toMatchObject({ script: wallet('c1'), gifts: 3 });
+        expect(b.ranked.every(r => r.flag === undefined)).toBe(true);
+        // No token unless the link asked for one: old demo links look as they did.
+        expect(b.ranked.every(r => r.tokens.length === 0)).toBe(true);
+        expect(b.ranked.some(r => r.script === 'a914' + 'c5'.repeat(20) + '87')).toBe(true);
+        expect(b.aside.map(r => [r.script, r.flag])).toEqual(expect.arrayContaining([[wallet('c3'), 'unsure'], [wallet('c4'), 'unsure'], [wallet('00'), 'payer']]));
+        // The first taken first.
+        expect([...b.ranked].sort(byTaken)[0]!.script).toBe(wallet('c1'));
+        // With `&token=alp` the second gift's take carries the giver's token; the others leave theirs behind.
+        const chain2 = createDemoChain();
+        prepareDemo(chain2, new URLSearchParams('state=funded&many=9&gone=8&token=alp'));
+        const second = places[1]!;
+        const takes = takesOf(await chain2.past!(second.address), new Set([second.script]));
+        expect(takes.map(t => t.to.map(r => [r.script, r.tokens]))).toEqual([[[wallet('c2'), [{ tokenId: 'a1'.repeat(32), atoms: 12_550n }]]]]);
+        // The token came in a payment of its own: a read says nothing, the history says it all.
+        expect('takenBy' in (await chain2.read(second.address))).toBe(false);
+        expect('takenBy' in (await chain2.read(places[0]!.address))).toBe(false);
         history.replaceState(null, '', '/');
     });
 });

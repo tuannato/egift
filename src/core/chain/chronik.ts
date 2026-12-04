@@ -2,9 +2,10 @@ import { ChronikClient } from 'chronik-client';
 import type { WsMsgClient } from 'chronik-client';
 import { Tx } from 'ecash-lib';
 import { ChainError } from '../types';
-import type { Chain, ChainTime, Coin, CoinToken, OutPointRef, PackageState, Settlement, SettleOptions, TokenMeta, TokenVerdict, TxDetail, TxLookup, WatchNews } from '../types';
+import type { Chain, ChainTime, Coin, CoinToken, OutPointRef, PackageState, Settlement, SettleOptions, TakenBy, TokenMeta, TokenVerdict, TxDetail, TxLookup, WatchNews } from '../types';
 import { parseEcashAddress } from '../tx';
 import { PAST_MAX } from '../limits';
+import { takenByOf } from '../takes';
 
 /** The chronik hosts this app may talk to. The CSP's `connect-src` lists exactly these. */
 export const CHRONIK_HOSTS: readonly string[] = [
@@ -75,7 +76,7 @@ export interface ChronikTxLike {
     readonly timeFirstSeen: number;
     readonly block?: { readonly timestamp: number; readonly height?: number };
     readonly inputs: readonly { readonly prevOut: { readonly txid: string; readonly outIdx: number }; readonly outputScript?: string }[];
-    readonly outputs: readonly { readonly spentBy?: { readonly txid: string }; readonly sats?: bigint; readonly outputScript?: string }[];
+    readonly outputs: readonly { readonly spentBy?: { readonly txid: string }; readonly sats?: bigint; readonly outputScript?: string; readonly token?: unknown }[];
 }
 export interface ChronikWsLike {
     waitForOpen(): Promise<void>;
@@ -177,6 +178,59 @@ export function readCoinToken(token: unknown): CoinToken | undefined {
         proto === 'ALP' && type === 'ALP_TOKEN_TYPE_STANDARD' ? 'alp' : proto === 'SLP' && type === 'SLP_TOKEN_TYPE_FUNGIBLE' ? 'slp' : proto === 'SLP' && type === 'SLP_TOKEN_TYPE_NFT1_CHILD' ? 'nft' : 'other';
     // Anything but a plain `false` is treated as a baton: a baton is never moved.
     return { tokenId: tk.tokenId, kind, atoms: tk.atoms, baton: tk.isMintBaton !== false };
+}
+
+/** A positive whole number of unix seconds, or undefined. */
+const secs = (t: unknown): number | undefined => (typeof t === 'number' && Number.isSafeInteger(t) && t > 0 ? t : undefined);
+
+/** A transaction as the core reads it: scripts, amounts, the token each output carries, its block and time. Exported for tests. */
+export function toDetail(tx: ChronikTxLike): TxDetail {
+    // "First seen" first, as `takenAt` reads it: it orders the transactions of one block as they happened (all share
+    // the block's stamp). The block's stamp when the node did not see it arrive (0).
+    const time = secs(tx.timeFirstSeen) ?? secs(tx.block?.timestamp);
+    return {
+        ...(typeof tx.txid === 'string' && TXID_RE.test(tx.txid) ? { txid: tx.txid } : {}),
+        inputs: tx.inputs.map(i => (typeof i.outputScript === 'string' ? i.outputScript.toLowerCase() : '')),
+        prevOuts: tx.inputs.map(i => (typeof i.prevOut?.txid === 'string' && TXID_RE.test(i.prevOut.txid) && Number.isSafeInteger(i.prevOut.outIdx) && i.prevOut.outIdx >= 0 ? { txid: i.prevOut.txid, outIdx: i.prevOut.outIdx } : null)),
+        outputs: tx.outputs.map(o => {
+            const token = readCoinToken(o.token);
+            return { sats: typeof o.sats === 'bigint' ? o.sats : 0n, script: typeof o.outputScript === 'string' ? o.outputScript.toLowerCase() : '', ...(token === undefined ? {} : { token }) };
+        }),
+        // Kept for prices that have changed: an earlier price counts only for a payment already in a block by then (`core/stamp.ts`).
+        ...(typeof tx.block?.height === 'number' && Number.isSafeInteger(tx.block.height) && tx.block.height >= 0 ? { height: tx.block.height } : {}),
+        ...(time === undefined ? {} : { time }),
+    };
+}
+
+/** The output script of a P2PKH or P2SH address, lowercase hex; null for anything else. */
+function scriptOfAddress(address: string): string | null {
+    const p = parseEcashAddress(address);
+    if (p === null) return null;
+    const hex = [...p.hash].map(b => b.toString(16).padStart(2, '0')).join('');
+    return p.type === 'p2pkh' ? `76a914${hex}88ac` : `a914${hex}87`;
+}
+
+/**
+ * Where a taken gift went, from the newest transaction of its history (the one `takenAt` is read from) and the
+ * history's length, with no read of its own. Only when the whole history is ONE payment and this take of it: the take
+ * spends from the gift alone (`takenByOf`), every coin it spent was made by one transaction, and the history holds
+ * those two and nothing else (`numTxs` = 2). Then everything it paid was that one payment's, and no one could have
+ * paid in first to be credited with more. Anything else says nothing here and the board reads `past` (`takesOf`
+ * caps the credit): several rounds, dust sent after the take, a top-up, a pay-in by someone with the link, an
+ * earlier partial take with change back, and also a token sent to the gift in a payment of its own (as a link of
+ * many token gifts is funded): an honest gift that only costs the board one `past` read. The caller asks only when no
+ * coin at all is left at the gift: a token left behind may have come in the same transaction as the XEC.
+ *
+ * A timed gift is asked about at its lock place only: a sweep that also spends its plain address has an input that
+ * is not the place's, says nothing here, and is read from `past`. Exported for tests.
+ */
+export function takenByFrom(newest: ChronikTxLike, numTxs: number, address: string): TakenBy | undefined {
+    const own = scriptOfAddress(address);
+    if (own === null) return undefined;
+    const by = takenByOf(toDetail(newest), new Set([own]));
+    if (by === undefined) return undefined;
+    const makers = new Set(newest.inputs.filter(i => typeof i.outputScript === 'string' && i.outputScript.toLowerCase() === own).map(i => i.prevOut.txid));
+    return makers.size === 1 && numTxs === 2 ? by : undefined;
 }
 
 /** Map a broadcast failure to the contract's codes. Exported for tests. */
@@ -343,7 +397,9 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
             }
             const newest = page.txs[0];
             const t = newest === undefined ? undefined : newest.timeFirstSeen > 0 ? newest.timeFirstSeen : newest.block?.timestamp;
-            const state: PackageState = { kind: 'taken', coins, xecSats: 0n, hasToken, allFinal: true };
+            // Only with nothing left at all: a coin still there (a token left behind) may be taken later by someone else.
+            const by = newest === undefined || coins.length > 0 ? undefined : takenByFrom(newest, page.numTxs, addr);
+            const state: PackageState = { kind: 'taken', coins, xecSats: 0n, hasToken, allFinal: true, ...(by === undefined ? {} : { takenBy: by }) };
             return typeof t === 'number' && t > 0 ? { ...state, takenAt: t } : state;
     }
 
@@ -466,13 +522,6 @@ export function createChronikChain(opts: { client?: ChronikLike; peers?: readonl
             return null;
         }
     }
-
-    const toDetail = (tx: ChronikTxLike): TxDetail => ({
-        inputs: tx.inputs.map(i => (typeof i.outputScript === 'string' ? i.outputScript.toLowerCase() : '')),
-        outputs: tx.outputs.map(o => ({ sats: typeof o.sats === 'bigint' ? o.sats : 0n, script: typeof o.outputScript === 'string' ? o.outputScript.toLowerCase() : '' })),
-        // Kept for prices that have changed: an earlier price counts only for a payment already in a block by then (`core/stamp.ts`).
-        ...(typeof tx.block?.height === 'number' && Number.isSafeInteger(tx.block.height) && tx.block.height >= 0 ? { height: tx.block.height } : {}),
-    });
 
     /** The newest transactions at an address (one page). A package has a handful: its funding, perhaps a late payment, its sweep. */
     const PAST_PAGE_SIZE = PAST_MAX;

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WsMsgClient } from 'chronik-client';
-import { CHRONIK_HOSTS, CHRONIK_OPERATORS, createChronikChain, mapBroadcastError, nextHostFirst } from './chronik';
+import { CHRONIK_HOSTS, CHRONIK_OPERATORS, createChronikChain, mapBroadcastError, nextHostFirst, takenByFrom, toDetail } from './chronik';
 import type { ChronikLike, ChronikTxLike, ChronikUtxoLike, ChronikWsConfigLike } from './chronik';
 import { toHex } from 'ecash-lib';
 import { encodeLink } from '../link';
@@ -217,7 +217,7 @@ describe('a transaction read for a wrapper payment', () => {
         const f = fake();
         const out = [{ sats: 1_000n, outputScript: '76A914' + '11'.repeat(20) + '88AC' }];
         f.st.txs.set(txid, chronikTx(txid, true, { outputs: out, block: { timestamp: 1_760_000_000, height: 900_123 } }));
-        expect(await f.chain.detail!(txid)).toEqual({ inputs: [''], outputs: [{ sats: 1_000n, script: '76a914' + '11'.repeat(20) + '88ac' }], height: 900_123 });
+        expect(await f.chain.detail!(txid)).toEqual({ txid, inputs: [''], prevOuts: [{ txid: parentTxid, outIdx: 1 }], outputs: [{ sats: 1_000n, script: '76a914' + '11'.repeat(20) + '88ac' }], height: 900_123, time: 1_700_000_000 });
         f.st.txs.set(otherTxid, chronikTx(otherTxid, false, { outputs: out }));
         expect('height' in (await f.chain.detail!(otherTxid))!).toBe(false);
         // The history of an address is read the same way.
@@ -1086,7 +1086,7 @@ describe('a timed gift\'s address (P2SH)', () => {
         expect((await f.chain.read(place.address)).xecSats).toBe(5000n);
         expect((await f.chain.readChecked!(place.address)).xecSats).toBe(5000n);
         f.st.history = { txs: [chronikTx(otherTxid, true, { inputs: [{ prevOut: { txid: parentTxid, outIdx: 0 }, outputScript: '76a914' + '11'.repeat(20) + '88ac' }], outputs: [{ sats: 5000n, outputScript: place.script }] })], numTxs: 1 };
-        expect(await f.chain.past!(place.address)).toEqual([{ inputs: ['76a914' + '11'.repeat(20) + '88ac'], outputs: [{ sats: 5000n, script: place.script }] }]);
+        expect(await f.chain.past!(place.address)).toEqual([{ txid: otherTxid, inputs: ['76a914' + '11'.repeat(20) + '88ac'], prevOuts: [{ txid: parentTxid, outIdx: 0 }], outputs: [{ sats: 5000n, script: place.script }], time: 1_700_000_000 }]);
         // Only ever under its one spelling, and never the plain address of the same key.
         expect(new Set(f.calls.address)).toEqual(new Set([place.address]));
         expect(f.calls.address).not.toContain(key.address);
@@ -1316,5 +1316,120 @@ describe('a lost race is proved only by a final transaction that is not ours (sp
         ops[1]!.st.txs.set(parentTxid, parentSpentBy(otherTxid));
         ops[1]!.st.txs.set(otherTxid, chronikTx(otherTxid, true));
         expect(await createChronikChain({ client: ops[0]!.client, peers: ops.map(o => o.client), agree: 2 }).spender!(spent, txid)).toBe(otherTxid);
+    });
+});
+
+describe('toDetail: txid, time and the token of each output', () => {
+    const tokenOut = { sats: 546n, outputScript: '76A914' + '11'.repeat(20) + '88AC', token: { tokenId: 'ab'.repeat(32), tokenType: { protocol: 'ALP', type: 'ALP_TOKEN_TYPE_STANDARD' }, atoms: 12n, isMintBaton: false } };
+    it('reads when first seen first (as takenAt), else the block time, else none; names the coin each input spends; colours outputs as the node does', () => {
+        const d = toDetail(chronikTx(otherTxid, true, { timeFirstSeen: 1_700_000_500, block: { timestamp: 1_700_000_000, height: 5 }, outputs: [tokenOut, { sats: 1000n, outputScript: '6a50' }] }));
+        expect(d).toEqual({
+            txid: otherTxid,
+            inputs: [''],
+            prevOuts: [{ txid: parentTxid, outIdx: 1 }],
+            outputs: [
+                { sats: 546n, script: '76a914' + '11'.repeat(20) + '88ac', token: { tokenId: 'ab'.repeat(32), kind: 'alp', atoms: 12n, baton: false } },
+                { sats: 1000n, script: '6a50' },
+            ],
+            height: 5,
+            time: 1_700_000_500,
+        });
+        expect(toDetail(chronikTx(otherTxid, true, { timeFirstSeen: 0, block: { timestamp: 1_700_000_000, height: 5 } })).time).toBe(1_700_000_000);
+        expect(toDetail(chronikTx(otherTxid, false, { timeFirstSeen: 1_700_000_500 })).time).toBe(1_700_000_500);
+        // A coin the node names badly is not named.
+        expect(toDetail(chronikTx(otherTxid, false, { inputs: [{ prevOut: { txid: 'nope', outIdx: 0 } }, { prevOut: { txid: parentTxid, outIdx: -1 } }] })).prevOuts).toEqual([null, null]);
+        expect('time' in toDetail(chronikTx(otherTxid, false, { timeFirstSeen: 0 }))).toBe(false);
+        expect('txid' in toDetail(chronikTx('nope', false))).toBe(false);
+    });
+});
+
+describe('takenBy: where a taken gift went, from the transaction already read for takenAt', () => {
+    const own = key.place.script;
+    const fundTxid = '01'.repeat(32);
+    const take = (over: Partial<ChronikTxLike> = {}): ChronikTxLike =>
+        chronikTx(otherTxid, true, {
+            timeFirstSeen: 1_750_000_000,
+            inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: own }],
+            outputs: [{ sats: 9_800n, outputScript: dest.place.script }],
+            ...over,
+        });
+
+    it('set when the one take emptied the gift to one script, with no read of its own', async () => {
+        const f = fake();
+        f.st.history = { txs: [take()], numTxs: 2 };
+        expect(await f.chain.read(key.address)).toMatchObject({ kind: 'taken', takenAt: 1_750_000_000, takenBy: { script: dest.place.script, sats: 9_800n } });
+        // One utxos read and one page of one transaction: nothing more.
+        expect(f.calls.address.length).toBe(2);
+        expect(f.calls.tx.length).toBe(0);
+        // Several coins of ONE funding in one take; a token with its SEND.
+        f.st.history = {
+            txs: [
+                take({
+                    inputs: [
+                        { prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: own },
+                        { prevOut: { txid: fundTxid, outIdx: 1 }, outputScript: own },
+                        { prevOut: { txid: fundTxid, outIdx: 3 }, outputScript: own.toUpperCase() },
+                    ],
+                    outputs: [{ sats: 0n, outputScript: '6a50' }, { sats: 546n, outputScript: dest.place.script, token: { tokenId: 'ab'.repeat(32), tokenType: { protocol: 'ALP', type: 'ALP_TOKEN_TYPE_STANDARD' }, atoms: 7n, isMintBaton: false } }, { sats: 9_000n, outputScript: dest.place.script }],
+                }),
+            ],
+            numTxs: 2,
+        };
+        expect((await f.chain.read(key.address)).takenBy).toEqual({ script: dest.place.script, sats: 9_546n, token: { tokenId: 'ab'.repeat(32), atoms: 7n } });
+        // The same take of coins made by two transactions (a token sent in a payment of its own, a top-up, someone
+        // paying in first): nothing said, the board reads `past`.
+        const two = take({ inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: own }, { prevOut: { txid: '02'.repeat(32), outIdx: 3 }, outputScript: own }] });
+        f.st.history = { txs: [two], numTxs: 3 };
+        expect('takenBy' in (await f.chain.read(key.address))).toBe(false);
+        expect(takenByFrom(two, 3, key.address)).toBeUndefined();
+    });
+
+    it('absent when the newest transaction is not plainly the one take', async () => {
+        const f = fake();
+        const absent = async (txs: ChronikTxLike[], numTxs: number): Promise<boolean> => {
+            f.st.history = { txs, numTxs };
+            const s = await f.chain.read(key.address);
+            return s.kind === 'taken' && !('takenBy' in s);
+        };
+        // Dust after the take: the newest spends nothing.
+        expect(await absent([chronikTx(otherTxid, true, { inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: '76a914' + '99'.repeat(20) + '88ac' }], outputs: [{ sats: 546n, outputScript: own }] })], 3)).toBe(true);
+        // A second round: the history holds a transaction more than the take and its fundings.
+        expect(await absent([take()], 3)).toBe(true);
+        // A hand sweep paying two scripts.
+        expect(await absent([take({ outputs: [{ sats: 5_000n, outputScript: dest.place.script }, { sats: 4_000n, outputScript: '76a914' + '77'.repeat(20) + '88ac' }] })], 2)).toBe(true);
+        // A take that also spends a coin that is not the gift's, all to one script.
+        expect(await absent([take({ inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: own }, { prevOut: { txid: '05'.repeat(32), outIdx: 0 }, outputScript: dest.place.script }], outputs: [{ sats: 1_000_000n, outputScript: dest.place.script }] })], 2)).toBe(true);
+        // A token left behind at the gift: its coin's funding is one more transaction.
+        f.st.utxos = [{ outpoint: { txid: '03'.repeat(32), outIdx: 1 }, sats: 546n, isFinal: true, token: { tokenId: 'x' } }];
+        expect(await absent([take()], 3)).toBe(true);
+        // ... or it came in the same transaction as the XEC, which the take spent: two transactions, and still nothing
+        // said while a coin is at the gift (it may be taken later, by someone else).
+        f.st.utxos = [{ outpoint: { txid: fundTxid, outIdx: 1 }, sats: 546n, isFinal: true, token: { tokenId: 'x' } }];
+        expect(await absent([take()], 2)).toBe(true);
+        f.st.utxos = [];
+    });
+
+    it('an earlier partial take with change back to the gift is no longer missed: two makers say nothing', async () => {
+        // F pays the gift twice. T1 spends F:0, pays Alice and sends change back. T2 spends F:1 and T1's change, pays
+        // Bob. The history is F, T1, T2: two makers, so nothing is said and `past` shows both Alice and Bob.
+        const f = fake();
+        const t1 = '0a'.repeat(32);
+        f.st.history = {
+            txs: [take({ inputs: [{ prevOut: { txid: fundTxid, outIdx: 1 }, outputScript: own }, { prevOut: { txid: t1, outIdx: 1 }, outputScript: own }], outputs: [{ sats: 7_000n, outputScript: dest.place.script }] })],
+            numTxs: 3,
+        };
+        expect('takenBy' in (await f.chain.read(key.address))).toBe(false);
+        // T2 spending T1's change alone: one maker, but three transactions.
+        expect(takenByFrom(take({ inputs: [{ prevOut: { txid: t1, outIdx: 1 }, outputScript: own }] }), 3, key.address)).toBeUndefined();
+    });
+
+    it('change back to the gift is no one\'s share; a timed gift is read at its own script', async () => {
+        const f = fake();
+        f.st.history = { txs: [take({ outputs: [{ sats: 4_000n, outputScript: dest.place.script }, { sats: 100n, outputScript: own }] })], numTxs: 2 };
+        expect((await f.chain.read(key.address)).takenBy).toEqual({ script: dest.place.script, sats: 4_000n });
+        const place = lockedPlace(key, T_2027);
+        expect(takenByFrom(take({ inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: place.script }] }), 2, place.address)).toEqual({ script: dest.place.script, sats: 9_800n });
+        // The plain address of the same key does not spend from the lock place.
+        expect(takenByFrom(take({ inputs: [{ prevOut: { txid: fundTxid, outIdx: 0 }, outputScript: place.script }] }), 2, key.address)).toBeUndefined();
     });
 });

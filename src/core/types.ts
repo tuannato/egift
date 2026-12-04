@@ -141,11 +141,35 @@ export interface Coin {
 
 /** A transaction's scripts and amounts, as the chain reports them. Scripts are lowercase hex. */
 export interface TxDetail {
+    /** Its txid, when the chain says: what tells the same transaction apart when two histories are read together. */
+    readonly txid?: string;
     /** The scripts the inputs spend FROM (the previous outputs' scripts); '' when unknown. */
     readonly inputs: readonly string[];
-    readonly outputs: readonly { readonly sats: bigint; readonly script: string }[];
+    /**
+     * Beside `inputs`, one per input: the coin it spends, when the chain says (null for one it does not). What lets
+     * the receivers' board follow a gift's money coin by coin (`receivers.ts`).
+     */
+    readonly prevOuts?: readonly ({ readonly txid: string; readonly outIdx: number } | null)[];
+    /** `token`: what the output carries, when the node coloured it (`readCoinToken`): who received which token. */
+    readonly outputs: readonly { readonly sats: bigint; readonly script: string; readonly token?: CoinToken }[];
     /** The height of the block that holds it; absent while it is not in a block (or when the node did not say). */
     readonly height?: number;
+    /** Unix seconds: when a node first saw it, else its block's time stamp (as `takenAt`); absent when neither is known. */
+    readonly time?: number;
+}
+
+/**
+ * Where a taken gift went, when the one transaction that emptied it says so plainly: it spent from the gift, every
+ * coin the gift ever held went into it, and everything it paid out (OP_RETURN and change back to the gift aside)
+ * went to ONE script. Read from the transaction the read already fetches for `takenAt`: no read of its own.
+ */
+export interface TakenBy {
+    /** The receiving output script, lowercase hex: P2PKH or P2SH. */
+    readonly script: string;
+    /** Every sat paid to that script, the 5.46 XEC riding on a token coin included. */
+    readonly sats: bigint;
+    /** The token that went along, when one did. */
+    readonly token?: { readonly tokenId: string; readonly atoms: bigint };
 }
 
 /**
@@ -171,6 +195,8 @@ export interface PackageState {
     readonly allFinal: boolean;
     /** Unix seconds the package was emptied, when known. Only for `taken`. */
     readonly takenAt?: number;
+    /** Where it went, when the newest transaction says so plainly (`TakenBy`). Only for `taken`; absent: read `past`. */
+    readonly takenBy?: TakenBy;
 }
 
 /** What a token says about itself. Every word of it is the issuer's own claim: untrusted text. */

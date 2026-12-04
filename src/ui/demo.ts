@@ -123,13 +123,25 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         // With `&riddle=1` the three gifts are behind the one answer, and the link names where they are. Without a riddle
         // up to `GIFTS_MAX` (`&many=45`: a link that says its count), with one up to nine.
         const shared = Math.min(riddle === undefined ? GIFTS_MAX : REQUEST_MAX, Number(params.get('many') ?? 0) || 0);
+        // The gifts `&gone` says were taken went to a made-up cast that shows every kind of row of the receivers'
+        // board: one wallet takes the first, third and fifth, the second goes with the giver's token when `&token=` put
+        // one in every gift (the others leave theirs behind), the fourth is a hand sweep
+        // paying two wallets (unsure), the sixth goes to a P2SH address, the seventh back to the wallet that paid (the
+        // demo funding's own), and the rest each to a wallet of its own. Taken five minutes apart, the first gift first.
+        const gone = Number(params.get('gone') ?? 0) || 0;
+        const wallet = (b: number): string => '76a914' + b.toString(16).padStart(2, '0').repeat(20) + '88ac';
+        const take = (address: string, i: number): void => {
+            const at = Math.floor(Date.now() / 1000) - (gone - i) * 300;
+            const to = i === 0 || i === 2 || i === 4 ? [wallet(0xc1)] : i === 1 ? [wallet(0xc2)] : i === 3 ? [wallet(0xc3), wallet(0xc4)] : i === 5 ? ['a914' + 'c5'.repeat(20) + '87'] : i === 6 ? [wallet(0x00)] : [wallet(0x40 + i)];
+            chain.steal(address, { to, token: i === 1 && params.get('token') !== null, at });
+        };
         const many = riddle === undefined ? shared : 0;
         if (riddle !== undefined) void riddleRoot(DEMO_SECRET, lang === 'vi' ? 'mèo' : 'cat').then(root => {
                 const ks = Array.from({ length: Math.max(1, shared) }, (_, i) => placeFor(deriveKey(root, i)));
                 const k = ks[0]!;
                 ks.forEach((x, i) => {
                     fund(x.address, x.hash);
-                    if (shared >= 2 && i < Number(params.get('gone') ?? 0)) chain.steal(x.address);
+                    if (shared >= 2 && i < gone) take(x.address, i);
                 });
                 // As a locked gift is written by default, the link names its address; `&spot=0` leaves it out.
                 if (params.get('spot') === '0') return;
@@ -141,9 +153,9 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         else if (many >= 2)
             for (let i = 0; i < many; i++) {
                 const k = placeFor(deriveKey(DEMO_SECRET, i));
-                fund(k.address, k.hash, i === (Number(params.get('gone') ?? 0) || 0));
+                fund(k.address, k.hash, i === gone);
                 if (state === 'funded' && i > 0) chain.fund(k.address, BigInt(i) * 10_000n);
-                if (i < Number(params.get('gone') ?? 0)) chain.steal(k.address);
+                if (i < gone) take(k.address, i);
             }
         else fund(key.address);
         const shown = many >= 2 ? encodeLink({ version: 1, secret: DEMO_SECRET, wrapper, recipe, wish: wish === '' ? undefined : wish, many: true, ...(many > REQUEST_MAX ? { count: many } : {}), opensAt, ...shownIf(true) }, location.origin) : link;

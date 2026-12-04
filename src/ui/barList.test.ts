@@ -166,7 +166,8 @@ describe('the rows', () => {
         btn(app).click();
         expect(rows()).toHaveLength(2);
         for (const r of rows()) expect(cell(r, '.sbl-amt').hidden).toBe(true);
-        expect(card(app)!.textContent).not.toContain(formatXec(5_000n, 'en'));
+        // As a figure of its own: the card also spells short addresses, which may hold any digits.
+        expect(card(app)!.textContent).not.toMatch(new RegExp(`(^|[^0-9A-Za-z])${formatXec(5_000n, 'en').replace(/[.,]/g, '\\$&')}(?![0-9A-Za-z])`));
     });
     it('the rows come from the places read (pure): a place not read before a gift is "not known"; a place with no gift has no row', () => {
         const secret = newSecret();

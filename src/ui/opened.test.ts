@@ -520,8 +520,9 @@ describe('a link with several gifts and no question', () => {
         await flush();
         expect(reads.mock.calls.length).toBeGreaterThanOrEqual(BATCH_MAX);
         expect(stage.opens).toBe(2);
-        expect(main(a).querySelector('.amount-block')!.textContent).toContain(amount(6_000n));
-        expect(main(a).querySelector('.amount-block')!.textContent).not.toContain(amount(5_000n));
+        // The figure itself: the block also spells the address, which may hold any digits.
+        expect(main(a).querySelector('.amount-block .amount-line')!.textContent).toContain(amount(6_000n));
+        expect(main(a).querySelector('.amount-block .amount-line')!.textContent).not.toContain(amount(5_000n));
         expect(closed(a)).toBeNull();
         expect(more(a)).toBeNull();
         expect(main(a).querySelector('.state-title')).toBeNull();

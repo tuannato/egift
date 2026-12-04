@@ -5,6 +5,7 @@ import { ChainError } from '../types';
 import { T_2027, plainGift } from '../testkit';
 import { Tx } from 'ecash-lib';
 import { isOpen, lockedPlace } from '../lock';
+import { takesOf } from '../receivers';
 
 const key = plainGift(new Uint8Array(16).fill(1));
 const dest = plainGift(new Uint8Array(16).fill(2));
@@ -337,5 +338,65 @@ describe('the pretend chain\'s clock, and a timed gift on it', () => {
         const s = buildSweep({ key, place: key.place, coins: (await chain.read(key.address)).coins, to: dest.address, marker: null });
         expect(Tx.deser(s.raw).locktime).toBe(0);
         expect(await chain.broadcast(s.raw)).toBe(s.txid);
+    });
+});
+
+describe('the pretend chain says who took a gift, as chronik does', () => {
+    const own = new Set([key.place.script]);
+
+    it('a sweep is remembered in both histories with its txid and time; takenBy is set when it emptied the gift at once', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        // Two coins of one payment: one maker.
+        chain.fund(key.address, 5000n, { txid: '0c'.repeat(32), outIdx: 0 });
+        chain.fund(key.address, 3000n, { txid: '0c'.repeat(32), outIdx: 1 });
+        const sweep = buildSweep({ key, place: key.place, coins: (await chain.read(key.address)).coins, to: dest.address, marker: null });
+        await chain.broadcast(sweep.raw);
+        const s = await chain.read(key.address);
+        expect(s.takenBy).toEqual({ script: dest.place.script, sats: sweep.sentSats });
+        const past = await chain.past!(key.address);
+        expect(past.length).toBe(2);
+        expect(past[0]).toMatchObject({ txid: sweep.txid, inputs: [key.place.script, key.place.script] });
+        expect(typeof past[0]!.time).toBe('number');
+        expect((await chain.past!(dest.address))[0]!.txid).toBe(sweep.txid);
+        expect(takesOf(past, own).map(t => t.to.map(r => r.script))).toEqual([[dest.place.script]]);
+        // Two payments, one sweep: nothing said (as chronik).
+        const other = plainGift(new Uint8Array(16).fill(5));
+        chain.fund(other.address, 5000n);
+        chain.fund(other.address, 3000n);
+        await chain.broadcast(buildSweep({ key: other, place: other.place, coins: (await chain.read(other.address)).coins, to: dest.address, marker: null }).raw);
+        expect('takenBy' in (await chain.read(other.address))).toBe(false);
+    });
+
+    it('steal: to whom, with the token, when; a second spend or a token left behind says nothing', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        const tokenInfo = { tokenId: 'a1'.repeat(32), kind: 'alp' as const, atoms: 9n, baton: false };
+        // The XEC and the token in one payment.
+        chain.fund(key.address, 5000n, { txid: '0d'.repeat(32), outIdx: 0 });
+        chain.fund(key.address, 546n, { tokenInfo, txid: '0d'.repeat(32), outIdx: 1 });
+        const alice = '76a914' + 'c1'.repeat(20) + '88ac';
+        chain.steal(key.address, { to: [alice], token: true, at: 1_700_000_000 });
+        let s = await chain.read(key.address);
+        expect(s).toMatchObject({ kind: 'taken', takenAt: 1_700_000_000, takenBy: { script: alice, sats: 5246n, token: { tokenId: tokenInfo.tokenId, atoms: 9n } } });
+        expect(s.coins).toEqual([]);
+        // Funded again and taken by two: the history now holds two takes, and the newest is unsure.
+        chain.fund(key.address, 4000n);
+        chain.steal(key.address, { to: [alice, '76a914' + 'c2'.repeat(20) + '88ac'] });
+        s = await chain.read(key.address);
+        expect('takenBy' in s).toBe(false);
+        const takes = takesOf(await chain.past!(key.address), own);
+        expect(takes.map(t => t.unsure)).toEqual([false, true]);
+        // A token left behind: no takenBy.
+        const other = plainGift(new Uint8Array(16).fill(3));
+        chain.fund(other.address, 5000n);
+        chain.fund(other.address, 546n, { tokenInfo });
+        chain.steal(other.address);
+        s = await chain.read(other.address);
+        expect(s.kind).toBe('taken');
+        expect('takenBy' in s).toBe(false);
+        // As before: a steal with nothing said goes to one stranger.
+        const third = plainGift(new Uint8Array(16).fill(4));
+        chain.fund(third.address, 5000n);
+        chain.steal(third.address);
+        expect((await chain.read(third.address)).takenBy?.script).toBe('76a914' + 'ee'.repeat(20) + '88ac');
     });
 });

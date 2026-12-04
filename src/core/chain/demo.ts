@@ -1,6 +1,7 @@
 import { Address, Tx, parseAlp, parseEmppScript, parseSlp, sha256d, shaRmd160, strToBytes, toHex, toHexRev } from 'ecash-lib';
 import { ChainError } from '../types';
-import type { Chain, ChainTime, Coin, CoinToken, PackageState, Settlement, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
+import type { Chain, ChainTime, Coin, CoinToken, PackageState, Settlement, TakenBy, TokenMeta, TokenVerdict, TxDetail, TxLookup } from '../types';
+import { takenByOf } from '../takes';
 
 /**
  * - `final` / `invalid`: accepted, then settles so after the delay.
@@ -25,8 +26,12 @@ export interface DemoChain extends Chain {
     describe(tokenId: string, meta: TokenMeta): void;
     /** Make `script` (lowercase hex) a holder of the token, or take it away again (`false`). */
     grant(tokenId: string, script: string, holds?: boolean): void;
-    /** Empty the address as if someone else took the package. */
-    steal(address: string): void;
+    /**
+     * Empty the address as if someone else took the package. `to`: the scripts (lowercase hex) it went to, the XEC
+     * shared out evenly (default: one stranger's wallet); two or more make a take the board cannot be sure of.
+     * `token`: the token coins go too, to the first of them. `at`: when, unix seconds (default: now).
+     */
+    steal(address: string, opts?: { to?: readonly string[]; token?: boolean; at?: number }): void;
     /** Make the next broadcast end as given. Default: `final` after `delayMs` (default 1200). */
     nextVerdict(v: Verdict, delayMs?: number): void;
     /**
@@ -45,6 +50,8 @@ interface Box {
     /** Ever received anything: tells `taken` from `empty`. */
     touched: boolean;
     takenAt?: number;
+    /** Where it went, when one take emptied it at once (the chronik adapter's rule). */
+    takenBy?: TakenBy;
 }
 
 interface TxRecord {
@@ -229,6 +236,7 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
         b.coins.push(coin);
         b.touched = true;
         delete b.takenAt;
+        delete b.takenBy;
         utxoOwner.set(`${coin.txid}:${coin.outIdx}`, key(address));
     };
     /** outpoint -> txid that spent it (THIEF for someone else's spend). */
@@ -247,11 +255,53 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
         // Someone else's spend has no detail that names the coins it spent: news of anything.
         notify(owner, by === THIEF ? undefined : by);
     };
-    const emptyBox = (address: string): void => {
+    /** Put a transaction in the history of every address it touched, newest first (`past`). */
+    const remember = (tx: TxDetail, addresses: readonly string[]): void => {
+        for (const a of new Set(addresses.map(key))) {
+            const had = pasts.get(a) ?? [];
+            // One payment of several coins to the same address is one transaction of its history.
+            if (tx.txid !== undefined && had.some(t => t.txid === tx.txid)) continue;
+            pasts.set(a, [tx, ...had]);
+        }
+    };
+    /**
+     * Where a take that emptied `address` went, as chronik reads it: the address's first spend, nothing left there, and
+     * every coin it spent made by ONE transaction (`makers`), so the history is that payment and this take.
+     */
+    const noteTaken = (address: string, tx: TxDetail, first: boolean, makers: number): void => {
         const b = box(address);
+        const by = first && makers === 1 && b.coins.length === 0 ? takenByOf(tx, new Set([scriptOf(address)])) : undefined;
+        if (by === undefined) delete b.takenBy;
+        else b.takenBy = by;
+    };
+    let stealCounter = 0;
+    const emptyBox = (address: string, o: { to?: readonly string[]; token?: boolean; at?: number } = {}): void => {
+        const b = box(address);
+        const first = !spentFrom.has(key(address));
         spentFrom.add(key(address));
-        for (const c of [...b.coins]) if (!c.token) removeCoin(`${c.txid}:${c.outIdx}`, THIEF);
-        b.takenAt = now();
+        const own = scriptOf(address);
+        const going = b.coins.filter(c => !c.token || o.token === true);
+        const xec = going.filter(c => !c.token).reduce((s, c) => s + c.sats, 0n);
+        const tokens = going.filter(c => c.token);
+        const to = o.to !== undefined && o.to.length > 0 ? o.to : [`76a914${'ee'.repeat(20)}88ac`];
+        // A pretend fee, and the rest shared out: the first script gets what does not divide evenly.
+        const spare = xec > 300n ? xec - 300n : 0n;
+        const each = spare / BigInt(to.length);
+        const outputs: { sats: bigint; script: string; token?: CoinToken }[] = [];
+        const tk = tokens[0]?.tokenInfo;
+        if (tk !== undefined) {
+            outputs.push({ sats: 0n, script: '6a50' });
+            outputs.push({ sats: tokens.reduce((s, c) => s + c.sats, 0n), script: to[0]!, token: { ...tk, atoms: tokens.reduce((s, c) => s + (c.tokenInfo?.atoms ?? 0n), 0n) } });
+        }
+        to.forEach((script, i) => outputs.push({ sats: each + (i === 0 ? spare - each * BigInt(to.length) : 0n), script }));
+        for (const c of going) removeCoin(`${c.txid}:${c.outIdx}`, THIEF);
+        b.takenAt = o.at ?? now();
+        // Nothing moved, nothing to remember: an empty box stolen again.
+        if (going.length > 0) {
+            const tx: TxDetail = { txid: toHexRev(sha256d(strToBytes(`demo-steal-${stealCounter++}`))), inputs: going.map(() => own), prevOuts: going.map(c => ({ txid: c.txid, outIdx: c.outIdx })), outputs, time: o.at ?? now() };
+            remember(tx, [address]);
+            noteTaken(address, tx, first, new Set(going.map(c => c.txid)).size);
+        }
         notify(address);
     };
     const settleTx = (txid: string, status: 'final' | 'invalid'): void => {
@@ -276,10 +326,34 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
         fund(address, sats, o = {}) {
             if (sats <= 0n) throw new Error('Funding must be positive');
             const txid = o.txid ?? toHexRev(sha256d(strToBytes(`demo-fund-${fundCounter++}`)));
-            addCoin(address, { txid, outIdx: o.outIdx ?? 0, sats, token: o.token ?? o.tokenInfo !== undefined, final: o.final ?? true, ...(o.tokenInfo === undefined ? {} : { tokenInfo: o.tokenInfo }), ...(o.height === undefined ? {} : { height: o.height }) });
+            const own = scriptOf(address);
+            // The coin is the output of the given transaction that pays it, when one does (a stamped funding): so a
+            // take's inputs name outputs its history holds (`receivers.ts` follows them).
+            const paying = o.tx?.outputs.findIndex(x => x.script === own && x.sats === sats) ?? -1;
+            const outIdx = o.outIdx ?? (paying >= 0 ? paying : 0);
+            addCoin(address, { txid, outIdx, sats, token: o.token ?? o.tokenInfo !== undefined, final: o.final ?? true, ...(o.tokenInfo === undefined ? {} : { tokenInfo: o.tokenInfo }), ...(o.height === undefined ? {} : { height: o.height }) });
             // What the funding transaction looked like, when the caller says (a stamped funding, for instance).
-            details.set(txid, o.tx ?? { inputs: ['76a914' + '00'.repeat(20) + '88ac'], outputs: [{ sats, script: '' }] });
-            pasts.set(address, [details.get(txid)!, ...(pasts.get(address) ?? [])]);
+            // Its txid and time ride along unless the caller gave a whole transaction of its own. The output's script
+            // stays unsaid, as ever: a page then reads every place on news of it (what the tests of narrow reads expect).
+            // Paid a day ago unless the caller says: a demo's takes (`steal` with `at`) come after their funding.
+            const paid = now() - 86_400;
+            details.set(txid, o.tx === undefined ? { txid, inputs: ['76a914' + '00'.repeat(20) + '88ac'], outputs: [{ sats, script: '' }], time: paid } : { ...o.tx, txid: o.tx.txid ?? txid, time: o.tx.time ?? paid });
+            // The history names the coin's output where the detail above does not (a real node always does): what
+            // the receivers' board reads to know what the giver put in. The detail keeps its silence, which makes a
+            // page read every place on news of it.
+            const k = key(address);
+            const coinOut = { sats, script: own, ...(o.tokenInfo === undefined ? {} : { token: o.tokenInfo }) };
+            /** The outputs with the coin's own at its index (an output the demo never said stays unnamed and empty). */
+            const put = (outs: TxDetail['outputs']): TxDetail['outputs'] => {
+                const all = [...outs];
+                while (all.length <= outIdx) all.push({ sats: 0n, script: '' });
+                all[outIdx] = coinOut;
+                return all;
+            };
+            const had = pasts.get(k) ?? [];
+            const same = had.findIndex(t => t.txid === txid);
+            if (same >= 0) had[same] = { ...had[same]!, outputs: put(had[same]!.outputs) };
+            else pasts.set(k, [{ ...details.get(txid)!, outputs: put(details.get(txid)!.outputs) }, ...had]);
             notify(address, txid);
         },
 
@@ -316,8 +390,8 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
             return colour(tx) ?? { normal: false, failedParsings: 0, entries: [], outputs: tx.outputs.map(() => null) };
         },
 
-        steal(address) {
-            emptyBox(address);
+        steal(address, o) {
+            emptyBox(address, o);
         },
 
         nextVerdict(v, delayMs) {
@@ -359,7 +433,7 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
             const coins = b.coins.map(c => ({ ...c }));
             // Same rule as chronik: no XEC coin left means taken, token dust or not.
             if (!coins.some(c => !c.token)) {
-                const state: PackageState = { kind: 'taken', coins, xecSats: 0n, hasToken: coins.length > 0, allFinal: true };
+                const state: PackageState = { kind: 'taken', coins, xecSats: 0n, hasToken: coins.length > 0, allFinal: true, ...(b.takenBy === undefined ? {} : { takenBy: b.takenBy }) };
                 return b.takenAt === undefined ? state : { ...state, takenAt: b.takenAt };
             }
             return {
@@ -398,9 +472,23 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
                 throw new ChainError('conflict', 'Coins already spent');
             }
             const owners = spent.map(op => utxoOwner.get(op) ?? '');
+            const firsts = new Set(owners.filter(a => a !== '' && !spentFrom.has(a)));
             for (const a of owners) if (a !== '') spentFrom.add(a);
-            details.set(txid, { inputs: owners.map(scriptOf), outputs: tx.outputs.map(o => ({ sats: o.sats, script: [...o.script.bytecode].map(b => b.toString(16).padStart(2, '0')).join('') })) });
+            const detail: TxDetail = {
+                txid,
+                inputs: owners.map(scriptOf),
+                prevOuts: spent.map(op => ({ txid: op.slice(0, op.indexOf(':')), outIdx: Number(op.slice(op.indexOf(':') + 1)) })),
+                outputs: tx.outputs.map((o, i) => {
+                    const carried = tokens?.outputs[i] ?? null;
+                    const token: CoinToken | undefined = carried === null || tokens?.kind === undefined ? undefined : { tokenId: carried.tokenId, kind: tokens.kind, atoms: carried.atoms, baton: false };
+                    return { sats: o.sats, script: [...o.script.bytecode].map(b => b.toString(16).padStart(2, '0')).join(''), ...(token === undefined ? {} : { token }) };
+                }),
+                time: now(),
+            };
+            details.set(txid, detail);
             for (const op of spent) removeCoin(op, txid);
+            const touched = owners.filter(a => a !== '');
+            for (const a of new Set(touched)) noteTaken(a, detail, firsts.has(a), new Set(spent.filter((_, n) => owners[n] === a).map(op => op.slice(0, op.indexOf(':')))).size);
             const rec: TxRecord = { status: 'pending', created: [], spent, waiters: [] };
             txs.set(txid, rec);
             tx.outputs.forEach((o, outIdx) => {
@@ -413,9 +501,11 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
                 const carried = tokens?.outputs[outIdx] ?? null;
                 const tokenInfo: CoinToken | undefined = carried === null || tokens?.kind === undefined ? undefined : { tokenId: carried.tokenId, kind: tokens.kind, atoms: carried.atoms, baton: false };
                 addCoin(address, { txid, outIdx, sats: o.sats, token: tokenInfo !== undefined, final: false, ...(tokenInfo === undefined ? {} : { tokenInfo }) });
+                touched.push(address);
                 rec.created.push({ address: key(address), outpoint: `${txid}:${outIdx}` });
                 notify(address, txid);
             });
+            remember(detail, touched);
             if (plan.v === 'final' || plan.v === 'invalid' || plan.v === 'offline-after-send') {
                 const status = plan.v === 'invalid' ? 'invalid' : 'final';
                 setTimeout(() => settleTx(txid, status), plan.delayMs);
@@ -461,7 +551,7 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
         },
 
         async past(address): Promise<readonly TxDetail[]> {
-            return pasts.get(address) ?? [];
+            return pasts.get(key(address)) ?? [];
         },
 
         async detail(txid): Promise<TxDetail | null> {
