@@ -90,10 +90,12 @@
    34 px leave 10 px between it and the 30 px button. */
 .sbar[data-fit="b"]:has(> .sbar-more:not([hidden])) .sbar-gate { padding-right: 34px; }
 /* The card: above the bar, as wide as it, never under the top bar; its rows scroll inside it. Placed by custom
-   properties (`barList.ts`). */
+   properties (`barList.ts`). With too little room above (`data-side="below"`): hung under the bar, its caret on top. */
 .sbl { position: fixed; z-index: 6; left: var(--sbl-left, var(--edge)); bottom: var(--sbl-bottom, 50%); width: var(--sbl-w, calc(100vw - var(--edge) * 2)); max-height: var(--sbl-max, 60svh); box-sizing: border-box; display: flex; flex-direction: column; padding: 4px 12px; border-radius: var(--r-field); background: var(--surface); color: var(--ink); font-family: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 30px -10px var(--accent), 0 18px 44px rgba(0, 0, 0, 0.5); }
 .sbl-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .sbl-caret { position: absolute; bottom: -6px; left: var(--sbl-caret, 50%); width: 11px; height: 11px; background: var(--surface); transform: rotate(45deg); box-shadow: 1px 1px 0 var(--line-strong); }
+.sbl[data-side="below"] { top: var(--sbl-top, 50%); bottom: auto; }
+.sbl[data-side="below"] .sbl-caret { top: -6px; bottom: auto; box-shadow: -1px -1px 0 var(--line-strong); }
 .sbl-list { --sbl-nw: 34px; list-style: none; margin: 0; padding: 0; }
 .sbl-list[data-wide="yes"] { --sbl-nw: 42px; }
 .sbl-list[data-wide="xl"] { --sbl-nw: 54px; }

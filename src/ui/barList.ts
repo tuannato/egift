@@ -2,7 +2,8 @@
  * The list behind the status bar of a link that holds several gifts: one row a gift (its number, its state, its amount
  * when the giver chose to show it, its short address with a button that copies the whole one), in a card that floats
  * above the bar. It opens upward, so that it never covers what stands below the bar (the slide, the answer's form),
- * and never under the page's top bar: beyond that its rows scroll inside it.
+ * and never under the page's top bar: beyond that its rows scroll inside it. Only when there is not room for about
+ * three rows above the bar (a bar near the top of a capsule that cannot scroll it lower) does it open below it.
  *
  * It reads nothing: its rows are what the bar was given (`barFeed`). It is built the first time it is opened, and kept
  * in step with the bar while it is open. Not a live region: only the line that says a copy was made is one.
@@ -26,8 +27,43 @@ export interface BarRow {
 export const LIST_FIRST = 9;
 /** How long "copied" stands in place of the address. */
 export const COPIED_MS = 1500;
-/** The least room above the bar, under the top bar, for the card to stay open. */
+/** The least room on the card's side of the bar (above it under the top bar, or below it) for the card to stay open. */
 export const LIST_ROOM = 60;
+/**
+ * The room above the bar under which the card opens below it instead: about three rows. A row is ~53px with amounts
+ * (the 40px copy button beside two lines, 6px padding each side, a 1px rule), ~47px without; three of them, the card's
+ * 8px of padding and the 10px gap to the bar make ~177px.
+ */
+export const LIST_SIDE_ROOM = 180;
+/** Kept free between the card and the bottom of what is visible, when it opens below the bar. */
+const LIST_MARGIN = 8;
+/**
+ * The tallest the card grows below the bar: four rows and part of a fifth (232px inside its padding, a row ~53px with
+ * amounts), so what stands under it (the slide, the answer) still shows past its edge.
+ */
+export const LIST_BELOW_MAX = 240;
+
+/** Which side of the bar the card stands on. */
+export type ListSide = 'above' | 'below';
+
+/**
+ * The bottom of what is really visible (a phone's toolbars come and go). Zoomed in, the visible part is smaller than
+ * the page's frame the card is placed in: the frame's own height.
+ */
+export function listViewBottom(): number {
+    const vv = window.visualViewport;
+    return vv && Math.abs(vv.scale - 1) < 0.01 ? vv.offsetTop + vv.height : window.innerHeight || document.documentElement.clientHeight;
+}
+
+/** The room on each side of the bar: above it under `floor`, below it over the bottom of what is visible. */
+export function listRooms(bar: { top: number; bottom: number }, floor: number, view: number): Record<ListSide, number> {
+    return { above: bar.top - floor, below: view - LIST_MARGIN - bar.bottom };
+}
+
+/** Above, as long as there are about three rows of room there (or no more below); else below. */
+export function pickSide(rooms: Record<ListSide, number>): ListSide {
+    return rooms.above >= LIST_SIDE_ROOM || rooms.above >= rooms.below ? 'above' : 'below';
+}
 
 /** Where the card's room ends at the top: under the page's top bar. */
 export function listFloor(): number {
@@ -67,8 +103,11 @@ export interface BarList {
     readonly el: HTMLElement;
     /** The rows, again (the bar was given new reads). */
     set(rows: readonly BarRow[]): void;
-    /** Put the card against the bar (`bar`'s box, the caret under `at`; `floor`: see `listFloor`). */
-    place(bar: DOMRect, at: DOMRect, floor?: number): void;
+    /**
+     * Put the card against the bar (`bar`'s box, the caret under `at`; `floor`: see `listFloor`), on `side` of it:
+     * above (the default), or below when there is too little room above (see `pickSide`).
+     */
+    place(bar: DOMRect, at: DOMRect, floor?: number, side?: ListSide): void;
     /** The first thing in it to take the focus. */
     first(): HTMLElement | null;
     destroy(): void;
@@ -206,17 +245,24 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
             if (copied !== null && rowOf(copied) < 0) copied = null;
             draw();
         },
-        place(bar, at, given) {
-            // The bottom of what is really visible (a phone's toolbars come and go): the card stands on the bar there.
-            // Zoomed in, the visible part is smaller than the page's frame the card is placed in: the frame's own height.
-            const vv = window.visualViewport;
-            const vh = vv && Math.abs(vv.scale - 1) < 0.01 ? vv.offsetTop + vv.height : window.innerHeight || document.documentElement.clientHeight;
-            // Never over the page's top bar (the bar closes the card when there is less room than `LIST_ROOM`).
-            const floor = given ?? listFloor();
+        place(bar, at, given, side = 'above') {
+            // The bottom of what is really visible: above, the card stands on the bar there; below, it ends over it.
+            const vh = listViewBottom();
+            el.dataset.side = side;
             el.style.setProperty('--sbl-left', `${Math.round(bar.left)}px`);
             el.style.setProperty('--sbl-w', `${Math.round(bar.width)}px`);
-            el.style.setProperty('--sbl-bottom', `${Math.round(vh - bar.top + 10)}px`);
-            el.style.setProperty('--sbl-max', `${Math.max(0, Math.round(bar.top - 10 - floor))}px`);
+            if (side === 'below') {
+                // Hung from the bar, its caret on its top edge; never past the bottom of what is visible, nor over all below it.
+                el.style.removeProperty('--sbl-bottom');
+                el.style.setProperty('--sbl-top', `${Math.round(bar.bottom + 10)}px`);
+                el.style.setProperty('--sbl-max', `${Math.max(0, Math.min(LIST_BELOW_MAX, Math.round(vh - LIST_MARGIN - bar.bottom - 10)))}px`);
+            } else {
+                // Never over the page's top bar (the bar closes the card when there is less room than `LIST_ROOM`).
+                const floor = given ?? listFloor();
+                el.style.removeProperty('--sbl-top');
+                el.style.setProperty('--sbl-bottom', `${Math.round(vh - bar.top + 10)}px`);
+                el.style.setProperty('--sbl-max', `${Math.max(0, Math.round(bar.top - 10 - floor))}px`);
+            }
             el.style.setProperty('--sbl-caret', `${Math.round(at.left + at.width / 2 - bar.left - 6)}px`);
         },
         first: () => (lis[0]?.children[3] as HTMLElement | undefined) ?? null,

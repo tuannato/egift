@@ -19,7 +19,7 @@ import { formatXec } from '../core';
 import { LANG_INFO, getLang, t } from '../i18n';
 import { h, svg } from './dom';
 import { tokenIcon } from './tokens';
-import { LIST_ROOM, barList, listFloor, listIcon } from './barList';
+import { LIST_ROOM, LIST_SIDE_ROOM, type ListSide, barList, listFloor, listIcon, listRooms, listViewBottom, pickSide } from './barList';
 import type { BarList, BarRow } from './barList';
 import { setUserText } from './text';
 import '../styles/bar.css';
@@ -356,6 +356,14 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     let settleUntil = 0;
     /** The capsule's scroller the bar sits in, if any (looked up once an opening): the bar is in view only inside it. */
     let scroller: Element | null = null;
+    /**
+     * The side of the bar the card stands on: picked once an opening (see `pickSide`), and again only when the side in
+     * use has less than `LIST_ROOM` while the other has `LIST_SIDE_ROOM` (else it closes), so it never flaps. Outside a
+     * capsule it goes below only when picked, never while followed.
+     */
+    let side: ListSide = 'above';
+    /** A scroll asked for by `open` is moving the bar: the side is picked again once, when it has settled. */
+    let repick = false;
     const follow = (): void => {
         frame = 0;
         const more = moreEl;
@@ -377,12 +385,28 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         // While the page is still moving the bar (a scroll asked for by `open`, a phone's toolbars coming or going),
         // it is followed, not closed.
         const settling = Date.now() < settleUntil;
-        if (!settling && (r.bottom <= top || r.top >= bottom || r.top < floor + LIST_ROOM)) return close(false);
+        if (!settling) {
+            if (r.bottom <= top || r.top >= bottom) return close(false);
+            const rooms = listRooms(r, floor, listViewBottom());
+            if (repick) {
+                repick = false;
+                side = pickSide(rooms);
+            }
+            // No room left on the card's side (above: under the top bar; below: over the bottom of what is visible):
+            // the other side if it has room for about three rows, else closed. On a page outside a capsule a card
+            // above a bar scrolled up under the top bar closes, as before: it never comes down over the slide or the
+            // answer the page was scrolled to.
+            if (rooms[side] < LIST_ROOM) {
+                const other: ListSide = side === 'above' ? 'below' : 'above';
+                if (rooms[other] < LIST_SIDE_ROOM || (other === 'below' && !scroller)) return close(false);
+                side = other;
+            }
+        }
         const a = more.getBoundingClientRect();
-        const key = `${r.left}|${r.top}|${r.width}|${a.left}|${a.width}|${window.innerHeight}|${vv?.offsetTop}|${vv?.height}|${vv?.scale}`;
+        const key = `${side}|${r.left}|${r.top}|${r.width}|${a.left}|${a.width}|${window.innerHeight}|${vv?.offsetTop}|${vv?.height}|${vv?.scale}`;
         if (key !== last) {
             last = key;
-            card.place(r, a, floor);
+            card.place(r, a, floor, side);
         }
         frame = requestAnimationFrame(follow);
     };
@@ -407,12 +431,20 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         floor = listFloor();
         scroller = el.closest('.cap-scroll');
         settleUntil = 0;
+        // Too little room above the bar for about three rows: below it, if there is more room there.
+        const rooms = listRooms(r, floor, listViewBottom());
+        side = pickSide(rooms);
+        repick = false;
         // The bar too near the top (the page scrolled down to the slide or the answer): it is brought to the middle
-        // first, so the card has room above it, then followed.
-        if (r.width > 0 && r.top < floor + LIST_ROOM + 120 && typeof el.scrollIntoView === 'function') {
+        // first, so the card has room above it, then followed; the side is picked again once that scroll has settled
+        // (the page may not have been able to move it). Not in a capsule whose bar has room below: the capsule cannot
+        // scroll its bar lower, and the card opens below it at once.
+        if (r.width > 0 && rooms.above < LIST_SIDE_ROOM && !(scroller && side === 'below') && typeof el.scrollIntoView === 'function') {
             const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
             el.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
             settleUntil = Date.now() + SETTLE_MS;
+            side = 'above';
+            repick = true;
         }
         if (typeof requestAnimationFrame === 'function' && r.width > 0) follow();
         document.addEventListener('pointerdown', onDown, true);

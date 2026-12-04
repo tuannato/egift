@@ -15,7 +15,7 @@ import type { DemoChain, PackageLink, PackageState, Place } from '../core';
 import { plainGift } from '../core/testkit';
 import { LANGS, setLang, t, tables_forTest } from '../i18n';
 import { shortId } from './amount';
-import { COPIED_MS, LIST_FIRST, barList } from './barList';
+import { COPIED_MS, LIST_BELOW_MAX, LIST_FIRST, LIST_SIDE_ROOM, barList, listRooms, pickSide } from './barList';
 import type { BarRow } from './barList';
 import { barRows } from './barFeed';
 import { statusBar } from './statusBar';
@@ -530,21 +530,6 @@ describe('the bar on its own', () => {
         bar.destroy();
         spy.mockRestore();
     });
-    it('laid out: no room above the bar under the top bar closes it', async () => {
-        let top = 600;
-        const spy = boxes(el => (el.classList.contains('sbar') || el.classList.contains('sbar-more') ? { left: 30, top, width: 330, height: 50 } : null));
-        const bar = statusBar();
-        document.body.append(bar.el);
-        bar.set(leftState(rowsOf(3)));
-        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
-        await frames();
-        expect(bar.open).toBe(true);
-        top = 30;
-        await frames();
-        expect(bar.open).toBe(false);
-        bar.destroy();
-        spy.mockRestore();
-    });
     it('laid out: a bar near the top is scrolled into room first, and the card stays open', async () => {
         let top = 100;
         const spy = boxes(el => (el.classList.contains('sbar') || el.classList.contains('sbar-more') ? { left: 30, top, width: 330, height: 50 } : null));
@@ -717,6 +702,151 @@ describe('the card stays open while it is used, and closes when the bar is out o
         expect(card()).toBeNull();
         bar.destroy();
         spy.mockRestore();
+    });
+    /** A bar in a capsule's scroller as tall as the screen, at `top()`; its "Details" button opened. */
+    function inCapsule(top: () => number, scrolled: unknown[] = []) {
+        const spy = boxes(el => {
+            if (el.classList.contains('cap-scroll')) return { left: 0, top: 0, width: 400, height: 2000 };
+            return el.classList.contains('sbar') || el.classList.contains('sbar-more') ? { left: 30, top: top(), width: 330, height: 50 } : null;
+        });
+        const scroller = document.createElement('div');
+        scroller.className = 'cap-scroll';
+        const bar = statusBar();
+        bar.el.scrollIntoView = ((o: unknown) => void scrolled.push(o)) as typeof bar.el.scrollIntoView;
+        scroller.append(bar.el);
+        document.body.append(scroller);
+        bar.set(leftState(rowsOf(3)));
+        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
+        return { bar, done: () => (bar.destroy(), scroller.remove(), spy.mockRestore()) };
+    }
+    it('laid out: less than about three rows of room above the bar in a capsule: the card hangs below it at once, unscrolled', async () => {
+        viewport(660);
+        const scrolled: unknown[] = [];
+        const { bar, done } = inCapsule(() => 100, scrolled);
+        await frames();
+        expect(bar.open).toBe(true);
+        expect(scrolled).toHaveLength(0);
+        const c = card()!;
+        expect(c.dataset.side).toBe('below');
+        // Under the bar (its bottom 150, 10 between), at most `LIST_BELOW_MAX` tall, so what is under it still shows.
+        expect(c.style.getPropertyValue('--sbl-top')).toBe('160px');
+        expect(c.style.getPropertyValue('--sbl-max')).toBe(`${LIST_BELOW_MAX}px`);
+        expect(c.style.getPropertyValue('--sbl-bottom')).toBe('');
+        expect(c.getAttribute('style') ?? '').not.toMatch(/(^|;)\s*(top|bottom|max-height)\s*:/);
+        done();
+    });
+    it('laid out: room enough above: the card stands on the bar as before', async () => {
+        viewport(660);
+        const { bar, done } = inCapsule(() => 400);
+        await frames();
+        expect(bar.open).toBe(true);
+        const c = card()!;
+        expect(c.dataset.side).toBe('above');
+        expect(c.style.getPropertyValue('--sbl-bottom')).toBe(`${660 - 400 + 10}px`);
+        expect(c.style.getPropertyValue('--sbl-max')).toBe(`${400 - 10 - 8}px`);
+        expect(c.style.getPropertyValue('--sbl-top')).toBe('');
+        done();
+    });
+    it('laid out: the side is kept while it has room (no flapping); out of room, the card goes to the other side if that has three rows, else it closes', async () => {
+        viewport(660);
+        let top = 400;
+        const a = inCapsule(() => top);
+        await frames();
+        expect(card()!.dataset.side).toBe('above');
+        // Little room above now, much below: still above, as long as there is `LIST_ROOM` there.
+        top = 120;
+        await frames();
+        expect(a.bar.open).toBe(true);
+        expect(card()!.dataset.side).toBe('above');
+        expect(card()!.style.getPropertyValue('--sbl-max')).toBe(`${120 - 10 - 8}px`);
+        // None left above: below, where there is room.
+        top = 40;
+        await frames();
+        expect(a.bar.open).toBe(true);
+        expect(card()!.dataset.side).toBe('below');
+        // Back down, with room above again: still below while there is room below.
+        top = 300;
+        await frames();
+        expect(card()!.dataset.side).toBe('below');
+        // None left below: above, where there is room.
+        top = 560;
+        await frames();
+        expect(a.bar.open).toBe(true);
+        expect(card()!.dataset.side).toBe('above');
+        a.done();
+        // Below, with no room left below and too little above: closed.
+        viewport(280);
+        top = 100;
+        const b = inCapsule(() => top);
+        await frames();
+        expect(card()!.dataset.side).toBe('below');
+        top = 170;
+        await frames();
+        expect(b.bar.open).toBe(false);
+        expect(card()).toBeNull();
+        b.done();
+    });
+    it('laid out: a page that cannot scroll its bar into room: the card stays above while the scroll may move it, then goes below once', async () => {
+        viewport(660);
+        const spy = boxes(el => (el.classList.contains('sbar') || el.classList.contains('sbar-more') ? { left: 30, top: 100, width: 330, height: 50 } : null));
+        const bar = statusBar();
+        const asked: unknown[] = [];
+        bar.el.scrollIntoView = ((o: unknown) => void asked.push(o)) as typeof bar.el.scrollIntoView;
+        document.body.append(bar.el);
+        bar.set(leftState(rowsOf(3)));
+        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
+        expect(asked).toHaveLength(1);
+        await frames();
+        expect(bar.open).toBe(true);
+        expect(card()!.dataset.side).toBe('above');
+        await new Promise(r => setTimeout(r, 900));
+        expect(bar.open).toBe(true);
+        expect(card()!.dataset.side).toBe('below');
+        expect(card()!.style.getPropertyValue('--sbl-top')).toBe('160px');
+        bar.destroy();
+        spy.mockRestore();
+    });
+    it('laid out: on a page outside a capsule, a bar scrolled up under the top bar closes the card, never brings it down over the page', async () => {
+        viewport(660);
+        let top = 400;
+        const spy = boxes(el => (el.classList.contains('sbar') || el.classList.contains('sbar-more') ? { left: 30, top, width: 330, height: 50 } : null));
+        const bar = statusBar();
+        document.body.append(bar.el);
+        bar.set(leftState(rowsOf(3)));
+        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
+        await frames();
+        expect(card()!.dataset.side).toBe('above');
+        top = 40;
+        await frames();
+        expect(bar.open).toBe(false);
+        expect(card()).toBeNull();
+        bar.destroy();
+        spy.mockRestore();
+    });
+    it('the card placed below the bar ends over the bottom of what is really visible', () => {
+        const vv = viewport(700);
+        const l = barList('sbl-b', rowsOf(2), () => {});
+        document.body.append(l.el);
+        const box = (top: number): DOMRect => ({ left: 30, top, width: 330, height: 50, right: 360, bottom: top + 50, x: 30, y: top, toJSON: () => ({}) }) as DOMRect;
+        l.place(box(100), box(100), 80, 'below');
+        expect(l.el.dataset.side).toBe('below');
+        expect(l.el.style.getPropertyValue('--sbl-top')).toBe('160px');
+        // Never taller than `LIST_BELOW_MAX`, and never past 8 over the bottom of what is visible.
+        expect(l.el.style.getPropertyValue('--sbl-max')).toBe(`${LIST_BELOW_MAX}px`);
+        vv.height = 360;
+        l.place(box(100), box(100), 80, 'below');
+        expect(l.el.style.getPropertyValue('--sbl-max')).toBe(`${360 - 8 - 150 - 10}px`);
+        l.place(box(400), box(400), 80);
+        expect(l.el.dataset.side).toBe('above');
+        expect(l.el.style.getPropertyValue('--sbl-top')).toBe('');
+        l.destroy();
+    });
+    it('the side is picked from the room: above with about three rows there, or when there is no more below', () => {
+        expect(LIST_SIDE_ROOM).toBeGreaterThanOrEqual(3 * 52 + 8 + 10);
+        expect(pickSide({ above: LIST_SIDE_ROOM, below: 900 })).toBe('above');
+        expect(pickSide({ above: LIST_SIDE_ROOM - 1, below: 900 })).toBe('below');
+        expect(pickSide({ above: 100, below: 90 })).toBe('above');
+        expect(listRooms({ top: 100, bottom: 150 }, 8, 660)).toEqual({ above: 92, below: 502 });
     });
     it('the card stands on the bar at the bottom of what is really visible (a phone\'s toolbars gone or shown)', () => {
         const vv = viewport(700);
