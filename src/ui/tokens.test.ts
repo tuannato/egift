@@ -511,6 +511,43 @@ describe('adding a token to a gift', () => {
         expect(hold.textContent).toContain('12.5 CAFE');
     });
 
+    it('the status sentence names the giver\'s token beside the XEC, and says XEC only when it cannot be sure', async () => {
+        stubClipboard();
+        app = boot();
+        await createGift(app.root, '88.88');
+        const made = getMade()!;
+        const status = main(app).querySelector('.status') as HTMLElement;
+        buttonByText(main(app), t('link.copy')).click();
+        await flush();
+        app.chain.fund(made.place.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
+        await flush(12);
+        // No token: the old sentence.
+        expect(status.textContent).toContain(t('created.status.holds', { got: '88.88', want: '88.88' }));
+        // The giver's own token, its decimals known: named beside the XEC, as the holding bar names it.
+        app.chain.describe(ID, { name: 'Cafe Points', ticker: 'CAFE', decimals: 2 });
+        app.chain.fund(made.place.address, 546n, { tokenInfo: info(ID, 1_250n), tx: { inputs: [GIVER], outputs: [] }, height: 2 });
+        await flush(16);
+        expect(status.textContent).toContain(t('created.status.holds.tok', { got: '88.88', want: '88.88', tok: '12.5 CAFE' }));
+        expect(status.textContent).not.toContain(t('created.status.holds', { got: '88.88', want: '88.88' }));
+    });
+
+    it('the status sentence says XEC only for a token whose origin the page cannot be sure of', async () => {
+        stubClipboard();
+        app = boot();
+        await createGift(app.root, '88.88');
+        const made = getMade()!;
+        const status = main(app).querySelector('.status') as HTMLElement;
+        buttonByText(main(app), t('link.copy')).click();
+        await flush();
+        app.chain.describe(ID, { name: 'Cafe Points', ticker: 'CAFE', decimals: 2 });
+        app.chain.fund(made.place.address, made.sats, { tx: { inputs: [GIVER], outputs: [] }, height: 1 });
+        app.chain.fund(made.place.address, 546n, { tokenInfo: info(ID, 1_250n), tx: { inputs: [STRANGER], outputs: [] }, height: 2 });
+        await flush(16);
+        expect(main(app).querySelector('.token-box')!.textContent).toContain(t('created.tok.seen.other'));
+        expect(status.textContent).toContain(t('created.status.holds', { got: '88.88', want: '88.88' }));
+        expect(status.textContent).not.toContain('CAFE');
+    });
+
     it('a token-only gift: the least XEC as the fee, and the link is offered only once the token is in', async () => {
         stubClipboard();
         app = boot();

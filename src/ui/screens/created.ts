@@ -19,7 +19,7 @@ import { qrPanel } from './qr';
 import { plate } from '../plate';
 import { fold, layout, openFold, stepRow } from '../layout';
 import { amountBlock } from '../amount';
-import { setUserText } from '../text';
+import { cleanUserText, setUserText } from '../text';
 import { recoveryFold, timedFunding } from '../timedFund';
 
 /** Screen B. Only reachable in the session that made the key. */
@@ -214,7 +214,16 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         tokenNext.hidden = !(fundedOk && tokenOnly && !tokenIn);
     };
 
-    function paint(s: PackageState | null): void {
+    /**
+     * The token the status sentence names beside the XEC ("12.5 CAFE"), or null: then the sentence says XEC only.
+     * Set only from what the token step has already read (one kind of token, the giver's own, its decimals known);
+     * kept across repaints until the next read says otherwise, so the sentence does not flicker on every poll.
+     */
+    let statusTok: string | null = null;
+    /** One of the "what is in the package" sentences, with the token added when one is known. */
+    const holdsText = (key: 'created.status.holds' | 'created.status.more' | 'created.status.partial', got: string): string =>
+        statusTok === null ? t(key, { got, want: amountText }) : t(`${key}.tok`, { got, want: amountText, tok: statusTok });
+    function statusOf(s: PackageState | null): { msg: string; done: boolean; tone: 'waiting' | 'unfinal' | 'ok' | 'bad' } {
         let msg = t('created.status.waiting');
         let done = false;
         let tone: 'waiting' | 'unfinal' | 'ok' | 'bad' = 'waiting';
@@ -230,18 +239,24 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
                 tone = 'unfinal';
             } else if (s.xecSats < made!.sats) {
                 // Less than was meant: not "Funded ✓", and no "send the link now". (More is fine: a wrapper paid for later adds a little.)
-                msg = t('created.status.partial', { got: formatXec(s.xecSats, lang), want: amountText });
+                msg = holdsText('created.status.partial', formatXec(s.xecSats, lang));
                 tone = 'unfinal';
             } else {
                 msg = t('created.status.funded');
                 // What is in the package now, all of it. More than was meant (funded again, or topped up while nobody
                 // has taken it): the giver is also told that whoever opens the gift takes all of it.
-                msg += ' ' + t(s.xecSats > made!.sats ? 'created.status.more' : 'created.status.holds', { got: formatXec(s.xecSats, lang), want: amountText });
+                msg += ' ' + holdsText(s.xecSats > made!.sats ? 'created.status.more' : 'created.status.holds', formatXec(s.xecSats, lang));
                 done = true;
                 tone = 'ok';
             }
-            if (!s.allFinal && s.xecSats < made!.sats) msg += ' ' + t('created.status.partial', { got: formatXec(s.xecSats, lang), want: amountText });
+            if (!s.allFinal && s.xecSats < made!.sats) msg += ' ' + holdsText('created.status.partial', formatXec(s.xecSats, lang));
         }
+        return { msg, done, tone };
+    }
+
+    function paint(s: PackageState | null): void {
+        if (!(s !== null && s.kind === 'funded' && s.hasToken)) statusTok = null;
+        const { msg, done, tone } = statusOf(s);
         statusText.textContent = msg;
         status.classList.toggle('status--ok', done);
         for (const k of ['waiting', 'unfinal', 'bad']) status.classList.toggle('status--' + k, tone === k);
@@ -484,6 +499,21 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         if (held.length > 2) hold.append(h('span', { class: 'hold-chip' }, `+${held.length - 2}`));
         hold.toggleAttribute('data-many', hold.querySelectorAll('.hold-chip').length > 1);
     }
+    /**
+     * The status sentence names the token only when the page is sure of it: one kind, the giver's own, its
+     * decimals known (as the holding bar does). Origin unknown, two kinds, or a token not read: XEC only.
+     */
+    function sayStatusTok(s: PackageState, one: Held | null): void {
+        let tok: string | null = null;
+        if (one !== null && one.tk.origin === 'giver' && one.meta !== null) {
+            const { tk, meta } = one;
+            // Chain text: cleaned and cut exactly as the holding bar does, and only ever set as textContent.
+            const ticker = cleanUserText(cutTokenText(meta.ticker, 12));
+            tok = `${formatAtoms(tk.atoms, meta.decimals, lang)} ${ticker !== '' ? ticker : t(tk.kind === 'nft' ? 'created.hold.nft' : 'created.hold.token')}`;
+        }
+        statusTok = tok;
+        if (lastState === s) statusText.textContent = statusOf(s).msg;
+    }
     let tokSeq = 0;
     async function paintToken(s: PackageState | null): Promise<void> {
         const mine = ++tokSeq;
@@ -513,6 +543,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             if (!disposed && mine === tokSeq) {
                 saySeen('');
                 if (lastState === s) paintHold(s, 'unread');
+                sayStatusTok(s, null);
             }
             return;
         }
@@ -520,6 +551,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         const held = await names(found);
         if (disposed || mine !== tokSeq) return;
         if (lastState === s) paintHold(s, held);
+        sayStatusTok(s, held.length === 1 ? held[0]! : null);
         tokenIn = found.length > 0;
         paintReady();
         gate?.refresh();
