@@ -85,17 +85,24 @@ describe('the bar\'s button', () => {
         expect(document.getElementById(id)).toBe(c);
         expect(document.querySelectorAll('.sbl')).toHaveLength(1);
     });
-    it('only while some gift is there: all taken, the button leaves the bar and an open card closes', async () => {
+    it('all taken: the button stays (the card has the receivers\' board) and opens the card on Receivers, the list a tab away', async () => {
         const chain = createDemoChain();
         const keys = sharedLink(chain, [5_000n, 6_000n], true);
         app = boot(chain);
         await known(app, 2, 2);
-        btn(app).click();
-        expect(document.querySelector('.sbl')).not.toBeNull();
         chain.steal(keys[0]!.address);
         chain.steal(keys[1]!.address);
-        await until(() => app!.root.querySelector('.sbar-more') === null);
-        expect(document.querySelector('.sbl')).toBeNull();
+        await until(() => bar(app!)?.querySelector('.sbar-words')?.textContent === t('pkg.many.none.short') && btn(app!) !== null);
+        expect(bar(app).dataset.tone).toBe('bad');
+        btn(app).click();
+        await until(() => card() !== null);
+        const [gifts, who] = [...card()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+        expect(who!.getAttribute('aria-selected')).toBe('true');
+        expect(gifts!.getAttribute('aria-selected')).toBe('false');
+        gifts!.click();
+        expect(gifts!.getAttribute('aria-selected')).toBe('true');
+        expect(rows()).toHaveLength(2);
+        expect(rows().every(r => r.dataset.st === 'taken')).toBe(true);
     });
     it('a riddle link to one gift has none', async () => {
         const chain = createDemoChain();
@@ -462,6 +469,37 @@ describe('the bar on its own', () => {
         expect(bar.open).toBe(false);
         expect(card()).toBeNull();
         expect(document.activeElement).toBe(nextUp);
+        bar.destroy();
+    });
+    it('none left: the button only where the card has a second tab, opening on it (from the keyboard, the focus on that tab)', () => {
+        const bar = statusBar();
+        document.body.append(bar.el);
+        const list = rowsOf(2, [0, 1]);
+        const none: BarState = { g: 'none', k: 0, n: 2, list };
+        bar.set(none);
+        expect(bar.el.querySelector('.sbar-more')).toBeNull();
+        let shows = 0;
+        bar.setTab({ label: () => 'Receivers', listen: () => () => {}, show: () => void shows++, hide: () => {} });
+        const b = bar.el.querySelector<HTMLButtonElement>('.sbar-more')!;
+        expect(b).not.toBeNull();
+        // Nothing of the second tab is shown (or read) before the press.
+        expect(shows).toBe(0);
+        b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+        expect(shows).toBe(1);
+        const [gifts, who] = [...card()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+        expect(who!.getAttribute('aria-selected')).toBe('true');
+        expect(document.activeElement).toBe(who);
+        // Closed, and opened again with a gift left: on the list, as ever.
+        b.click();
+        bar.set(leftState(rowsOf(2, [0])));
+        bar.el.querySelector<HTMLButtonElement>('.sbar-more')!.click();
+        expect(gifts!.getAttribute('aria-selected')).toBe('true');
+        expect(shows).toBe(1);
+        b.click();
+        // The tab taken away: with none left, nothing to press.
+        bar.set(none);
+        bar.setTab(null);
+        expect(bar.el.querySelector('.sbar-more')).toBeNull();
         bar.destroy();
     });
     it('the last gift gone while the focus is in the card: the focus stays on the bar', () => {

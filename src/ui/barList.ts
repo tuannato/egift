@@ -101,7 +101,7 @@ const STATE_KEY = { there: 'pkg.bar.list.there', taken: 'pkg.bar.list.taken', un
 
 /**
  * A second tab of the card, beside its list of gifts: the receivers' board (`boardEntry.ts`), whose code is fetched the
- * first time it is chosen. The list stays the first tab, and the one the card opens on.
+ * first time it is chosen. The list stays the first tab, and the one the card opens on while a gift is left.
  */
 export interface CardTab {
     /** Its label now ("Receivers 35"). */
@@ -120,6 +120,8 @@ export interface BarList {
     setTab(tab: CardTab | null): void;
     /** The card closed: back on its first tab, and the second reads nothing more. */
     shut(): void;
+    /** On its second tab (`true`, where it has one) or its first. */
+    pick(second: boolean): void;
     /** The rows, again (the bar was given new reads). */
     set(rows: readonly BarRow[]): void;
     /**
@@ -315,6 +317,9 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
         shut() {
             choose(false);
         },
+        pick(toWho) {
+            choose(toWho);
+        },
         set(next) {
             cur = next;
             if (copied !== null && rowOf(copied) < 0) copied = null;
@@ -340,7 +345,8 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
             }
             el.style.setProperty('--sbl-caret', `${Math.round(at.left + at.width / 2 - bar.left - 6)}px`);
         },
-        first: () => (lis[0]?.children[3] as HTMLElement | undefined) ?? null,
+        // On the second tab: its own tab (the rows are hidden then).
+        first: () => (onWho ? tabWho : ((lis[0]?.children[3] as HTMLElement | undefined) ?? null)),
         destroy() {
             gone = true;
             if (onWho) second?.hide();

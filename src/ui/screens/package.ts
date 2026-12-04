@@ -33,10 +33,10 @@ import type { Carry, Group, GroupView } from './switch';
 import { forgetClock, timedWatch } from '../timed';
 import { barFeed, sharedView } from '../barFeed';
 import { boardEntryFor, closeBoardFor } from '../boardEntry';
-import type { BoardEntry, BoardGift } from '../boardEntry';
+import type { BoardEntry, BoardGift, BoardSource } from '../boardEntry';
 import type { SharedView } from '../barFeed';
 import type { BarState, StatusBar } from '../statusBar';
-import { cachedGiftTokens, cachedMeta, forgetBarTokens } from '../barToken';
+import { cachedGiftTokens, cachedMeta, coinSig, forgetBarTokens } from '../barToken';
 import type { TimedWatch } from '../timed';
 
 type PanelKind = 'take' | 'qr';
@@ -1679,6 +1679,15 @@ function earlyGives(give: () => void, live: () => boolean): { found(): void; end
     };
 }
 
+/** What a read says of a gift, as one string: two reads that say the same are one. */
+const stateSig = (s: PackageState | null): string =>
+    s === null
+        ? ''
+        : `${s.kind}|${s.xecSats}|${coinSig(s.coins)}|${s.takenAt ?? ''}|${s.takenBy === undefined ? '' : JSON.stringify(s.takenBy, (_, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))}`;
+
+/** The reads of a shared link's page now, by its group (`sharedPage`): what the board asks of them. */
+const pageReads = new WeakMap<Group, { busy(i: number): boolean; reread(): void }>();
+
 /**
  * The receivers' board of a group of gifts (`boardEntry.ts`), made once per group: what it covers is the group's gifts,
  * with their keys (a timed gift's plain address too), as the page last read them. A riddle link that names every gift
@@ -1698,7 +1707,17 @@ function boardOf(chain: Chain, link: PackageLink, grp: Group): BoardEntry {
             }
         }
         const gifts: BoardGift[] = grp.places.map((place, i) => ({ place, key: grp.keys[i]!, named: link.count !== undefined }));
-        return { link, chain, gifts, state: i => grp.last[i] ?? null, partial: link.riddle !== undefined };
+        const src: BoardSource = { link, chain, gifts, state: i => grp.last[i] ?? null, partial: link.riddle !== undefined };
+        if (link.riddle !== undefined) return src;
+        // A shared link without a question: its page reads every gift for the bar, and the board waits for those reads
+        // (never one of its own beside them). A riddle's answer reads its slots only until it finds a gift: the board
+        // reads the rest itself, and the spots outside the answer.
+        return {
+            ...src,
+            pageReads: () => true,
+            pageBusy: i => pageReads.get(grp)?.busy(i) ?? false,
+            reread: () => pageReads.get(grp)?.reread(),
+        };
     });
 }
 
@@ -1785,6 +1804,25 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     const owedTx = new Set<string>();
     /** The places the look under way has still to read. */
     let flight: Set<number> | null = null;
+    /**
+     * What the board asks of these reads (`boardOf`): which gifts a look is reading now, and a look of those not read,
+     * asked from its "Read again" (none while a look is under way, or another gift is being taken home).
+     */
+    const reads = {
+        busy: (i: number): boolean => flight?.has(i) === true,
+        reread(): void {
+            if (gone || flight !== null || pressing || switching(grp)) return;
+            // Only the places not read: never a look of every gift (what is owed beyond them, the page's next look reads).
+            const unread = new Set(places.flatMap((_, i) => (grp.last[i] === null ? [i] : [])));
+            if (unread.size === 0) return;
+            const mine = seq + 1;
+            void look(false, undefined, unread, true).catch(() => {
+                if (seq === mine) flight = null;
+                board.update();
+            });
+        },
+    };
+    pageReads.set(grp, reads);
     const owe = (only?: ReadonlySet<number>): void => {
         if (only === undefined) owedFull = true;
         else only.forEach(i => owedPlaces.add(i));
@@ -1838,7 +1876,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
      * others are as last read. What comes back is said in the status bar. Null: the screen has gone, a later look is
      * under way, or (`pressed` false) a pressed one is. Which gift opens is only ever chosen from a look of every gift.
      */
-    async function look(pressed = false, early?: (slot: number) => void, only?: ReadonlySet<number>): Promise<SharedView | null> {
+    async function look(pressed = false, early?: (slot: number) => void, only?: ReadonlySet<number>, exact = false): Promise<SharedView | null> {
         if (!pressed && pressing) {
             owe(only);
             return null;
@@ -1846,11 +1884,16 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         const mine = ++seq;
         // A look still under way is superseded: what it had still to read is this one's to read.
         if (flight !== null) owe(flight);
-        const full = only === undefined || owedFull;
-        const want = new Set<number>(full ? places.keys() : [...only, ...owedPlaces]);
-        if (!full) grp.last.forEach((st, i) => st === null && want.add(i));
-        owedFull = false;
-        owedPlaces.clear();
+        // `exact` (the board's "Read again"): those places and no more; what is owed stays owed to the page's next look.
+        const full = !exact && (only === undefined || owedFull);
+        const want = new Set<number>(full ? places.keys() : exact ? only! : [...only!, ...owedPlaces]);
+        if (!full && !exact) grp.last.forEach((st, i) => st === null && want.add(i));
+        if (!exact) {
+            owedFull = false;
+            owedPlaces.clear();
+        }
+        // What was owed when an exact look began: only those may be settled by it (news owed since is the page's).
+        const owedBefore = exact ? new Set(owedPlaces) : null;
         if (full) owedTx.clear();
         // A large link: in an order drawn by chance, and not the places known taken: the first gift found there is a
         // gift by chance, and it may be opened before the rest are read.
@@ -1870,7 +1913,17 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 if (st === null) return;
                 left.delete(i);
                 // What each gift was last seen as: where another gift is looked for when one is lost (`switch.ts`).
+                const was = grp.last[i] ?? null;
                 note(grp, i, t, st);
+                // The board shown now draws what came, only when it changed (a look again of the same costs no
+                // drawing); a board that fails never stops the look.
+                if (grp.last[i] !== was && stateSig(grp.last[i] ?? null) !== stateSig(was)) {
+                    try {
+                        board.answered();
+                    } catch {
+                        /* the look goes on; its end counts again */
+                    }
+                }
                 // Known taken only by the newest read of the place: an older one may have been overtaken by a refill.
                 if (large && st.kind === 'taken' && grp.wrote[i] === t) takenAt.add(i);
                 if (found || early === undefined || stale() || st.kind !== 'funded' || st.xecSats < FLOOR_SATS) return;
@@ -1888,6 +1941,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         flight = null;
         // A place that could not be read is read again by the next look, however narrow.
         left.forEach(i => owedPlaces.add(i));
+        if (owedBefore !== null) base.forEach(i => !left.has(i) && owedBefore.has(i) && owedPlaces.delete(i));
         // Each place as the newest read saw it (this look's, or one begun after it); those not read, as last seen.
         states.forEach((st, i) => {
             if (st !== null || !left.has(i)) states[i] = grp.last[i]!;
@@ -2235,6 +2289,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         document.removeEventListener('visibilitychange', back);
         window.removeEventListener('online', back);
         unwatch();
+        if (pageReads.get(grp) === reads) pageReads.delete(grp);
         board.close();
         feed.destroy();
         inner();

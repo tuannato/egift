@@ -798,3 +798,128 @@ describe('the card\'s second tab', () => {
         expect(off).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('the page\'s own reads: the board never reads a state twice', () => {
+    it('the tab opened while the bar still reads 45 gifts: no state read of its own; it fills in as the bar answers', { timeout: 30_000 }, async () => {
+        const chain = createDemoChain();
+        const secret = newSecret();
+        const keys = Array.from({ length: 45 }, (_, i) => plainGift(secret, i));
+        keys.forEach((k, i) => chain.fund(k.address, 2_000n + BigInt(i) * 100n));
+        // Ten taken, each to a wallet its state names.
+        keys.slice(20, 30).forEach((k, i) => chain.steal(k.address, { to: [wallet(0x30 + i)] }));
+        const url = encodeLink({ version: 1, secret, wrapper: 'signal', many: true, count: 45, showAmount: true }, location.origin);
+        const real = chain.read.bind(chain);
+        const asked = new Map<string, number>();
+        let free = 6;
+        let release: () => void = () => {};
+        const gate = new Promise<void>(r => (release = r));
+        chain.read = async (address: string) => {
+            const n = asked.get(address) ?? 0;
+            asked.set(address, n + 1);
+            // The page's first reads answer; the rest wait. A place read again (the gift's own screen) answers at once.
+            if (n === 0 && free-- <= 0) await gate;
+            return real(address);
+        };
+        const past = vi.spyOn(chain as Required<DemoChain>, 'past');
+        const a = await openAt(url.slice(url.indexOf('#')), chain);
+        await openPanel(a, false);
+        await until(() => shown()?.querySelector('.rb-body') !== null);
+        await flush(20);
+        // The bar is still reading: those gifts are "reading" on the board, never read by it.
+        const foot = shown()!.querySelector('.rb-foot')!;
+        expect((foot.children[0] as HTMLElement).hidden).toBe(false);
+        expect(asked.size).toBeLessThan(45);
+        // Read twice: at most the gift on screen (its own screen reads its place again), never one the board asked for.
+        const twice = (): number => [...asked.values()].filter(n => n > 1).length;
+        expect(twice()).toBeLessThanOrEqual(1);
+        release();
+        await until(() => main(a).querySelector('.sbar-words')?.textContent === t('pkg.many.left.short', { k: 35, n: 45 }));
+        await until(() => rows().length === 10 && (foot.children[0] as HTMLElement).hidden);
+        expect(asked.size).toBe(45);
+        expect(twice()).toBeLessThanOrEqual(1);
+        expect([...asked.values()].reduce((x, y) => x + y, 0)).toBeLessThanOrEqual(46);
+        expect(panelText()).toContain('10 of 45 taken');
+        // Every take says where it went: no history read.
+        expect(past).not.toHaveBeenCalled();
+    });
+
+    it('gifts the page reads wait for it (reading, then "not read yet" when its read fails, and "Read again" asks the page); named spots it never reads are read by the board', async () => {
+        const chain = createDemoChain();
+        const secret = newSecret();
+        const keys = [0, 1, 2, 3].map(i => plainGift(secret, i));
+        keys.forEach(k => chain.fund(k.address, 5_000n));
+        chain.steal(keys[3]!.address, { to: [wallet(0xd4)] });
+        const link: PackageLink = { version: 1, secret, wrapper: 'signal', many: true };
+        const states: (PackageState | null)[] = [null, null, null, null];
+        let busy = true;
+        let rereads = 0;
+        // Gifts 0 and 1 are the answer's (the page reads them); 2 and 3 are spots outside it.
+        const src: BoardSource = {
+            link,
+            chain,
+            gifts: keys.map(k => ({ place: plainPlace(k), key: k, named: true })),
+            state: i => states[i] ?? null,
+            partial: false,
+            pageReads: i => i < 2,
+            pageBusy: () => busy,
+            reread: () => void rereads++,
+        };
+        const reads = vi.spyOn(chain, 'read');
+        const { board } = openSheet(src);
+        await until(() => reads.mock.calls.length === 2);
+        await flush(10);
+        expect(reads.mock.calls.map(c => c[0]).sort()).toEqual([keys[2]!.address, keys[3]!.address].sort());
+        await until(() => rows().length === 1);
+        const foot = sheet()!.querySelector('.rb-foot')!;
+        const [reading, , unread] = [...foot.children] as HTMLElement[];
+        expect(reading!.hidden).toBe(false);
+        expect(unread!.hidden).toBe(true);
+        // The page's read of gift 0 answers; that of gift 1 fails.
+        states[0] = await chain.read(keys[0]!.address);
+        busy = false;
+        reads.mockClear();
+        board.refresh();
+        await until(() => !unread!.hidden);
+        expect(reading!.hidden).toBe(true);
+        expect(unread!.textContent).toContain(t('board.unread', { n: 1 }));
+        // "Read again": the page is asked, and the board reads nothing of its own.
+        unread!.querySelector<HTMLButtonElement>('.rb-again')!.click();
+        await flush(10);
+        expect(rereads).toBe(1);
+        expect(reads).not.toHaveBeenCalled();
+        board.close();
+    });
+
+    it('a link whose gifts are all gone: the Details button stays, opens on Receivers, the Gifts tab a press away; nothing read before the press', async () => {
+        const chain = createDemoChain();
+        const l = shared(chain, [5_000n, 6_000n, 7_000n], { showAmount: true });
+        l.keys.slice(0, 3).forEach((k, i) => chain.steal(k.address, { to: [wallet(0xe0 + i)] }));
+        const past = vi.spyOn(chain as Required<DemoChain>, 'past');
+        const detail = vi.spyOn(chain as Required<DemoChain>, 'detail');
+        const reads = vi.spyOn(chain, 'read');
+        history.replaceState(null, '', '/' + l.frag);
+        app = boot(chain);
+        const a = app;
+        await until(() => main(a).querySelector('.sbar-words')?.textContent === t('pkg.many.none.short') && details(a) !== null);
+        expect(main(a).textContent).toContain(t('pkg.many.none'));
+        await flush(20);
+        const before = reads.mock.calls.length;
+        expect(past).not.toHaveBeenCalled();
+        expect(detail).not.toHaveBeenCalled();
+        await flush(20);
+        expect(reads.mock.calls.length).toBe(before);
+        details(a).click();
+        await until(() => card() !== null && tabs().length === 2);
+        const [gifts, who] = tabs();
+        expect(who!.getAttribute('aria-selected')).toBe('true');
+        await until(() => rows().length === 3);
+        expect(panelText()).toContain('3 of 3 taken');
+        // On open: no state, no history; only the funding of the takes (once each).
+        expect(reads.mock.calls.length).toBe(before);
+        expect(past).not.toHaveBeenCalled();
+        expect(new Set(detail.mock.calls.map(c => c[0])).size).toBe(detail.mock.calls.length);
+        gifts!.click();
+        expect(gifts!.getAttribute('aria-selected')).toBe('true');
+        expect(document.querySelectorAll('.sbl-row')).toHaveLength(3);
+    });
+});

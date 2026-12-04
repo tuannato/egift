@@ -29,7 +29,8 @@ import '../styles/rboard.css';
  * giver's choice): otherwise the order taken and the counts, and no amount anywhere. The reader's own row is pinned at
  * the bottom when this browser knows where their gift went; otherwise there is none.
  *
- * Reads. What the page read (each gift's state, and where it went when that says so, `takenBy`) costs nothing more. A
+ * Reads. What the page read (each gift's state, and where it went when that says so, `takenBy`) costs nothing more,
+ * and a state the page reads itself (`BoardSource.pageReads`) is never read here too, even before it answers. A
  * taken gift whose state does not say, and every taken timed gift (its lock place and its plain address, merged), has
  * its history read once the board is shown, three at a time, and only while it is: hidden, nothing more begins.
  * What was found is kept for the page's life (`BoardMemo`).
@@ -176,6 +177,8 @@ export function boardBody(d: BodyDeps): BoardBody {
             const at = g.place.address;
             if (asked.has(at)) continue;
             if (st === null) {
+                // A gift the page reads is never read here too: its answer comes with the page's next `update`.
+                if (src.pageReads?.(i) === true) continue;
                 const done = (p: Promise<PackageState | null>): Promise<void> =>
                     p.then(
                         r => {
@@ -270,6 +273,9 @@ export function boardBody(d: BodyDeps): BoardBody {
             if (memo.found.get(at) === null) memo.found.delete(at);
         }
         failed.clear();
+        // The gifts the page reads, it reads again itself (and not while its reads are under way): asked only when
+        // one of them is still not read.
+        if (giftsNow(src, memo).some(({ i, st }) => st === null && src.pageReads?.(i) === true && src.pageBusy?.(i) !== true)) src.reread?.();
         need();
         draw();
     });
@@ -316,7 +322,9 @@ export function boardBody(d: BodyDeps): BoardBody {
         for (const { i, st } of list) {
             const at = src.gifts[i]!.place.address;
             if (st === null) {
-                if (failed.has(at)) gifts.push({ kind: 'unread' });
+                // The page's own read: "reading" while it is under way; failed (the page retries on its own beat), "not read yet".
+                const mine = src.pageReads?.(i) !== true;
+                if (mine ? failed.has(at) : src.pageBusy?.(i) !== true) gifts.push({ kind: 'unread' });
                 else pending++;
                 continue;
             }

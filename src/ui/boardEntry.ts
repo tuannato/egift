@@ -39,6 +39,15 @@ export interface BoardSource {
     state(i: number): PackageState | null;
     /** The board covers only the gifts behind the reader's answer (a riddle link that does not name every gift). */
     readonly partial: boolean;
+    /**
+     * The page reads gift `i` itself (the status bar of a shared link reads every gift): the board never reads its
+     * state, it waits for the page's answer (the page calls `update` as it comes). Absent: the page reads none.
+     */
+    pageReads?(i: number): boolean;
+    /** The page's read of gift `i` is under way: "reading" on the board; not under way and not known, "not read yet". */
+    pageBusy?(i: number): boolean;
+    /** Ask the page to read again the gifts it could not read: nothing while its reads are under way (no read twice). */
+    reread?(): void;
 }
 
 /** What the board found, kept for the page's life so that a board opened again reads nothing again. */
@@ -155,6 +164,8 @@ export interface BoardEntry {
     compact(): HTMLButtonElement | null;
     /** What the page knows changed: count again (and draw the board again, where it is shown). */
     update(): void;
+    /** One of the page's reads answered: the board shown now draws again; nothing at all while none is shown. */
+    answered(): void;
     /** The screen goes: the board closes. */
     close(): void;
 }
@@ -297,6 +308,12 @@ export function boardEntry(src: BoardSource): BoardEntry {
             return btn;
         },
         update() {
+            paint();
+            board?.refresh();
+            inCard?.refresh();
+        },
+        answered() {
+            if (board === null && inCard === null) return;
             paint();
             board?.refresh();
             inCard?.refresh();

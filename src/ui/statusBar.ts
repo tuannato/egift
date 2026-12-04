@@ -13,7 +13,8 @@
  * then the stacked form (B).
  *
  * A link with several gifts whose places the page reads has a button at the bar's end ("Details", or its icon alone
- * where the room is short) that opens the list of those gifts above the bar (`barList.ts`).
+ * where the room is short) that opens the list of those gifts above the bar (`barList.ts`). With every gift gone it
+ * stays where the card has the receivers' board, and opens on it.
  */
 import { formatXec } from '../core';
 import { LANG_INFO, getLang, t } from '../i18n';
@@ -243,6 +244,8 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     let isOpen = false;
     let frame = 0;
     let tab: CardTab | null = null;
+    /** What the bar shows now (null: hidden). */
+    let shown: BarState | null = null;
 
     let said = '';
     const hideTray = (): void => (own ? tray.removeAttribute('aria-hidden') : tray.setAttribute('aria-hidden', 'true'));
@@ -332,9 +335,16 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         }
         hideTray();
         el.hidden = s.g === null && !g;
-        // Only while some gift is still there: a link whose gifts are all gone has nothing to press.
-        setRows(s.g === 'left' ? (s.list ?? null) : null);
+        shown = s;
+        setRows(rowsOf(s));
     };
+    /**
+     * The rows the button opens, or null (no button). While some gift is still there; and, with every gift gone, where
+     * the card has the receivers' board to show (a link of several gifts): who took them is still worth a look, and the
+     * card opens on it. Nothing is read until it is pressed. Without the board, a link whose gifts are all gone has
+     * nothing to press.
+     */
+    const rowsOf = (s: BarState): readonly BarRow[] | null => (s.g === 'left' || (s.g === 'none' && tab !== null) ? (s.list ?? null) : null);
 
     // ---- The list ----
     const setRows = (next: readonly BarRow[] | null): void => {
@@ -428,6 +438,8 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
             card.setTab(tab);
         }
         else card.set(rows);
+        // Every gift gone: the card opens on who took them (the list of gifts stays its first tab, a press away).
+        if (shown?.g === 'none') card.pick(true);
         isOpen = true;
         const more = moreBtn();
         more.setAttribute('aria-expanded', 'true');
@@ -631,6 +643,7 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
             said = '';
             say.textContent = '';
             el.hidden = true;
+            shown = null;
             setRows(null);
         },
         get open() {
@@ -639,6 +652,8 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         setTab(next) {
             tab = next;
             card?.setTab(next);
+            // Whether a bar with no gift left has its button depends on the tab.
+            if (shown !== null) setRows(rowsOf(shown));
         },
         destroy() {
             gone = true;
