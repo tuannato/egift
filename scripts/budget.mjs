@@ -35,6 +35,10 @@ const LIMITS = {
     // whole before a top-up is offered, and the split into payments of up to nine by hand.
     heavyOwnGzip: 162 * KB,
     heavyGzip: 1316 * KB,
+    // The receivers' board of a batch on "Gifts sent" (`ui/sentBoard.ts` with the rule behind it, `core/receivers.ts`),
+    // fetched with a batch's card: never by the shop before it draws, never by a gift's recipient. It stood at 6 kB
+    // when the limit was set (2026-12-04).
+    boardGzip: 8 * KB,
     // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
     // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
     wrappersGzip: 150 * KB,
@@ -68,7 +72,17 @@ const signingFiles = named(/^signing-.*\.js$/);
 if (heavyFiles.length !== 1) fail.push(`heavy piece: expected one file, found ${heavyFiles.length}`);
 if (signingFiles.length !== 1) fail.push(`signing core: expected one file, found ${signingFiles.length}`);
 const gzFile = f => gzipSync(readFileSync(`dist/assets/${f}`)).length;
-const heavyOwn = heavyFiles.reduce((s, f) => s + gzFile(f), 0);
+// Where a take went (`core/takes.ts`) is read by the heavy piece (the chain client) and by the receivers' board: the
+// bundler gives it a small file of its own, which the heavy piece fetches with it. It is weighed with the heavy piece's
+// own code, where it was before the board shared it, so that the split hides no growth.
+const takesFiles = named(/^takes-.*\.js$/);
+if (takesFiles.length > 1) fail.push(`takes: expected at most one file, found ${takesFiles.length}`);
+const heavyOwn = heavyFiles.reduce((s, f) => s + gzFile(f), 0) + takesFiles.reduce((s, f) => s + gzFile(f), 0);
+// The receivers' board: one file of its own, fetched only with a batch's card on "Gifts sent".
+const boardFiles = named(/^sentBoard-.*\.js$/);
+if (boardFiles.length !== 1) fail.push(`receivers' board: expected one file, found ${boardFiles.length}`);
+if (eager.some(f => /\/(?:sentBoard|takes)-/.test(f))) fail.push("the shop fetches the receivers' board at once");
+const boardGz = boardFiles.reduce((s, f) => s + gzFile(f), 0);
 const heavyAll = heavyOwn + signingFiles.reduce((s, f) => s + gzFile(f), 0);
 // The signing core must stay out of what the shop fetches, and must not lean on a file that changes with the page.
 if (eager.some(f => /\/(?:heavy|signing)-/.test(f))) fail.push('the shop fetches the heavy piece at once');
@@ -111,6 +125,7 @@ const lines = [
     `heavy piece, own code: ${check('heavy piece, own code (gzip)', heavyOwn, LIMITS.heavyOwnGzip)}`,
     `heavy piece, whole: ${check('heavy piece, whole (gzip)', heavyAll, LIMITS.heavyGzip)}`,
     `wrapper scenes, gzipped: ${check('wrapper scenes (gzip)', wrappersGz, LIMITS.wrappersGzip)}`,
+    `receivers' board, gzipped: ${check("receivers' board (gzip)", boardGz, LIMITS.boardGzip)}`,
     `_headers rules: ${check('_headers rules', rules, LIMITS.headerRules, 'n')}`, `files: ${check('files in dist', files.length, LIMITS.files, 'n')}`,
 ];
 for (const id of readdirSync('dist/wrappers')) {

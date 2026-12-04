@@ -674,7 +674,7 @@ describe('gifts made together on the sent page', () => {
         expect(all('.kept-card').length).toBe(2);
         expect(groups[0]!.textContent).toContain(t('sent.group.title', { n: 3 }));
         expect(groups[0]!.textContent).toContain('Anh Hai');
-        await until(() => groups[0]!.textContent!.includes(t('sent.group.left', { k: 2, n: 3 })));
+        await until(() => groups[0]!.textContent!.includes(t('sent.sum.taken', { k: 1, n: 3 })));
         expect(all('.sent-row').map(r => r.dataset.state)).toEqual(['there', 'taken', 'there']);
         // Taken out of the list together, after one question.
         vi.spyOn(window, 'confirm').mockReturnValue(true);

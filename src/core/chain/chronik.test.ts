@@ -1339,6 +1339,9 @@ describe('toDetail: txid, time and the token of each output', () => {
         // A coin the node names badly is not named.
         expect(toDetail(chronikTx(otherTxid, false, { inputs: [{ prevOut: { txid: 'nope', outIdx: 0 } }, { prevOut: { txid: parentTxid, outIdx: -1 } }] })).prevOuts).toEqual([null, null]);
         expect('time' in toDetail(chronikTx(otherTxid, false, { timeFirstSeen: 0 }))).toBe(false);
+        // Each input's own script, when the node gives them (a timed gift's take reveals its key): lowercase hex, '' for one not hex.
+        expect(toDetail(chronikTx(otherTxid, false, { inputs: [{ prevOut: { txid: parentTxid, outIdx: 0 }, inputScript: '41AB' }, { prevOut: { txid: parentTxid, outIdx: 1 }, inputScript: 'zz' }] })).unlocks).toEqual(['41ab', '']);
+        expect('unlocks' in toDetail(chronikTx(otherTxid, false))).toBe(false);
         expect('txid' in toDetail(chronikTx('nope', false))).toBe(false);
     });
 });

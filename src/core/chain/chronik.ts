@@ -75,7 +75,7 @@ export interface ChronikTxLike {
     readonly isFinal: boolean;
     readonly timeFirstSeen: number;
     readonly block?: { readonly timestamp: number; readonly height?: number };
-    readonly inputs: readonly { readonly prevOut: { readonly txid: string; readonly outIdx: number }; readonly outputScript?: string }[];
+    readonly inputs: readonly { readonly prevOut: { readonly txid: string; readonly outIdx: number }; readonly outputScript?: string; readonly inputScript?: string }[];
     readonly outputs: readonly { readonly spentBy?: { readonly txid: string }; readonly sats?: bigint; readonly outputScript?: string; readonly token?: unknown }[];
 }
 export interface ChronikWsLike {
@@ -192,6 +192,8 @@ export function toDetail(tx: ChronikTxLike): TxDetail {
         ...(typeof tx.txid === 'string' && TXID_RE.test(tx.txid) ? { txid: tx.txid } : {}),
         inputs: tx.inputs.map(i => (typeof i.outputScript === 'string' ? i.outputScript.toLowerCase() : '')),
         prevOuts: tx.inputs.map(i => (typeof i.prevOut?.txid === 'string' && TXID_RE.test(i.prevOut.txid) && Number.isSafeInteger(i.prevOut.outIdx) && i.prevOut.outIdx >= 0 ? { txid: i.prevOut.txid, outIdx: i.prevOut.outIdx } : null)),
+        // Each input's own script, when the node gave any: what a timed gift's take reveals of its key (`core/safetyNet.ts`).
+        ...(tx.inputs.some(i => typeof i.inputScript === 'string') ? { unlocks: tx.inputs.map(i => (typeof i.inputScript === 'string' && /^(?:[0-9a-fA-F]{2})*$/.test(i.inputScript) ? i.inputScript.toLowerCase() : '')) } : {}),
         outputs: tx.outputs.map(o => {
             const token = readCoinToken(o.token);
             return { sats: typeof o.sats === 'bigint' ? o.sats : 0n, script: typeof o.outputScript === 'string' ? o.outputScript.toLowerCase() : '', ...(token === undefined ? {} : { token }) };

@@ -478,6 +478,7 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
                 txid,
                 inputs: owners.map(scriptOf),
                 prevOuts: spent.map(op => ({ txid: op.slice(0, op.indexOf(':')), outIdx: Number(op.slice(op.indexOf(':') + 1)) })),
+                unlocks: tx.inputs.map(i => (i.script === undefined ? '' : toHex(i.script.bytecode))),
                 outputs: tx.outputs.map((o, i) => {
                     const carried = tokens?.outputs[i] ?? null;
                     const token: CoinToken | undefined = carried === null || tokens?.kind === undefined ? undefined : { tokenId: carried.tokenId, kind: tokens.kind, atoms: carried.atoms, baton: false };

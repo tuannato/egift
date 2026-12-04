@@ -511,7 +511,7 @@ describe('gifts sent: a group of 100', () => {
         expect(group.textContent).toContain(t('sent.group.title', { n: 100 }));
         expect(all('.sent-row').length).toBe(9);
         expect(all('.label.sent-row-n').map(x => x.textContent)).toEqual(Array.from({ length: 9 }, (_, i) => `${i + 1}/100`));
-        await until(() => group.textContent!.includes(t('sent.group.left.least', { k: 8, n: 100 })));
+        await until(() => group.textContent!.includes(t('sent.sum.taken.least', { k: 1, n: 100 })));
         expect(asked()).toEqual(new Set(keys.slice(0, 9).map(k => k.address)));
         const more = group.querySelector<HTMLButtonElement>('.sent-more') ?? buttonByText(group, t('sent.group.more', { n: 9 }));
         let presses = 0;
@@ -526,7 +526,7 @@ describe('gifts sent: a group of 100', () => {
         }
         expect(presses).toBe(11);
         expect(all('.label.sent-row-n').at(-1)!.textContent).toBe('100/100');
-        await until(() => group.textContent!.includes(t('sent.group.left', { k: 99, n: 100 })));
+        await until(() => group.textContent!.includes(t('sent.sum.taken', { k: 1, n: 100 })));
         expect(asked()).toEqual(new Set(keys.map(k => k.address)));
         expect(asked().has(keys[0]!.address)).toBe(true);
     }, 60_000);

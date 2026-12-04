@@ -934,7 +934,7 @@ describe('gifts sent: a group of 45', () => {
         expect(group.textContent).toContain(t('sent.group.title', { n: 45 }));
         expect(all('.sent-row').length).toBe(9);
         expect(all('.label.sent-row-n').map(x => x.textContent)).toEqual(Array.from({ length: 9 }, (_, i) => `${i + 1}/45`));
-        await until(() => group.textContent!.includes(t('sent.group.left.least', { k: 8, n: 45 })));
+        await until(() => group.textContent!.includes(t('sent.sum.taken.least', { k: 1, n: 45 })));
         expect(new Set(read.mock.calls.map(c => String(c[0])))).toEqual(new Set(keys.slice(0, 9).map(k => k.address)));
         const more = buttonByText(group, t('sent.group.more', { n: 9 }));
         for (let shown = 18; shown <= 45; shown += 9) {
@@ -943,7 +943,7 @@ describe('gifts sent: a group of 45', () => {
             await until(() => new Set(read.mock.calls.map(c => String(c[0]))).size === shown);
         }
         expect(more.hidden).toBe(true);
-        await until(() => group.textContent!.includes(t('sent.group.left', { k: 44, n: 45 })));
+        await until(() => group.textContent!.includes(t('sent.sum.taken', { k: 1, n: 45 })));
         // Each place asked about once.
         expect(read.mock.calls.length).toBe(45);
     });
@@ -980,7 +980,7 @@ describe('gifts sent: what a group holds now', () => {
         await flush();
         buttonByText(app.root, t('sent.nav')).click();
         const g = $('.sent-group');
-        await until(() => g.textContent!.includes(t('sent.status.error')));
+        await until(() => g.textContent!.includes(t('board.unread', { n: 1 })));
         expect(amts()).toEqual([xec(500_000n), xec(200_000n), xec(200_000n)]);
         expect(all('.sent-row')[1]!.dataset.state).toBe('taken');
         // The third could not be read: what is said of the whole is "at least".
@@ -1065,7 +1065,7 @@ describe('gifts sent: what a group holds now', () => {
         await flush();
         buttonByText(app.root, t('sent.nav')).click();
         const g = $('.sent-group');
-        await until(() => g.textContent!.includes(t('sent.group.left', { k: 0, n: 2 })));
+        await until(() => g.textContent!.includes(t('sent.sum.taken', { k: 2, n: 2 })));
         expect(totalLine().hidden).toBe(true);
         expect(amts()).toEqual([xec(200_000n), xec(200_000n)]);
     });

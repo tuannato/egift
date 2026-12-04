@@ -12,6 +12,8 @@ import { doorUrl, thumbUrl } from '../../wrappers/artUrl';
 import { formatXec } from '../../core/money';
 import { tokenOnly } from '../../core/limits';
 import type { PackageState } from '../../core';
+import type { GiftTakes } from '../../core/receivers';
+import type { BoardControl } from '../sentBoard';
 import { h, svg } from '../dom';
 import type { Dispose } from '../dom';
 import type { Ctx } from '../ctx';
@@ -44,6 +46,10 @@ export const SENT_GROUP_STEP = 9;
 const SENT_STALE_MS = 10_000;
 /** How many of the sent list's questions to the chain are under way at once: a page of batches is up to fifty-four. */
 const SENT_READS_AT_ONCE = 3;
+/** A read called off because the card that asked for it is gone: never a failure of the gift itself. */
+class CardGone extends Error {
+    override readonly name = 'CardGone';
+}
 
 let worn: string | null = null;
 let view: View = 'shelf';
@@ -273,6 +279,25 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
 
     /** What the network said of each remembered gift, asked once while this page is up. */
     const sentStates = new Map<string, Promise<PackageState>>();
+    /** Where each taken gift went, as its history said (the receivers' board), asked once while this page is up. */
+    const sentTakes = new Map<string, Promise<GiftTakes>>();
+    /** Tells apart the boards of the cards on the page (`aria-controls`). */
+    let boardIds = 0;
+    /** Counts the drawings of the page's body: a card of an earlier one is gone, and its board reads nothing more. */
+    let sentGen = 0;
+    /**
+     * The reads of the cache above whose turn in the queue has not come yet, asked by a board: dropped from the cache
+     * when the page's body is drawn anew (their card is gone, and they would be called off), so that the new card asks
+     * afresh. A read under way or done stays, and is used again.
+     */
+    const notStarted = new WeakSet<Promise<unknown>>();
+    /** Gifts whose history a board began to read (`sentTakes`): what is under way stays when the body is drawn anew. */
+    const takesBegun = new Set<string>();
+    /** Drop from the caches what a gone card asked for and nobody started: the next card would get only its refusal. */
+    function dropUnstarted(): void {
+        for (const [a, p] of sentStates) if (notStarted.has(p)) sentStates.delete(a);
+        for (const a of sentTakes.keys()) if (!takesBegun.has(a)) sentTakes.delete(a);
+    }
     // The sent list's questions to the chain wait their turn: a few at once, however many cards the page has.
     let reading = 0;
     const waiting: (() => void)[] = [];
@@ -685,8 +710,125 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 setUserText(wish, sorted[0]!.wish);
                 item.append(wish);
             }
-            const status = h('p', { class: 'status status--waiting' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', null, ''));
-            const readBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-small', hidden: true, onclick: () => ask(true) }, t('sent.status.read'));
+            const readBtn = h(
+                'button',
+                {
+                    type: 'button',
+                    class: 'btn btn-quiet btn-small',
+                    hidden: true,
+                    onclick: () => {
+                        ask(true);
+                        boardCtl?.again();
+                    },
+                },
+                t('sent.status.read'),
+            );
+            // The summary of the batch, a button that unfolds who received the gifts (`sentBoard.ts`, its own file,
+            // fetched with the card). What the states read say of the taken gifts is written here; the wallet facts
+            // are the board's to write.
+            /** What was read of each gift: its state, or null when the read failed. Shared with the board. */
+            const known = new Map<string, PackageState | null>();
+            const takenWords = h('span', null, t('sent.group.reading'));
+            const walletWords = h('span', { class: 'sent-sum-more' }, '');
+            const boardId = `sent-board-${++boardIds}`;
+            const sumBtn = h(
+                'button',
+                { type: 'button', class: 'sent-sum', 'aria-expanded': 'false', 'aria-controls': boardId },
+                h('span', { class: 'sent-sum-text' }, takenWords, walletWords),
+                svg('svg', { viewBox: '0 0 12 12', width: 12, height: 12, class: 'sent-sum-chev', 'aria-hidden': 'true', focusable: 'false' }, svg('path', { d: 'M2.5 4.5 6 8l3.5-3.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })),
+            );
+            const boardPanel = h('div', { class: 'sent-board', id: boardId, hidden: true });
+            /** The summary, said to a screen reader once it is whole (`sentBoard.ts`): outside the button. */
+            const sumLive = h('p', { class: 'sr-only', role: 'status' });
+            /** This card is still the one on the page: a list drawn anew, a forgotten batch or a screen left ends it. */
+            const gen = sentGen;
+            const alive = (): boolean => !disposed && gen === sentGen;
+            /** A read the card is gone before its turn comes is never asked of the chain. */
+            const gone = (): Promise<never> => Promise.reject(new CardGone());
+            let busy = true;
+            /** The rows shown that could not be read at the last ask. */
+            let failedRows = false;
+            /** One way to read again at a time: the board's own once it is open, this one while it is folded. */
+            const syncRead = (): void => {
+                const open = sumBtn.getAttribute('aria-expanded') === 'true';
+                readBtn.hidden = open || busy || !(failedRows || (boardCtl?.unread() ?? 0) > 0);
+            };
+            /** Pressed before the board's file arrived: it opens as soon as it is here. */
+            let openWhenHere = false;
+            sumBtn.addEventListener('click', () => {
+                if (boardCtl === null) openWhenHere = !openWhenHere;
+                queueMicrotask(syncRead);
+            });
+            const sayTaken = (): void => {
+                let read = 0;
+                let k = 0;
+                for (const x of sorted) {
+                    const st = known.get(x.address);
+                    if (st === undefined || st === null) continue;
+                    read++;
+                    if (st.kind === 'taken') k++;
+                }
+                takenWords.textContent = read === 0 && busy ? t('sent.group.reading') : t(read === sorted.length ? 'sent.sum.taken' : 'sent.sum.taken.least', { k, n: sorted.length });
+            };
+            let boardCtl: BoardControl | null = null;
+            const told = (): void => {
+                sayTaken();
+                sayTotal();
+                boardCtl?.refresh();
+            };
+            void import('../sentBoard').then(
+                m => {
+                    if (disposed) return;
+                    boardCtl = m.sentBoard(sumBtn, walletWords, boardPanel, {
+                        gifts: sorted.map(k => ({ address: k.address, timed: k.opensAt !== undefined })),
+                        total: n,
+                        known,
+                        read: a => {
+                            if (!alive()) return gone();
+                            const had = sentStates.get(a);
+                            if (had) return had;
+                            // In the same queue as every read of the list, and dropped there once the card is gone.
+                            let begun = false;
+                            let mine: Promise<PackageState> | undefined;
+                            const p = inTurn(() => {
+                                begun = true;
+                                if (mine !== undefined) notStarted.delete(mine);
+                                return alive() ? ctx.chain.read(a) : gone();
+                            });
+                            mine = p;
+                            // Its turn may have come at once (the queue was free): then it is under way already.
+                            if (!begun) notStarted.add(p);
+                            sentStates.set(a, p);
+                            p.catch(() => {
+                                if (sentStates.get(a) === p) sentStates.delete(a);
+                            });
+                            return p;
+                        },
+                        past: a =>
+                            alive()
+                                ? inTurn(() => {
+                                      if (!alive()) return gone();
+                                      // A history under way (the gift's own place first) is kept for the next card.
+                                      takesBegun.add(a);
+                                      return ctx.chain.past ? ctx.chain.past(a) : Promise.resolve([]);
+                                  })
+                                : gone(),
+                        ...(ctx.chain.tokenMeta ? { tokenMeta: (id: string) => (alive() ? ctx.chain.tokenMeta!(id) : gone()) } : {}),
+                        takes: sentTakes,
+                        changed: () => {
+                            sayTaken();
+                            sayTotal();
+                            syncRead();
+                        },
+                        alive,
+                        live: sumLive,
+                    });
+                    if (openWhenHere) sumBtn.click();
+                },
+                () => {
+                    /* no board: the summary still says what was read */
+                },
+            );
             const rows = sorted.map(k => {
                 const who = h('span', { class: 'sent-row-who' });
                 setUserText(who, k.name ?? t('people.nth', { n: nth(k) }));
@@ -696,16 +838,24 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 /** What the network last said the package holds, while it is there (others may have added to it). */
                 return { k, el, state, amt, chain: null as bigint | null };
             });
-            // The sum of what the gifts still there hold, as read: "at least" until every row is shown and read.
+            // The sum of what the gifts still there hold, as read (by the rows shown, or by the board once it is open):
+            // "at least" until every gift of the batch is read.
             const total = h('p', { class: 'kept-line sent-total', hidden: true });
-            const sayTotal = (all: boolean): void => {
+            const sayTotal = (): void => {
                 let sum = 0n;
                 let any = false;
-                for (const r of rows)
-                    if (r.chain !== null) {
-                        sum += r.chain;
+                let all = !busy;
+                for (const k of sorted) {
+                    const st = known.get(k.address);
+                    if (st === undefined || st === null) {
+                        all = false;
+                        continue;
+                    }
+                    if (st.kind === 'funded' && !tokenOnly(st)) {
+                        sum += st.xecSats;
                         any = true;
                     }
+                }
                 total.hidden = !any;
                 if (!total.hidden) total.textContent = t(all ? 'sent.group.holds' : 'sent.group.holds.least', { amount: formatXec(sum, lang) });
             };
@@ -727,21 +877,29 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             let asked = 0;
             const ask = (fresh: boolean): void => {
                 const mine = ++asked;
-                status.lastElementChild!.textContent = t('sent.group.reading');
-                status.className = 'status status--waiting';
-                readBtn.hidden = true;
+                busy = true;
+                syncRead();
                 // One after another, and only the rows shown: a batch is up to `GIFTS_MAX` questions.
                 void (async () => {
-                    let there = 0;
                     let failed = false;
                     const upTo = shown;
                     for (const r of rows.slice(0, upTo)) {
                         if (mine !== asked) return;
+                        let p = read(r.k.address, fresh);
                         try {
-                            const st = await read(r.k.address, fresh);
+                            let st: PackageState;
+                            try {
+                                st = await p;
+                            } catch (e) {
+                                // Asked by a board whose card is gone: not a failure of this gift, so it is read once more.
+                                if (!(e instanceof CardGone)) throw e;
+                                if (sentStates.get(r.k.address) === p) sentStates.delete(r.k.address);
+                                p = read(r.k.address, false);
+                                st = await p;
+                            }
                             if (mine !== asked) return;
+                            known.set(r.k.address, st);
                             const kind = st.kind === 'taken' ? 'taken' : st.kind === 'funded' ? 'there' : 'empty';
-                            if (kind === 'there') there++;
                             r.state.textContent = t(`sent.row.${kind}`);
                             r.el.dataset.state = kind;
                             // A gift still there shows what it holds now; taken or not funded, the amount it was made with.
@@ -750,32 +908,30 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                             // An earlier ask that fails after a later one began changes nothing of the later one (nor
                             // drops the later one's read).
                             if (mine !== asked) return;
-                            sentStates.delete(r.k.address);
+                            if (sentStates.get(r.k.address) === p) sentStates.delete(r.k.address);
                             failed = true;
                             r.chain = null;
+                            known.set(r.k.address, null);
                         }
                         r.amt.textContent = r.chain === null ? stored(r.k) : `${formatXec(r.chain, lang)} XEC`;
-                        sayTotal(false);
+                        told();
                     }
                     if (mine !== asked) return;
-                    sayTotal(!failed && upTo === rows.length);
-                    if (failed) {
-                        status.lastElementChild!.textContent = t('sent.status.error');
-                        status.className = 'status status--bad';
-                        readBtn.hidden = false;
-                        return;
-                    }
-                    // Rows not shown were not asked about: what is said of them is "at least".
-                    status.lastElementChild!.textContent = upTo < rows.length ? t('sent.group.left.least', { k: there, n: sorted.length }) : t('sent.group.left', { k: there, n: sorted.length });
-                    status.className = 'status ' + (there > 0 ? 'status--ok' : 'status--waiting');
+                    busy = false;
+                    failedRows = failed;
+                    told();
+                    // A gift that could not be read says so in the summary ("not read yet"); this asks again.
+                    syncRead();
                 })();
             };
             ask(false);
             item.append(
                 h('p', { class: 'kept-line' }, t('sent.group.title', { n: sorted.length === n ? n : sorted.length })),
                 opens(sorted[0]!) ?? '',
-                status,
                 total,
+                sumBtn,
+                sumLive,
+                boardPanel,
                 readBtn,
                 list,
                 moreBtn,
@@ -792,7 +948,11 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                                 if (!window.confirm(t('sent.group.forget.confirm', { n: sorted.length }))) return;
                                 // One write for the whole group, not one per gift.
                                 forgetSentMany(sorted.map(k => k.address));
-                                for (const k of sorted) sentStates.delete(k.address);
+                                for (const k of sorted) {
+                                    sentStates.delete(k.address);
+                                    sentTakes.delete(k.address);
+                                    takesBegun.delete(k.address);
+                                }
                                 if (loadSent().length === 0) view = 'shelf';
                                 renderBody();
                             },
@@ -894,6 +1054,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     }
 
     function renderBody(): void {
+        sentGen++;
+        dropUnstarted();
         const nodes = view === 'kept' ? kept() : view === 'sent' ? sent() : view === 'how' ? how() : view === 'about' ? about() : view === 'workshop' ? workshop() : view === 'market' ? market() : shelf();
         body.replaceChildren(...nodes);
         body.dataset.view = view;
@@ -974,6 +1136,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         if (away < SENT_STALE_MS) return;
         // Forgotten whatever is on screen, so the list opened later asks afresh too.
         sentStates.clear();
+        sentTakes.clear();
+        takesBegun.clear();
         if (view === 'sent') renderBody();
     };
     document.addEventListener('visibilitychange', onSight);

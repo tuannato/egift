@@ -150,6 +150,12 @@ export interface TxDetail {
      * the receivers' board follow a gift's money coin by coin (`receivers.ts`).
      */
     readonly prevOuts?: readonly ({ readonly txid: string; readonly outIdx: number } | null)[];
+    /**
+     * Beside `inputs`, one per input: its own input script (what unlocks the coin), lowercase hex; '' when the chain did
+     * not say. What lets the giver's board find a timed gift's plain safety-net address: the lock script the take
+     * reveals holds the gift's public key (`ui/sentBoard.ts`).
+     */
+    readonly unlocks?: readonly string[];
     /** `token`: what the output carries, when the node coloured it (`readCoinToken`): who received which token. */
     readonly outputs: readonly { readonly sats: bigint; readonly script: string; readonly token?: CoinToken }[];
     /** The height of the block that holds it; absent while it is not in a block (or when the node did not say). */
