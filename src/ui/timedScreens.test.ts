@@ -317,6 +317,61 @@ describe('the receiver of a timed gift', () => {
         expect(a.root.querySelector('.screen-timed')).toBeNull();
     }, 40000);
 
+    it('a riddle that may be answered now: one press right under the countdown goes to the question and the answer box; never in the other timed states', async () => {
+        const chain = chainAt(NOW);
+        const base: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', opensAt: T };
+        const k = await unlockKey(base, 'cat');
+        const at = lockedPlace(k, T);
+        chain.fund(at.address, 8_888n);
+        const a = openAt(fragOf({ ...base, spot: at.hash }), chain);
+        await until(() => text(a).includes('3 days'));
+        expect(shown(main(a))).toContain(t('pkg.timed.riddle.now'));
+        const go = main(a).querySelector('button.timed-go') as HTMLButtonElement;
+        expect(go.type).toBe('button');
+        // Its words, then an arrow that is seen but not read out.
+        expect(go.firstChild?.textContent).toBe(t('pkg.timed.riddle.go'));
+        expect(go.querySelector('span[aria-hidden="true"]')?.textContent).toBe(' ↓');
+        expect(go.hidden).toBe(false);
+        // Right under the countdown, inside the time's block; the safety sentence stays where it was, after it.
+        const block = main(a).querySelector('.stack.timed') as HTMLElement;
+        expect(go.parentElement).toBe(block);
+        expect(go.previousElementSibling?.classList.contains('timed-need')).toBe(true);
+        expect(block.querySelector('.timed-count')!.compareDocumentPosition(go) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(go.compareDocumentPosition(block.querySelector('.timed-safety')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        // Pressed: the capsule is asked to bring the question's form into view, and the cursor is in the answer box.
+        const form = main(a).querySelector('.riddle-form') as HTMLElement;
+        let asked: EventTarget | null = null;
+        a.root.addEventListener('cap:show', e => (asked = e.target), { once: true });
+        go.click();
+        expect(asked).toBe(form);
+        expect(document.activeElement).toBe(main(a).querySelector('#rd-answer'));
+        // Answered: the gift waits, and the press is gone with the question.
+        type(main(a).querySelector('#rd-answer') as HTMLInputElement, 'cat');
+        buttonByText(main(a), t('pkg.riddle.submit')).click();
+        await until(() => a.root.querySelector('.screen-timed') !== null, 12000);
+        expect(text(a)).not.toContain(t('pkg.timed.riddle.go'));
+    }, 40000);
+
+    it('no press to the question on a timed gift without a riddle', async () => {
+        const chain = chainAt(NOW);
+        chain.fund(timed.address, 8_888n);
+        const a = openAt(TIMED_FRAG, chain);
+        await until(() => text(a).includes('3 days'));
+        expect(text(a)).not.toContain(t('pkg.timed.riddle.go'));
+    });
+
+    it('no press to the question when the riddle waits for the time', async () => {
+        const chain2 = chainAt(NOW);
+        const base: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', opensAt: T, riddleWaits: true };
+        const k = await unlockKey(base, 'cat');
+        const at = lockedPlace(k, T);
+        chain2.fund(at.address, 8_888n);
+        const b = openAt(fragOf({ ...base, spot: at.hash }), chain2);
+        await until(() => text(b).includes('3 days'));
+        expect(shown(main(b))).toContain(t('pkg.timed.riddle.later'));
+        expect(text(b)).not.toContain(t('pkg.timed.riddle.go'));
+    }, 40000);
+
     it('a question on the page stays there when the gift opens: only what was said of the time goes', async () => {
         const chain = chainAt(T - 300);
         const base: PackageLink = { version: 1, secret: SECRET, wrapper: 'snowbox', riddle: 'What says meow?', opensAt: T };

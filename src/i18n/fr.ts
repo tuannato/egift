@@ -268,6 +268,7 @@ export const fr: Record<keyof typeof vi, string> = {
     'pkg.timed.unread': "L'horloge du réseau n'a pas pu être lue : la page ne peut pas dire si le cadeau est déjà ouvert.",
     'pkg.timed.far': "Ce verrou n'a pas été créé par cette page : il s'ouvre vers {time}, plus loin que ce que cette page permet de fixer.",
     'pkg.timed.riddle.now': "Vous pouvez répondre dès maintenant ; le cadeau attend quand même son heure.",
+    'pkg.timed.riddle.go': "Vous pouvez répondre dès maintenant — aller à la question",
     'pkg.timed.riddle.later': "Ce cadeau est verrouillé par une énigme. La question apparaît une fois l'heure venue.",
     'pkg.timed.answered': "Bonne réponse. Le cadeau attend maintenant son heure.",
     'pkg.timed.plain': "De l'argent pour ce cadeau a été envoyé à une adresse qui n'attend pas l'heure. Il peut être ouvert et récupéré dès maintenant.",

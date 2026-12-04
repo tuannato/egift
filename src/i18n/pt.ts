@@ -268,6 +268,7 @@ export const pt: Record<keyof typeof vi, string> = {
     'pkg.timed.unread': "Não foi possível ler o relógio da rede, então a página não sabe se o presente já abriu.",
     'pkg.timed.far': "Esta trava de tempo não foi criada por esta página: ela abre por volta de {time}, mais longe do que esta página permite marcar.",
     'pkg.timed.riddle.now': "Você pode responder agora; o presente espera a hora mesmo assim.",
+    'pkg.timed.riddle.go': "Você pode responder agora — ir para a pergunta",
     'pkg.timed.riddle.later': "Este presente está trancado com um enigma. A pergunta aparece quando chegar a hora.",
     'pkg.timed.answered': "Resposta certa. Agora o presente espera a hora.",
     'pkg.timed.plain': "O dinheiro deste presente foi enviado a um endereço que não espera a hora. Ele pode ser aberto e levado agora.",

@@ -268,6 +268,7 @@ export const en: Record<keyof typeof vi, string> = {
     'pkg.timed.unread': "The network's clock could not be read, so the page cannot tell whether the gift is open yet.",
     'pkg.timed.far': "This lock was not made by this page: it opens around {time}, further off than this page ever sets.",
     'pkg.timed.riddle.now': "You can answer now; the gift still waits for its time.",
+    'pkg.timed.riddle.go': "You can answer now — go to the question",
     'pkg.timed.riddle.later': "This gift is locked with a riddle. The question appears once the time has come.",
     'pkg.timed.answered': "Right answer. The gift now waits for its time.",
     'pkg.timed.plain': "Money for this gift was sent to an address that does not wait for the time. It can be opened and taken home now.",

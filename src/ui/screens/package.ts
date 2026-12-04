@@ -607,6 +607,34 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     // A timed gift whose riddle may be answered before its time: what the time is stands above the question until
     // the gift opens, with the word that an answer may be given now. Then the screen is the one every riddle has.
     const timedWrap = timed ? h('div', { class: 'stack timed-wrap' }, timed.el, h('p', { class: 'note' }, t('pkg.timed.riddle.now'))) : null;
+    // On a phone the time and its warnings fill the first screen and the question lies under them, out of sight: a
+    // press right under the countdown brings the question into view and puts the cursor in the answer box. Nothing
+    // above or below it moves. It lives inside the time's own block, so it is shown exactly while that block is, and
+    // only while the question is on the page to go to.
+    const jump = timed
+        ? h(
+              'button',
+              {
+                  type: 'button',
+                  class: 'btn btn-secondary timed-go',
+                  onclick: () => {
+                      if (!slot.contains(form)) return;
+                      const calm = prefersReducedMotion();
+                      // In the capsule: it rises and its own scroller brings the form up (`cap:show`). Elsewhere the page scrolls.
+                      if (form.closest('.cap-scroll')) form.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+                      else if (typeof form.scrollIntoView === 'function') form.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+                      answer.focus({ preventScroll: true });
+                  },
+              },
+              t('pkg.timed.riddle.go'),
+              // The arrow is seen, not read out.
+              h('span', { 'aria-hidden': 'true' }, ' ↓'),
+          )
+        : null;
+    if (timed && jump) timed.underCount(jump);
+    const syncJump = (): void => {
+        if (jump) jump.hidden = !slot.contains(form);
+    };
     const syncTimed = (): void => {
         if (!timed || !timedWrap) return;
         const on = !timed.open;
@@ -655,6 +683,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             if (!slot.contains(form)) unsay();
             // (A timed gift kept its question under "nothing here yet": only those lines go.)
             if (slot.childNodes.length !== 1 || slot.firstChild !== form) slot.replaceChildren(form);
+            syncJump();
             return;
         }
         // The form is taken off the page, not hidden: there is nothing here to press.
@@ -665,10 +694,12 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         if (kind === 'empty' && keepsAsking) {
             if (!slot.contains(form)) unsay();
             slot.replaceChildren(...gone, form);
+            syncJump();
             return;
         }
         gone.push(h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')));
         slot.replaceChildren(...gone);
+        syncJump();
     };
     /** The wrapper's pictures, asked for ahead of the answer and held so that the browser keeps them. */
     const warmed: HTMLImageElement[] = [];
@@ -811,6 +842,8 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
         unwatch();
         feed.destroy();
         card.destroy();
+        // The time's block goes on to the next screen (the gift waits, answered): this press does not.
+        jump?.remove();
     };
 }
 

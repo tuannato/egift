@@ -268,6 +268,7 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'pkg.timed.unread': "读不到网络的时钟，所以页面还不知道礼物是否已经打开。",
     'pkg.timed.far': "这个时间锁不是本页面创建的：它大约在 {time} 打开，比本页面允许设定的时间更远。",
     'pkg.timed.riddle.now': "你现在就可以回答；礼物仍会等到时间。",
+    'pkg.timed.riddle.go': "现在就可以回答——前往问题",
     'pkg.timed.riddle.later': "这份礼物用谜题上了锁。时间到了，问题才会出现。",
     'pkg.timed.answered': "回答正确。现在礼物在等它的时间。",
     'pkg.timed.plain': "这份礼物的钱被发到了一个不等时间的地址。现在就可以打开并领到钱包。",

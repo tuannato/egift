@@ -120,6 +120,8 @@ export interface TimedWatch {
      * doubt reads as "near".
      */
     far(): boolean;
+    /** Put a node right under the countdown (after the line of blocks still needed), above the rest. */
+    underCount(node: Node): void;
     stop(): void;
 }
 
@@ -295,6 +297,7 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
             const n = nowS();
             return ct !== null && n !== null && opensAt - Math.max(n, ...ct.times, ct.time) > NEAR_SECONDS;
         },
+        underCount: node => need.after(node),
         stop,
     };
 }

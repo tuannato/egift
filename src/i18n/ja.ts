@@ -268,6 +268,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'pkg.timed.unread': "ネットワークの時計を読めなかったため、ギフトがもう開いているかどうかわかりません。",
     'pkg.timed.far': "この時刻ロックはこのページで作られたものではありません。開くのは{time}ごろで、このページで設定できる範囲より先です。",
     'pkg.timed.riddle.now': "いますぐ答えられます。ギフトはそれでも時刻を待ちます。",
+    'pkg.timed.riddle.go': "いますぐ答えられます。質問へ移動",
     'pkg.timed.riddle.later': "このギフトにはなぞなぞの鍵がかかっています。問題は時刻になると表示されます。",
     'pkg.timed.answered': "正解です。ギフトは時刻を待っています。",
     'pkg.timed.plain': "このギフトのお金が、時刻を待たないアドレスに送られていました。いますぐ開けてウォレットに移せます。",
