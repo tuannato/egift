@@ -5,6 +5,10 @@
 import { FLOOR_SATS, tokenOnly } from '../core';
 import type { Chain, PackageState, Place, PackageLink } from '../core';
 import { barToken, coinSig } from './barToken';
+import type { ProvenTx } from './barToken';
+
+/** How long after an unanswered stage 1 it is asked once more. */
+export const RETRY_MS = 4500;
 import { statusBar } from './statusBar';
 import type { BarState, BarToken, StatusBar } from './statusBar';
 import type { BarRow } from './barList';
@@ -142,13 +146,44 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
     let settled = false;
     let seq = 0;
     let gone = false;
+    /** What stage 1 has proved of this link's transactions: kept across asks, so a count that grows costs no new proof. */
+    const okTx: ProvenTx = new Map();
+    /** The last ask was not answered (late, or the node could not say): the next read asks again, quietly. */
+    let retry = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
     /** The last figure read at each address (for the list's rows of gifts taken since). */
     const seen = new Map<string, bigint>();
     const forget = (): void => {
+        clearTimeout(again);
+        retry = false;
         found = null;
         asked = '';
         settled = false;
         seq++;
+    };
+    /**
+     * Stage 1 over `parts`. Not answered: the line stays away without its room (no height that comes and goes), and
+     * is asked once more a little later (`once`), for a page whose reads have gone quiet; after that, by the next read.
+     */
+    const ask = (parts: Parameters<typeof barToken>[1], once: boolean): void => {
+        // One ask at a time: a read that asks again takes the place of the one waiting.
+        clearTimeout(again);
+        retry = false;
+        const mine = seq;
+        const live = (): boolean => !gone && mine === seq;
+        void barToken(chain, parts, okTx, live).then(token => {
+            if (!live()) return;
+            if (token === undefined) {
+                retry = true;
+                if (once)
+                    again = setTimeout(() => {
+                        if (live() && retry) ask(parts, false);
+                    }, RETRY_MS);
+            }
+            found = token ?? null;
+            settled = true;
+            paint();
+        });
     };
     const paint = (): void => {
         const blocks = gate?.() ?? null;
@@ -203,15 +238,10 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
             const list = one === true ? null : barRows(link, places, states, seen);
             cur = list === null ? next : { ...next, list };
             paint();
-            // Stage 1 of the token, after what is known of the XEC has been drawn, never before it.
-            if (!fresh || parts.length === 0 || early === true) return;
-            const mine = seq;
-            void barToken(chain, parts).then(token => {
-                if (gone || mine !== seq) return;
-                found = token;
-                settled = true;
-                paint();
-            });
+            // Stage 1 of the token, after what is known of the XEC has been drawn, never before it. A stage 1 that was
+            // not answered is asked again by a read of the same parts (what was proved meanwhile is kept).
+            if (parts.length === 0 || early === true || !(fresh || retry)) return;
+            ask(parts, fresh);
         },
         repaint: paint,
         current: () => cur,
@@ -221,6 +251,7 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
         },
         destroy() {
             gone = true;
+            clearTimeout(again);
             seq++;
             bar.destroy();
         },

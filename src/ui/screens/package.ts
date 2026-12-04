@@ -1846,8 +1846,9 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 if (large && st.kind === 'taken' && grp.wrote[i] === t) takenAt.add(i);
                 if (found || early === undefined || stale() || st.kind !== 'funded' || st.xecSats < FLOOR_SATS) return;
                 found = true;
-                // What is known so far: the bar says "at least" until every place is read.
-                feed.give(places, [...states]);
+                // What is known so far: the bar says "at least" until every place is read. Early: the token waits for
+                // the look's own count, so one gift's sum is never shown as the link's.
+                feed.give(places, [...states], undefined, true);
                 mem.bar = feed.current() ?? undefined;
                 early(i);
             },

@@ -7,7 +7,7 @@
  * held, so that the gift's own screen, when it is opened, reuses the answers instead of asking again. The cache is
  * cleared with the screen (`forgetBarTokens`).
  */
-import { formatAtoms, giftTokens } from '../core';
+import { formatAtoms, giftTokens, holdings } from '../core';
 import type { Chain, Coin, GiftToken, PackageState, Place, TokenMeta } from '../core';
 import { getLang } from '../i18n';
 import { compactAtoms } from './statusBar';
@@ -87,22 +87,81 @@ export function cachedMeta(chain: Chain, tokenId: string): Promise<TokenMeta | n
 }
 
 /**
- * The giver's token over the gifts given (the gifts that are still there), summed: null when none of them holds one,
- * when it cannot be found out in time, or when the token is not the giver's.
+ * Transactions shown to bring the giver's token, by the funding they were proved against and the token's id
+ * (`funding|tokenId`). What `giftTokens` proved at one gift holds at another gift of the same funding, so those are
+ * summed with no read. Never across fundings: anyone with the link holds every gift's key, and a stranger who funds
+ * one gift first passes there with their own token; that must not make it the giver's at the giver's own gifts.
+ * Kept by the page, for one link.
  */
-export async function barToken(chain: Chain, parts: readonly { readonly place: Place; readonly state: PackageState }[]): Promise<BarToken | null> {
+export type ProvenTx = Map<string, Set<string>>;
+
+const age = (c: Coin): number => c.height ?? Infinity;
+/** A gift's oldest XEC funding, as `giftTokens` takes it; null when there is none, or two tie for oldest. */
+function fundingOf(coins: readonly Coin[]): string | null {
+    const xec = coins.filter(c => c.token !== true).sort((a, b) => age(a) - age(b));
+    const f = xec[0];
+    return f === undefined || xec.some(c => c.txid !== f.txid && age(c) === age(f)) ? null : f.txid;
+}
+
+/**
+ * The giver's token over the gifts given (the gifts that are still there), summed: null when none of them holds one,
+ * or when the token is not the giver's; undefined when it could not be found out (in time, `STAGE1_MS`, or at all:
+ * the node may not know a funding yet), so it may be asked again. `live`: whether the answer is still wanted; once it is not (or the time is up) no further read is begun.
+ *
+ * `ok`: see `ProvenTx`. A gift whose coins of the chosen token all came in transactions proved against its own
+ * funding is summed from its coins alone; any other goes through `giftTokens`, as the gift's own screen does. A shared link's gifts are funded
+ * by one transaction, so a hundred of them cost one proof, not a hundred history reads.
+ */
+export async function barToken(
+    chain: Chain,
+    parts: readonly { readonly place: Place; readonly state: PackageState }[],
+    ok: ProvenTx = new Map(),
+    live: () => boolean = () => true,
+): Promise<BarToken | null | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>(res => {
-        timer = setTimeout(() => res(null), STAGE1_MS);
+    let late = false;
+    const out = new Promise<undefined>(res => {
+        timer = setTimeout(() => {
+            late = true;
+            res(undefined);
+        }, STAGE1_MS);
     });
-    const work = (async (): Promise<BarToken | null> => {
+    const work = (async (): Promise<BarToken | null | undefined> => {
         let id: string | undefined;
         let kind: GiftToken['kind'] = 'alp';
         let atoms = 0n;
+        // Only a gift as the giver left it: all its XEC from the one funding. Any other XEC (a stranger's, or the
+        // giver's later) takes the whole check, which asks whose it is, and whether the gift was ever opened.
+        const proven = (h: { readonly tokenId: string }, coins: readonly Coin[]): boolean => {
+            const f = fundingOf(coins);
+            const set = ok.get(`${f}|${h.tokenId}`);
+            return (
+                set !== undefined &&
+                coins.every(c => (c.token === true || c.txid === f) && (c.tokenInfo?.tokenId !== h.tokenId || set.has(c.txid)))
+            );
+        };
         for (const { place, state } of parts) {
             if (state.kind !== 'funded' || !state.hasToken) continue;
+            if (late || !live()) return undefined;
+            const held = holdings(state.coins);
+            // One token for the whole bar: the first the giver's gifts hold, and only that one is counted. Chosen as
+            // `giftTokens` would choose it (the oldest held first): a proven first holding is the giver's first.
+            const want = id === undefined ? held[0] : held.find(h => h.tokenId === id);
+            if (want === undefined) continue;
+            if (proven(want, state.coins)) {
+                id = want.tokenId;
+                kind = want.kind;
+                atoms += want.atoms;
+                continue;
+            }
             const mine = (await cachedGiftTokens(chain, state.coins, place)).filter(x => x.origin === 'giver');
-            // One token for the whole bar: the first the giver's gifts hold, and only that one is counted.
+            // What this gift proved is a fact at every gift its transactions reached: the oldest coin of each of the
+            // giver's tokens is the one `giftTokens` checked.
+            for (const x of mine) {
+                const h = held.find(y => y.tokenId === x.tokenId);
+                const f = fundingOf(state.coins);
+                if (h && f !== null) ok.set(`${f}|${x.tokenId}`, (ok.get(`${f}|${x.tokenId}`) ?? new Set()).add(h.oldest.txid));
+            }
             const pick = id === undefined ? mine[0] : mine.find(x => x.tokenId === id);
             if (!pick) continue;
             id = pick.tokenId;
@@ -110,6 +169,7 @@ export async function barToken(chain: Chain, parts: readonly { readonly place: P
             atoms += pick.atoms;
         }
         if (id === undefined) return null;
+        if (late || !live()) return undefined;
         const meta = await cachedMeta(chain, id);
         const nft = kind === 'nft';
         const short = shortTokenId(id);
@@ -121,10 +181,11 @@ export async function barToken(chain: Chain, parts: readonly { readonly place: P
     })();
     work.catch(() => {});
     try {
-        return await Promise.race([work, late]);
+        return await Promise.race([work, out]);
     } catch {
-        return null;
+        return undefined;
     } finally {
+        late = true;
         clearTimeout(timer);
     }
 }

@@ -8,10 +8,11 @@ import { FLOOR_SATS, newSecret } from '../core';
 import type { Chain, Coin, PackageLink, PackageState, TokenMeta, TxDetail } from '../core';
 import { plainGift } from '../core/testkit';
 import { t } from '../i18n';
-import { barFeed, giftBar } from './barFeed';
+import { RETRY_MS, barFeed, giftBar } from './barFeed';
 import { STAGE1_MS, barToken, cachedGiftTokens, forgetBarTokens } from './barToken';
 import { statusBar } from './statusBar';
 import { flush, resetPage } from './testkit';
+import { TOKEN_ICON_HOST, setTokenIconSource } from './tokens';
 
 beforeEach(() => {
     resetPage('en');
@@ -37,7 +38,7 @@ const from = (input: string): TxDetail => ({ inputs: [input], outputs: [] });
 
 /** A chain that answers from a table; a transaction can be held back (`hold`) until the test lets it go. */
 function fakeChain(txs: Record<string, TxDetail>, metas: Record<string, TokenMeta> = {}) {
-    const calls = { detail: 0, meta: 0 };
+    const calls = { detail: 0, meta: 0, spent: 0 };
     const held = new Map<string, () => void>();
     const hold = new Set<string>();
     const chain = {
@@ -46,7 +47,10 @@ function fakeChain(txs: Record<string, TxDetail>, metas: Record<string, TokenMet
             if (hold.has(id)) await new Promise<void>(res => held.set(id, res));
             return txs[id] ?? null;
         },
-        everSpent: async () => false,
+        everSpent: async () => {
+            calls.spent++;
+            return false;
+        },
         tokenMeta: async (id: string) => {
             calls.meta++;
             return metas[id] ?? null;
@@ -161,7 +165,102 @@ describe('the token\'s stage 1', () => {
         await vi.advanceTimersByTimeAsync(STAGE1_MS - 1);
         expect(got).toBe('pending');
         await vi.advanceTimersByTimeAsync(2);
-        expect(got).toBeNull();
+        // Not "no token": not found out in time, which the feed asks again.
+        expect(got).toBeUndefined();
+    });
+    it('a link funded in one transaction is proved once: the other gifts are summed from their coins, with no read', async () => {
+        const { chain, calls } = fakeChain({ [G]: from(GIVER) }, { [ID]: { name: 'Cafe', ticker: 'CAFE', decimals: 0 } });
+        const parts = Array.from({ length: 9 }, (_, i) => ({ place: plainGift(newSecret()).place, state: funded([{ ...xec(G, 5_000n), outIdx: 2 * i }, { ...tok(G, 10n), outIdx: 2 * i + 1 }]) }));
+        const ok = new Map<string, Set<string>>();
+        expect(await barToken(chain, parts, ok)).toMatchObject({ tokenId: ID, amount: '90' });
+        expect(calls.spent).toBe(1);
+        expect(calls.detail).toBe(1);
+        expect([...ok.get(`${G}|${ID}`)!]).toEqual([G]);
+        // Asked again (the count grew): what was proved stays, and nothing is read.
+        expect(await barToken(chain, [...parts, { place: plainGift(newSecret()).place, state: funded([{ ...xec(G, 5_000n), outIdx: 40 }, { ...tok(G, 5n), outIdx: 41 }]) }], ok)).toMatchObject({ amount: '95' });
+        expect(calls.spent).toBe(1);
+    });
+    it('a gift with a coin of the token from a transaction not proved goes through the whole check; a stranger\'s is still left out', async () => {
+        const { chain, calls } = fakeChain({ [G]: from(GIVER), [G2]: from(GIVER), [S2]: from(STRANGER) }, { [ID]: { name: 'Cafe', ticker: 'CAFE', decimals: 0 } });
+        const a = { place: plainGift(newSecret()).place, state: funded([xec(G, 5_000n, 1), tok(G, 10n)]) };
+        // The giver's top-up of the token, in a transaction of its own: checked, and counted.
+        const b = { place: plainGift(newSecret()).place, state: funded([{ ...xec(G, 5_000n, 1), outIdx: 2 }, { ...tok(G, 10n), outIdx: 3 }, { ...tok(G2, 7n), outIdx: 0 }]) };
+        // A stranger's coin of the same id beside the giver's: the gift is checked, and the stranger's is not the giver's.
+        const c = { place: plainGift(newSecret()).place, state: funded([{ ...xec(G, 5_000n, 1), outIdx: 4 }, { ...tok(S2, 3n), outIdx: 0 }]) };
+        expect(await barToken(chain, [a, b, c])).toMatchObject({ amount: '27' });
+        expect(calls.spent).toBe(3);
+    });
+    it('a stranger who funds one gift first, with their own token, does not make it the giver\'s at the giver\'s gifts', async () => {
+        // Anyone with the link holds every key: X funds gift A first (its own XEC and token), and sends the same token
+        // from X to gift B, which the giver funded.
+        const X = 'c0'.repeat(32);
+        const { chain } = fakeChain({ [X]: from(STRANGER), [G]: from(GIVER) }, { [ID]: { name: 'Cafe', ticker: 'CAFE', decimals: 0 } });
+        const a = { place: plainGift(newSecret()).place, state: funded([xec(X, 5_000n, 1), tok(X, 10n)]) };
+        const b = { place: plainGift(newSecret()).place, state: funded([xec(G, 5_000n, 1), { ...tok(X, 5n), outIdx: 2 }]) };
+        // At A it passes (the origin rule's known limit); at B it is checked against B's own funding, and is not the giver's.
+        expect(await barToken(chain, [a, b])).toMatchObject({ amount: '10' });
+    });
+    it('a gift whose XEC is not all from the funding proved is not summed by the shortcut: its own check decides', async () => {
+        // X (a stranger's: their XEC and token T) funds gift A alone, and gift C first; the giver's F reaches C after.
+        const X = 'c0'.repeat(32);
+        const F = 'c2'.repeat(32);
+        const { chain, calls } = fakeChain({ [X]: from(STRANGER), [F]: from(GIVER) }, { [ID]: { name: 'Cafe', ticker: 'CAFE', decimals: 0 } });
+        const a = { place: plainGift(newSecret()).place, state: funded([xec(X, 5_000n, 1), tok(X, 10n)]) };
+        const c = { place: plainGift(newSecret()).place, state: funded([{ ...xec(X, 5_000n, 1), outIdx: 2 }, { ...tok(X, 5n), outIdx: 3 }, xec(F, 9_000n, 2)]) };
+        expect(await barToken(chain, [a, c])).toMatchObject({ amount: '10' });
+        expect(calls.spent).toBe(2);
+        // The giver's own gift, then a stranger's later XEC: proved at B, the same coins with the stranger's XEC beside
+        // them are checked again, and are no longer the giver's.
+        forgetBarTokens();
+        const g = fakeChain({ [G]: from(GIVER), [S]: from(STRANGER) }, { [ID]: { name: 'Cafe', ticker: 'CAFE', decimals: 0 } });
+        const b = { place: plainGift(newSecret()).place, state: funded([xec(G, 5_000n, 1), tok(G, 10n)]) };
+        const d = { place: plainGift(newSecret()).place, state: funded([{ ...xec(G, 5_000n, 1), outIdx: 2 }, { ...tok(G, 5n), outIdx: 3 }, xec(S, 1_000n, 2)]) };
+        expect(await barToken(g.chain, [b, d])).toMatchObject({ amount: '10' });
+        expect(g.calls.spent).toBe(2);
+    });
+    it('a transaction with two tokens, one of them proved: the other still goes through the whole check', async () => {
+        const ID2 = '0c'.repeat(32);
+        const { chain, calls } = fakeChain({ [G]: from(GIVER) }, { [ID2]: { name: 'Tea', ticker: 'TEA', decimals: 0 } });
+        const ok = new Map([[`${G}|${ID}`, new Set([G])]]);
+        const other: Coin = { txid: G, outIdx: 2, sats: 546n, token: true, tokenInfo: { tokenId: ID2, kind: 'alp', atoms: 4n, baton: false }, final: true };
+        const part = { place: plainGift(newSecret()).place, state: funded([xec(G, 5_000n), tok(G, 10n), other]) };
+        // The unproved one is the first held (by id, at the same age): `giftTokens` decides, and names it.
+        expect(await barToken(chain, [part], ok)).toMatchObject({ tokenId: ID2, amount: '4' });
+        expect(calls.spent).toBe(1);
+    });
+    it('no read is begun once the answer is not wanted: past the time, or when `live` says so', async () => {
+        vi.useFakeTimers();
+        let spent = 0;
+        const slow = {
+            detail: async () => from(GIVER),
+            everSpent: () => {
+                spent++;
+                return new Promise(res => setTimeout(() => res(false), 1000));
+            },
+            tokenMeta: async () => null,
+        } as unknown as Chain;
+        // Every gift funded apart: nothing proved at one is a fact at another.
+        const parts = Array.from({ length: 30 }, (_, i) => {
+            const id = (i + 16).toString(16).padStart(2, '0').repeat(32);
+            return { place: plainGift(newSecret()).place, state: funded([xec(id, 5_000n), tok(id, 1n)]) };
+        });
+        let got: unknown = 'pending';
+        void barToken(slow, parts).then(x => (got = x));
+        await vi.advanceTimersByTimeAsync(STAGE1_MS + 1);
+        expect(got).toBeUndefined();
+        const at = spent;
+        expect(at).toBeLessThanOrEqual(5);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(spent).toBe(at);
+        forgetBarTokens();
+        let wanted = true;
+        spent = 0;
+        void barToken(slow, parts, new Map(), () => wanted);
+        await vi.advanceTimersByTimeAsync(1500);
+        wanted = false;
+        const now = spent;
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(spent).toBe(now);
     });
 });
 
@@ -213,6 +312,89 @@ describe('the feed and its token line', () => {
         await flush(20);
         await until(() => tray(other.bar.el).hidden);
         other.destroy();
+    });
+    it('a count made while the look is under way asks nothing; the look\'s own count does, and its line stays', async () => {
+        const f = fakeChain({ [G]: from(GIVER) }, meta);
+        const feed = barFeed(f.chain, shownLink({ many: true }));
+        const places = Array.from({ length: 3 }, () => plainGift(newSecret()).place);
+        const st = (i: number): PackageState => funded([{ ...xec(G, 5_000n), outIdx: 2 * i }, { ...tok(G, 10n), outIdx: 2 * i + 1 }]);
+        feed.give(places, [st(0), null, null], undefined, true);
+        await flush(20);
+        // Never one gift's sum as the link's.
+        expect(f.calls.spent).toBe(0);
+        expect(tray(feed.bar.el).textContent).not.toContain('CAFE');
+        feed.give(places, [st(0), st(1), st(2)]);
+        await until(() => tray(feed.bar.el).textContent!.includes('30 CAFE'));
+        feed.give(places, [st(0), st(1), st(2)]);
+        await flush(20);
+        expect(tray(feed.bar.el).textContent).toContain('30 CAFE');
+        expect(f.calls.spent).toBe(1);
+        feed.destroy();
+    });
+    it('a stage 1 not done in time is asked again by the next read, and its line then shows', async () => {
+        vi.useFakeTimers();
+        const f = fakeChain({ [G]: from(GIVER) }, meta);
+        f.hold.add(G);
+        const feed = barFeed(f.chain, shownLink());
+        const s = funded([xec(G, 5_000n), tok(G, 10n)]);
+        feed.give([place], [s]);
+        await vi.advanceTimersByTimeAsync(STAGE1_MS + 1);
+        expect(tray(feed.bar.el).hidden).toBe(true);
+        f.release(G);
+        await vi.advanceTimersByTimeAsync(10);
+        // The same read again: the answer that came late is used, not read anew.
+        feed.give([place], [s]);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(tray(feed.bar.el).textContent).toContain('10 CAFE');
+        expect(f.calls.detail).toBe(1);
+        feed.destroy();
+    });
+    it('not answered (late, or the node could not say): asked once more a little later on a quiet page, without its room meanwhile', async () => {
+        vi.useFakeTimers();
+        let known = false;
+        let spent = 0;
+        const chain = {
+            detail: async (id: string) => (known && id === G ? from(GIVER) : null),
+            everSpent: async () => (spent++, false),
+            tokenMeta: async () => ({ name: 'Cafe', ticker: 'CAFE', decimals: 0 }),
+        } as unknown as Chain;
+        const feed = barFeed(chain, shownLink());
+        feed.give([place], [funded([xec(G, 5_000n), tok(G, 10n)])]);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(tray(feed.bar.el).hidden).toBe(true);
+        expect(spent).toBe(1);
+        known = true;
+        await vi.advanceTimersByTimeAsync(RETRY_MS);
+        expect(tray(feed.bar.el).textContent).toContain('10 CAFE');
+        expect(spent).toBe(2);
+        feed.destroy();
+        // Once only: a node that never knows it is not asked again and again.
+        forgetBarTokens();
+        known = false;
+        spent = 0;
+        const quiet = barFeed(chain, shownLink());
+        quiet.give([place], [funded([{ ...xec(G, 5_000n), outIdx: 7 }, tok(G, 10n)])]);
+        await vi.advanceTimersByTimeAsync(10 * RETRY_MS);
+        expect(spent).toBe(2);
+        expect(tray(quiet.bar.el).hidden).toBe(true);
+        quiet.destroy();
+    });
+    it('a feed destroyed, or asked anew, begins no further read for the old ask', async () => {
+        const ids = [0, 1, 2, 3, 4].map(i => (i + 16).toString(16).padStart(2, '0').repeat(32));
+        const f = fakeChain(Object.fromEntries(ids.map(id => [id, from(GIVER)])), meta);
+        let spent = 0;
+        let go: (() => void) | null = null;
+        const chain = { ...(f.chain as object), everSpent: () => ((spent++), new Promise<boolean>(res => (go = () => res(false)))) } as unknown as Chain;
+        const places = Array.from({ length: 5 }, () => plainGift(newSecret()).place);
+        const states = ids.map(id => funded([xec(id, 5_000n), tok(id, 1n)]));
+        const feed = barFeed(chain, shownLink({ many: true }));
+        feed.give(places, states);
+        await flush(10);
+        expect(spent).toBe(1);
+        feed.destroy();
+        go!();
+        await flush(20);
+        expect(spent).toBe(1);
     });
     it('a screen that is gone paints nothing when stage 1 comes back', async () => {
         const f = fakeChain({ [G]: from(GIVER) }, meta);
@@ -266,6 +448,57 @@ describe('the fit, after layout', () => {
         expect(bar.el.style.getPropertyValue('--motif-left')).toBe('');
         bar.destroy();
         bar.el.remove();
+    });
+    it('the token\'s text cut short makes the list\'s button an icon: its text is measured, not its row (which never overflows)', async () => {
+        const bar = statusBar();
+        document.body.append(bar.el);
+        layout(bar, { box: rect(0, 390), wordsRight: 200 });
+        const tk = { tokenId: ID, nft: false, amount: '500', label: 'CAFE', short: 'a1a1a1…a1a1a1' };
+        const rows = [0, 1, 2].map(i => ({ address: `ecash:q${i}`, st: 'there' as const, sats: null }));
+        bar.set({ g: 'left', k: 3, n: 3, list: rows, token: tk });
+        const text = bar.el.querySelector<HTMLElement>('.sbar-tray-text')!;
+        // As measured at 390 px: 203 px of text in 177 beside the word, room enough beside the icon.
+        Object.defineProperty(text, 'scrollWidth', { get: () => 203 });
+        Object.defineProperty(text, 'clientWidth', { get: () => (bar.el.dataset.more === 'icon' ? 220 : 177) });
+        await settle();
+        expect(bar.el.dataset.more).toBe('icon');
+        expect(bar.el.dataset.fit).toBe('a');
+        bar.destroy();
+        bar.el.remove();
+    });
+    it('with no list button and no gate, a cut token text leaves the fit as it is: no smaller fit gives it room', async () => {
+        const bar = statusBar();
+        document.body.append(bar.el);
+        layout(bar, { box: rect(0, 390), wordsRight: 200 });
+        bar.set({ g: 'there', line2: true, amount: 5_000n, token: { tokenId: ID, nft: false, amount: '500', label: 'CAFE', short: 'a1a1a1…a1a1a1' } });
+        const text = bar.el.querySelector<HTMLElement>('.sbar-tray-text')!;
+        Object.defineProperty(text, 'scrollWidth', { get: () => 203 });
+        Object.defineProperty(text, 'clientWidth', { get: () => 177 });
+        await settle();
+        expect(bar.el.dataset.fit).toBe('a');
+        bar.destroy();
+        bar.el.remove();
+    });
+    it('the token\'s picture is fetched once for its id: not again after the line was away, and once more only when it gets its name', () => {
+        let asked = 0;
+        setTokenIconSource(id => (asked++, `data:image/png;base64,${id.slice(0, 4)}`));
+        try {
+            const bar = statusBar();
+            const tk = { tokenId: ID, nft: false, amount: '10', label: null, short: 'a1a1a1…a1a1a1' };
+            // By its id alone: no picture.
+            bar.set({ g: 'there', token: tk });
+            expect(asked).toBe(0);
+            bar.set({ g: 'there', token: { ...tk, label: 'CAFE' } });
+            expect(asked).toBe(1);
+            bar.set({ g: 'there', token: null, tokenRoom: true });
+            bar.set({ g: 'there', token: null });
+            bar.set({ g: 'there', token: { ...tk, label: 'CAFE' } });
+            expect(asked).toBe(1);
+            expect(bar.el.querySelectorAll('.sbar-slot img')).toHaveLength(1);
+            bar.destroy();
+        } finally {
+            setTokenIconSource(id => `${TOKEN_ICON_HOST}/64/${id}.png`);
+        }
     });
     it('a bar with no size (hidden, or off the page) is not fitted; fitted again once it is in its new place', async () => {
         const bar = statusBar();

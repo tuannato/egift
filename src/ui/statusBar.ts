@@ -250,8 +250,9 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     const setTray = (tk: BarToken | null | undefined, room: boolean): void => {
         tray.hidden = !tk && !room;
         tray.dataset.wait = !tk && room ? 'yes' : 'no';
+        // The picture stays in its slot while the line is away (hidden, or kept unseen): the same token coming back
+        // is not fetched again.
         if (!tk) {
-            iconFor = '';
             tray.replaceChildren(slot);
             return;
         }
@@ -264,8 +265,10 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         }
         slot.dataset.kind = tk.nft ? 'nft' : 'token';
         // The picture is asked for only where the token is shown by name: a stranger's name never fetches one.
-        if (iconFor !== tk.tokenId) {
-            iconFor = tk.tokenId;
+        // Keyed on the id and whether it is named: a token first shown by its id alone gets its picture once named.
+        const key = `${tk.tokenId}|${tk.label !== null}`;
+        if (iconFor !== key) {
+            iconFor = key;
             slot.dataset.ready = 'no';
             for (const old of slot.querySelectorAll('img')) old.remove();
             const img = tk.label === null ? null : tokenIcon(tk.tokenId, 16);
@@ -534,7 +537,11 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
             const over = !l2.hidden && fig.textContent !== '' && unit.getBoundingClientRect().right > zr.right + 0.5;
             // More than one line of words (a line is 15 px at 1.3), beside the gate.
             const wrapped = !gate.hidden && words.getBoundingClientRect().height > 26;
-            const tight = !tray.hidden && tray.scrollWidth > tray.clientWidth + 1;
+            // The token's text is what is cut short (with an ellipsis), never its row: the row is as wide as it is given.
+            // Counted only where a smaller fit gives it room (the list's button as an icon, the gate stacked); else
+            // the XEC line would lose its words while the token stays as cut.
+            const text = tray.hidden || (!withMore && gate.hidden) ? null : tray.querySelector('.sbar-tray-text');
+            const tight = text !== null && text.scrollWidth > text.clientWidth + 1;
             // Beside the list's button the state stays on one line.
             const squeezed = withMore && words.getBoundingClientRect().height > 26;
             return over || wrapped || tight || squeezed;
