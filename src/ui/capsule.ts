@@ -25,20 +25,6 @@ export interface Capsule {
 /** How tall the capsule is when stepped down to a strip. */
 const PEEK_PX = 76;
 
-/** The least room the capsule leaves under the top bar's buttons: it never rises under them. */
-const BAR_GAP = 8;
-/**
- * On a gift's own screens (the gift, its riddle), the least room the capsule leaves above itself under the top
- * bar, so that the middle of the wrapper always shows (owner, 2026-12-05). What does not fit scrolls inside.
- */
-const SHOWN_MIN = 120;
-/** ... and on a short screen no more than this share of it, so the capsule keeps room to be used. */
-const SHOWN_SHARE = 0.2;
-/** Less hidden than this under the visible page is a rounding or a zoom, not a keyboard (keyboards take 200 px or more). */
-const KEYBOARD_MIN = 80;
-/** The screens where the wrapper's middle must always show above the capsule. */
-const GIFT_KINDS: ReadonlySet<string> = new Set(['package', 'locked']);
-
 /** The fade at the capsule's foot: an element counts as in view when it stands clear of it. */
 const FIT_CLEAR = 28;
 /** The room left under an element the capsule had to rise for: the fade and a little air, so that what follows shows its edge. */
@@ -111,26 +97,10 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         if (held || !fitTo || !inner.contains(fitTo)) return null;
         return fitTo.getBoundingClientRect().bottom - inner.getBoundingClientRect().top;
     };
-    /** Where the top bar's buttons end, measured: an app's own browser can put them well below the screen's top. */
-    const barBottom = (): number => {
-        const bar = document.querySelector('.topbar');
-        return bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
-    };
-    /** A height kept clear of the top bar's buttons, and on a gift's screens clear of the wrapper's middle. */
-    const capped = (want: number): number => {
-        const foot = el.isConnected ? el.getBoundingClientRect().bottom : 0;
-        if (foot <= 0) return want;
-        // With the keyboard up the wrapper is mostly hidden anyway: the answer being typed comes first.
-        const vv = window.visualViewport;
-        const typing = vv !== undefined && vv !== null && (window.innerHeight || vv.height) - vv.height - vv.offsetTop > KEYBOARD_MIN;
-        const shown = !typing && kind !== undefined && GIFT_KINDS.has(kind) ? Math.min(SHOWN_MIN, Math.round(room().vh * SHOWN_SHARE)) : BAR_GAP;
-        const ceiling = foot - barBottom() - shown;
-        return Math.max(Math.min(want, ceiling), Math.min(want, PEEK_PX * 2));
-    };
     const limit = (chrome: number): number => {
         const { vh, wide } = room();
         if (wide) return vh * 0.86;
-        return capped(tall ? vh * 0.9 : fitLimit(fitNeed(), chrome, vh * 0.6, vh * 0.9));
+        return tall ? vh * 0.9 : fitLimit(fitNeed(), chrome, vh * 0.6, vh * 0.9);
     };
 
     function measure(): void {
@@ -138,7 +108,6 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         // The room the gift stands in is the page's real height, measured: an app's own browser (a sheet over
         // a post, say) can report a `100svh` taller than what it shows, which would put the gift behind the capsule.
         if (window.innerHeight > 0) root.style.setProperty('--room', `${window.innerHeight}px`);
-        root.style.setProperty('--bar-b', `${Math.round(barBottom())}px`);
         if (low) {
             // A strip: one line of what the card holds, and the way back to all of it.
             if (grab.isConnected) grab.remove();
@@ -155,9 +124,7 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         // Something to scroll, or lifted: the grabber shows so the limit can be changed.
         // On a wide screen the capsule has one limit only, so there is nothing for a grabber to change.
         const { vh, wide } = room();
-        // ... and only when lifting would show more: under a low top bar the capsule may have no room to rise.
-        const rest = capped(vh * 0.6);
-        const overflow = !wide && content + chrome > rest + 1 && capped(vh * 0.9) > rest + 1;
+        const overflow = !wide && content + chrome > vh * 0.6 + 1;
         if (grab.isConnected !== overflow) {
             if (overflow) el.insertBefore(grab, scroller);
             else grab.remove();
@@ -182,7 +149,7 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     grab.addEventListener('click', () => {
         // One rule for the grabber: a capsule standing above its resting height comes down, one at rest goes up.
         // So a capsule that rose for an element comes down at the first press; and it does not rise for it again.
-        const risen = !tall && limit(grab.offsetHeight) > capped(room().vh * 0.6) + 1;
+        const risen = !tall && limit(grab.offsetHeight) > room().vh * 0.6 + 1;
         held = true;
         if (!risen) tall = !tall;
         el.classList.toggle('is-tall', tall);
@@ -254,10 +221,6 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     el.addEventListener('click', onLift, true);
     el.addEventListener('keydown', onKey, true);
 
-    // The foot slides (above a keyboard that opens or closes): measure again once it has arrived, as the limit hangs on it.
-    el.addEventListener('transitionend', e => {
-        if (e.target === el && e.propertyName === 'bottom') schedule();
-    });
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
     ro?.observe(inner);
     const onViewport = (): void => {

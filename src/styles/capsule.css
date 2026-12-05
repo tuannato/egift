@@ -522,8 +522,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
        small enough that the opened gift stands whole in the room left above it instead of behind the glass. */
     --art-w: max(64vw, min(112vw, calc(var(--room, 100svh) * 0.84 * var(--ar)), calc((var(--room, 100svh) - var(--cap-h) - var(--kb) - 96px) * 1.45 * var(--ar))));
     --plate-x: calc((100vw - var(--art-w)) / 2);
-    /* The focus stands in the middle between the top bar's buttons (`--bar-b`, measured) and the capsule. */
-    --plate-y: calc((var(--bar-b, 60px) + var(--room, 100svh) - var(--cap-h) - var(--kb)) / 2 - var(--focus-y, 0.5) * var(--art-w) / var(--ar));
+    --plate-y: calc(30px + (var(--room, 100svh) - var(--cap-h) - var(--kb)) / 2 - var(--focus-y, 0.5) * var(--art-w) / var(--ar));
     margin: 0 0 0 var(--plate-x); transform: translateY(var(--plate-y));
     transition: width 640ms var(--spring), margin 640ms var(--spring), transform 640ms var(--spring);
 }
