@@ -282,6 +282,21 @@ describe('the capsule and the slide', () => {
         expect(capsuleHeight(-5, -5, 500)).toBe(0);
     });
 
+    it("the capsule tells the page its real height, so the gift stands clear of it in an app's own browser", async () => {
+        const was = window.innerHeight;
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 612 });
+        try {
+            const cap = makeCapsule([document.createElement('p')]);
+            document.body.append(cap.el);
+            await new Promise(r => setTimeout(r, 40));
+            expect(document.documentElement.style.getPropertyValue('--room')).toBe('612px');
+            cap.destroy();
+            cap.el.remove();
+        } finally {
+            Object.defineProperty(window, 'innerHeight', { configurable: true, value: was });
+        }
+    });
+
     it('the slide measures the drag within its track', () => {
         expect(slideProgress(0, 200)).toBe(0);
         expect(slideProgress(100, 200)).toBe(0.5);

@@ -77,10 +77,10 @@ body > .footer, .shell > .footer { display: none; }
 .layout { display: block; min-height: 0; }
 .layout-plate { position: fixed; inset: 0; z-index: 0; margin: 0; height: auto; display: block; }
 .plate {
-    --art-w: min(100vw, calc(80svh * var(--ar)));
+    --art-w: min(100vw, calc(var(--room, 100svh) * 0.8 * var(--ar)));
     position: relative; width: var(--art-w); min-width: 0; margin: 0 auto;
     /* The gift stands in the room the capsule leaves; when the capsule grows, it moves up. */
-    transform: translateY(max(0px, calc((100svh - var(--cap-h) - var(--kb) - var(--art-w) / var(--ar)) / 2)));
+    transform: translateY(max(0px, calc((var(--room, 100svh) - var(--cap-h) - var(--kb) - var(--art-w) / var(--ar)) / 2)));
     transition: transform 620ms var(--spring);
 }
 .plate-frame {
@@ -520,11 +520,16 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .plate {
     /* Never wider than the screen allows, never taller than the screen, and — once the capsule has grown tall —
        small enough that the opened gift stands whole in the room left above it instead of behind the glass. */
-    --art-w: max(64vw, min(112vw, calc(84svh * var(--ar)), calc((100svh - var(--cap-h) - var(--kb) - 96px) * 1.45 * var(--ar))));
+    --art-w: max(64vw, min(112vw, calc(var(--room, 100svh) * 0.84 * var(--ar)), calc((var(--room, 100svh) - var(--cap-h) - var(--kb) - 96px) * 1.45 * var(--ar))));
     --plate-x: calc((100vw - var(--art-w)) / 2);
-    --plate-y: calc(30px + (100svh - var(--cap-h) - var(--kb)) / 2 - var(--focus-y, 0.5) * var(--art-w) / var(--ar));
+    --plate-y: calc(30px + (var(--room, 100svh) - var(--cap-h) - var(--kb)) / 2 - var(--focus-y, 0.5) * var(--art-w) / var(--ar));
     margin: 0 0 0 var(--plate-x); transform: translateY(var(--plate-y));
     transition: width 640ms var(--spring), margin 640ms var(--spring), transform 640ms var(--spring);
+}
+/* On the receiver's screen the gift keeps its size whatever the capsule's height: it only moves, so that its focus
+   stays in the room above the capsule (owner, 2026-12-05). Its top may leave the screen; its middle never hides. */
+@media (max-width: 959px) {
+    :is(.layout--package, .layout--locked) .plate { --art-w: min(112vw, calc(var(--room, 100svh) * 0.84 * var(--ar))); }
 }
 @media (prefers-reduced-motion: reduce) { .plate { transition: none; } }
 /* The scene has no edges: it fades in at the top as it fades out at the bottom. */

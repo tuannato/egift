@@ -105,6 +105,9 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
 
     function measure(): void {
         raf = 0;
+        // The room the gift stands in is the page's real height, measured: an app's own browser (a sheet over
+        // a post, say) can report a `100svh` taller than what it shows, which would put the gift behind the capsule.
+        if (window.innerHeight > 0) root.style.setProperty('--room', `${window.innerHeight}px`);
         if (low) {
             // A strip: one line of what the card holds, and the way back to all of it.
             if (grab.isConnected) grab.remove();
