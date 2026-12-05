@@ -10,7 +10,7 @@ vi.mock('../core', async orig => {
     return { ...real, newSecret: vi.fn(real.newSecret), shuffled: vi.fn(real.shuffled) };
 });
 
-import { FLOOR_SATS, batchFundLinks, decodeFragment, formatXec, newSecret, parseXec, riddleRoot, shuffled, takeFeeEstimate } from '../core';
+import { FIRST_WRAPPER, FLOOR_SATS, batchFundLinks, decodeFragment, formatXec, newSecret, parseXec, riddleRoot, shuffled, takeFeeEstimate } from '../core';
 import { SAFETY_KEYS, setLang, t } from '../i18n';
 import { resetCreate } from './screens/create';
 import { WRAPPERS, inLang, offerOf, setOfferForDev } from '../wrappers';
@@ -185,13 +185,13 @@ describe('the wrapper picker folded into one line', () => {
 
     it('the line follows the choice however it is made: a stage arrow while folded, a case, the arrow keys; and says a price', async () => {
         const maker = plainGift(new Uint8Array(16).fill(9));
-        const start = WRAPPERS.findIndex(w => w.id === 'signal');
+        const start = WRAPPERS.findIndex(w => w.id === FIRST_WRAPPER);
         const next = WRAPPERS[(start + 1) % WRAPPERS.length]!;
         const after = WRAPPERS[(start + 2) % WRAPPERS.length]!;
         setOfferForDev(next.id, { sats: 50_000n, payTo: maker.address });
         app = boot();
         await flush();
-        expect(draft.wrapper).toBe('signal');
+        expect(draft.wrapper).toBe(FIRST_WRAPPER);
         // Folded: the stage's arrow changes the wrapper, and the line says which, with its picture and its price.
         $<HTMLButtonElement>('.car-next').click();
         expect(draft.wrapper).toBe(next.id);

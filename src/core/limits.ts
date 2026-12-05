@@ -45,6 +45,13 @@ export const RIDDLE_ROUNDS = 600_000;
 export const DEFAULT_WRAPPER = 'signal';
 
 /**
+ * The wrapper a new gift starts in, until the giver picks another. Unlike `DEFAULT_WRAPPER` it may change:
+ * it touches only gifts not made yet, never a link already sent. Always free (`prices.test.ts`).
+ * `wafer` from 2026-12-05 (owner).
+ */
+export const FIRST_WRAPPER = 'wafer';
+
+/**
  * Most inputs one sweep spends. 600 P2PKH inputs is about 85 kB; the node
  * refuses to relay a transaction over 100 kB, so a bigger sweep could never
  * arrive. Coins beyond this wait for another round (`Sweep.leftCoins`).

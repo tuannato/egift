@@ -2,6 +2,8 @@
 
 /** Per wrapper: the trim in dB that brings its tune to the standard, and the signature of the tune it was measured on. */
 export const TUNE_LEVEL: Readonly<Record<string, { readonly trim: number; readonly sig: string }>> = {
+    "wafer": { trim: -1.7, sig: "a2516675" },
+    "bauhaus": { trim: 2.6, sig: "9e769be4" },
     "lixi": { trim: 5, sig: "0be58c01" },
     "mecha": { trim: -2.4, sig: "de786233" },
     "signal": { trim: -5.2, sig: "581f3870" },

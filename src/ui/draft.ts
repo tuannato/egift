@@ -1,4 +1,4 @@
-import { DEFAULT_WRAPPER } from '../core/limits';
+import { DEFAULT_WRAPPER, FIRST_WRAPPER } from '../core/limits';
 import { SHELF as WRAPPERS } from '../wrappers/shelf';
 import { coversFee, oneLinkPref, showAmountPref } from './prefs';
 
@@ -48,5 +48,5 @@ export function chooseWrapper(id: string): void {
     draft.wrapper = id;
 }
 export function chosenWrapper(): string {
-    return draft.wrapper && WRAPPERS.some(w => w.id === draft.wrapper) ? draft.wrapper : (WRAPPERS.some(w => w.id === DEFAULT_WRAPPER) ? DEFAULT_WRAPPER : (WRAPPERS[0]?.id ?? DEFAULT_WRAPPER));
+    return draft.wrapper && WRAPPERS.some(w => w.id === draft.wrapper) ? draft.wrapper : (WRAPPERS.some(w => w.id === FIRST_WRAPPER) ? FIRST_WRAPPER : (WRAPPERS[0]?.id ?? DEFAULT_WRAPPER));
 }

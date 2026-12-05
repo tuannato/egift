@@ -28,7 +28,7 @@ describe('themes', () => {
     });
 
     it('the validator refuses a theme that would hide text', () => {
-        const base = WRAPPERS[0]!;
+        const base = WRAPPERS.find(w => w.id === 'lixi')!;
         const withTheme = (patch: Record<string, unknown>): WrapperDef => ({ ...base, theme: { ...base.theme!, ...patch } }) as unknown as WrapperDef;
         expect(wrapperProblems(withTheme({ ink: '#A01020' })).join(' ')).toMatch(/theme\.ink on theme\.surface/);
         expect(wrapperProblems(withTheme({ accent: '#9A0F1C' })).join(' ')).toMatch(/theme\.accent on theme\.surface/);
@@ -49,7 +49,7 @@ describe('themes', () => {
     });
 
     it('a-wrapper-cannot-sign-as-the-house-or-point-anywhere', () => {
-        const base = WRAPPERS[0]!;
+        const base = WRAPPERS.find(w => w.id === 'lixi')!;
         const bad = (patch: Record<string, unknown>) => wrapperProblems({ ...base, ...patch } as unknown as WrapperDef).join(' ');
         // The built-in wrappers name nobody: the frame signs for them.
         for (const w of WRAPPERS) expect(w.credit, w.id).toBeUndefined();

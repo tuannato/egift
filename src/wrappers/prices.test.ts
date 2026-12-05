@@ -4,9 +4,9 @@
  * file says what the owner decided, and a change here is a decision too.
  */
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WRAPPER, isValidOffer } from '../core';
+import { DEFAULT_WRAPPER, FIRST_WRAPPER, isValidOffer } from '../core';
 import { parseEcashAddress } from '../core/tx';
-import { WRAPPERS, offerOf } from './index';
+import { WRAPPERS, offerOf, wrapperById } from './index';
 
 const PROJECT = 'ecash:qr38yephwnwfv5pp0r6w7hxcp25607keg5uratxner';
 /** In sats: 1 XEC is 100 sats. */
@@ -71,5 +71,11 @@ describe('the price table', () => {
     it('the wrapper an unpaid gift falls back to is free', () => {
         expect(PRICED[DEFAULT_WRAPPER]).toBeUndefined();
         expect(offerOf({ id: DEFAULT_WRAPPER })).toEqual({ kind: 'free' });
+    });
+
+    it('the wrapper a new gift starts in is on the shelf and free', () => {
+        expect(wrapperById(FIRST_WRAPPER)).toBeDefined();
+        expect(PRICED[FIRST_WRAPPER]).toBeUndefined();
+        expect(offerOf({ id: FIRST_WRAPPER })).toEqual({ kind: 'free' });
     });
 });

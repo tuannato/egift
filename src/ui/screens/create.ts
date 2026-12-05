@@ -2,7 +2,7 @@ import { applyTheme } from '../theme';
 import type { WrapperDef } from '../../stage';
 import type { Recipe, RecipeFace } from '../../core';
 import { coversFee, oneLinkPref, setCoversFee, setShowAmountPref, showAmountPref } from '../prefs';
-import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
+import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FIRST_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
 import { WRAPPERS, offerOf, wrapperById, inLang } from '../../wrappers';
 import { thumbUrl } from '../../wrappers/artUrl';
 import { ACCENTS, COLOURWAYS, accentFor, colourwaysOf, dressed } from '../../wrappers/looks';
@@ -89,7 +89,7 @@ const nameOf = (def: { readonly name: Readonly<Record<'vi' | 'en', string>> } | 
 export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const lang = getLang();
     if (!draft.wrapper || !WRAPPERS.some(w => w.id === draft.wrapper)) {
-        draft.wrapper = WRAPPERS.some(w => w.id === DEFAULT_WRAPPER) ? DEFAULT_WRAPPER : (WRAPPERS[0]?.id ?? DEFAULT_WRAPPER);
+        draft.wrapper = WRAPPERS.some(w => w.id === FIRST_WRAPPER) ? FIRST_WRAPPER : (WRAPPERS[0]?.id ?? DEFAULT_WRAPPER);
         draft.recipe = '';
     }
 
@@ -1157,7 +1157,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         try {
             // The key is made here, on the deliberate press, and nowhere earlier.
             const secret = newSecret();
-            const wrapper = draft.wrapper || DEFAULT_WRAPPER;
+            const wrapper = draft.wrapper || FIRST_WRAPPER;
             const text = wish.value.trim();
             const riddle = draft.riddleOn ? question.value.trim() : undefined;
             // The table with one row: one gift, with the name the giver gave it.
@@ -1220,7 +1220,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         try {
             working = true;
             showSubmit();
-            const wrapper = draft.wrapper || DEFAULT_WRAPPER;
+            const wrapper = draft.wrapper || FIRST_WRAPPER;
             const text = wish.value.trim();
             const riddle = draft.riddleOn ? question.value.trim() : undefined;
             const recipe = formatRecipe(parseRecipe(draft.recipe));

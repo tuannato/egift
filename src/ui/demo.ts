@@ -2,7 +2,7 @@
  * Development-only helpers for `?demo`. Every use in the app is guarded by
  * `import.meta.env.DEV`, so none of this reaches a production build.
  */
-import { DEFAULT_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, deriveKey, encodeLink, lockedPlace, parseXec, plainPlace, riddleRoot, stampOpReturnRaw } from '../core';
+import { DEFAULT_WRAPPER, FIRST_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, deriveKey, encodeLink, lockedPlace, parseXec, plainPlace, riddleRoot, stampOpReturnRaw } from '../core';
 import type { DemoChain, PackageKey, Place } from '../core';
 import { LAG_SECONDS, setClockSource } from './timed';
 import { whenValue } from './timedPanel';
@@ -163,7 +163,8 @@ export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created
         return 'package';
     }
     if (params.get('screen') === 'create') {
-        chooseWrapper(wrapper);
+        // With no `wrapper=`, the create step starts where a new gift does.
+        chooseWrapper(params.get('wrapper') ?? FIRST_WRAPPER);
         // The create step keeps of it what this wrapper can wear, in its one spelling.
         draft.recipe = recipe ?? '';
         // `&opens=<minutes>` on the create step: the timed option open, with that time in its field.

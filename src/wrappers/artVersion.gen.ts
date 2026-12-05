@@ -11,6 +11,7 @@ export const ART_VERSION: Readonly<Record<string, string>> = {
     balloons: '33408997',
     basket: 'ff6ca68f',
     bauble: 'a0e39170',
+    bauhaus: '3aa1589b',
     beacon: 'bc2bc383',
     bottle: 'c0df4c55',
     bouquet: 'd3111814',
@@ -69,6 +70,7 @@ export const ART_VERSION: Readonly<Record<string, string>> = {
     terminal: '06bd94ca',
     umbrella: '70a828eb',
     vinyl: '5a73fe9c',
+    wafer: '040a362d',
     wish: '9e2e91ee',
     wreath: '9901d143',
 };
