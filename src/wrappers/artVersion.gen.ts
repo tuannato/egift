@@ -11,7 +11,7 @@ export const ART_VERSION: Readonly<Record<string, string>> = {
     balloons: '33408997',
     basket: 'ff6ca68f',
     bauble: 'a0e39170',
-    bauhaus: '3aa1589b',
+    bauhaus: 'c7d29d12',
     beacon: 'bc2bc383',
     bottle: 'c0df4c55',
     bouquet: 'd3111814',

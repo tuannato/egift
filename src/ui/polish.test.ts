@@ -60,14 +60,14 @@ describe('small things said or put right', () => {
         (app.root.querySelector('#f-confirm') as HTMLInputElement).click();
         submit();
         const step = app.root.querySelector('.confirm-step') as HTMLElement;
-        expect(step.textContent).toContain(t('create.confirm.body', { amount: formatXec(88800n + takeFeeEstimate(), 'en'), wrapper: 'Bauhaus' }));
+        expect(step.textContent).toContain(t('create.confirm.body', { amount: formatXec(88800n + takeFeeEstimate(), 'en'), wrapper: 'eCash' }));
         expect(step.textContent).toContain(feeLine);
         // Without the fee covered the figure is the one typed, and nothing is said of a fee.
         buttonByText(step, t('create.confirm.cancel')).click();
         cover.click();
         submit();
         const plain = app.root.querySelector('.confirm-step') as HTMLElement;
-        expect(plain.textContent).toContain(t('create.confirm.body', { amount: '888', wrapper: 'Bauhaus' }));
+        expect(plain.textContent).toContain(t('create.confirm.body', { amount: '888', wrapper: 'eCash' }));
         expect(plain.textContent).not.toContain(feeLine);
     });
 

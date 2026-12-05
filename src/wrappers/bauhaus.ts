@@ -35,7 +35,7 @@ const open: Step[] = [
 
 export const bauhaus: WrapperDef = {
     id: 'bauhaus',
-    name: { vi: 'Bauhaus', en: 'Bauhaus' },
+    name: { vi: 'eCash', en: 'eCash' },
     ambient: ['#E5307E', '#0074C2', '#F2EDE3'],
     blurb: {
         vi: 'Bản in riso kiểu Bauhaus. Hình tròn, tam giác, đường chéo đứng rời rồi khớp lại trong tích tắc, nâng dấu hiệu lên đĩa trắng.',

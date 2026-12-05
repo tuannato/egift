@@ -9,6 +9,20 @@ describe('validator', () => {
         expect(wrapperProblems(lixi)).toEqual([]);
     });
 
+    it("only the house's eCash wrapper may carry the name, and only that exact name", () => {
+        const named = (id: string, en: string, vi = en): string => {
+            const d = clone();
+            d.id = id;
+            d.name = { vi, en };
+            return wrapperProblems(d).join(' ');
+        };
+        expect(named('bauhaus', 'eCash')).not.toMatch(/reserved/);
+        expect(named('lixi', 'eCash')).toMatch(/reserved/);
+        expect(named('bauhaus', 'eCash Pro')).toMatch(/reserved/);
+        expect(named('bauhaus', 'ECASH')).toMatch(/reserved/);
+        expect(named('bauhaus', 'eCash', 'eCash chính thức')).toMatch(/reserved/);
+    });
+
     it('a-wrapper-is-data-and-carries-no-script', () => {
         const bad = (mutate: (d: any) => void): string[] => {
             const d = clone();

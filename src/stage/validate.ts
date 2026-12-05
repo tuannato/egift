@@ -133,6 +133,12 @@ function nameText(v: unknown, what: string, p: string[]): void {
     }
 }
 
+/**
+ * The house's own wrapper named after eCash (owner, 2026-12-05): only this id, only this exact name. Every other
+ * name, and this name on any other id, still meets the reserved list below.
+ */
+const HOUSE_NAMED = { id: 'bauhaus', name: 'eCash' } as const;
+
 /** Names nobody but the house may sign with, compared without case, accents, spaces or punctuation. */
 const RESERVED = ['egift', 'egiftcash', 'gift', 'ecash', 'cashtab', 'bitcoinabc', 'stall', 'stallcash', 'agora', 'paybutton', 'chronik', 'avalanche', 'official', 'chinhthuc', 'support', 'hotro', 'admin'];
 /** Something that reads as a place to go or a person to write to. */
@@ -275,8 +281,10 @@ function problemsOf(def: unknown, p: string[]): void {
         p.push('The wrapper name must be an object with "vi" and "en".');
     } else {
         const n = props(w.name, ['vi', 'en'], 'The wrapper name', p);
-        nameText(n.vi, 'name.vi', p);
-        nameText(n.en, 'name.en', p);
+        // The house's own eCash wrapper is the one wrapper that may carry the name: that exact name, on that id.
+        const house = w.id === HOUSE_NAMED.id;
+        if (!(house && n.vi === HOUSE_NAMED.name)) nameText(n.vi, 'name.vi', p);
+        if (!(house && n.en === HOUSE_NAMED.name)) nameText(n.en, 'name.en', p);
     }
 
     if (w.credit !== undefined) nameText(w.credit, 'credit', p);

@@ -137,6 +137,15 @@
 .home-spec dd { margin: 0; font: 600 14px / 1.3 var(--text); color: var(--ink); }
 .home-sws { display: flex; gap: 6px; }
 .home-sw { width: 22px; height: 22px; border-radius: min(6px, var(--r-field)); background: var(--sw); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* The shop's counter is less see-through than the glass elsewhere, so the doors behind it never muddy its words
+   (owner, 2026-12-05). Lacquer and plate keep their own backgrounds; wire's glass thickens with it. */
+.capsule.capsule--home.layout-body {
+    --glass: color-mix(in srgb, var(--surface) 84%, transparent);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 80%, rgba(120, 120, 130, 0.22)), var(--glass) 46%, color-mix(in srgb, var(--surface) 94%, rgba(0, 0, 0, 0.6)));
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .capsule.capsule--home.layout-body { background: var(--surface); }
+}
 /* The shop's counter stays low: the footer's three lines are on the "what it is" page instead. */
 .capsule--home .cap-inner > .footer { display: none; }
 .home-small { font: 400 10.5px / 1.6 var(--mono); letter-spacing: 0.02em; color: var(--mute); padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; }
