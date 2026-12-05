@@ -53,7 +53,7 @@ describe('the confirmation before creating', () => {
         expect(newSecret).not.toHaveBeenCalled();
         expect(getMade()).toBeNull();
         // The amount is restated before anything is made.
-        expect(app.root.textContent).toContain(t('create.confirm.body', { amount: '1,000,000', wrapper: 'Wafer' }));
+        expect(app.root.textContent).toContain(t('create.confirm.body', { amount: '1,000,000', wrapper: 'Bauhaus' }));
         const hold = buttonByText(app.root, t('create.confirm.hold'));
         down(hold);
         vi.advanceTimersByTime(1300);

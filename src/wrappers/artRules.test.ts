@@ -9,7 +9,8 @@ import { WRAPPERS, LOCK_WRAPPER } from './index';
  * with what they cost on 16 November 2026: each may get lighter and may never get heavier, and nothing may be
  * added to the list.
  */
-const RULES = { filtered: 0, blended: 0, kB: 150, colours: 12, area: 5 } as const;
+// kB was 150 until 2026-12-05, when the owner set 200 as the standard for every wrapper.
+const RULES = { filtered: 0, blended: 0, kB: 200, colours: 12, area: 5 } as const;
 
 /** Wrappers older than the rules: files with a filter, uses of a blend mode, kB of art, summed layer area in canvases. */
 const BEFORE: Readonly<Record<string, { filtered: number; blended: number; kB: number; area: number }>> = {
@@ -70,7 +71,7 @@ describe('what a wrapper\'s art may cost', () => {
         }
     });
 
-    it('every other wrapper keeps to the rules: no filter, no blend mode, 150 kB, 12 colours, layers of 5 canvases in all', () => {
+    it('every other wrapper keeps to the rules: no filter, no blend mode, 200 kB, 12 colours, layers of 5 canvases in all', () => {
         const fresh = [...WRAPPERS, LOCK_WRAPPER].filter(w => !Object.prototype.hasOwnProperty.call(BEFORE, w.id));
         expect(fresh.map(w => w.id)).toEqual(expect.arrayContaining(['vinyl', 'bottle', 'seeds', 'crane', 'cradle', 'orbit']));
         for (const w of fresh) {

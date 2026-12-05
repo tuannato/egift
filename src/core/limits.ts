@@ -47,9 +47,9 @@ export const DEFAULT_WRAPPER = 'signal';
 /**
  * The wrapper a new gift starts in, until the giver picks another. Unlike `DEFAULT_WRAPPER` it may change:
  * it touches only gifts not made yet, never a link already sent. Always free (`prices.test.ts`).
- * `wafer` from 2026-12-05 (owner).
+ * `wafer`, then `bauhaus`, both from 2026-12-05 (owner).
  */
-export const FIRST_WRAPPER = 'wafer';
+export const FIRST_WRAPPER = 'bauhaus';
 
 /**
  * Most inputs one sweep spends. 600 P2PKH inputs is about 85 kB; the node
