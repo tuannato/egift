@@ -258,7 +258,7 @@ export const es: Record<keyof typeof vi, string> = {
     'timed.around': "Se abre hacia {time} (normalmente entre {from} y {to}).",
     'timed.certain': "Con certeza, no antes de {time}.",
     'timed.certain.you': "Con certeza, nadie puede llevárselo antes de {time}, tú tampoco.",
-    'timed.blocks': "Por bloques: hacia el bloque {at} (ahora el bloque {now}).",
+    'timed.blocks': "Por bloques: hacia el bloque {at} (ahora el bloque {now}, faltan unos {n}).",
     'timed.blocks.after': "Ahora el bloque {now}; hace falta llegar al bloque {at}, más o menos.",
     'timed.opens': "Se abre hacia {time}",
     'pkg.timed.title': "Este regalo se abre a una hora fijada",

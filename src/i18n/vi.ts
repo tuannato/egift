@@ -256,7 +256,7 @@ export const vi = {
     'timed.around': "Mở quanh {time} (thường trong khoảng {from} đến {to}).",
     'timed.certain': "Chắc chắn không trước {time}.",
     'timed.certain.you': "Chắc chắn không ai mang về được trước {time}, kể cả bạn.",
-    'timed.blocks': "Theo khối: quanh khối {at} (hiện là khối {now}).",
+    'timed.blocks': "Theo khối: quanh khối {at} (hiện là khối {now}, còn chừng {n} khối).",
     'timed.blocks.after': "Khối hiện tại {now}; cần tới khoảng khối {at}.",
     'timed.opens': "Mở quanh {time}",
     'pkg.timed.title': "Quà này hẹn giờ mở",

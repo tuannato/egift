@@ -258,7 +258,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'timed.around': "{time}ごろに開きます(たいてい{from}から{to}の間)。",
     'timed.certain': "確実に{time}より前には開きません。",
     'timed.certain.you': "確実に、{time}より前はだれもウォレットに移せません。あなたも同じです。",
-    'timed.blocks': "ブロックでは：{at}番あたり(いま{now}番)。",
+    'timed.blocks': "ブロックでは：{at}番あたり(いま{now}番、あと約{n}ブロック)。",
     'timed.blocks.after': "いま{now}番。{at}番あたりまで必要です。",
     'timed.opens': "{time}ごろに開きます",
     'pkg.timed.title': "このギフトは決まった時刻に開きます",

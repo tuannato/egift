@@ -258,7 +258,7 @@ export const ru: Record<keyof typeof vi, string> = {
     'timed.around': "Откроется около {time} (обычно между {from} и {to}).",
     'timed.certain': "Точно не раньше {time}.",
     'timed.certain.you': "Точно: до {time} никто не сможет забрать его в кошелёк, и вы тоже.",
-    'timed.blocks': "По блокам: около блока {at} (сейчас блок {now}).",
+    'timed.blocks': "По блокам: около блока {at} (сейчас блок {now}, осталось примерно {n}).",
     'timed.blocks.after': "Сейчас блок {now}; нужно дойти примерно до блока {at}.",
     'timed.opens': "Откроется около {time}",
     'pkg.timed.title': "Этот подарок откроется в назначенное время",

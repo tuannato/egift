@@ -258,7 +258,7 @@ export const th: Record<keyof typeof vi, string> = {
     'timed.around': "เปิดราว {time} (ปกติอยู่ระหว่าง {from} ถึง {to})",
     'timed.certain': "แน่นอนว่าไม่ก่อน {time}",
     'timed.certain.you': "แน่นอนว่าไม่มีใครนำเข้ากระเป๋าเงินได้ก่อน {time} รวมถึงคุณด้วย",
-    'timed.blocks': "นับตามบล็อก: ราวบล็อก {at} (ตอนนี้บล็อก {now})",
+    'timed.blocks': "นับตามบล็อก: ราวบล็อก {at} (ตอนนี้บล็อก {now} เหลือประมาณ {n} บล็อก)",
     'timed.blocks.after': "ตอนนี้บล็อก {now} ต้องไปถึงราวบล็อก {at}",
     'timed.opens': "เปิดราว {time}",
     'pkg.timed.title': "ของขวัญนี้ตั้งเวลาเปิดไว้",

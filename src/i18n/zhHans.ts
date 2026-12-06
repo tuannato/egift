@@ -258,7 +258,7 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'timed.around': "大约在 {time} 打开（通常在 {from} 到 {to} 之间）。",
     'timed.certain': "确定不会早于 {time}。",
     'timed.certain.you': "可以确定：在 {time} 之前，谁也领不走，包括你自己。",
-    'timed.blocks': "按区块算：大约在区块 {at}（现在是区块 {now}）。",
+    'timed.blocks': "按区块算：大约在区块 {at}（现在是区块 {now}，还差约 {n} 个）。",
     'timed.blocks.after': "现在是区块 {now}；需要到区块 {at} 左右。",
     'timed.opens': "大约在 {time} 打开",
     'pkg.timed.title': "这份礼物定时打开",

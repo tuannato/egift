@@ -65,7 +65,7 @@ export const aroundLine = (opensAt: number): string => t('timed.around', { time:
 export function blocksLine(ct: ChainTime, opensAt: number, now?: number | null): string {
     const from = now ?? ct.time;
     const at = ct.height + Math.max(0, Math.round((aroundOf(opensAt) - from) / BLOCK_SECONDS));
-    return t('timed.blocks', { at: fmtNum(at), now: fmtNum(ct.height) });
+    return t('timed.blocks', { at: fmtNum(at), now: fmtNum(ct.height), n: fmtNum(at - ct.height) });
 }
 
 // ---- The trusted clock ----

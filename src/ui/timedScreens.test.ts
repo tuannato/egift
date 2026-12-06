@@ -109,7 +109,7 @@ describe('the receiver of a timed gift', () => {
         // Blocks beside the time: the tip, and the tip plus the countdown at one block every ten minutes, so the two agree.
         const blocks = Math.round((T + LAG_SECONDS - NOW) / 600);
         expect(blocks).toBe(457);
-        expect(main(a).querySelector('.timed-blocks')!.textContent).toBe(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000' }));
+        expect(main(a).querySelector('.timed-blocks')!.textContent).toBe(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000', n: blocks.toLocaleString('en-GB') }));
         // The safety sentence and the scam sentence: in view, never folded.
         const safety = main(a).querySelector('.timed-safety')!;
         expect(safety.textContent).toBe(t('pkg.timed.safety'));
@@ -1313,7 +1313,7 @@ describe('the create step: open at a set time', () => {
         await until(() => shown(panel).includes('900,000'));
         // The tip plus the time it opens around at one block every ten minutes, from the newest block's time.
         const blocks = Math.round((x - NOW0) / 600);
-        expect(shown(panel)).toContain(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000' }));
+        expect(shown(panel)).toContain(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000', n: blocks.toLocaleString('en-GB') }));
     });
 
     it('a quick choice fills the field; the gift is always read back, with the two lines, and made with the lock time in its link and at the address of its lock', async () => {

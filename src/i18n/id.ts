@@ -258,7 +258,7 @@ export const id: Record<keyof typeof vi, string> = {
     'timed.around': "Terbuka sekitar {time} (biasanya antara {from} dan {to}).",
     'timed.certain': "Pasti tidak sebelum {time}.",
     'timed.certain.you': "Pasti: tidak ada yang bisa membawanya ke dompet sebelum {time}, termasuk Anda.",
-    'timed.blocks': "Menurut blok: sekitar blok {at} (sekarang blok {now}).",
+    'timed.blocks': "Menurut blok: sekitar blok {at} (sekarang blok {now}, kira-kira {n} lagi).",
     'timed.blocks.after': "Sekarang blok {now}; perlu sampai kira-kira blok {at}.",
     'timed.opens': "Terbuka sekitar {time}",
     'pkg.timed.title': "Hadiah ini terbuka pada waktu yang ditentukan",

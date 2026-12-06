@@ -258,7 +258,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'timed.around': "{time}쯤 열려요 (보통 {from}에서 {to} 사이).",
     'timed.certain': "확실히 {time} 전에는 열리지 않아요.",
     'timed.certain.you': "확실한 것: {time} 전에는 아무도 지갑으로 가져갈 수 없어요. 나도 마찬가지예요.",
-    'timed.blocks': "블록 기준: {at}번 블록쯤 (지금 {now}번).",
+    'timed.blocks': "블록 기준: {at}번 블록쯤 (지금 {now}번, 약 {n}블록 남음).",
     'timed.blocks.after': "지금 {now}번 블록. {at}번 블록쯤까지 가야 해요.",
     'timed.opens': "{time}쯤 열려요",
     'pkg.timed.title': "이 선물은 정해진 시간에 열려요",
