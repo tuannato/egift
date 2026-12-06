@@ -138,7 +138,7 @@ export function timedPanel(o: { chain: Chain; value: string; riddleWaits: boolea
             around.textContent = aroundLine(v.opensAt);
             certain.textContent = t('timed.certain.you', { time: fmtWhen(v.opensAt) });
             blocks.hidden = ct === null;
-            if (ct) blocks.textContent = blocksLine(ct, v.opensAt);
+            if (ct) blocks.textContent = blocksLine(ct, v.opensAt, now ? now() : null);
         }
         const quick = now ? quickTimes(now()) : [];
         chips.hidden = quick.length === 0;

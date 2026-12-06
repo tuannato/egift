@@ -97,17 +97,19 @@ describe('the receiver of a timed gift', () => {
         await until(() => text(a).includes('3 days'));
         expect(a.root.querySelector('.screen-timed')).not.toBeNull();
         expect(main(a).querySelector('h1')!.textContent).toBe(t('pkg.timed.title'));
-        // The estimate: to the time the giver typed (the lock time and the usual fifty minutes), largest units, no seconds.
+        // The estimate: to the time the giver typed (the lock time and the usual fifty minutes), no seconds; this far
+        // off, days and whole hours.
         expect(main(a).querySelector('.timed-label')!.textContent).toBe(t('pkg.timed.left'));
-        expect(main(a).querySelector('.timed-count')!.textContent).toBe('3 days 4 hours 12 minutes');
+        expect(main(a).querySelector('.timed-count')!.textContent).toBe('3 days 4 hours');
         expect(main(a).querySelector('.timed-count')!.textContent).not.toMatch(/second|:\d\d:\d\d/);
         // The one certain line names the lock time itself, with weekday, year and zone; the range stands under it.
         expect(main(a).querySelector('.timed-certain')!.textContent).toBe(t('timed.certain', { time: fmtWhen(T) }));
         expect(fmtWhen(T)).toMatch(/2027/);
         expect(main(a).querySelector('.timed-around')!.textContent).toBe(aroundLine(T));
-        // Blocks beside the time: the tip, and the tip plus the blocks to the time plus six.
-        const blocks = Math.ceil((T - NOW) / 600) + 6;
-        expect(main(a).querySelector('.timed-blocks')!.textContent).toBe(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000', n: blocks.toLocaleString('en-GB') }));
+        // Blocks beside the time: the tip, and the tip plus the countdown at one block every ten minutes, so the two agree.
+        const blocks = Math.round((T + LAG_SECONDS - NOW) / 600);
+        expect(blocks).toBe(457);
+        expect(main(a).querySelector('.timed-blocks')!.textContent).toBe(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000' }));
         // The safety sentence and the scam sentence: in view, never folded.
         const safety = main(a).querySelector('.timed-safety')!;
         expect(safety.textContent).toBe(t('pkg.timed.safety'));
@@ -125,10 +127,16 @@ describe('the receiver of a timed gift', () => {
         await until(() => main(a).querySelector('.sbar .sbar-words')?.textContent === t('pkg.check.there'));
         expect((main(a).querySelector('.sbar .sbar-l2') as HTMLElement).hidden).toBe(true);
         expect(text(a)).not.toContain(t('recover.sum'));
-        // Under an hour: minutes alone.
+        // Under an hour: minutes alone; up to three hours, hours and minutes; past that, whole hours; past a day, days too.
         expect(fmtLeft(40 * 60)).toBe('40 minutes');
         expect(fmtLeft(3600)).toBe('1 hour 0 minutes');
         expect(fmtLeft(5)).toBe('1 minute');
+        expect(fmtLeft(2 * 3600 + 12 * 60)).toBe('2 hours 12 minutes');
+        expect(fmtLeft(3 * 3600)).toBe('3 hours 0 minutes');
+        expect(fmtLeft(5 * 3600 + 29 * 60)).toBe('5 hours');
+        expect(fmtLeft(5 * 3600 + 31 * 60)).toBe('6 hours');
+        expect(fmtLeft(2 * 86400)).toBe('2 days');
+        expect(fmtLeft(86400 + 3 * 3600)).toBe('1 day 3 hours');
     });
 
     it('with the giver\'s opt-in the amount shows before the time, beside the safety sentence and the same words; the gate (blocks) is not there yet', async () => {
@@ -223,7 +231,40 @@ describe('the receiver of a timed gift', () => {
         expect(text(a)).not.toContain(t('pkg.timed.title.wait'));
     });
 
-    it('an estimate that has run out is words, never a negative figure; a device clock that is wrong changes nothing about whether the gift is open', async () => {
+    it('the time has come and no block for half an hour: the figure stays at blocks times ten minutes, never runs out, and the screen says the network is slow; the next block takes that away', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+        try {
+            const chain = chainAt(T - 300);
+            chain.fund(timed.address, 8_888n);
+            const a = openAt(TIMED_FRAG, chain);
+            await until(() => a.root.querySelector('.screen-timed') !== null);
+            chain.mine(T + 60);
+            chain.mine(T + 660);
+            await until(() => main(a).querySelector('.timed-count')!.textContent === '40 minutes');
+            const slow = main(a).querySelector('.timed-slow') as HTMLElement;
+            expect(slow.hidden).toBe(true);
+            // Twenty-nine minutes on, no block: the figure stands, nothing said yet.
+            const real = performance.now.bind(performance);
+            vi.spyOn(performance, 'now').mockImplementation(() => real() + 29 * 60 * 1000);
+            vi.advanceTimersByTime(60_000);
+            expect(main(a).querySelector('.timed-count')!.textContent).toBe('40 minutes');
+            expect(slow.hidden).toBe(true);
+            // Thirty-one minutes: the same figure, and the network is said to be slow.
+            vi.spyOn(performance, 'now').mockImplementation(() => real() + 31 * 60 * 1000);
+            vi.advanceTimersByTime(60_000);
+            expect(main(a).querySelector('.timed-count')!.textContent).toBe('40 minutes');
+            expect(slow.hidden).toBe(false);
+            expect(slow.textContent).toBe(t('pkg.timed.slow'));
+            // The next block: one fewer needed, and the wait starts again.
+            chain.mine(T + 1260);
+            await until(() => main(a).querySelector('.timed-count')!.textContent === '30 minutes');
+            expect(slow.hidden).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('after the time the figure is held at blocks times ten minutes, never runs out, never negative; a device clock that is wrong changes nothing about whether the gift is open', async () => {
         const chain = chainAt(T - 300);
         chain.fund(timed.address, 8_888n);
         // The device says it is next year already: the chain's clock decides.
@@ -246,7 +287,8 @@ describe('the receiver of a timed gift', () => {
         document.dispatchEvent(new Event('visibilitychange'));
         await flush(8);
         const fig = main(a).querySelector('.timed-count')!.textContent!;
-        expect(fig === t('pkg.timed.soon') || /^\d+ minutes?$/.test(fig)).toBe(true);
+        // One block stamped after the time: five more, held however long it has been.
+        expect(fig).toBe('50 minutes');
         expect(fig).not.toMatch(/-/);
     });
 
@@ -291,7 +333,7 @@ describe('the receiver of a timed gift', () => {
         expect(shown(main(a))).toContain(t('pkg.timed.answered'));
         expect(main(a).querySelector('#rd-answer')).toBeNull();
         expect(main(a).querySelector('.amount-block, .tap')).toBeNull();
-        expect(shown(main(a))).toContain('3 days 4 hours 12 minutes');
+        expect(shown(main(a))).toContain('3 days 4 hours');
         mineOpen(chain);
         await until(() => main(a).querySelector('.tap') !== null);
         expect(a.root.querySelector('.screen-timed')).toBeNull();
@@ -1269,8 +1311,9 @@ describe('the create step: open at a set time', () => {
         expect(shown(panel)).toContain(fmtWhen(x));
         expect(shown(panel)).toContain(t('timed.certain.you', { time: fmtWhen(x - LAG_SECONDS) }));
         await until(() => shown(panel).includes('900,000'));
-        const blocks = Math.ceil((x - LAG_SECONDS - NOW0) / 600) + 6;
-        expect(shown(panel)).toContain(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000', n: String(blocks) }));
+        // The tip plus the time it opens around at one block every ten minutes, from the newest block's time.
+        const blocks = Math.round((x - NOW0) / 600);
+        expect(shown(panel)).toContain(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000' }));
     });
 
     it('a quick choice fills the field; the gift is always read back, with the two lines, and made with the lock time in its link and at the address of its lock', async () => {

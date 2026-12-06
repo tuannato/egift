@@ -6,7 +6,7 @@
  * minutes. So the time a giver types, and the time every screen names as "opens around", is `X = T + LAG`; `T`
  * itself is said as the one certain thing: nobody before it.
  */
-import { blocksNeeded, isOpen, opensAroundBlock } from '../core';
+import { blocksNeeded, isOpen } from '../core';
 import type { Chain, ChainTime } from '../core';
 import { getLang, localeOf, t } from '../i18n';
 import { h } from './dom';
@@ -15,6 +15,10 @@ import { USUAL_FROM_SECONDS, USUAL_TO_SECONDS, aroundOf, fmtClock, fmtWhen } fro
 export * from './timedText';
 
 const BLOCK_SECONDS = 600;
+/** Further off than this (three hours), the countdown is said in whole hours. */
+const ROUND_HOURS_MINUTES = 180;
+/** No new block for this long (thirty minutes, about one block in twenty) once the time has come: the screen says the network is slow. */
+const SLOW_SECONDS = 1800;
 /** Further off than this, by the chain's own time, a lock was not made by this page: 93 days. */
 const FAR_SECONDS = 93 * 86400;
 
@@ -26,7 +30,10 @@ const fmtNum = (n: number): string => {
     }
 };
 
-/** "3 days 4 hours 12 minutes": the largest units, never seconds; under an hour, minutes alone. */
+/**
+ * "3 days 4 hours", "5 hours", "2 hours 12 minutes", "40 minutes": never seconds. Far off the figure is rounded, so it
+ * claims no more than an estimate knows: over a day, days and hours; over three hours, hours; under an hour, minutes.
+ */
 export function fmtLeft(seconds: number): string {
     const unit = (n: number, u: 'day' | 'hour' | 'minute'): string => {
         try {
@@ -37,6 +44,11 @@ export function fmtLeft(seconds: number): string {
     };
     const mins = Math.max(1, Math.ceil(seconds / 60));
     if (mins < 60) return unit(mins, 'minute');
+    if (mins > ROUND_HOURS_MINUTES) {
+        const hours = Math.round(mins / 60);
+        const d = Math.floor(hours / 24);
+        return [d > 0 ? unit(d, 'day') : '', d === 0 || hours % 24 > 0 ? unit(hours % 24, 'hour') : ''].filter(x => x !== '').join(' ');
+    }
     const d = Math.floor(mins / 1440);
     const hrs = Math.floor((mins % 1440) / 60);
     return [d > 0 ? unit(d, 'day') : '', d > 0 || hrs > 0 ? unit(hrs, 'hour') : '', unit(mins % 60, 'minute')].filter(x => x !== '').join(' ');
@@ -45,10 +57,15 @@ export function fmtLeft(seconds: number): string {
 /** "Opens around 08:00 Thursday … (usually between 07:45 and 09:00)." */
 export const aroundLine = (opensAt: number): string => t('timed.around', { time: fmtWhen(aroundOf(opensAt)), from: fmtClock(opensAt + USUAL_FROM_SECONDS), to: fmtClock(opensAt + USUAL_TO_SECONDS) });
 
-/** The block figures beside the time, never instead of it: where the chain is, and about where the gift opens. */
-export function blocksLine(ct: ChainTime, opensAt: number): string {
-    const at = opensAroundBlock(ct.height, ct.time, opensAt);
-    return t('timed.blocks', { at: fmtNum(at), now: fmtNum(ct.height), n: fmtNum(at - ct.height) });
+/**
+ * The block figures beside the time, never instead of it: where the chain is, and about where the gift opens. The
+ * block is the time it opens around, at one block every ten minutes from `now` (the newest block's time when "now" is
+ * not known), so it agrees with the countdown.
+ */
+export function blocksLine(ct: ChainTime, opensAt: number, now?: number | null): string {
+    const from = now ?? ct.time;
+    const at = ct.height + Math.max(0, Math.round((aroundOf(opensAt) - from) / BLOCK_SECONDS));
+    return t('timed.blocks', { at: fmtNum(at), now: fmtNum(ct.height) });
 }
 
 // ---- The trusted clock ----
@@ -137,6 +154,7 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
     const label = h('p', { class: 'label timed-label' }, t('pkg.timed.left'));
     const figure = h('p', { class: 'timed-count', role: 'timer' });
     const need = h('p', { class: 'timed-need', role: 'status', 'aria-live': 'polite', hidden: true });
+    const slow = h('p', { class: 'note timed-slow', role: 'status', hidden: true }, t('pkg.timed.slow'));
     const certain = h('p', { class: 'strong timed-certain' }, t('timed.certain', { time: fmtWhen(opensAt) }));
     const around = h('p', { class: 'note timed-around' }, aroundLine(opensAt));
     const blocks = h('p', { class: 'note mono timed-blocks', hidden: true });
@@ -146,12 +164,14 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
     const safety = h('p', { class: 'warning danger timed-safety' }, t('pkg.timed.safety'));
     // A lock further off than this page ever makes one (92 days at the most): said, and nothing is held back for it.
     const far = h('p', { class: 'warning timed-far', hidden: true }, t('pkg.timed.far', { time: fmtWhen(aroundOf(opensAt)) }));
-    const el = h('div', { class: 'stack timed' }, label, figure, need, certain, around, blocks, far, unread, safety);
+    const el = h('div', { class: 'stack timed' }, label, figure, need, slow, certain, around, blocks, far, unread, safety);
 
     let ct: ChainTime | null = lastClock;
     let now: Now | null = null;
-    /** When the last clock was read (by this page's own steady time), and the estimate made from it. */
-    let target: number | null = null;
+    /** The newest block this page knows, and since when it has been the newest (this page's steady seconds). */
+    let tipHeight = -1;
+    let tipSince = 0;
+    const steady = (): number => performance.now() / 1000;
     let open = false;
     /** Blocks done while the chain is not open yet (see `gate`). */
     let gateBlocks: number | null = null;
@@ -186,10 +206,16 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
         else if (k !== null && ct) {
             need.textContent = t('pkg.timed.need', { k, min: k * 10 });
             blocks.textContent = t('timed.blocks.after', { now: fmtNum(ct.height), at: fmtNum(ct.height + k) });
-            left = n !== null && target !== null ? target - n : k * BLOCK_SECONDS;
+            // Blocks times ten minutes, held until the next block: a block keeps no memory of the wait, so the next
+            // one is still about ten minutes off however long it has been. The figure never runs out on its own.
+            left = k * BLOCK_SECONDS;
         }
-        if (!come && ct) blocks.textContent = blocksLine(ct, opensAt);
-        // Never a negative figure: an estimate that has run out says so in words until the next read.
+        // No new block for half an hour once the time has come: said, beside a figure that stays as it is. Only where
+        // the chain's ticks tell this page of new blocks; without them it cannot know.
+        slow.hidden = !(come && k !== null && ticks && tipHeight >= 0 && steady() - tipSince >= SLOW_SECONDS);
+        if (!come && ct) blocks.textContent = blocksLine(ct, opensAt, n);
+        // Never a negative figure. Neither phase runs out today (before the time the figure is at least fifty minutes;
+        // after it, blocks times ten minutes, at least one block): the words stay as a guard should that ever change.
         label.hidden = left === null || left <= 0;
         figure.hidden = left === null;
         figure.textContent = left === null ? '' : left <= 0 ? t('pkg.timed.soon') : fmtLeft(left);
@@ -199,11 +225,17 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
         tell();
     }
 
-    /** From the time on, the estimate is made from each fresh read: so many blocks, ten minutes each. */
-    function estimate(): void {
-        const k = ct ? blocksNeeded(ct.times, opensAt) : null;
-        const n = nowS();
-        target = k !== null && n !== null ? n + k * BLOCK_SECONDS : null;
+    /**
+     * A new newest block: the wait for the next starts now. Only the block already newest when the page opens has no
+     * arrival seen here: its wait starts at its stamp, as far as "now" bears it out (0 to 2 hours). A block seen to
+     * arrive is never back-dated, so a stamp or a clock that is off cannot call the network slow beside a fresh block.
+     */
+    function noteTip(got: ChainTime): void {
+        if (got.height === tipHeight) return;
+        const first = tipHeight < 0;
+        tipHeight = got.height;
+        const n = first ? nowS() : null;
+        tipSince = steady() - (n === null ? 0 : Math.min(7200, Math.max(0, n - got.time)));
     }
     let reading = 0;
     async function read(): Promise<void> {
@@ -224,7 +256,7 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
         if (got !== null) {
             ct = got;
             lastClock = got;
-            estimate();
+            noteTip(got);
             if (isOpen(got.times, opensAt)) return opened();
         }
         paint();
@@ -280,8 +312,6 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
         void trustedClock().then(c => {
             if (stopped || c === null) return;
             now = c;
-            // The estimate after the time is made from "now": made again with the better clock.
-            estimate();
             paint();
         });
     }
