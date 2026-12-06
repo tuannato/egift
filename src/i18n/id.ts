@@ -4,6 +4,9 @@ import type { vi } from './vi';
 export const id: Record<keyof typeof vi, string> = {
     'app.name': "eGift",
     'app.lang.label': "Bahasa",
+    'app.settings.label': "Pengaturan",
+    'gfx.name': "Grafis ringan",
+    'gfx.hint': "Bungkus tidak bergerak. Lebih ringan untuk perangkat lambat.",
     'app.home': "Ke beranda",
     'app.leave.create': "Tinggalkan hadiah yang sedang dibuat dan ke beranda?",
     'app.leave.created': "Ke beranda? Jika tautan belum disimpan, hadiah ini akan hilang.",

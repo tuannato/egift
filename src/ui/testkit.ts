@@ -6,6 +6,7 @@ import { forgetPackages } from './screens/package';
 import { resetCreate } from './screens/create';
 import { resetHome } from './screens/home';
 import { resetSound } from './sound';
+import { resetLowGraphics } from './calm';
 import { resetBusy } from './busy';
 import { resetFolds } from './layout';
 import type { DemoChain } from '../core';
@@ -47,6 +48,7 @@ export function resetPage(lang: Lang = 'en'): void {
     resetCreate();
     resetHome();
     resetSound();
+    resetLowGraphics();
     forgetSweeps();
     setAbsentWaitForTests(0);
     setLostWaitForTests(0);

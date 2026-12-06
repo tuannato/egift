@@ -1,6 +1,7 @@
 import { mountStage } from '../stage';
 import type { StageHandle, WrapperDef } from '../stage';
 import { artBase, artQuery } from '../wrappers/artUrl';
+import { lowGraphics } from './calm';
 import { h } from './dom';
 import { ribbon } from './ribbon';
 
@@ -34,7 +35,8 @@ export function stageCard(def: WrapperDef | undefined, opts: { onReveal?: () => 
             handle = mountStage(host, def, {
                 assetBase: artBase(def.id),
                 assetQuery: artQuery(def.id),
-                reducedMotion: opts.still === true || prefersReducedMotion(),
+                // Light graphics is the visitor's own ask for the same stillness.
+                reducedMotion: opts.still === true || prefersReducedMotion() || lowGraphics(),
                 onReveal: opts.onReveal,
             });
         } catch {

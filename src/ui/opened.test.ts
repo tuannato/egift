@@ -847,7 +847,7 @@ describe('a link with several gifts and no question', () => {
         expect(main(a).querySelector('.slide, .tap')).toBeNull();
         expect((await chain.read(l.keys[1]!.address)).kind).toBe('funded');
         // Storage: only the keys the page owns, and nothing of the link in any of them.
-        const allowed = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show'];
+        const allowed = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx'];
         const stored: string[] = [];
         for (const store of [localStorage, sessionStorage])
             for (let i = 0; i < store.length; i++) {

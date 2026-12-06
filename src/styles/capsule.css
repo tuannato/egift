@@ -335,6 +335,10 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
     .slide-hint, .capsule.is-busy::after, .is-sheen .amount { animation: none; }
     .slide-hint { color: var(--ink); background: none; }
 }
+/* Light graphics (calm.ts): the page's own endless motion rests, as it does where motion is not wanted. The pools
+   of light alone kept Firefox at three quarters of a processor on a page nobody was touching. */
+:root[data-gfx="low"] .amb, :root[data-gfx="low"] .slide-hint, :root[data-gfx="low"] .capsule.is-busy::after, :root[data-gfx="low"] .is-sheen .amount { animation: none; }
+:root[data-gfx="low"] .slide-hint { color: var(--ink); background: none; }
 
 /* Corrections after looking. */
 .topbar { width: auto; }
@@ -838,7 +842,10 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 
 /* ---------- The language picker ---------- */
 .langs { position: relative; display: flex; align-items: center; }
-.lang-pick { display: inline-flex; align-items: center; gap: 4px; min-width: 52px; padding: 0 10px; color: var(--ink); }
+/* The gear: what a visitor may set (light graphics, the language). It is the speaker's twin. */
+.lang-pick { display: inline-flex; align-items: center; justify-content: center; width: 40px; min-width: 40px; padding: 0; color: var(--dim); }
+.lang-pick:hover, .lang-pick[aria-expanded="true"] { color: var(--ink); }
+.lang-pick svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .lang-tag { font: 600 12px / 1 var(--mono); letter-spacing: 0.08em; }
 .lang-caret { font-size: 10px; color: var(--mute); }
 .lang-menu {
@@ -847,6 +854,17 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
     background: var(--th-surface); box-shadow: var(--glass-edge), 0 24px 60px -20px rgba(0, 0, 0, 0.85);
 }
 .lang-item { appearance: none; -webkit-appearance: none; width: 100%; border: 0; background: transparent; font: inherit; cursor: pointer; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: 12px; text-align: left; color: var(--ink); }
+.lang-list { display: grid; gap: 2px; }
+.lang-head { padding: 12px 12px 5px; font: 500 11px / 1.2 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--mute); }
+/* Light graphics: a switch with a line under its name saying what it does. */
+.gfx { justify-content: space-between; gap: 16px; min-height: 58px; padding: 9px 12px; text-align: start; }
+.gfx-text { display: grid; gap: 4px; }
+.gfx-hint { max-width: 190px; font-size: 12px; line-height: 1.3; color: var(--dim); }
+.gfx-knob { flex: none; position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--fill-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.gfx-knob::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--dim); }
+/* On: the track takes the colour of the words, the dot the colour of the menu, whatever the wrapper worn. */
+.gfx[aria-checked="true"] .gfx-knob { background: currentColor; box-shadow: none; }
+.gfx[aria-checked="true"] .gfx-knob::after { left: 17px; background: var(--menu-bg, var(--th-surface)); }
 .lang-item .lang-tag { flex: none; width: 24px; color: var(--dim); }
 .lang-item .lang-name { font-size: 15px; }
 .lang-item:hover, .lang-item:focus-visible { background: var(--fill-2); }
@@ -911,7 +929,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 /* ---------- The islands at the top: one bright face on every wrapper, the same as the shelf arrows ---------- */
 /* They are the page's own controls, not part of a wrapper, so no wrapper's material repaints them. */
 :root:root:root :is(.wordmark, .topbar-tools) {
-    --ink: #14151a; --dim: #3b3b42; --mute: #6a6861; --fill: rgba(20, 21, 26, 0.08); --fill-2: rgba(20, 21, 26, 0.16); --accent: #14151a;
+    --ink: #14151a; --dim: #3b3b42; --mute: #6a6861; --fill: rgba(20, 21, 26, 0.08); --fill-2: rgba(20, 21, 26, 0.16); --line-strong: rgba(20, 21, 26, 0.3); --accent: #14151a;
     color: #14151a; background: #f4f1ea; -webkit-backdrop-filter: none; backdrop-filter: none;
     border-radius: 999px; clip-path: none; outline: 0;
     box-shadow: 0 0 0 5px rgba(244, 241, 234, 0.18), 0 14px 30px -10px rgba(0, 0, 0, 0.85);
@@ -919,9 +937,9 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 }
 :root:root:root :is(.wordmark, .topbar-tools):hover { background: #ffffff; box-shadow: 0 0 0 7px rgba(244, 241, 234, 0.24), 0 16px 34px -10px rgba(0, 0, 0, 0.9); }
 :root:root:root .topbar-tools :is(.sound, .sound[aria-pressed="false"], .lang-pick) { color: #14151a; }
-:root:root:root .topbar-tools .sound svg { stroke-width: 1.9; }
+:root:root:root .topbar-tools :is(.sound, .lang-pick) svg { stroke-width: 1.9; }
 :root:root:root .topbar-tools .lang-caret { color: #14151a; }
-:root:root:root .lang-menu { background: #f4f1ea; box-shadow: 0 0 0 5px rgba(244, 241, 234, 0.18), 0 24px 60px -20px rgba(0, 0, 0, 0.85); }
+:root:root:root .lang-menu { --menu-bg: #f4f1ea; background: #f4f1ea; box-shadow: 0 0 0 5px rgba(244, 241, 234, 0.18), 0 24px 60px -20px rgba(0, 0, 0, 0.85); }
 :root:root:root .topbar-tools :focus-visible { outline: 3px solid #14151a; outline-offset: 2px; }
 
 /* ---------- The wrapper's price on the step where the gift is filled in ---------- */

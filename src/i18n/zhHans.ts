@@ -4,6 +4,9 @@ import type { vi } from './vi';
 export const zhHans: Record<keyof typeof vi, string> = {
     'app.name': "eGift",
     'app.lang.label': "语言",
+    'app.settings.label': "设置",
+    'gfx.name': "轻量画面",
+    'gfx.hint': "封套保持静止。更适合较慢的设备。",
     'app.home': "回到首页",
     'app.leave.create': "离开正在制作的礼物并回到首页？",
     'app.leave.created': "回到首页？如果还没保存链接，这份礼物将会丢失。",

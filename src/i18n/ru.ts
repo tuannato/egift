@@ -4,6 +4,9 @@ import type { vi } from './vi';
 export const ru: Record<keyof typeof vi, string> = {
     'app.name': "eGift",
     'app.lang.label': "Язык",
+    'app.settings.label': "Настройки",
+    'gfx.name': "Упрощённая графика",
+    'gfx.hint': "Обёртки не двигаются. Легче для медленных устройств.",
     'app.home': "На главную",
     'app.leave.create': "Оставить подарок, который вы создаёте, и перейти на главную?",
     'app.leave.created': "На главную? Если ссылка ещё не сохранена, этот подарок будет потерян.",

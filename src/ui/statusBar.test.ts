@@ -390,7 +390,7 @@ describe('a shared riddle link', () => {
 const main = (a: Booted): HTMLElement => a.root.querySelector('main') as HTMLElement;
 /** Everything the page has put in storage, as one text; and the keys it may use (the same list as the other suites). */
 const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
-const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show'];
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx'];
 
 describe('the create step\'s switch', () => {
     const q = (sel: string): HTMLInputElement => app!.root.querySelector<HTMLInputElement>(sel)!;

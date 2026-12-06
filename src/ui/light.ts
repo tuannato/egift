@@ -10,6 +10,8 @@
  * the picture (an address, a button) no longer drags the picture about, and
  * the whole of it is still looked over by moving the pointer across it.
  */
+import { lowGraphics } from './calm';
+
 let started = false;
 
 export function clamp01(v: number): number {
@@ -38,8 +40,12 @@ export function startLight(): void {
     let raf = 0;
     const flush = (): void => {
         raf = 0;
-        root.style.setProperty('--lx', x.toFixed(3));
-        root.style.setProperty('--ly', y.toFixed(3));
+        // With light graphics the light stays where it was: a number written on the root is the whole page styled
+        // again, at every move of the mouse. The picture's slide is kept: it is how a tall picture is looked over.
+        if (!lowGraphics()) {
+            root.style.setProperty('--lx', x.toFixed(3));
+            root.style.setProperty('--ly', y.toFixed(3));
+        }
         if (py !== null && py !== pyWritten) {
             pyWritten = py;
             root.style.setProperty('--py', py.toFixed(3));

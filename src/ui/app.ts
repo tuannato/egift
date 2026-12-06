@@ -16,6 +16,7 @@ import { ambientLayer } from './ambient';
 import { destroyCapsules } from './capsule';
 import { startLight } from './light';
 import { isOffByHand, isOn, onSoundChange, setOn } from './sound';
+import { lowGraphics, onLowGraphicsChange, setLowGraphics } from './calm';
 import { applyTheme } from './theme';
 import { svg } from './dom';
 import type { PackageLink } from '../core';
@@ -148,27 +149,53 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
     }
 
     /**
-     * The language picker: a button showing the language in use, and a list of
-     * every language the page speaks — English first, then by the two-letter
-     * tag each is listed under. Each name is written in its own language.
+     * The gear: what a visitor may set. Light graphics first (not offered to a person whose system already asks
+     * for less motion: the page is still for them whatever it says), then every language the page speaks, English
+     * first, then by the two-letter tag each is listed under. Each name is written in its own language.
      */
-    function langSwitch(): HTMLElement {
+    let backToGear = false;
+    function settings(): HTMLElement {
         const cur = getLang();
-        const menu = h('div', { class: 'lang-menu', role: 'listbox', 'aria-label': t('app.lang.label'), hidden: true });
+        const list = h('div', { class: 'lang-list', role: 'listbox', 'aria-label': t('app.lang.label') });
+        const menu = h('div', { class: 'lang-menu', id: 'settings-menu', role: 'group', 'aria-label': t('app.settings.label'), hidden: true });
         const pick = h(
             'button',
             {
                 type: 'button',
                 class: 'lang lang-pick',
-                'aria-haspopup': 'listbox',
+                // A plain disclosure: what opens is a group (a switch, then a list), not a menu of commands.
+                'aria-controls': 'settings-menu',
                 'aria-expanded': 'false',
-                'aria-label': `${t('app.lang.label')}: ${LANG_INFO[cur].name}`,
-                // A switch remounts the page: not while a take or a move is in flight.
+                'aria-label': t('app.settings.label'),
+                // A change remounts the page: not while a take or a move is in flight.
                 disabled: isBusy(),
             },
-            h('span', { class: 'lang-tag' }, LANG_INFO[cur].tag),
-            h('span', { class: 'lang-caret', 'aria-hidden': 'true' }, '▾'),
+            svg('svg', { viewBox: '0 0 24 24', width: '22', height: '22', 'aria-hidden': 'true' }, svg('path', { d: 'M10.1 4.9L10.4 2.5L13.6 2.5L13.9 4.9L15.7 5.7L17.5 4.2L19.8 6.5L18.3 8.3L19.1 10.1L21.5 10.4L21.5 13.6L19.1 13.9L18.3 15.7L19.8 17.5L17.5 19.8L15.7 18.3L13.9 19.1L13.6 21.5L10.4 21.5L10.1 19.1L8.3 18.3L6.5 19.8L4.2 17.5L5.7 15.7L4.9 13.9L2.5 13.6L2.5 10.4L4.9 10.1L5.7 8.3L4.2 6.5L6.5 4.2L8.3 5.7z' }), svg('circle', { cx: '12', cy: '12', r: '2.9' })),
         );
+        if (!prefersReducedMotion()) {
+            const low = lowGraphics();
+            menu.append(
+                h(
+                    'button',
+                    {
+                        type: 'button',
+                        class: 'lang-item gfx',
+                        role: 'switch',
+                        'aria-checked': String(low),
+                        onclick: () => {
+                            close();
+                            if (isBusy()) return;
+                            // The page is painted again, as for a change of language: every scene in view is mounted the new way.
+                            backToGear = true;
+                            setLowGraphics(!low);
+                        },
+                    },
+                    h('span', { class: 'gfx-text' }, h('span', { class: 'lang-name' }, t('gfx.name')), h('span', { class: 'gfx-hint' }, t('gfx.hint'))),
+                    h('span', { class: 'gfx-knob', 'aria-hidden': 'true' }),
+                ),
+            );
+        }
+        menu.append(h('div', { class: 'lang-head', 'aria-hidden': 'true' }, t('app.lang.label')), list);
         const close = (): void => {
             if (menu.hidden) return;
             menu.hidden = true;
@@ -191,10 +218,11 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
             pick.setAttribute('aria-expanded', 'true');
             document.addEventListener('pointerdown', outside, true);
             document.addEventListener('keydown', onKey, true);
-            (menu.querySelector('[aria-selected="true"]') as HTMLElement | null)?.focus();
+            // The first thing in the menu takes the hand: the switch, or the language in use where there is no switch.
+            (menu.querySelector('.gfx, [aria-selected="true"]') as HTMLElement | null)?.focus();
         });
         for (const l of LANGS) {
-            menu.append(
+            list.append(
                 h(
                     'button',
                     {
@@ -297,7 +325,7 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
         const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
         // Not on a phone either: the fade takes a picture of the whole page, twice, and a phone has little room for it.
         const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-        if (!first && !touch && typeof doc.startViewTransition === 'function' && !prefersReducedMotion() && document.visibilityState === 'visible') {
+        if (!first && !touch && typeof doc.startViewTransition === 'function' && !prefersReducedMotion() && !lowGraphics() && document.visibilityState === 'visible') {
             // The page must change even if the browser never runs the transition's callback: paint at most once, whichever comes first.
             let painted = false;
             const once = () => {
@@ -320,6 +348,9 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
     }
 
     function paint(): void {
+        // The styles rest the page's own endless motion under this word.
+        if (lowGraphics()) document.documentElement.setAttribute('data-gfx', 'low');
+        else document.documentElement.removeAttribute('data-gfx');
         dispose();
         dispose = () => {};
         destroyCapsules();
@@ -336,7 +367,7 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
                     'header',
                     { class: 'topbar' },
                     brand(),
-                    h('div', { class: 'topbar-tools' }, soundToggle(), langSwitch()),
+                    h('div', { class: 'topbar-tools' }, soundToggle(), settings()),
                 ),
                 banner ? h('div', { class: 'banner-wrap' }, banner) : null,
                 main,
@@ -400,6 +431,11 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
             };
         }
         tuck();
+        // The switch in the gear painted the page again: the hand is put back on the gear, not left on nothing.
+        if (backToGear) {
+            backToGear = false;
+            root.querySelector<HTMLElement>('.lang-pick')?.focus({ preventScroll: true });
+        }
     }
 
     const onHash = () => {
@@ -420,6 +456,7 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
     window.addEventListener('hashchange', onHash);
     window.addEventListener('popstate', onPop);
     const offLang = onLangChange(render);
+    const offGfx = onLowGraphicsChange(render);
     const offBusy = onBusyChange(() => {
         for (const b of root.querySelectorAll<HTMLButtonElement>('.lang')) b.disabled = isBusy();
     });
@@ -429,6 +466,8 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
         window.removeEventListener('popstate', onPop);
         offSound();
         offLang();
+        offGfx();
+        document.documentElement.removeAttribute('data-gfx');
         offBusy();
         dispose();
         destroyCapsules();

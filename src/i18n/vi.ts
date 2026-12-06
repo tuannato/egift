@@ -2,6 +2,9 @@
 export const vi = {
     'app.name': 'eGift',
     'app.lang.label': 'Ngôn ngữ',
+    'app.settings.label': 'Cài đặt',
+    'gfx.name': 'Đồ hoạ nhẹ',
+    'gfx.hint': 'Vỏ quà đứng yên. Nhẹ hơn cho máy chậm.',
     'app.home': "Về trang chủ",
     'app.leave.create': "Rời bước tạo quà và về trang chủ?",
     'app.leave.created': "Về trang chủ? Nếu chưa lưu link thì món quà này sẽ mất.",

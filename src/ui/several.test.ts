@@ -91,7 +91,7 @@ async function confirmBatch(): Promise<void> {
 }
 /** Everything the page has put in storage, as one text. */
 const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
-const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show'];
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx'];
 
 describe('the wrapper picker folded into one line', () => {
     it('arrives folded: the chosen wrapper\'s still, name and price in one line; its control opens the strip and folds it again', async () => {

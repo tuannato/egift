@@ -218,6 +218,8 @@
         .shelf-arrow--next:hover { animation: none; }
     }
 }
+/* Light graphics: the arrow rests too. */
+:root[data-gfx="low"] .shelf-arrow--next { animation: none; }
 @keyframes shelf-nudge { 0%, 78%, 100% { translate: 0 0; } 86% { translate: 7px 0; } 93% { translate: 0 0; } }
 
 /* ---------- Favourites ---------- */

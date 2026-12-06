@@ -35,22 +35,26 @@ html, body { background: var(--void); }
 body { overflow-x: hidden; }
 
 /* ---------- The light in the room ---------- */
+/* The pools drift in steps, one a second, all three at the same instant. A step is about five pixels of a pool
+   whose light fades over six hundred: under one level of colour, so the eye sees the same slow drift. Drawn
+   smoothly, sixty frames a second, they kept Firefox at three quarters of a processor on a page nobody touched;
+   in steps, under a tenth (measured 2026-12-06, Firefox 161). */
 .ambient { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; contain: strict; }
 .amb { position: absolute; display: block; width: 120vmax; height: 120vmax; border-radius: 50%; will-change: transform; }
 .amb-1 {
     left: -55vmax; top: -40vmax;
     background: radial-gradient(closest-side, color-mix(in srgb, var(--amb-1) 34%, transparent), transparent 72%);
-    animation: drift-a 38s ease-in-out infinite alternate;
+    animation: drift-a 38s steps(38) infinite alternate;
 }
 .amb-2 {
     right: -60vmax; top: 10vmax;
     background: radial-gradient(closest-side, color-mix(in srgb, var(--amb-2) 34%, transparent), transparent 70%);
-    animation: drift-b 46s ease-in-out infinite alternate;
+    animation: drift-b 46s steps(46) infinite alternate;
 }
 .amb-3 {
     left: -30vmax; bottom: -75vmax;
     background: radial-gradient(closest-side, color-mix(in srgb, var(--amb-3) 38%, transparent), transparent 70%);
-    animation: drift-c 52s ease-in-out infinite alternate;
+    animation: drift-c 52s steps(52) infinite alternate;
 }
 @keyframes drift-a { to { transform: translate3d(14vmax, 10vmax, 0) scale(1.08); } }
 @keyframes drift-b { to { transform: translate3d(-12vmax, -8vmax, 0) scale(0.94); } }
