@@ -141,36 +141,35 @@
 .sbar[data-motif-end="pill"] .sbar-motif { border-radius: 0; -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 14px), transparent); }
 .sbl:focus { outline: none; }
 
-/* The way into the receivers' board after a take (`ui/boardEntry.ts`): a compact button on the
-   explorer button's line (R3), which shares that line and adds none. (Before a take it is the Details card's tab.) */
+/* The way into the receivers' board after a take (`ui/boardEntry.ts`): a pill on the explorer button's line (R3),
+   which shares that line wherever the two fit. (Before a take it is the Details card's tab.) */
 .rb-ent[hidden] { display: none; }
 .rb-ic { display: block; flex: none; }
 .rb-cnt { font: 500 12px / 1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
 .rb-cnt:empty { display: none; }
 .rb-ent:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* The board control keeps its whole label (it is short in every language); the explorer label wraps instead. */
-.done-out { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: stretch; }
-/* No block padding here: a label that wraps on a narrow screen stays inside the button's own height, so the line is no taller than the explorer button alone. */
-.done-out > .btn-out { width: auto; min-width: 0; padding-block: 0; }
-.done-out-div { width: 1px; margin: 9px 0; background: var(--line-strong); }
-.done-out:has(> .rb-ent[hidden]) { display: block; }
-.done-out:has(> .rb-ent[hidden]) > .done-out-div { display: none; }
-.rb-ent { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 0 2px 0 10px; border: 0; background: none; font: 500 10.5px / 1.25 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); white-space: nowrap; cursor: pointer; }
-.rb-ent .rb-ic { width: 13px; height: 13px; }
-.rb-ent .rb-cnt { font-size: 10.5px; letter-spacing: 0.05em; }
-.rb-ent .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.rb-ent[data-err] .rb-cnt { color: var(--warn, var(--dim)); }
 /*
- * When the line is narrow (a 320–360px screen) the explorer label ("EXPLORER.E.CASH" cannot break) and the longest word
- * for the board ("DESTINATAIRES", 156px with its icon and count) do not fit side by side: the word leaves the sight,
- * not the button's name, and the icon with the count stays. Measured on the line itself, so the word shows wherever
- * it fits (from about a 365px screen).
+ * The board control keeps its whole label; the explorer label wraps instead. Where even then the two do not fit side
+ * by side (a narrow screen, a long word for the board), the pill takes a line of its own rather than lose its word.
  */
-.done-out { container-type: inline-size; }
-@container (max-width: 305px) {
-    .rb-ent .rb-ent-w { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-    .rb-ent { padding-left: 12px; }
-}
+.done-out { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+/* No block padding here: a label that wraps on a narrow screen stays inside the button's own height, so the line is no taller than the explorer button alone. */
+.done-out > .btn-out { flex: 1 1 0; width: auto; min-width: min-content; padding-block: 0; padding-inline: 6px; }
+/* The pill sets itself apart: the rule between the two is not drawn. */
+.done-out-div { display: none; }
+.done-out:has(> .rb-ent[hidden]) { display: block; }
+/*
+ * A pill in the wrapper's own accent, so that the way to the board stands out beside the explorer's quiet link
+ * (owner, 2026-12-06): a ring of the accent, a light wash of it, the count in a small badge of its own.
+ */
+.rb-ent { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 40px; flex: none; margin-left: auto; padding: 0 9px 0 11px; border: 1.5px solid var(--accent); border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); font: 700 12px / 1.2 var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink); white-space: nowrap; cursor: pointer; transition: background 160ms ease; }
+.rb-ent:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.rb-ent:active { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.rb-ent .rb-ic { width: 15px; height: 15px; }
+.rb-ent .rb-cnt { min-width: 20px; padding: 3px 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent, var(--surface)); font-size: 11px; font-weight: 700; letter-spacing: 0.02em; text-align: center; }
+.rb-ent .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* Could not fetch the board: the badge turns amber with dark ink, readable on light wrappers and dark ones. */
+.rb-ent[data-err] .rb-cnt { background: var(--warn, #f2c162); color: #14151a; }
 
 /*
  * The Details card's tabs, when the link holds several gifts: "Gifts" (the list) and "Receivers" (the board, from

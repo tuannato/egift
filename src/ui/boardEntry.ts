@@ -298,7 +298,7 @@ export function boardEntry(src: BoardSource): BoardEntry {
             const w = words();
             if (!w.show) return null;
             const cnt = h('span', { class: 'rb-cnt' }, w.text);
-            // The word goes out of sight (not out of the name) on a narrow screen: see `.rb-ent-w` in bar.css.
+            // The word always shows: where it does not fit beside the explorer, the pill takes a line of its own (bar.css).
             const err = h('span', { class: 'sr-only' });
             const btn = h('button', { type: 'button', class: 'rb-ent' }, barsIcon(), h('span', { class: 'rb-ent-w' }, t('rboard.entry')), cnt, err);
             btn.addEventListener('click', () => open(btn));
