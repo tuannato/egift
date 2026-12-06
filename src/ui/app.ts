@@ -16,7 +16,8 @@ import { ambientLayer } from './ambient';
 import { destroyCapsules } from './capsule';
 import { startLight } from './light';
 import { isOffByHand, isOn, onSoundChange, setOn } from './sound';
-import { lowGraphics, onLowGraphicsChange, setLowGraphics } from './calm';
+import { graphicsAnswered, keepFullGraphics, lowGraphics, onLowGraphicsChange, rereadGraphics, setLowGraphics } from './calm';
+import { onSlowPace, paceSettle } from './pace';
 import { applyTheme } from './theme';
 import { svg } from './dom';
 import type { PackageLink } from '../core';
@@ -299,6 +300,85 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
     }
 
     /**
+     * The page found that it draws slowly (pace.ts) and offers light graphics: once, in words, with both answers
+     * as plain buttons, because either is kept (calm.ts) and the question is not put again. It stands where the
+     * notices stand, under the bar, over nothing that is pressed: only in the shop and where a gift is made, never
+     * on a gift's own screens (its place there belongs to what the gift has to say) and never while a gift is being
+     * taken home. A notice about another app's browser comes first; the offer waits for a later paint.
+     */
+    let offer: 'none' | 'showing' | 'answered' = 'none';
+    function offerBanner(r: Route): HTMLElement | null {
+        // Answered meanwhile in the gear: the question is settled.
+        if (offer === 'showing' && graphicsAnswered()) offer = 'answered';
+        if (offer !== 'showing' || (r.kind !== 'home' && r.kind !== 'create') || isBusy()) return null;
+        const leave = (): void => {
+            offer = 'answered';
+            (banner.closest('.banner-wrap') ?? banner).remove();
+            // The button pressed is gone: the hand goes to the gear, where the choice lives.
+            root.querySelector<HTMLElement>('.lang-pick')?.focus({ preventScroll: true });
+        };
+        // The sentence is put in once the note is on the page, so that it is read out.
+        const words = h('p', { role: 'status' });
+        const banner: HTMLElement = h(
+            'div',
+            { class: 'banner gfx-offer', role: 'region', 'aria-label': t('gfx.name') },
+            words,
+            h(
+                'div',
+                { class: 'gfx-offer-btns' },
+                h(
+                    'button',
+                    {
+                        type: 'button',
+                        class: 'btn btn-secondary btn-small gfx-offer-yes',
+                        disabled: isBusy(),
+                        onclick: () => {
+                            if (isBusy()) return;
+                            // Chosen already (the gear, a moment ago): nothing is left to paint.
+                            if (lowGraphics()) return leave();
+                            offer = 'answered';
+                            // The page is painted again; the hand is put on the gear, where this is undone.
+                            backToGear = true;
+                            setLowGraphics(true);
+                        },
+                    },
+                    t('gfx.offer.yes'),
+                ),
+                h(
+                    'button',
+                    {
+                        type: 'button',
+                        class: 'btn btn-secondary btn-small',
+                        onclick: () => {
+                            keepFullGraphics();
+                            leave();
+                        },
+                    },
+                    t('gfx.offer.no'),
+                ),
+            ),
+        );
+        queueMicrotask(() => {
+            words.textContent = t('gfx.offer');
+        });
+        return banner;
+    }
+    /** The page draws slowly. The offer is put in place without painting the page again: nothing under way is lost. */
+    function onSlow(): void {
+        if (offer !== 'none') return;
+        // Another tab may have answered since this one read the choice.
+        rereadGraphics();
+        if (graphicsAnswered() || prefersReducedMotion()) {
+            offer = 'answered';
+            return;
+        }
+        offer = 'showing';
+        if (root.querySelector('.banner-wrap')) return;
+        const banner = offerBanner(route);
+        if (banner) root.querySelector('.topbar')?.after(h('div', { class: 'banner-wrap' }, banner));
+    }
+
+    /**
      * The speaker in the bar. It shows whether sound is on — off when the page
      * arrives, on once the capsule has been touched — and switches it by hand.
      */
@@ -356,7 +436,9 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
         destroyCapsules();
         clear(root);
         root.append(ambientLayer());
-        const banner = inAppBanner(route);
+        const banner = inAppBanner(route) ?? offerBanner(route);
+        // What the frames said while the page was being put together says nothing of the machine.
+        paceSettle(2000);
         const main = h('main', { class: 'main', id: 'main' });
         if (import.meta.env.DEV && demo) root.append(h('div', { class: 'demo-strip', role: 'note' }, h('span', null, t('app.demo'))));
         root.append(
@@ -458,9 +540,17 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
     const offLang = onLangChange(render);
     const offGfx = onLowGraphicsChange(render);
     const offBusy = onBusyChange(() => {
-        for (const b of root.querySelectorAll<HTMLButtonElement>('.lang')) b.disabled = isBusy();
+        for (const b of root.querySelectorAll<HTMLButtonElement>('.lang, .gfx-offer-yes')) b.disabled = isBusy();
+        paceSettle(1000);
     });
+    // A scroll, or the tab coming back: frames come unevenly for a moment, whatever the machine.
+    const settle = (): void => paceSettle(1000);
+    document.addEventListener('scroll', settle, { passive: true, capture: true });
+    document.addEventListener('visibilitychange', settle);
+    const offSlow = onSlowPace(onSlow);
     render();
+    // Development stills: `?demo&slow` shows the offer at once.
+    if (import.meta.env.DEV && demo?.params.has('slow')) onSlow();
     return () => {
         window.removeEventListener('hashchange', onHash);
         window.removeEventListener('popstate', onPop);
@@ -469,6 +559,9 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
         offGfx();
         document.documentElement.removeAttribute('data-gfx');
         offBusy();
+        offSlow();
+        document.removeEventListener('scroll', settle, { capture: true });
+        document.removeEventListener('visibilitychange', settle);
         dispose();
         destroyCapsules();
     };

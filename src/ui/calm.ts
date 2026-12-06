@@ -8,36 +8,70 @@
  * follows the hand (light.ts), the hints that shimmer (the styles, under `:root[data-gfx="low"]`). Measured on
  * Firefox, those cost far more than the scenes. The choice is kept as one word, so the next visit starts the same
  * way; nothing else is stored.
+ *
+ * The page may offer it once, when it finds that it draws slowly (pace.ts). Whatever is answered is kept the same
+ * way, as one of two fixed words, so the question is not put twice.
  */
 
 const GFX_KEY = 'gift.gfx';
 
-/** The choice as last read or set: the page asks at every move of the mouse, and storage is read once. */
-let known: boolean | null = null;
+/**
+ * What the visitor answered, as last read or set: `low`, `full` (asked, or switched back by hand: the page does
+ * not offer light graphics again), or nothing yet. Not read: undefined. The page asks at every move of the
+ * mouse, and storage is read once.
+ */
+type Answer = 'low' | 'full' | null;
+let known: Answer | undefined;
 const listeners = new Set<() => void>();
 
-/** True when the visitor chose light graphics. A browser that refuses storage answers for this visit only. */
-export function lowGraphics(): boolean {
-    if (known === null) {
+function answer(): Answer {
+    if (known === undefined) {
         try {
-            known = localStorage.getItem(GFX_KEY) === 'low';
+            const v = localStorage.getItem(GFX_KEY);
+            known = v === 'low' || v === 'full' ? v : null;
         } catch {
-            known = false;
+            known = null;
         }
     }
     return known;
 }
 
+/** A browser that refuses storage keeps the answer for this visit only. */
+function keep(a: 'low' | 'full'): void {
+    known = a;
+    try {
+        if (a === 'low') localStorage.setItem(GFX_KEY, 'low');
+        else localStorage.setItem(GFX_KEY, 'full');
+    } catch {
+        /* nothing to store it in: the answer lasts as long as the page */
+    }
+}
+
+/** True when the visitor chose light graphics. */
+export function lowGraphics(): boolean {
+    return answer() === 'low';
+}
+
+/** True once the visitor has said which they want, either way: the page has nothing left to offer. */
+export function graphicsAnswered(): boolean {
+    return answer() !== null;
+}
+
+/** The switch, or the page's offer taken. Switched back by hand is an answer too: full graphics, kept. */
 export function setLowGraphics(on: boolean): void {
     if (on === lowGraphics()) return;
-    known = on;
-    try {
-        if (on) localStorage.setItem(GFX_KEY, 'low');
-        else localStorage.removeItem(GFX_KEY);
-    } catch {
-        /* nothing to store it in: the choice lasts as long as the page */
-    }
+    keep(on ? 'low' : 'full');
     for (const fn of [...listeners]) fn();
+}
+
+/** The page's offer was turned down: full graphics, and the page does not ask again. Nothing on the page changes. */
+export function keepFullGraphics(): void {
+    if (answer() !== 'low') keep('full');
+}
+
+/** Read the answer from storage again: another tab may have given it. */
+export function rereadGraphics(): void {
+    known = undefined;
 }
 
 /** Called whenever the choice changes, so the page can mount its scenes again. */
@@ -48,5 +82,5 @@ export function onLowGraphicsChange(fn: () => void): () => void {
 
 /** For tests: read the choice from storage again. */
 export function resetLowGraphics(): void {
-    known = null;
+    known = undefined;
 }

@@ -25,6 +25,13 @@ function transformOf(p: Pose, boxW: number, boxH: number): string {
     return `translate(${r((p.x / boxW) * 100)}%, ${r((p.y / boxH) * 100)}%) rotate(${r(p.turn)}deg) scale(${r(p.sx)}, ${r(p.sy)})`;
 }
 
+/**
+ * With nobody at the page for this long (no pointer, key, wheel, touch or scroll), the endless loops rest where
+ * they are; the first sign of a hand starts them again from where they stopped. A scene left alone in a tab was
+ * drawn sixty times a second for as long as the tab was in front: on Firefox, most of a processor.
+ */
+export const REST_AFTER_MS = 25_000;
+
 /** Put a wrapper on the stage inside `host` (the stage fills `host`'s width, keeps the wrapper's aspect ratio). */
 /** The most a layer of depth 1 shifts for parallax, in wrapper units. */
 const PARALLAX_UNITS = 9;
@@ -76,6 +83,8 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
     const arts = new Map<string, string>();
     const blends = new Map<string, string>();
     const els = new Map<string, HTMLImageElement>();
+    /** Layers whose picture has not arrived (or failed) yet: frames drawn meanwhile say nothing of the machine. */
+    let awaited = 0;
 
     function makeImg(layerId: string, cls: string): HTMLImageElement {
         const box = boxes.get(layerId)!;
@@ -102,6 +111,12 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
         arts.set(layer.id, layer.art);
         if (layer.blend !== undefined) blends.set(layer.id, layer.blend);
         const img = makeImg(layer.id, 'stage-layer');
+        awaited += 1;
+        const arrived = (): void => {
+            awaited -= 1;
+        };
+        img.addEventListener('load', arrived, { once: true });
+        img.addEventListener('error', arrived, { once: true });
         if (scatterLayers.has(layer.id)) img.style.setProperty('opacity', '0');
         els.set(layer.id, img);
         root.appendChild(img);
@@ -150,6 +165,19 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
     let promise: Promise<void> | null = null;
     let resolveOpen: (() => void) | null = null;
 
+    /** This frame was asked for by the one before it: the time between them is one frame's time. */
+    let chained = false;
+    /** When a hand was last at the page, and the wall time the endless loops have spent resting since they began. */
+    let touched = clock.now();
+    let rested = 0;
+    const resting = (): boolean => clock.now() - touched >= REST_AFTER_MS;
+    /**
+     * The endless loops' own time: wall time less the time spent resting. It stands still from the moment the rest
+     * begins, whatever else is painted meanwhile (a phone's tilt still moves the parallax), so a sway goes on from
+     * where it stopped.
+     */
+    const swayNow = (): number => Math.min(clock.now(), touched + REST_AFTER_MS) - rested;
+
     const hidden = (): boolean => doc.hidden === true;
     let onScreen = true; // until the observer says otherwise
 
@@ -161,9 +189,9 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
         const poses = poseAt(def, ms);
         const idle =
             state === 'closed' && hasIdle && !everOpened
-                ? idleOffset(def, clock.now(), 'idle')
+                ? idleOffset(def, swayNow(), 'idle')
                 : state === 'open' && hasAfter
-                  ? idleOffset(def, clock.now(), 'afterglow')
+                  ? idleOffset(def, swayNow(), 'afterglow')
                   : {};
         for (const layer of def.layers) {
             if (scatterLayers.has(layer.id)) continue;
@@ -225,13 +253,16 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
     function cancelLoop(): void {
         if (rafId !== 0) clock.caf(rafId);
         rafId = 0;
+        chained = false;
     }
 
     function wantsLoop(): boolean {
         if (destroyed || hidden()) return false;
         // Off-screen, only the endless loops (idle, afterglow, parallax) rest; a playing opening finishes.
         if (!onScreen && mode === null) return false;
-        return mode !== null || (state === 'closed' && hasIdle && !everOpened) || (state === 'open' && hasAfter) || (hasDepth && lookMoving());
+        if (mode !== null || (hasDepth && lookMoving())) return true;
+        // The endless sway rests once nobody has been at the page for a while.
+        return !resting() && ((state === 'closed' && hasIdle && !everOpened) || (state === 'open' && hasAfter));
     }
 
     function schedule(): void {
@@ -260,6 +291,8 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
 
     function tick(): void {
         rafId = 0;
+        const wasChained = chained;
+        chained = false;
         if (destroyed) return;
         const now = clock.now();
         const dt = Math.max(0, now - last);
@@ -294,8 +327,12 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
             root.style.setProperty('opacity', String(r(o)));
         } else {
             paint(pos); // idle sway, the afterglow once open, or parallax settling
+            if (wasChained && awaited <= 0) opts.onFrame?.(dt);
         }
         schedule();
+        chained = rafId !== 0;
+        // Nothing asked for another frame because nobody is at the page: the layers are let go until a hand returns.
+        if (rafId === 0 && mode === null && resting() && animating) setWillChange(false);
     }
 
     function onVisibility(): void {
@@ -350,6 +387,23 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
     if (hasDepth && win) {
         win.addEventListener('pointermove', onPointer, { passive: true });
         win.addEventListener('deviceorientation', onTilt, { passive: true });
+    }
+    /** A hand is at the page: the sway goes on from where it rested. (The tilt of a phone is not a hand: it never rests.) */
+    function onHand(): void {
+        if (destroyed) return;
+        const now = clock.now();
+        const over = now - (touched + REST_AFTER_MS);
+        if (over > 0) rested += over;
+        touched = now;
+        if (rafId === 0) {
+            last = now;
+            schedule();
+        }
+    }
+    const HAND = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
+    if ((hasIdle || hasAfter) && win) {
+        for (const e of HAND) win.addEventListener(e, onHand, { passive: true });
+        doc.addEventListener('scroll', onHand, { passive: true, capture: true });
     }
 
     paint(0);
@@ -422,6 +476,10 @@ export function mountStage(host: HTMLElement, def: WrapperDef, opts: StageOption
             if (hasDepth && win) {
                 win.removeEventListener('pointermove', onPointer);
                 win.removeEventListener('deviceorientation', onTilt);
+            }
+            if ((hasIdle || hasAfter) && win) {
+                for (const e of HAND) win.removeEventListener(e, onHand);
+                doc.removeEventListener('scroll', onHand, { capture: true });
             }
             root.remove();
             pool.clear();

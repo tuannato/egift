@@ -16,7 +16,7 @@ vi.mock('../stage', async orig => {
 });
 
 import { t } from '../i18n';
-import { lowGraphics, onLowGraphicsChange, setLowGraphics } from './calm';
+import { graphicsAnswered, keepFullGraphics, lowGraphics, onLowGraphicsChange, rereadGraphics, setLowGraphics } from './calm';
 import { resetBusy, track } from './busy';
 import { startLight } from './light';
 import { createDemoChain, encodeLink, newSecret } from '../core';
@@ -45,8 +45,9 @@ afterEach(() => {
 });
 
 describe('light graphics', () => {
-    it('is off on a first visit, kept as one word once chosen, and forgotten when switched back', () => {
+    it('is off on a first visit, kept as one word once chosen, and switched back is an answer kept too', () => {
         expect(lowGraphics()).toBe(false);
+        expect(graphicsAnswered()).toBe(false);
         const heard = vi.fn();
         const off = onLowGraphicsChange(heard);
         setLowGraphics(true);
@@ -54,11 +55,38 @@ describe('light graphics', () => {
         expect(localStorage.getItem('gift.gfx')).toBe('low');
         setLowGraphics(true);
         expect(heard).toHaveBeenCalledTimes(1);
+        expect(graphicsAnswered()).toBe(true);
         setLowGraphics(false);
         expect(lowGraphics()).toBe(false);
-        expect(localStorage.getItem('gift.gfx')).toBeNull();
+        expect(localStorage.getItem('gift.gfx')).toBe('full');
+        expect(graphicsAnswered()).toBe(true);
         expect(heard).toHaveBeenCalledTimes(2);
         off();
+    });
+
+    it('an offer turned down is kept as the other word, changes nothing on the page, and never undoes a choice of light graphics', () => {
+        const heard = vi.fn();
+        const off = onLowGraphicsChange(heard);
+        keepFullGraphics();
+        expect(localStorage.getItem('gift.gfx')).toBe('full');
+        expect(graphicsAnswered()).toBe(true);
+        expect(lowGraphics()).toBe(false);
+        expect(heard).not.toHaveBeenCalled();
+        setLowGraphics(true);
+        keepFullGraphics();
+        expect(localStorage.getItem('gift.gfx')).toBe('low');
+        off();
+    });
+
+    it('an answer given in another tab is seen once storage is read again', () => {
+        expect(graphicsAnswered()).toBe(false);
+        localStorage.setItem('gift.gfx', 'full');
+        expect(graphicsAnswered()).toBe(false);
+        rereadGraphics();
+        expect(graphicsAnswered()).toBe(true);
+        localStorage.setItem('gift.gfx', 'something else');
+        rereadGraphics();
+        expect(graphicsAnswered()).toBe(false);
     });
 
     it('lasts for the visit in a browser that refuses storage', () => {
@@ -206,12 +234,14 @@ describe('light graphics', () => {
         expect(css('theatre.css').match(/animation: drift-[abc] \d+s steps\(\d+\) infinite alternate;/g)?.length).toBe(3);
     });
 
-    it('the file that keeps the choice writes one named key with one fixed word, and knows nothing of any gift', () => {
+    it('the file that keeps the choice writes one named key with one of two fixed words, and knows nothing of any gift', () => {
         const s = readFileSync(join(__dirname, 'calm.ts'), 'utf8');
         expect(s).toContain("const GFX_KEY = 'gift.gfx';");
         expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(GFX_KEY'))).toBe(true);
-        expect(s.match(/localStorage\.setItem\(/g)?.length).toBe(1);
+        expect(s.match(/localStorage\.setItem\(/g)?.length).toBe(2);
         expect(s).toContain("localStorage.setItem(GFX_KEY, 'low');");
+        expect(s).toContain("localStorage.setItem(GFX_KEY, 'full');");
+        expect(s).not.toContain('removeItem');
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|address|sats|wrapper|wish/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
     });
 });

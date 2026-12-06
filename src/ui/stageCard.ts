@@ -2,6 +2,7 @@ import { mountStage } from '../stage';
 import type { StageHandle, WrapperDef } from '../stage';
 import { artBase, artQuery } from '../wrappers/artUrl';
 import { lowGraphics } from './calm';
+import { paceFrame } from './pace';
 import { h } from './dom';
 import { ribbon } from './ribbon';
 
@@ -38,6 +39,8 @@ export function stageCard(def: WrapperDef | undefined, opts: { onReveal?: () => 
                 // Light graphics is the visitor's own ask for the same stillness.
                 reducedMotion: opts.still === true || prefersReducedMotion() || lowGraphics(),
                 onReveal: opts.onReveal,
+                // The time between the frames of its sway: how the page learns that it draws slowly.
+                onFrame: paceFrame,
             });
         } catch {
             handle = null;

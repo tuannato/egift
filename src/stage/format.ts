@@ -292,6 +292,12 @@ export interface StageOptions {
     readonly reducedMotion: boolean;
     /** Called once when the opening passes `revealAt` (also on skip and on seek past it). */
     readonly onReveal?: () => void;
+    /**
+     * Called with the time since the frame before, in ms, for each frame of an endless loop (the idle sway, the
+     * afterglow, parallax) that followed straight on another, once every layer's picture has arrived. Never during
+     * the opening, and never for the first frame after a pause: it is how the page learns that frames come slowly.
+     */
+    readonly onFrame?: (gapMs: number) => void;
     /** Optional test seam (added by the stage builder): inject time and frames. Production code leaves it out. */
     readonly clock?: StageClock;
 }

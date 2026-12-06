@@ -1025,6 +1025,10 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 }
 .banner-wrap { width: auto; box-sizing: border-box; }
 /* Its close button: top right, a full-size touch target; the text keeps clear of it. */
+/* The page's offer of light graphics: a quiet note with its two answers side by side, never a warning. */
+.gfx-offer p { font-size: 14px; line-height: 1.4; }
+.gfx-offer-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.gfx-offer-btns .btn { flex: 1 1 auto; min-height: 40px; padding: 4px 14px; font-size: 13px; }
 .banner--closable { position: relative; }
 .banner--closable > p { padding-right: 36px; }
 .banner-close { position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: #3b3b42; cursor: pointer; -webkit-tap-highlight-color: transparent; }
