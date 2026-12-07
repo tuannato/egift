@@ -26,8 +26,12 @@ eGift is beta software: use small amounts.
   There is no recovery page on the web.
 - **Whoever has the link can take the gift.** That includes the giver, any
   chat app or person the link passed through, and anyone who sees a screenshot
-  of it. A lost link is a lost gift.
-- The site is static. The fragment never reaches a server. No key exists
+  of it. A lost link is a lost gift. A guarded link is the one exception to
+  both sentences: its posted link takes gifts only through the guard, and what
+  must not be lost is the giver's rescue line (see "Guarded links").
+- The site is static, with one exception: a guarded link is handed out by a
+  small server on the page's own domain (see "Guarded links"; switched off
+  today). The fragment never reaches a server. No key exists
   before "Create" is pressed, and no key, link or secret is written to
   storage, a request, a title or a log; a wallet address is never put in a
   title or a log. Browser storage holds the chosen
@@ -42,6 +46,8 @@ eGift is beta software: use small amounts.
   switched off paying the recipient's network fee, that several gifts
   made together should get a link each rather than one link for all, and
   that the giver chose to show a gift's amount before it is opened.
+  Guarded links add two entries, `gift.seat` and `gift.guard`, described
+  under "Guarded links".
 - A paid wrapper is shown only when the chain holds its stamp: a funding
   transaction with a marker `EGIF 00 10` (one gift), `EGIF 00 11` (two to
   nine gifts named) or `EGIF 00 12` (every gift the transaction funds with
@@ -51,8 +57,9 @@ eGift is beta software: use small amounts.
   never reads a stamp already sent more loosely. A higher cap, or any other
   meaning, gets a new action byte.
 - The chain is read through the public Chronik nodes listed in
-  `src/core/chain/chronik.ts`; the Content-Security-Policy allows those hosts
-  and one host for token icons, nothing else.
+  `src/core/chain/chronik.ts`; the Content-Security-Policy allows the page's
+  own origin (where a guarded link's guard answers, see "Guarded links"),
+  those hosts and one host for token icons, nothing else.
 
 ## How it was checked
 
@@ -77,7 +84,9 @@ was sent keeps naming the same address.
   gift you received), never the link. For a gift you received it also holds
   the network fee and, if the gift held a token, which token and how much.
   For a gift you made it also holds the name you gave it, if you gave one,
-  and its place among gifts made together ("3/9", "12/45"). Anyone who uses the same
+  and its place among gifts made together ("3/9", "12/45"); for the gifts of
+  a guarded link, also the giver's rule and the day the guard forgets the
+  link (see "Guarded links"). Anyone who uses the same
   browser can read these. The browser keeps up to 400 records of gifts made;
   a tab of an older page still open keeps only 200 when it next writes the
   list, and drops a place it cannot have made (past its own maximum): what it
@@ -129,7 +138,9 @@ was sent keeps naming the same address.
 - With one link shared by several people, each person's answer is the only
   thing between the others and their part. One link for several gifts
   without a riddle has no such thing: whoever has the link can open it again
-  and take another part, as the page tells the giver.
+  and take another part, as the page tells the giver. A guarded link is such
+  a link with a server between: there the posted link is given a gift at a
+  time, by the giver's rule (see "Guarded links").
 - Once a gift that waits for a time is taken, its script is on the chain, and
   with it the lock time: such a gift can be recognised for what it is.
 - A gift that waits for a time shows a real balance that cannot be taken
@@ -163,8 +174,192 @@ was sent keeps naming the same address.
   refused as one made by a newer page by a recovery file or a page older than
   this feature: the recovery file opens the links made up to its own date, and
   the funding screen always offers the current one.
+- A guarded link is handed out by a server, the guard. It learns when a
+  browser asks for a gift and from which network (kept as a keyed hash
+  only), and it knows which gift it handed to that network; the record of
+  such a gift made also holds its rule. What the
+  guard holds, sees and keeps is under "Guarded links"; by itself it opens no
+  gift.
 
 None of this gives access to a gift.
+
+## Guarded links
+
+A guarded link is built and switched off: `GUARDED_LINKS = false` in
+`src/core/gate.ts`, so the create step does not offer one. It was written in
+December 2026, after the review described above. The part that runs it on a
+host is not written yet, and nothing here has run on a real host.
+
+What it is:
+
+- One posted link for 2 to 100 gifts, handed out one at a time by a small
+  server on the page's own domain, the guard. The gifts are the ordinary gifts
+  of one shared link (never with a riddle or a lock time): their keys come
+  from a 16-byte root secret, and they are funded like any gifts made
+  together.
+- The root link is never posted. The giver keeps it as the rescue line:
+  `egift-rescue:` and then the root link's part after `#`. Put after the `#`
+  in the address bar, or pasted into the recovery file, it is the root link
+  again and opens every gift, with no server. **Whoever has the rescue line
+  can take every gift, past the guard: keep it safe, and show it to nobody.**
+  The page shows it as text to copy or download, never as a link, a QR code
+  or something to share.
+- The posted link carries a second 16-byte secret, made fresh at every press
+  of "Create". It is the key of no gift. Each gift's private key is sealed
+  (AES-256-GCM) under a key that comes from that secret, and from the
+  password when the giver set one. A seal is tied to its link, the gift's
+  number and the gift's address. The sealed keys are left with the guard.
+- The page talks to the guard by POST to `/api/guard/…` on its own origin,
+  with no cookie and no referrer. The part after `#` is still never sent.
+  What is sent comes from it: the link's name at the guard (16 bytes), a
+  proof of having the link, a proof of having the password, and the seat (see
+  below).
+- The recovery file never talks to the guard. It reads the rescue line and
+  refuses a posted link.
+
+What the guard holds, and what protects the gifts:
+
+- For each link: the sealed keys, the hash of each gift's public key (its
+  place on the chain), the giver's rule, and the SHA-256 of three proofs (of
+  the posted link, of the password, of being the giver). It is never sent the
+  posted secret, the root secret, the password or a key, and the hashes it
+  holds cannot make a proof. By itself it opens nothing.
+- **The gifts are protected by two things kept apart: the guard's data and
+  the posted link.** Neither opens a gift alone. A posted link is put where
+  many can read it, so the guard's data is the part that is kept.
+- A password is a third thing: the sealing key then comes from the posted
+  secret and the password together, through the riddle's slow hash. Choose a
+  long password; a short one is weak. The guard counts wrong passwords for
+  each network at each link, and a network that used its tries up waits a
+  while, right or wrong alike.
+- A password is one password for everybody: whoever was told it can pass it
+  on, and it does not tell one person from another. It is counted after the
+  same folding a riddle's answer gets (case, accents and extra blanks are
+  dropped). It does nothing against the rescue line.
+- The guard and the page are served by the same operator, from the same
+  domain: the guard adds data kept on a server to what that operator is
+  trusted with, not a second party. The server is trusted to hand the gifts
+  out fairly, by the giver's rule; it can never take a gift by itself.
+
+What the guard sees and keeps:
+
+- The network address of whoever asks. The guard's code is given it by the
+  host and keeps only a keyed hash of it, under a secret of the server, never
+  the address. In a link's record that hash is made from the link's name and
+  the address together, so one network has another name at every link. The
+  host in front of the guard sees the address itself, as any web host does.
+- The seat: a browser's name at one link, 16 bytes made from random bytes the
+  browser keeps and the link's name. It differs from link to link, so the
+  guard cannot tie two links to one browser by it.
+- In a link's record, beside what is listed above: for each gift, when it was
+  first handed out and to which seat (two at most); for each seat that was
+  handed a gift, the hash of its network; gifts promised by a draw, with seat
+  and network hash, until the promise ends; the transactions the giver's
+  page named as the ones that paid for the gifts; and the secret order the
+  gifts go out in. A seat that was handed nothing is not in the record. Those
+  who wait in a draw are listed, seat and network hash, until the draw is
+  made.
+- Short counts, each under a network's hash and forgotten when its time is
+  over: wrong proofs of a link, new links, and wrong passwords.
+- Which gift went to whom. No request to the guard names a wallet address,
+  and the guard is not told where a gift is taken home to. But its record
+  says which gift each seat, and so each network, was handed, and the chain
+  shows anyone where that gift then went. So the guard can put a network
+  address and a wallet together, and the receiver's screen says so: the
+  server sees your network address and which gift it handed you, and where a
+  gift goes is public on the chain.
+- The guard's code writes no log.
+- How long. A link's record is forgotten 400 days after the link was made,
+  whatever it still holds; the giver's page says the day. After that the
+  posted link opens nothing, and what is left opens with the rescue line
+  only. Sooner: 30 days after the last gift is known gone; after 7 days when
+  no gift was ever seen paid (counted from the set time, when the rule has
+  one that is later); and when the giver gives a link up before paying. In
+  these sooner cases a tombstone stays until the 400 days are over: the
+  link's name and the time it was made, nothing else, so that the name is
+  not used again.
+- The guard reads the chain through Chronik nodes: the gifts' addresses, and
+  the transactions that paid for them. Those nodes see what it asks.
+
+The giver's rule, and what each part is for. The rule is kept at the guard,
+not in the link. Anyone with the posted link can read it there, except the
+password itself.
+
+- When: from the moment the gifts are paid; from a set time; or in rounds
+  from a set time, 1 to 10 gifts every round, a round every minute to every
+  24 hours. Rounds are what stops all gifts going at once, and they leave
+  some for people who come late. A set time is not a lock on the chain: only
+  the guard waits, and the giver can take the gifts back with the rescue line
+  at any time.
+- The draw: off, or 10 to 600 seconds, only with a set time or rounds, and
+  shorter than a round. Everyone who asks within that time after a release
+  is put in an order made by chance, so the fastest finger or network does
+  not win. A network gets no more seats in a draw than the gifts it may
+  still be handed. A winner is promised a gift and has until 15 minutes
+  after the draw's end to come for it; the page asks by itself while it is
+  on the screen.
+- The most gifts for one network: 1 to 100. It is a limit for each network,
+  not for each person. People who share a network (an office, a school, a
+  mobile carrier) share its limit, and some of them may be turned away. It
+  does not stop someone who uses many networks. Where each person must get
+  exactly one gift, a link for each person does that.
+- The password: see above.
+- What receivers may see of the gifts: only how many there are and how many
+  are left; or also the addresses of the gifts handed out; or the address of
+  every gift, each marked handed out or not. With an address anyone can read
+  on the chain what that gift holds, whether it was taken, and where it went.
+  **This is shown to anyone who has the posted link, password or not.** The
+  list names no seat, no network and no time. Whatever the giver chose, a
+  receiver who is handed a gift is told the address of every gift of the
+  link, so that the page never sends a gift to another gift of the same
+  link.
+
+Fairness:
+
+- Every link hands its gifts out in an order of its own, made by chance when
+  the link is made and never shown. So chance decides who gets a large gift,
+  not the gifts' numbers. No request can name the gift it wants.
+- The same seat asking again is given the same gift. A gift is held for the
+  seat it was first handed to for 15 minutes: take it home within that time.
+- After that, and only when no other gift is free, a later comer may be
+  handed the same gift as well.
+- A holder whose gift went to the other holder may be given another, once,
+  where a gift nobody holds is left.
+
+What the browser keeps:
+
+- A receiver's browser: `gift.seat`, 16 random bytes, made the first time a
+  guarded link asks for a gift. It is no key and opens nothing, and it says
+  nothing of which gifts were opened or when. Where the browser keeps nothing,
+  it lasts as long as the page, and a page loaded again is a newcomer to the
+  guard.
+- A giver's browser: `gift.guard`, the choices last made, so that the next
+  link starts the same way: the kind of "when", the draw's length, the number
+  for one network, a round's size and gap, whether a password is wanted, and
+  what receivers may see. Never the password, never a time. The record of a
+  gift made (see "What others can see") also holds the rule, with its set
+  time and whether a password is asked, and the day the guard forgets the
+  link.
+- Never a key, the posted link, the rescue line, the password or a proof.
+  These live in the page's memory and are gone when the tab closes.
+
+When something does not work:
+
+- The guard is down or out of reach. Receivers are told so and can try
+  again; nothing is lost, the gifts stay where they are. The giver's rescue
+  line still opens every gift without the guard. A giver who lost the rescue
+  line depends on the guard for every gift not yet taken, and after the guard
+  forgets the link those gifts cannot be opened by anyone.
+- What the page checks for itself. A sealed key opens only as that gift of
+  that link at that address, and the page then checks that the key it got is
+  the key of that address; anything else is refused and nothing is signed
+  with it. What a gift holds and whether it was taken are read from the chain
+  by the page, never taken from the guard. How many gifts are left is the
+  guard's word.
+- A Chronik node is down. The guard is made to ask the same list of nodes as
+  the page, and to move on from one that does not answer. When no node
+  answers, the guard says "try again"; it never reads silence as "the gift is
+  gone".
 
 ## Reporting
 
