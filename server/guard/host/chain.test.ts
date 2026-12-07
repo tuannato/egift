@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as proto from 'chronik-client/dist/proto/chronik';
 import { CHRONIK_HOSTS } from '../../../src/core/chain/hosts';
 import { CHRONIK_HOSTS as FROM_PAGE } from '../../../src/core/chain/chronik';
-import { EACH_MS } from '../failover';
+import { STEP_MS, TOTAL_MS } from '../failover';
 import { judge } from '../guard';
 import { NODE_MAX_BYTES, NODE_MS, PLACE_MAX_BYTES, nodeChain } from './chain';
 
@@ -96,8 +96,8 @@ describe('the list of hosts', () => {
     });
 
     it('a node is given up on before the fail-over stops waiting for it', () => {
-        expect(NODE_MS).toBeLessThan(EACH_MS);
-        expect(NODE_MS).toBeGreaterThan(EACH_MS / 2);
+        expect(NODE_MS).toBeLessThan(TOTAL_MS);
+        expect(NODE_MS).toBeGreaterThan(TOTAL_MS - STEP_MS);
         expect(NODE_MAX_BYTES).toBe(1_000_000);
     });
 });

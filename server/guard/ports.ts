@@ -52,7 +52,9 @@
  *     and a transaction a node does not have, is 'unknown' and never empty. A place (`Chain.at`) and a
  *     transaction (`Chain.spentOf`) are each asked of one node, and the answer that node gives is the answer,
  *     as it is for the page; every node of the list checks the chain for itself. The next node of the list is
- *     asked only when one does not answer, while the call's time lasts.
+ *     asked when one says 'unknown' or fails, and beside one that has not answered after a short step; the
+ *     first answer is taken, and no node is given up before the call's time is over. Every question started
+ *     counts against what one request may ask (15).
  * 15. What one request may cost. The most a single request does (its calls outward, and its time on the
  *     processor; the figures are the constants at the head of `guard.ts`) is checked against what the platform's
  *     plan allows one request before the adapter goes live. The hosted adapter counts the calls to the database

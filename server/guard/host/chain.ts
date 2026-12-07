@@ -17,7 +17,7 @@
  * asks of a place only whether a gift is there, and coins that were not read can only add to it. "No gift here",
  * and any amount the guard would judge so, is only ever said of an answer that was read whole, to its end.
  */
-import { EACH_MS } from '../failover';
+import { TOTAL_MS } from '../failover';
 import { judge } from '../guard';
 import type { Chain, Place, TxOutput } from '../ports';
 
@@ -32,8 +32,12 @@ export interface NodeChainOptions {
     readonly placeMaxBytes?: number;
 }
 
-/** A little under what `failover` waits for one node, so that a question it gave up on has already been ended. */
-export const NODE_MS = EACH_MS - 100;
+/**
+ * A little under a whole call of `failover`, which waits for every node it asked until the call is over: a
+ * question asked at the start of a call has been ended by then, and one asked later, or beside the one whose
+ * answer was taken, ends by this time of its own.
+ */
+export const NODE_MS = TOTAL_MS - 100;
 /** No answer about one transaction comes near this. */
 export const NODE_MAX_BYTES = 1_000_000;
 /**

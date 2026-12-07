@@ -2,13 +2,14 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CHRONIK_HOSTS } from '../../src/core/chain/chronik';
-import { EACH_MS, HOME_MS, TOTAL_MS, failover, failoverMemory } from './failover';
+import { FLYING_MOST, HOME_MS, STEP_MS, TOTAL_MS, failover, failoverMemory } from './failover';
+import type { FailoverOptions } from './failover';
 import { CHAIN_MS } from './guard';
 import type { Chain, Place } from './ports';
 
 /*
- * The guard's chain is the page's list of nodes, asked the way the page asks it: when the first node is down the
- * next one answers, and a guarded link keeps working as long as one node of the list does.
+ * The guard's chain is the page's list of nodes: when the first node is down or slow the next one answers, and
+ * a guarded link keeps working as long as one node of the list does.
  */
 
 const PKH = new Uint8Array(20);
@@ -38,10 +39,10 @@ describe('the guard asks the page\'s list of nodes and moves on from one that is
         for (const kind of ['unknown', 'throws', 'hangs'] as const) {
             const a = node(kind);
             const b = node('ok');
-            const chain = failover([a, b], { eachMs: 20, totalMs: 200 });
+            const chain = failover([a, b], { stepMs: 20, totalMs: 200 });
             expect(await chain.at(PKH)).toEqual(HELD);
             expect(await chain.spentOf('00')).toEqual([{ pkh: PKH, spent: false }]);
-            // The node that answered is asked first from then on: the dead one cost one wait, not one per call.
+            // The node that answered is asked first from then on: the dead one cost one step, not one per call.
             expect(a.asked).toBe(1);
             expect(b.asked).toBe(2);
         }
@@ -50,7 +51,7 @@ describe('the guard asks the page\'s list of nodes and moves on from one that is
     it('comes back to a node only after the ones behind it stop answering', async () => {
         const a = node('ok');
         const b = node('ok');
-        const chain = failover([a, b], { eachMs: 20, totalMs: 200 });
+        const chain = failover([a, b], { stepMs: 20, totalMs: 200 });
         await chain.at(PKH);
         expect([a.asked, b.asked]).toEqual([1, 0]);
         a.kind = 'throws';
@@ -61,14 +62,11 @@ describe('the guard asks the page\'s list of nodes and moves on from one that is
         expect([a.asked, b.asked]).toEqual([3, 2]);
     });
 
-    it('says unknown, never empty, when no node answers, and walks a long dead list across calls', async () => {
-        const nodes = [node('hangs'), node('hangs'), node('hangs'), node('ok')];
-        // Two nodes fit in one call.
-        const chain = failover(nodes, { eachMs: 20, totalMs: 40 });
-        expect(await chain.at(PKH)).toBe('unknown');
-        expect(nodes.map(n => n.asked)).toEqual([1, 1, 0, 0]);
-        expect(await chain.at(PKH)).toEqual(HELD);
-        expect(nodes[3]!.asked).toBe(1);
+    it('says unknown, never empty, when no node answers', async () => {
+        const nodes = [node('throws'), node('unknown'), node('throws')];
+        expect(await failover(nodes).at(PKH)).toBe('unknown');
+        expect(await failover(nodes).spentOf('00')).toBe('unknown');
+        expect(nodes.map(n => n.asked)).toEqual([2, 2, 2]);
         expect(await failover([]).at(PKH)).toBe('unknown');
     });
 
@@ -77,7 +75,7 @@ describe('the guard asks the page\'s list of nodes and moves on from one that is
         const b = node('ok');
         const c = node('ok');
         let t = 1_000_000;
-        const chain = failover([a, b, c], { eachMs: 20, totalMs: 200, now: () => t });
+        const chain = failover([a, b, c], { stepMs: 20, totalMs: 200, now: () => t });
         expect(await chain.at(PKH)).toEqual(HELD);
         expect([a.asked, b.asked, c.asked]).toEqual([1, 1, 0]);
         // The first node is back at once, and for the best part of a minute the guard does not look.
@@ -94,11 +92,11 @@ describe('the guard asks the page\'s list of nodes and moves on from one that is
         expect([a.asked, b.asked, c.asked]).toEqual([3, 2, 0]);
     });
 
-    it('a first node that stays down costs one wait in that span, not one per call', async () => {
+    it('a first node that stays down costs one try in that span, not one per call', async () => {
         const a = node('throws');
         const b = node('ok');
         let t = 0;
-        const chain = failover([a, b], { eachMs: 20, totalMs: 200, homeMs: 500, now: () => t });
+        const chain = failover([a, b], { stepMs: 20, totalMs: 200, homeMs: 500, now: () => t });
         for (let call = 0; call < 5; call++) expect(await chain.at(PKH)).toEqual(HELD);
         expect([a.asked, b.asked]).toEqual([1, 5]);
         t += 500;
@@ -114,7 +112,7 @@ describe('the guard asks the page\'s list of nodes and moves on from one that is
     });
 
     it('never waits longer than the whole call is given', async () => {
-        const chain = failover([node('hangs'), node('hangs'), node('hangs')], { eachMs: 30, totalMs: 50 });
+        const chain = failover([node('hangs'), node('hangs'), node('hangs')], { stepMs: 30, totalMs: 50 });
         const t = Date.now();
         expect(await chain.spentOf('00')).toBe('unknown');
         expect(Date.now() - t).toBeLessThan(200);
@@ -153,7 +151,7 @@ describe('a place is one node\'s answer, as a transaction is', () => {
         ] as const) {
             const nodes = [placed(first), placed(other)];
             const memory = failoverMemory();
-            const chain = failover(nodes, { eachMs: 20, totalMs: 200, memory });
+            const chain = failover(nodes, { stepMs: 20, totalMs: 200, memory });
             expect(await chain.at(PKH)).toEqual(first);
             expect(await chain.at(PKH)).toEqual(first);
             expect(nodes.map(n => n.asked)).toEqual([2, 0]);
@@ -164,7 +162,7 @@ describe('a place is one node\'s answer, as a transaction is', () => {
     it('asks the next node only when one does not answer, and takes that node\'s answer', async () => {
         for (const kind of ['unknown', 'throws', 'hangs'] as const) {
             const nodes = [placed(HELD, kind), placed(NONE), placed(HELD)];
-            const chain = failover(nodes, { eachMs: 20, totalMs: 200 });
+            const chain = failover(nodes, { stepMs: 20, totalMs: 200 });
             expect(await chain.at(PKH)).toEqual(NONE);
             expect(nodes.map(n => n.asked)).toEqual([1, 1, 0]);
             // The node that answered is asked first from then on.
@@ -173,21 +171,235 @@ describe('a place is one node\'s answer, as a transaction is', () => {
         }
         // No node answers: unknown, never "nothing here".
         const dead = [placed(NONE, 'throws'), placed(NONE, 'unknown')];
-        expect(await failover(dead, { eachMs: 20, totalMs: 200 }).at(PKH)).toBe('unknown');
+        expect(await failover(dead, { stepMs: 20, totalMs: 200 }).at(PKH)).toBe('unknown');
         // One node alone is enough.
-        expect(await failover([placed(NONE)], { eachMs: 20, totalMs: 200 }).at(PKH)).toEqual(NONE);
+        expect(await failover([placed(NONE)], { stepMs: 20, totalMs: 200 }).at(PKH)).toEqual(NONE);
     });
 
     it('asks about a transaction the same way', async () => {
         const nodes = [placed(NONE), placed(NONE)];
-        const chain = failover(nodes, { eachMs: 20, totalMs: 200 });
+        const chain = failover(nodes, { stepMs: 20, totalMs: 200 });
         expect(await chain.spentOf('00')).toEqual([{ pkh: PKH, spent: false }]);
         expect(nodes.map(n => n.asked)).toEqual([1, 0]);
     });
 
     it('a whole call ends before the guard stops waiting for the chain', () => {
-        expect(EACH_MS).toBeLessThan(TOTAL_MS);
+        expect(STEP_MS).toBeLessThan(TOTAL_MS / 2);
         expect(TOTAL_MS).toBeLessThan(CHAIN_MS);
+    });
+});
+
+describe('a node that is slow is not given up: the next is asked beside it, and the first answer is taken', () => {
+    const OTHER: Place = { sats: 2000n, token: false };
+    const TX = [{ pkh: PKH, spent: false }];
+
+    /** What a made-up node does: a place it says, or no answer of one kind; and after how long. */
+    type Says = Place | 'unknown' | 'throws' | 'hangs';
+    type Timed = Chain & { askedAt: number[]; says: Says; ms: number };
+
+    /**
+     * Time that is made up: nothing waits for a real clock. `timed` makes a node that answers after its own
+     * delay, `join` the fail-over over such nodes, and `run` lets time pass until a call has its answer and says
+     * when that was.
+     */
+    function madeUp() {
+        let t = 0;
+        const due: { at: number; fn: () => void; on: boolean }[] = [];
+        const now = (): number => t;
+        const after = (ms: number, fn: () => void): (() => void) => {
+            const entry = { at: t + ms, fn, on: true };
+            due.push(entry);
+            return () => {
+                entry.on = false;
+            };
+        };
+        const flush = async (): Promise<void> => {
+            for (let i = 0; i < 20; i++) await Promise.resolve();
+        };
+        const world = {
+            now,
+            /** How many nodes are being asked, and the most there ever were. */
+            flying: 0,
+            most: 0,
+            timed(says: Says, ms = 0): Timed {
+                const answer = <T>(good: (said: Place) => T | 'unknown'): Promise<T | 'unknown'> => {
+                    n.askedAt.push(t);
+                    world.flying++;
+                    world.most = Math.max(world.most, world.flying);
+                    const said = n.says;
+                    return new Promise((done, fail) => {
+                        if (said === 'hangs') return;
+                        after(n.ms, () => {
+                            world.flying--;
+                            if (said === 'throws') fail(new Error('down'));
+                            else done(said === 'unknown' ? 'unknown' : good(said));
+                        });
+                    });
+                };
+                const n: Timed = { askedAt: [], says, ms, at: () => answer(said => said), spentOf: () => answer(() => TX) };
+                return n;
+            },
+            join(nodes: readonly Chain[], options: FailoverOptions = {}): Chain {
+                return failover(nodes, { now, after, ...options });
+            },
+            async run<T>(call: Promise<T>): Promise<{ said: T; at: number }> {
+                let ended: { said: T } | null = null;
+                void call.then(said => (ended = { said }));
+                for (;;) {
+                    await flush();
+                    if (ended !== null) return { said: (ended as { said: T }).said, at: t };
+                    const next = due.filter(e => e.on).sort((a, b) => a.at - b.at)[0];
+                    if (next === undefined) throw new Error('the call waits for nothing that will come');
+                    t = next.at;
+                    next.on = false;
+                    next.fn();
+                }
+            },
+            /** Lets everything still waited for happen. */
+            async rest(): Promise<void> {
+                for (;;) {
+                    await flush();
+                    const next = due.filter(e => e.on).sort((a, b) => a.at - b.at)[0];
+                    if (next === undefined) return;
+                    t = next.at;
+                    next.on = false;
+                    next.fn();
+                }
+            },
+        };
+        return world;
+    }
+
+    it('asks one node only when the node asked first answers within a step', async () => {
+        const w = madeUp();
+        const memory = failoverMemory();
+        const nodes = [w.timed(HELD, STEP_MS - 1), w.timed(OTHER, 10), w.timed(OTHER, 10)];
+        const chain = w.join(nodes, { memory });
+        expect(await w.run(chain.at(PKH))).toEqual({ said: HELD, at: STEP_MS - 1 });
+        expect(await w.run(chain.spentOf('00'))).toEqual({ said: TX, at: 2 * (STEP_MS - 1) });
+        expect(nodes.map(n => n.askedAt.length)).toEqual([2, 0, 0]);
+        expect(memory).toEqual(failoverMemory());
+        // Nothing is left waiting once the answer is given.
+        await w.rest();
+        expect(nodes.map(n => n.askedAt.length)).toEqual([2, 0, 0]);
+    });
+
+    it('asks the next node beside one that is slow, takes the answer that comes first and drops the late one', async () => {
+        const w = madeUp();
+        const memory = failoverMemory();
+        const nodes = [w.timed(HELD, 900), w.timed(OTHER, 100), w.timed(HELD, 10)];
+        const chain = w.join(nodes, { memory });
+        // The second is asked a step after the first, and answers before it.
+        expect(await w.run(chain.at(PKH))).toEqual({ said: OTHER, at: STEP_MS + 100 });
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [STEP_MS], []]);
+        // The node whose answer was taken is asked first from then on.
+        expect(memory.first).toBe(1);
+        // The first node's own answer comes later and changes nothing.
+        await w.rest();
+        expect(memory.first).toBe(1);
+        expect(await w.run(chain.at(PKH))).toEqual({ said: OTHER, at: 900 + 100 });
+        expect(nodes.map(n => n.askedAt.length)).toEqual([1, 2, 0]);
+    });
+
+    it('takes the first node\'s own answer when it comes before the others\', however long it took', async () => {
+        const w = madeUp();
+        const memory = failoverMemory();
+        const nodes = [w.timed(HELD, 1500), w.timed(OTHER, 1500), w.timed(OTHER, 1500), w.timed(OTHER, 10)];
+        // One more node every step, and nobody is given up: the earliest answer is the first node's.
+        expect(await w.run(w.join(nodes, { memory }).at(PKH))).toEqual({ said: HELD, at: 1500 });
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [STEP_MS], [2 * STEP_MS], []]);
+        expect(memory).toEqual(failoverMemory());
+    });
+
+    it('moves on from a node that never answers, and asks the one that did first from then on', async () => {
+        const w = madeUp();
+        const memory = failoverMemory();
+        const nodes = [w.timed('hangs'), w.timed(HELD, 400)];
+        const chain = w.join(nodes, { memory });
+        expect(await w.run(chain.at(PKH))).toEqual({ said: HELD, at: STEP_MS + 400 });
+        expect(memory.first).toBe(1);
+        expect((await w.run(chain.at(PKH))).said).toEqual(HELD);
+        expect(nodes.map(n => n.askedAt.length)).toEqual([1, 2]);
+    });
+
+    it('asks the next node at once, not a step later, when one says unknown or fails', async () => {
+        for (const kind of ['unknown', 'throws'] as const) {
+            const w = madeUp();
+            const memory = failoverMemory();
+            const nodes = [w.timed(kind, 50), w.timed(kind, 30), w.timed(HELD, 100), w.timed(OTHER, 10)];
+            expect(await w.run(w.join(nodes, { memory }).at(PKH))).toEqual({ said: HELD, at: 180 });
+            expect(nodes.map(n => n.askedAt)).toEqual([[0], [50], [80], []]);
+            expect(memory.first).toBe(2);
+        }
+        // All of them: unknown as soon as the last has said so, without a step's wait anywhere.
+        const v = madeUp();
+        const dead = [v.timed('throws', 10), v.timed('unknown', 10), v.timed('throws', 10), v.timed('unknown', 10), v.timed('throws', 10), v.timed('unknown', 10)];
+        expect(await v.run(v.join(dead).at(PKH))).toEqual({ said: 'unknown', at: 60 });
+        expect(dead.map(n => n.askedAt)).toEqual([[0], [10], [20], [30], [40], [50]]);
+    });
+
+    it('says unknown when the whole call\'s time is over, and starts the next call at the first node it did not get to', async () => {
+        const w = madeUp();
+        const memory = failoverMemory();
+        const nodes = [w.timed('hangs'), w.timed('hangs'), w.timed('hangs'), w.timed('hangs'), w.timed(HELD, 100), w.timed(OTHER, 100)];
+        const chain = w.join(nodes, { memory });
+        expect(await w.run(chain.at(PKH))).toEqual({ said: 'unknown', at: TOTAL_MS });
+        expect(nodes.map(n => n.askedAt.length)).toEqual([1, 1, 1, 0, 0, 0]);
+        expect(memory.first).toBe(3);
+        // A long dead stretch of the list is walked across calls.
+        expect(await w.run(chain.at(PKH))).toEqual({ said: HELD, at: TOTAL_MS + STEP_MS + 100 });
+        expect(memory.first).toBe(4);
+        // A node that answers too late for the call is not heard, and no node of a list asked whole is moved past.
+        const v = madeUp();
+        const late = failoverMemory();
+        expect(await v.run(v.join([v.timed(HELD, TOTAL_MS + 1), v.timed('hangs')], { memory: late }).spentOf('00'))).toEqual({ said: 'unknown', at: TOTAL_MS });
+        await v.rest();
+        expect(late).toEqual(failoverMemory());
+    });
+
+    it('never has more than three nodes being asked', async () => {
+        expect(FLYING_MOST).toBe(3);
+        const w = madeUp();
+        const nodes = [w.timed('hangs'), w.timed('hangs'), w.timed('throws', 1200), w.timed(HELD, 100), w.timed(OTHER, 10)];
+        // The fourth is asked when the third has failed, not at its step: three were being asked until then.
+        expect(await w.run(w.join(nodes).at(PKH))).toEqual({ said: HELD, at: 2 * STEP_MS + 1200 + 100 });
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [STEP_MS], [2 * STEP_MS], [2 * STEP_MS + 1200], []]);
+        expect(w.most).toBe(3);
+    });
+
+    it('asks no further node once the adapter says no more may be asked, and never makes an answer of that', async () => {
+        // Room for one question. The node asked is slow: it is waited for, alone, and its answer is taken.
+        const w = madeUp();
+        let left = 1;
+        const nodes = [w.timed(HELD, 900), w.timed(OTHER, 10)];
+        const counted = nodes.map(n => ({ ...n, at: (pkh: Uint8Array) => (left--, n.at(pkh)) }));
+        expect(await w.run(w.join(counted, { open: () => left > 0 }).at(PKH))).toEqual({ said: HELD, at: 900 });
+        expect(nodes.map(n => n.askedAt.length)).toEqual([1, 0]);
+        // The node asked fails: unknown at once, since no other may be asked.
+        const v = madeUp();
+        let one = 1;
+        const failing = [v.timed('throws', 40), v.timed(HELD, 10)];
+        const only = failing.map(n => ({ ...n, at: (pkh: Uint8Array) => (one--, n.at(pkh)) }));
+        expect(await v.run(v.join(only, { open: () => one > 0 }).at(PKH))).toEqual({ said: 'unknown', at: 40 });
+        expect(failing.map(n => n.askedAt.length)).toEqual([1, 0]);
+        // The node asked never answers: unknown when the call's time is over.
+        const u = madeUp();
+        let once = 1;
+        const silent = [u.timed('hangs'), u.timed(HELD, 10)];
+        const single = silent.map(n => ({ ...n, at: (pkh: Uint8Array) => (once--, n.at(pkh)) }));
+        expect(await u.run(u.join(single, { open: () => once > 0 }).at(PKH))).toEqual({ said: 'unknown', at: TOTAL_MS });
+        expect(silent.map(n => n.askedAt.length)).toEqual([1, 0]);
+    });
+
+    it('asks about a transaction the same way: a node that does not have it is left for the next at once', async () => {
+        const w = madeUp();
+        const memory = failoverMemory();
+        // A node without the transaction says 'unknown' of it.
+        const nodes = [w.timed('unknown', 80), w.timed(HELD, 900), w.timed(HELD, 100)];
+        const chain = w.join(nodes, { memory });
+        expect(await w.run(chain.spentOf('00'))).toEqual({ said: TX, at: 80 + STEP_MS + 100 });
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [80], [80 + STEP_MS]]);
+        expect(memory.first).toBe(2);
     });
 });
 
@@ -196,9 +408,9 @@ describe('what the adapter gives the fail-over', () => {
         const memory = failoverMemory();
         const a = node('throws');
         const b = node('ok');
-        expect(await failover([a, b], { eachMs: 20, totalMs: 200, memory }).at(PKH)).toEqual(HELD);
+        expect(await failover([a, b], { stepMs: 20, totalMs: 200, memory }).at(PKH)).toEqual(HELD);
         expect(memory.first).toBe(1);
-        expect(await failover([a, b], { eachMs: 20, totalMs: 200, memory }).at(PKH)).toEqual(HELD);
+        expect(await failover([a, b], { stepMs: 20, totalMs: 200, memory }).at(PKH)).toEqual(HELD);
         expect([a.asked, b.asked]).toEqual([1, 2]);
     });
 
@@ -207,7 +419,7 @@ describe('what the adapter gives the fail-over', () => {
         const a = node('ok');
         const b = node('ok');
         let open = true;
-        const chain = failover([a, b], { eachMs: 20, totalMs: 200, memory, open: () => open });
+        const chain = failover([a, b], { stepMs: 20, totalMs: 200, memory, open: () => open });
         expect(await chain.at(PKH)).toEqual(HELD);
         open = false;
         expect(await chain.at(PKH)).toBe('unknown');
