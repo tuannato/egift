@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs';
 import * as proto from 'chronik-client/dist/proto/chronik';
 import { CHRONIK_HOSTS } from '../../../src/core/chain/hosts';
 import { CHRONIK_HOSTS as FROM_PAGE } from '../../../src/core/chain/chronik';
-import { EACH_MS, PAIR_MS } from '../failover';
+import { EACH_MS } from '../failover';
 import { judge } from '../guard';
-import { NODE_MAX_BYTES, NODE_MS, NODE_PLACE_MS, PLACE_MAX_BYTES, nodeChain } from './chain';
+import { NODE_MAX_BYTES, NODE_MS, PLACE_MAX_BYTES, nodeChain } from './chain';
 
 /*
  * One node as the guard's chain. The bytes a node would send are made by the client library's own encoder (a
@@ -98,9 +98,6 @@ describe('the list of hosts', () => {
     it('a node is given up on before the fail-over stops waiting for it', () => {
         expect(NODE_MS).toBeLessThan(EACH_MS);
         expect(NODE_MS).toBeGreaterThan(EACH_MS / 2);
-        // A place is asked of two nodes side by side and waited for longer; the same holds there.
-        expect(NODE_PLACE_MS).toBeLessThan(PAIR_MS);
-        expect(NODE_PLACE_MS).toBeGreaterThan(NODE_MS);
         expect(NODE_MAX_BYTES).toBe(1_000_000);
     });
 });

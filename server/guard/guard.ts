@@ -812,7 +812,7 @@ function decide(c: Ctx, q: Query): Step {
 
 /**
  * What a place holds, as the guard judges it: a gift is there when the place holds a token or at least the least a
- * gift may be. An adapter reads the same judgement from here when it decides which readings to ask a second node about.
+ * gift may be. An adapter reads the same judgement from here when it stops reading a place's answer at the first coins that make a gift.
  */
 export function judge(p: Place | 'unknown'): Fact {
     try {

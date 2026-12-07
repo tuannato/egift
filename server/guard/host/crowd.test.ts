@@ -122,8 +122,7 @@ async function crowd(people: number, waits: boolean, latency: Latency, seed = 20
         const budget = callBudget(CALLS_MOST);
         const sql = countedSql(farAway(db, time, chance, latency), SQL_CALLS_MOST, budget);
         const counted: Chain = {
-            // A place is asked of two nodes together, so it takes two; a gift is believed from the one that could be asked.
-            at: pkh => (budget.take() ? (budget.take(), chain.at(pkh)) : Promise.resolve('unknown')),
+            at: pkh => (budget.take() ? chain.at(pkh) : Promise.resolve('unknown')),
             spentOf: txid => (budget.take() ? chain.spentOf(txid) : Promise.resolve('unknown')),
         };
         return makeGuard({
@@ -176,11 +175,11 @@ describe('a crowd at one link, every ask with a guard and a budget of calls of i
     /** The waves each crowd takes: without the wait after a lost write, and with it. */
     const CROWDS: readonly (readonly [people: number, latency: Latency, before: number, after: number])[] = [
         // In step, one write wins each round and the others have spent two calls on it.
-        [40, 'even', 6, 3],
-        [80, 'even', 11, 4],
+        [40, 'even', 3, 2],
+        [80, 'even', 6, 2],
         // Out of step by the database's own uneven time, more win each round even without the wait.
         [40, 'uneven', 2, 2],
-        [80, 'uneven', 4, 2],
+        [80, 'uneven', 3, 2],
     ];
 
     it.each(CROWDS)('%i asking at once, the database\'s time %s: each is handed a gift of their own, in %i waves without the wait after a lost write and %i with it', async (people, latency, wavesBefore, wavesAfter) => {
@@ -193,11 +192,9 @@ describe('a crowd at one link, every ask with a guard and a budget of calls of i
         }
         expect(before.waves.length).toBe(wavesBefore);
         expect(after.waves.length).toBe(wavesAfter);
-        // With the wait more are served by the first wave than without it, and never more waves are taken. How
-        // many the first wave serves is bounded by the ask's budget, of which every place read takes two.
+        // With the wait most are served by the first wave, and more of them than without it.
         expect(after.waves[0]).toBeGreaterThan(before.waves[0]!);
-        expect(after.waves.length).toBeLessThanOrEqual(before.waves.length);
-        expect(after.waves[0]).toBeGreaterThan(people * 0.3);
+        expect(after.waves[0]).toBeGreaterThan(people * 0.6);
         // No ask took longer in all than the guard waits for a single call to the store.
         expect(after.longest).toBeLessThan(STORE_MS);
     });

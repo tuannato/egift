@@ -6,7 +6,7 @@ import schema from './schema.sql?raw';
 import { CHRONIK_HOSTS } from '../../../src/core/chain/hosts';
 import type { Rule } from '../../../src/core/guard/rule';
 import { failoverMemory } from '../failover';
-import { CHAIN_TRIES, KEEP_SEC, KEEP_UNFUNDED_SEC, type Answer } from '../guard';
+import { CHAIN_TRIES, EMPTY_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, type Answer } from '../guard';
 import { RULE, T0, link, seat, txid, type TestLink } from '../testkit';
 import { unb64 } from '../wire';
 import { FETCHES_MOST, SQL_MOST_LEAST, SWEEP_EVERY, SWEEP_EVERY_LEAST, SWEEP_NEEDS, SWEEP_ONE_IN, TIDY_MOST, TIDY_SQL_NEEDS, chainOver, countedFetch, kept, serve, settingsOf, soonOf, type Kept, type Db, type DbResult, type DbStatement, type HostEnv, type ServeOptions } from './serve';
@@ -637,12 +637,13 @@ describe('the sweep after an answer', () => {
         const next = tidyOf(w, paid)!;
         expect(next).toBeGreaterThan(now + 3600);
         expect(next).toBeLessThanOrEqual(T0 + KEEP_SEC);
-        // The unpaid link was read on the chain a few places at a time, each place asked of two nodes, in the
+        // The unpaid link was read on the chain a few places at a time, each place asked of one node, in the
         // one run: it has ended, its gifts are forgotten and only its name stays taken, until the link would
         // have ended. The paid link stays as it is.
         const read = w.nodes.urls.filter(u => unpaid.pkh.some(p => u.includes(placeHex(p))));
-        expect(read).toHaveLength(2 * unpaid.pkh.length);
-        for (const p of unpaid.pkh) expect(new Set(read.filter(u => u.includes(placeHex(p)))).size).toBe(2);
+        expect(read).toHaveLength(unpaid.pkh.length);
+        for (const p of unpaid.pkh) expect(read.filter(u => u.includes(placeHex(p)))).toHaveLength(1);
+        for (const u of read) expect(u.startsWith(CHRONIK_HOSTS[0]! + '/')).toBe(true);
         expect(tidyOf(w, unpaid)).toBe(T0 + KEEP_SEC);
         expect(liveOf(w, unpaid)).toBe(0);
         expect(liveOf(w, paid)).toBe(1);
@@ -654,20 +655,20 @@ describe('the sweep after an answer', () => {
     });
 
     it('looks again only while enough of the request\'s questions to the nodes is left, and takes the link up first at the next run', async () => {
-        // Room for one look of a few places, each asked of two nodes, and not for a second.
-        const w = world({ GUARD_FETCH_MOST: String(2 * CHAIN_TRIES + 2) });
+        // Room for one look of a few places, and not for a second.
+        const w = world({ GUARD_FETCH_MOST: String(CHAIN_TRIES + 1) });
         const unpaid = await held(w, 7, RULE, () => []);
         w.clock.t = OLD;
         w.nodes.urls.length = 0;
         await run(w);
-        expect(w.nodes.urls).toHaveLength(2 * CHAIN_TRIES);
+        expect(w.nodes.urls).toHaveLength(CHAIN_TRIES);
         expect(liveOf(w, unpaid)).toBe(1);
         // Not an hour from now, as for a link that could not be read: at the next run.
         expect(tidyOf(w, unpaid)).toBe(OLD);
         w.clock.t += 600;
         w.nodes.urls.length = 0;
         await run(w);
-        expect(w.nodes.urls).toHaveLength(2 * (unpaid.pkh.length - CHAIN_TRIES));
+        expect(w.nodes.urls).toHaveLength(unpaid.pkh.length - CHAIN_TRIES);
         expect(liveOf(w, unpaid)).toBe(0);
         expect(tidyOf(w, unpaid)).toBe(T0 + KEEP_SEC);
     });
@@ -675,7 +676,7 @@ describe('the sweep after an answer', () => {
     it('is followed sooner than by its interval when it left a link waiting, by the first request after that shorter time, and by no request before it', async () => {
         expect([soonOf(600), soonOf(120), soonOf(60), soonOf(6000)]).toEqual([60, 30, 30, 600]);
         // Room for one look at a few places and not for a second: the link has more to be read.
-        const w = world({ GUARD_FETCH_MOST: String(2 * CHAIN_TRIES + 2) });
+        const w = world({ GUARD_FETCH_MOST: String(CHAIN_TRIES + 1) });
         const unpaid = await held(w, 7, RULE, () => []);
         w.clock.t = OLD;
         await run(w);
@@ -727,17 +728,17 @@ describe('the sweep after an answer', () => {
         }
     });
 
-    it('leaves a link as it is when the nodes do not agree that nothing was paid, or only one of them answers', async () => {
+    it('ends a link never paid for on the word of the one node that answers, and leaves it as it is when none does', async () => {
         const w = world();
         const unpaid = await held(w, 2, RULE, () => []);
-        // One node alone answers: its word that the places are empty is not enough to end a link.
-        for (const host of CHRONIK_HOSTS.slice(1)) w.nodes.down.add(host);
+        // No node answers: nothing is known of its places, and the link stays, to be looked at an hour on.
+        for (const host of CHRONIK_HOSTS) w.nodes.down.add(host);
         w.clock.t = OLD;
         await run(w);
         expect(liveOf(w, unpaid)).toBe(1);
         expect(tidyOf(w, unpaid)).toBe(OLD + 3600);
-        // The others are back and say the same: now it ends.
-        w.nodes.down.clear();
+        // One node of the list answers, and says that the places hold nothing: the link ends.
+        w.nodes.down.delete(CHRONIK_HOSTS[CHRONIK_HOSTS.length - 1]!);
         w.clock.t += 3600;
         await run(w);
         expect(liveOf(w, unpaid)).toBe(0);
@@ -805,56 +806,46 @@ describe('what the nodes say of a place', () => {
     const chainOf = (w: World, most = FETCHES_MOST): ServeOptions => ({ chain: chainOver(countedFetch(w.nodes.fetch, most), failoverMemory()) });
     const say = async (w: World, op: string, body: unknown, more: ServeOptions): Promise<Answer> => (await (await w.post(op, body, address(1), more)).json()) as Answer;
 
-    it('is asked of two nodes together: a gift is believed from one, and none only on a second node\'s word', async () => {
+    it('is one node\'s answer, a gift or none: the node asked first, and the next only when that one does not answer', async () => {
         const w = world();
         const paid = await held(w, 2);
         w.nodes.urls.length = 0;
         expect(giftOf(await say(w, 'ask', askBody(paid, 1), chainOf(w)))).toBeGreaterThanOrEqual(0);
-        // One place was read, and it was asked of the first two nodes of the list.
-        expect(w.nodes.urls).toHaveLength(2);
-        expect(w.nodes.urls.map(u => CHRONIK_HOSTS.findIndex(host => u.startsWith(host + '/'))).sort()).toEqual([0, 1]);
+        // One place was read, and it was asked of the first node of the list alone.
+        expect(w.nodes.urls).toHaveLength(1);
+        expect(w.nodes.urls[0]!.startsWith(CHRONIK_HOSTS[0]! + '/')).toBe(true);
 
         const unpaid = await held(w, 2, RULE, () => []);
         w.nodes.urls.length = 0;
-        const none = await say(w, 'ask', askBody(unpaid, 1), chainOf(w));
-        expect(none).not.toEqual(BUSY);
-        expect(giftOf(none)).toBe(-1);
-        // Each place that was read was asked of two nodes.
+        expect(await say(w, 'ask', askBody(unpaid, 1), chainOf(w))).toEqual({ refused: 'unfunded' });
+        // Each place that was read was asked once, of that node.
         expect(w.nodes.urls.length).toBeGreaterThan(0);
-        for (const p of unpaid.pkh) {
-            const asked = w.nodes.urls.filter(u => u.includes(placeHex(p)));
-            expect(asked.length % 2).toBe(0);
-            expect(new Set(asked).size).toBe(Math.min(2, asked.length));
-        }
+        expect(new Set(w.nodes.urls).size).toBe(w.nodes.urls.length);
+        for (const u of w.nodes.urls) expect(u.startsWith(CHRONIK_HOSTS[0]! + '/')).toBe(true);
 
-        // Another such link with one node alone answering: nobody is told that it holds nothing.
+        // With the first node down the next one is asked, and its answer is taken the same way.
         const lone = await held(w, 2, RULE, () => []);
         const other = await held(w, 2);
-        for (const host of CHRONIK_HOSTS.slice(1)) w.nodes.down.add(host);
-        expect(none).toEqual({ refused: 'unfunded' });
-        expect(await say(w, 'ask', askBody(lone, 1), chainOf(w))).toEqual(BUSY);
-        // A paid link is served by that one node as before.
+        w.nodes.down.add(CHRONIK_HOSTS[0]!);
+        expect(await say(w, 'ask', askBody(lone, 1), chainOf(w))).toEqual({ refused: 'unfunded' });
         expect(giftOf(await say(w, 'ask', askBody(other, 1), chainOf(w)))).toBeGreaterThanOrEqual(0);
+        // With no node answering nobody is told that a link holds nothing.
+        for (const host of CHRONIK_HOSTS) w.nodes.down.add(host);
+        expect(await say(w, 'ask', askBody(await held(w, 2, RULE, () => []), 1), chainOf(w))).toEqual(BUSY);
     });
 
-    it('is a gift when one node has seen the coin and another has not yet', async () => {
+    it('is read anew after a short while: a link whose coin the node had not seen yet is not ended by that reading', async () => {
         const w = world();
         const paid = await held(w, 2);
         w.nodes.behind.add(CHRONIK_HOSTS[0]!);
-        // The first node says "nothing here", the second says a gift is: the gift is handed out, as it is from
-        // any one node that shows it.
-        expect(giftOf(await say(w, 'ask', askBody(paid, 1), chainOf(w)))).toBeGreaterThanOrEqual(0);
-        // With no other node answering, the one that is behind is not believed: the seat is told to try again,
-        // never that the link holds nothing.
-        for (const host of CHRONIK_HOSTS.slice(1)) w.nodes.down.add(host);
         const more = chainOf(w);
-        expect(await say(w, 'ask', askBody(paid, 2), more)).toEqual(BUSY);
-        expect(await say(w, 'ask', askBody(paid, 2), more)).toEqual(BUSY);
+        expect(await say(w, 'ask', askBody(paid, 1), more)).toEqual({ refused: 'unfunded' });
         expect(numberIn(w.db, 'SELECT live FROM links WHERE lid = ?1', paid.lid)).toBe(1);
-        // The nodes are back: the gift is handed out.
-        w.nodes.down.clear();
+        // The node has caught up. The reading stands for as long as the guard keeps one, and then the place is
+        // asked again and the gift is handed out.
         w.nodes.behind.clear();
-        expect(giftOf(await say(w, 'ask', askBody(paid, 2), more))).toBeGreaterThanOrEqual(0);
+        w.clock.t += EMPTY_SEC + 1;
+        expect(giftOf(await say(w, 'ask', askBody(paid, 1), more))).toBeGreaterThanOrEqual(0);
     });
 });
 
@@ -876,8 +867,7 @@ describe('the questions one request sends to the nodes', () => {
         const w = world();
         const paid = await held(w, 3);
         const memory = failoverMemory();
-        // Room for two places: each is asked of two nodes.
-        const counted = countedFetch(w.nodes.fetch, 4);
+        const counted = countedFetch(w.nodes.fetch, 2);
         const chain = chainOver(counted, memory);
         const at = (i: number): Promise<unknown> => chain.at(unb64(paid.pkh[i]!, 20)!);
         expect(await at(0)).toMatchObject({ token: false });
@@ -900,8 +890,8 @@ describe('the questions one request sends to the nodes', () => {
         vi.stubGlobal('fetch', w.nodes.fetch);
         w.nodes.urls.length = 0;
         expect(await chainOver(counted, failoverMemory()).at(unb64(paid.pkh[0]!, 20)!)).toMatchObject({ token: false });
-        expect(w.nodes.urls).toHaveLength(2);
-        expect(counted.left()).toBe(3);
+        expect(w.nodes.urls).toHaveLength(1);
+        expect(counted.left()).toBe(4);
     });
 });
 

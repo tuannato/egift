@@ -22,7 +22,7 @@
  */
 import { CHRONIK_HOSTS } from '../../../src/core/chain/hosts';
 import { failover, failoverMemory, type FailoverMemory } from '../failover';
-import { CHAIN_TRIES, KEEP_SEC, judge, makeGuard, type Guard } from '../guard';
+import { CHAIN_TRIES, KEEP_SEC, makeGuard, type Guard } from '../guard';
 import type { Chain, Clock, Random } from '../ports';
 import { nodeChain } from './chain';
 import { handle, type HostDeps } from './http';
@@ -130,9 +130,9 @@ export const SWEEP_SOON_LEAST = 30;
 export const TIDY_MOST = 5;
 /** The fewest calls to the database that must be left for a sweep to start: its own two and one look at a link. */
 export const SWEEP_NEEDS = 12;
-/** What one look at a link may take, at the most: of the database, and of the nodes (each place is asked of two). */
+/** What one look at a link takes when every node asked answers: of the database, and of the nodes (one question for each place). */
 export const TIDY_SQL_NEEDS = 6;
-export const TIDY_FETCH_NEEDS = 2 * CHAIN_TRIES;
+export const TIDY_FETCH_NEEDS = CHAIN_TRIES;
 /** The most looks one sweep takes at one link that has more to be read at once. */
 export const TIDY_ROUNDS_MOST = 20;
 
@@ -267,13 +267,13 @@ export function countedFetch(inner: typeof fetch | undefined, most: number = FET
 
 /**
  * The chain of one request: every host of the page's list, in its order, each asked through the request's own
- * counted `fetch`. A place is asked of two nodes together, and believed to hold no gift only when both say so. Once
+ * counted `fetch`. A place and a transaction are asked of one node, and of the next only when that one does not answer. Once
  * the request has asked all it may, no node is asked and none is thought the worse of.
  */
 export function chainOver(counted: CountedFetch, memory: FailoverMemory): Chain {
     return failover(
         CHRONIK_HOSTS.map(host => nodeChain(host, { fetch: counted.fetch })),
-        { memory, doubt: place => judge(place) === 'empty', open: () => counted.left() > 0 },
+        { memory, open: () => counted.left() > 0 },
     );
 }
 

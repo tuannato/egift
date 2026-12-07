@@ -17,7 +17,7 @@
  * asks of a place only whether a gift is there, and coins that were not read can only add to it. "No gift here",
  * and any amount the guard would judge so, is only ever said of an answer that was read whole, to its end.
  */
-import { EACH_MS, PAIR_MS } from '../failover';
+import { EACH_MS } from '../failover';
 import { judge } from '../guard';
 import type { Chain, Place, TxOutput } from '../ports';
 
@@ -26,8 +26,6 @@ export interface NodeChainOptions {
     readonly fetch?: typeof fetch;
     /** How long one question may take in all, headers and body, in milliseconds. */
     readonly eachMs?: number;
-    /** The same for a question about a place, which is asked of two nodes side by side. `eachMs` when that was given and this was not. */
-    readonly placeMs?: number;
     /** The longest answer about a transaction that is read, in bytes. */
     readonly maxBytes?: number;
     /** The longest answer about a place that is read, in bytes. */
@@ -36,8 +34,6 @@ export interface NodeChainOptions {
 
 /** A little under what `failover` waits for one node, so that a question it gave up on has already been ended. */
 export const NODE_MS = EACH_MS - 100;
-/** The same for a place, which `failover` asks of two nodes together and waits longer for. */
-export const NODE_PLACE_MS = PAIR_MS - 100;
 /** No answer about one transaction comes near this. */
 export const NODE_MAX_BYTES = 1_000_000;
 /**
@@ -349,7 +345,6 @@ async function placeFrom(res: Response, script: Uint8Array, max: number): Promis
 /** One chronik host as the guard's chain. `host` is the list's entry as it stands; it may carry a path. */
 export function nodeChain(host: string, options: NodeChainOptions = {}): Chain {
     const eachMs = options.eachMs ?? NODE_MS;
-    const placeMs = options.placeMs ?? options.eachMs ?? NODE_PLACE_MS;
     const maxBytes = options.maxBytes ?? NODE_MAX_BYTES;
     const placeMaxBytes = options.placeMaxBytes ?? Math.min(maxBytes, PLACE_MAX_BYTES);
 
@@ -358,14 +353,14 @@ export function nodeChain(host: string, options: NodeChainOptions = {}): Chain {
      * together, and when it is over the request itself is ended, not only left: a question nobody waits for any
      * more holds no connection.
      */
-    function ask<T>(url: string, ms: number, read: (res: Response) => Promise<T | 'unknown'>): Promise<T | 'unknown'> {
+    function ask<T>(url: string, read: (res: Response) => Promise<T | 'unknown'>): Promise<T | 'unknown'> {
         const doFetch = options.fetch ?? fetch;
         const stop = new AbortController();
         return new Promise(done => {
             const timer = setTimeout(() => {
                 done(UNKNOWN);
                 stop.abort();
-            }, ms);
+            }, eachMs);
             const answered = async (): Promise<T | 'unknown'> => {
                 // A node answers where it is asked: being sent elsewhere is not an answer.
                 const res = await doFetch(url, { signal: stop.signal, redirect: 'manual' });
@@ -389,11 +384,11 @@ export function nodeChain(host: string, options: NodeChainOptions = {}): Chain {
         async at(pkh) {
             if (pkh.length !== 20) return UNKNOWN;
             // Joined as text: a host of the list may end in a path, which must stay.
-            return ask(host + '/script/p2pkh/' + hexOf(pkh) + '/utxos', placeMs, res => placeFrom(res, scriptOf(pkh), placeMaxBytes));
+            return ask(host + '/script/p2pkh/' + hexOf(pkh) + '/utxos', res => placeFrom(res, scriptOf(pkh), placeMaxBytes));
         },
         async spentOf(txid) {
             if (txid.length !== 64 || !HEX.test(txid)) return UNKNOWN;
-            return ask(host + '/tx/' + txid, eachMs, async res => {
+            return ask(host + '/tx/' + txid, async res => {
                 const body = await bodyOf(res, maxBytes);
                 return body === null ? UNKNOWN : outputsOf(body, idBytes(txid));
             });

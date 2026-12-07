@@ -289,9 +289,9 @@ What the guard sees and keeps:
   the limit it takes no new link, and the links it has go on working.
 - The guard reads the chain through Chronik nodes, the same list the page
   asks: the gifts' addresses, and the transactions that paid for them. Those
-  nodes see what it asks. When one node does not answer the next is asked,
-  and an address that reads as holding nothing is asked of a second node
-  before the guard believes it.
+  nodes see what it asks. When one node does not answer the next is asked;
+  what the node that answers says of an address is believed, as the page
+  believes it.
 
 The giver's rule, and what each part is for. The rule is kept at the guard,
 not in the link. Anyone with the posted link can read it there, except the
