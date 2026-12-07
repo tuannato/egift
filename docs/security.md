@@ -1,7 +1,5 @@
 # Security notes
 
-eGift is beta software: use small amounts.
-
 ## The model
 
 - A gift is an ordinary eCash address whose key is derived, in the browser,

@@ -2,7 +2,7 @@
 
 **eCash, wrapped into a link.** Pick a wrapper, put XEC inside (and, if you like, one token or NFT), send the link. Whoever opens it takes the money home to their own wallet.
 
-Site: <https://egift.cash> · Licence: MIT · Status: **beta — use small amounts.**
+Site: <https://egift.cash> · Licence: MIT
 
 ## How it works
 
