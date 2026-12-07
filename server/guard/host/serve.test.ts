@@ -655,8 +655,8 @@ describe('the sweep after an answer', () => {
     });
 
     it('looks again only while enough of the request\'s questions to the nodes is left, and takes the link up first at the next run', async () => {
-        // Room for one look of a few places, and not for a second: a look is kept room for two questions a place.
-        const w = world({ GUARD_FETCH_MOST: String(3 * CHAIN_TRIES - 1) });
+        // Room for one look of a few places, and not for a second.
+        const w = world({ GUARD_FETCH_MOST: String(CHAIN_TRIES + 1) });
         const unpaid = await held(w, 7, RULE, () => []);
         w.clock.t = OLD;
         w.nodes.urls.length = 0;
@@ -676,7 +676,7 @@ describe('the sweep after an answer', () => {
     it('is followed sooner than by its interval when it left a link waiting, by the first request after that shorter time, and by no request before it', async () => {
         expect([soonOf(600), soonOf(120), soonOf(60), soonOf(6000)]).toEqual([60, 30, 30, 600]);
         // Room for one look at a few places and not for a second: the link has more to be read.
-        const w = world({ GUARD_FETCH_MOST: String(3 * CHAIN_TRIES - 1) });
+        const w = world({ GUARD_FETCH_MOST: String(CHAIN_TRIES + 1) });
         const unpaid = await held(w, 7, RULE, () => []);
         w.clock.t = OLD;
         await run(w);

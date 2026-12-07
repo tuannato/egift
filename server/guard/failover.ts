@@ -31,9 +31,14 @@
  */
 import type { Chain } from './ports';
 
-/** How long one node is given before the next is asked beside it, and one whole call, when the adapter says nothing. */
-export const STEP_MS = 500;
-export const TOTAL_MS = 2600;
+/**
+ * How long one node is given before the next is asked beside it, and one whole call, when the adapter says nothing.
+ * The step is well above what a node needs over a fresh connection, so that a reading is one question to one node
+ * unless that node hangs; the call then leaves a second node two seconds for an answer of its own, and ends
+ * before a third would be asked by time alone.
+ */
+export const STEP_MS = 2000;
+export const TOTAL_MS = 4000;
 /**
  * The most nodes that are being asked at one time in one call: half of the connections the platform lets one
  * request hold open, so that a request that reads two things at once still has one for each of their nodes.
@@ -98,6 +103,7 @@ export function failover(nodes: readonly Chain[], options: FailoverOptions = {})
         // Back to the head of the list once it has been left alone for long enough.
         if (memory.first !== 0 && now() - memory.awaySince >= homeMs) memory.first = 0;
         const from = memory.first;
+        const end = now() + totalMs;
         return new Promise(done => {
             let over = false;
             /** How many nodes were asked so far, and how many of them have yet to answer. */
@@ -113,7 +119,8 @@ export function failover(nodes: readonly Chain[], options: FailoverOptions = {})
             };
             /** One more node, when one is left, may be asked, and fewer than the most are being asked. */
             const next = (): void => {
-                if (over || asked >= nodes.length || flying >= FLYING_MOST || !open()) return;
+                // None is asked at the moment the call's time is over: it could not be waited for.
+                if (over || asked >= nodes.length || flying >= FLYING_MOST || now() >= end || !open()) return;
                 const at = (from + asked++) % nodes.length;
                 flying++;
                 // The one after it follows in a step's time, counted from this one.

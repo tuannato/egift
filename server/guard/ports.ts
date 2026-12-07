@@ -52,8 +52,9 @@
  *     and a transaction a node does not have, is 'unknown' and never empty. A place (`Chain.at`) and a
  *     transaction (`Chain.spentOf`) are each asked of one node, and the answer that node gives is the answer,
  *     as it is for the page; every node of the list checks the chain for itself. The next node of the list is
- *     asked when one says 'unknown' or fails, and beside one that has not answered after a short step; the
- *     first answer is taken, and no node is given up before the call's time is over. Every question started
+ *     asked when one says 'unknown' or fails, and beside one that has not answered after a step far longer
+ *     than a node needs, so that a reading is one question unless a node hangs; the first answer is taken,
+ *     and no node is given up before the call's time is over. Every question started
  *     counts against what one request may ask (15).
  * 15. What one request may cost. The most a single request does (its calls outward, and its time on the
  *     processor; the figures are the constants at the head of `guard.ts`) is checked against what the platform's
@@ -195,7 +196,7 @@ export interface GuardDeps {
     readonly salt: Uint8Array;
     /** How the guard waits: the platform's own timer when left out. */
     readonly timer?: Timer;
-    /** How long a call to the chain, and one to the store, the counts or the entries, is waited for, in milliseconds (3000 and 5000 when left out). */
+    /** How long a call to the chain, and one to the store, the counts or the entries, is waited for, in milliseconds (4500 and 5000 when left out). */
     readonly chainMs?: number;
     readonly storeMs?: number;
 }

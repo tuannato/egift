@@ -131,11 +131,12 @@ export const TIDY_MOST = 5;
 /** The fewest calls to the database that must be left for a sweep to start: its own two and one look at a link. */
 export const SWEEP_NEEDS = 12;
 /**
- * What one look at a link may take: of the database, and of the nodes. A place is one question when the node
- * asked first answers soon, and two when a second node is asked beside one that is slow; room for the two is kept.
+ * What one look at a link takes: of the database, and of the nodes. A place is one question to one node; only a
+ * node that hangs or fails brings in another, and a look that then runs out of questions reads 'unknown' and is
+ * taken up again later.
  */
 export const TIDY_SQL_NEEDS = 6;
-export const TIDY_FETCH_NEEDS = 2 * CHAIN_TRIES;
+export const TIDY_FETCH_NEEDS = CHAIN_TRIES;
 /** The most looks one sweep takes at one link that has more to be read at once. */
 export const TIDY_ROUNDS_MOST = 20;
 
@@ -270,7 +271,7 @@ export function countedFetch(inner: typeof fetch | undefined, most: number = FET
 
 /**
  * The chain of one request: every host of the page's list, in its order, each asked through the request's own
- * counted `fetch`. A place and a transaction are asked of one node, and of the next beside it when that one is slow or does not answer. Once
+ * counted `fetch`. A place and a transaction are asked of one node, and of the next only when that one fails or hangs. Once
  * the request has asked all it may, no node is asked and none is thought the worse of.
  */
 export function chainOver(counted: CountedFetch, memory: FailoverMemory): Chain {

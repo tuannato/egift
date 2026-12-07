@@ -98,6 +98,7 @@ describe('the list of hosts', () => {
     it('a node is given up on before the fail-over stops waiting for it', () => {
         expect(NODE_MS).toBeLessThan(TOTAL_MS);
         expect(NODE_MS).toBeGreaterThan(TOTAL_MS - STEP_MS);
+        expect([TOTAL_MS, NODE_MS]).toEqual([4000, 3900]);
         expect(NODE_MAX_BYTES).toBe(1_000_000);
     });
 });

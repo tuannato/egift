@@ -184,14 +184,19 @@ describe('a place is one node\'s answer, as a transaction is', () => {
     });
 
     it('a whole call ends before the guard stops waiting for the chain', () => {
-        expect(STEP_MS).toBeLessThan(TOTAL_MS / 2);
+        expect([STEP_MS, TOTAL_MS, CHAIN_MS]).toEqual([2000, 4000, 4500]);
         expect(TOTAL_MS).toBeLessThan(CHAIN_MS);
+        // A node asked beside one that hangs has time for an answer of its own.
+        expect(TOTAL_MS - STEP_MS).toBeGreaterThanOrEqual(2000);
     });
 });
 
 describe('a node that is slow is not given up: the next is asked beside it, and the first answer is taken', () => {
     const OTHER: Place = { sats: 2000n, token: false };
     const TX = [{ pkh: PKH, spent: false }];
+    /** A step and a whole call for these tests, which are about how nodes are asked and not about the numbers shipped. */
+    const STEP = 500;
+    const TOTAL = 2600;
 
     /** What a made-up node does: a place it says, or no answer of one kind; and after how long. */
     type Says = Place | 'unknown' | 'throws' | 'hangs';
@@ -240,7 +245,7 @@ describe('a node that is slow is not given up: the next is asked beside it, and 
                 return n;
             },
             join(nodes: readonly Chain[], options: FailoverOptions = {}): Chain {
-                return failover(nodes, { now, after, ...options });
+                return failover(nodes, { now, after, stepMs: STEP, totalMs: TOTAL, ...options });
             },
             async run<T>(call: Promise<T>): Promise<{ said: T; at: number }> {
                 let ended: { said: T } | null = null;
@@ -273,10 +278,10 @@ describe('a node that is slow is not given up: the next is asked beside it, and 
     it('asks one node only when the node asked first answers within a step', async () => {
         const w = madeUp();
         const memory = failoverMemory();
-        const nodes = [w.timed(HELD, STEP_MS - 1), w.timed(OTHER, 10), w.timed(OTHER, 10)];
+        const nodes = [w.timed(HELD, STEP - 1), w.timed(OTHER, 10), w.timed(OTHER, 10)];
         const chain = w.join(nodes, { memory });
-        expect(await w.run(chain.at(PKH))).toEqual({ said: HELD, at: STEP_MS - 1 });
-        expect(await w.run(chain.spentOf('00'))).toEqual({ said: TX, at: 2 * (STEP_MS - 1) });
+        expect(await w.run(chain.at(PKH))).toEqual({ said: HELD, at: STEP - 1 });
+        expect(await w.run(chain.spentOf('00'))).toEqual({ said: TX, at: 2 * (STEP - 1) });
         expect(nodes.map(n => n.askedAt.length)).toEqual([2, 0, 0]);
         expect(memory).toEqual(failoverMemory());
         // Nothing is left waiting once the answer is given.
@@ -290,8 +295,8 @@ describe('a node that is slow is not given up: the next is asked beside it, and 
         const nodes = [w.timed(HELD, 900), w.timed(OTHER, 100), w.timed(HELD, 10)];
         const chain = w.join(nodes, { memory });
         // The second is asked a step after the first, and answers before it.
-        expect(await w.run(chain.at(PKH))).toEqual({ said: OTHER, at: STEP_MS + 100 });
-        expect(nodes.map(n => n.askedAt)).toEqual([[0], [STEP_MS], []]);
+        expect(await w.run(chain.at(PKH))).toEqual({ said: OTHER, at: STEP + 100 });
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [STEP], []]);
         // The node whose answer was taken is asked first from then on.
         expect(memory.first).toBe(1);
         // The first node's own answer comes later and changes nothing.
@@ -307,7 +312,7 @@ describe('a node that is slow is not given up: the next is asked beside it, and 
         const nodes = [w.timed(HELD, 1500), w.timed(OTHER, 1500), w.timed(OTHER, 1500), w.timed(OTHER, 10)];
         // One more node every step, and nobody is given up: the earliest answer is the first node's.
         expect(await w.run(w.join(nodes, { memory }).at(PKH))).toEqual({ said: HELD, at: 1500 });
-        expect(nodes.map(n => n.askedAt)).toEqual([[0], [STEP_MS], [2 * STEP_MS], []]);
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [STEP], [2 * STEP], []]);
         expect(memory).toEqual(failoverMemory());
     });
 
@@ -316,7 +321,7 @@ describe('a node that is slow is not given up: the next is asked beside it, and 
         const memory = failoverMemory();
         const nodes = [w.timed('hangs'), w.timed(HELD, 400)];
         const chain = w.join(nodes, { memory });
-        expect(await w.run(chain.at(PKH))).toEqual({ said: HELD, at: STEP_MS + 400 });
+        expect(await w.run(chain.at(PKH))).toEqual({ said: HELD, at: STEP + 400 });
         expect(memory.first).toBe(1);
         expect((await w.run(chain.at(PKH))).said).toEqual(HELD);
         expect(nodes.map(n => n.askedAt.length)).toEqual([1, 2]);
@@ -343,16 +348,16 @@ describe('a node that is slow is not given up: the next is asked beside it, and 
         const memory = failoverMemory();
         const nodes = [w.timed('hangs'), w.timed('hangs'), w.timed('hangs'), w.timed('hangs'), w.timed(HELD, 100), w.timed(OTHER, 100)];
         const chain = w.join(nodes, { memory });
-        expect(await w.run(chain.at(PKH))).toEqual({ said: 'unknown', at: TOTAL_MS });
+        expect(await w.run(chain.at(PKH))).toEqual({ said: 'unknown', at: TOTAL });
         expect(nodes.map(n => n.askedAt.length)).toEqual([1, 1, 1, 0, 0, 0]);
         expect(memory.first).toBe(3);
         // A long dead stretch of the list is walked across calls.
-        expect(await w.run(chain.at(PKH))).toEqual({ said: HELD, at: TOTAL_MS + STEP_MS + 100 });
+        expect(await w.run(chain.at(PKH))).toEqual({ said: HELD, at: TOTAL + STEP + 100 });
         expect(memory.first).toBe(4);
         // A node that answers too late for the call is not heard, and no node of a list asked whole is moved past.
         const v = madeUp();
         const late = failoverMemory();
-        expect(await v.run(v.join([v.timed(HELD, TOTAL_MS + 1), v.timed('hangs')], { memory: late }).spentOf('00'))).toEqual({ said: 'unknown', at: TOTAL_MS });
+        expect(await v.run(v.join([v.timed(HELD, TOTAL + 1), v.timed('hangs')], { memory: late }).spentOf('00'))).toEqual({ said: 'unknown', at: TOTAL });
         await v.rest();
         expect(late).toEqual(failoverMemory());
     });
@@ -362,8 +367,8 @@ describe('a node that is slow is not given up: the next is asked beside it, and 
         const w = madeUp();
         const nodes = [w.timed('hangs'), w.timed('hangs'), w.timed('throws', 1200), w.timed(HELD, 100), w.timed(OTHER, 10)];
         // The fourth is asked when the third has failed, not at its step: three were being asked until then.
-        expect(await w.run(w.join(nodes).at(PKH))).toEqual({ said: HELD, at: 2 * STEP_MS + 1200 + 100 });
-        expect(nodes.map(n => n.askedAt)).toEqual([[0], [STEP_MS], [2 * STEP_MS], [2 * STEP_MS + 1200], []]);
+        expect(await w.run(w.join(nodes).at(PKH))).toEqual({ said: HELD, at: 2 * STEP + 1200 + 100 });
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [STEP], [2 * STEP], [2 * STEP + 1200], []]);
         expect(w.most).toBe(3);
     });
 
@@ -387,7 +392,7 @@ describe('a node that is slow is not given up: the next is asked beside it, and 
         let once = 1;
         const silent = [u.timed('hangs'), u.timed(HELD, 10)];
         const single = silent.map(n => ({ ...n, at: (pkh: Uint8Array) => (once--, n.at(pkh)) }));
-        expect(await u.run(u.join(single, { open: () => once > 0 }).at(PKH))).toEqual({ said: 'unknown', at: TOTAL_MS });
+        expect(await u.run(u.join(single, { open: () => once > 0 }).at(PKH))).toEqual({ said: 'unknown', at: TOTAL });
         expect(silent.map(n => n.askedAt.length)).toEqual([1, 0]);
     });
 
@@ -397,9 +402,33 @@ describe('a node that is slow is not given up: the next is asked beside it, and 
         // A node without the transaction says 'unknown' of it.
         const nodes = [w.timed('unknown', 80), w.timed(HELD, 900), w.timed(HELD, 100)];
         const chain = w.join(nodes, { memory });
-        expect(await w.run(chain.spentOf('00'))).toEqual({ said: TX, at: 80 + STEP_MS + 100 });
-        expect(nodes.map(n => n.askedAt)).toEqual([[0], [80], [80 + STEP_MS]]);
+        expect(await w.run(chain.spentOf('00'))).toEqual({ said: TX, at: 80 + STEP + 100 });
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [80], [80 + STEP]]);
         expect(memory.first).toBe(2);
+    });
+
+    it('with the numbers as shipped, asks one node only unless it hangs, and then exactly one more, which has two seconds', async () => {
+        expect([STEP_MS, TOTAL_MS]).toEqual([2000, 4000]);
+        const shipped = { stepMs: undefined, totalMs: undefined };
+        // A node that answers within two seconds is the only one asked.
+        const w = madeUp();
+        const memory = failoverMemory();
+        const nodes = [w.timed(HELD, 1999), w.timed(OTHER, 10), w.timed(OTHER, 10)];
+        expect(await w.run(w.join(nodes, { ...shipped, memory }).at(PKH))).toEqual({ said: HELD, at: 1999 });
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [], []]);
+        expect(memory).toEqual(failoverMemory());
+        // A node that hangs brings in one more at two seconds; its answer is taken up to the call's end.
+        const v = madeUp();
+        const hung = [v.timed('hangs'), v.timed(OTHER, 1999), v.timed(HELD, 10)];
+        expect(await v.run(v.join(hung, shipped).at(PKH))).toEqual({ said: OTHER, at: 3999 });
+        expect(hung.map(n => n.askedAt)).toEqual([[0], [2000], []]);
+        // One that needs the two seconds and more is not heard: unknown at four seconds. The third node's step
+        // falls on the call's end, and it is not asked: time alone never brings in a third within one call.
+        const u = madeUp();
+        const late = [u.timed('hangs'), u.timed(OTHER, 2001), u.timed(HELD, 10)];
+        expect(await u.run(u.join(late, shipped).at(PKH))).toEqual({ said: 'unknown', at: 4000 });
+        expect(late.map(n => n.askedAt)).toEqual([[0], [2000], []]);
+        expect(u.most).toBe(2);
     });
 });
 

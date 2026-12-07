@@ -65,7 +65,7 @@ export const PW_LONG_SEC = 21600;
 /** How long a reading of "not there" stands for a gift nobody was handed: such gifts are not asked about by every ask. */
 export const EMPTY_SEC = 60;
 /** How long the chain and the store are waited for, when the adapter does not say: then the chain is 'unknown' and the store 'busy'. */
-export const CHAIN_MS = 3000;
+export const CHAIN_MS = 4500;
 export const STORE_MS = 5000;
 /**
  * After a write that lost to another guard's, the record is read again only after a short wait, made by chance
