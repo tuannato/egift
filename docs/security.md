@@ -187,8 +187,10 @@ None of this gives access to a gift.
 
 A guarded link is built and switched off: `GUARDED_LINKS = false` in
 `src/core/gate.ts`, so the create step does not offer one. It was written in
-December 2026, after the review described above. The part that runs it on a
-host is not written yet, and nothing here has run on a real host.
+December 2026, after the review described above. The part that runs it on
+the site's host is written: a function under `/api/guard/` and a database
+there, with a switch of its own that is off. Nothing here has run on a real
+host yet.
 
 What it is:
 
@@ -259,8 +261,9 @@ What the guard sees and keeps:
   gifts go out in. A seat that was handed nothing is not in the record. Those
   who wait in a draw are listed, seat and network hash, until the draw is
   made.
-- Short counts, each under a network's hash and forgotten when its time is
-  over: wrong proofs of a link, new links, and wrong passwords.
+- Short counts, each under a network's hash: wrong proofs of a link, new
+  links, and wrong passwords. A count is no longer counted when its time is
+  over, and is erased by the next sweep.
 - Which gift went to whom. No request to the guard names a wallet address,
   and the guard is not told where a gift is taken home to. But its record
   says which gift each seat, and so each network, was handed, and the chain
@@ -277,9 +280,18 @@ What the guard sees and keeps:
   one that is later); and when the giver gives a link up before paying. In
   these sooner cases a tombstone stays until the 400 days are over: the
   link's name and the time it was made, nothing else, so that the name is
-  not used again.
-- The guard reads the chain through Chronik nodes: the gifts' addresses, and
-  the transactions that paid for them. Those nodes see what it asks.
+  not used again. A record whose time is over is no longer answered. It is
+  erased when someone asks about it, or by a sweep that runs after some of
+  the guard's answers: while nobody visits at all, erasing waits for the
+  next visitor.
+- Where. The records are rows of one database at the site's host, reached
+  only by the guard. The guard keeps a limit on how many links it holds; at
+  the limit it takes no new link, and the links it has go on working.
+- The guard reads the chain through Chronik nodes, the same list the page
+  asks: the gifts' addresses, and the transactions that paid for them. Those
+  nodes see what it asks. When one node does not answer the next is asked,
+  and an address that reads as holding nothing is asked of a second node
+  before the guard believes it.
 
 The giver's rule, and what each part is for. The rule is kept at the guard,
 not in the link. Anyone with the posted link can read it there, except the
