@@ -130,7 +130,7 @@ export const SWEEP_SOON_LEAST = 30;
 export const TIDY_MOST = 5;
 /** The fewest calls to the database that must be left for a sweep to start: its own two and one look at a link. */
 export const SWEEP_NEEDS = 12;
-/** What one look at a link may take, at the most: of the database, and of the nodes (each place may be asked of two). */
+/** What one look at a link may take, at the most: of the database, and of the nodes (each place is asked of two). */
 export const TIDY_SQL_NEEDS = 6;
 export const TIDY_FETCH_NEEDS = 2 * CHAIN_TRIES;
 /** The most looks one sweep takes at one link that has more to be read at once. */
@@ -267,7 +267,7 @@ export function countedFetch(inner: typeof fetch | undefined, most: number = FET
 
 /**
  * The chain of one request: every host of the page's list, in its order, each asked through the request's own
- * counted `fetch`. A place that reads as holding no gift is asked of a second node before it is believed. Once
+ * counted `fetch`. A place is asked of two nodes together, and believed to hold no gift only when both say so. Once
  * the request has asked all it may, no node is asked and none is thought the worse of.
  */
 export function chainOver(counted: CountedFetch, memory: FailoverMemory): Chain {

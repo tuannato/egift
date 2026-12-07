@@ -805,12 +805,14 @@ describe('what the nodes say of a place', () => {
     const chainOf = (w: World, most = FETCHES_MOST): ServeOptions => ({ chain: chainOver(countedFetch(w.nodes.fetch, most), failoverMemory()) });
     const say = async (w: World, op: string, body: unknown, more: ServeOptions): Promise<Answer> => (await (await w.post(op, body, address(1), more)).json()) as Answer;
 
-    it('is believed at once when it is a gift, and only on a second node\'s word when it is none', async () => {
+    it('is asked of two nodes together: a gift is believed from one, and none only on a second node\'s word', async () => {
         const w = world();
         const paid = await held(w, 2);
         w.nodes.urls.length = 0;
         expect(giftOf(await say(w, 'ask', askBody(paid, 1), chainOf(w)))).toBeGreaterThanOrEqual(0);
-        expect(w.nodes.urls).toHaveLength(1);
+        // One place was read, and it was asked of the first two nodes of the list.
+        expect(w.nodes.urls).toHaveLength(2);
+        expect(w.nodes.urls.map(u => CHRONIK_HOSTS.findIndex(host => u.startsWith(host + '/'))).sort()).toEqual([0, 1]);
 
         const unpaid = await held(w, 2, RULE, () => []);
         w.nodes.urls.length = 0;
@@ -835,19 +837,24 @@ describe('what the nodes say of a place', () => {
         expect(giftOf(await say(w, 'ask', askBody(other, 1), chainOf(w)))).toBeGreaterThanOrEqual(0);
     });
 
-    it('is not taken from one node that has not seen the coin yet', async () => {
+    it('is a gift when one node has seen the coin and another has not yet', async () => {
         const w = world();
         const paid = await held(w, 2);
         w.nodes.behind.add(CHRONIK_HOSTS[0]!);
+        // The first node says "nothing here", the second says a gift is: the gift is handed out, as it is from
+        // any one node that shows it.
+        expect(giftOf(await say(w, 'ask', askBody(paid, 1), chainOf(w)))).toBeGreaterThanOrEqual(0);
+        // With no other node answering, the one that is behind is not believed: the seat is told to try again,
+        // never that the link holds nothing.
+        for (const host of CHRONIK_HOSTS.slice(1)) w.nodes.down.add(host);
         const more = chainOf(w);
-        // The first node says "nothing here", the second says a gift is: the seat is told to try again, and
-        // never that the link holds nothing, for as long as the two differ.
-        expect(await say(w, 'ask', askBody(paid, 1), more)).toEqual(BUSY);
-        expect(await say(w, 'ask', askBody(paid, 1), more)).toEqual(BUSY);
+        expect(await say(w, 'ask', askBody(paid, 2), more)).toEqual(BUSY);
+        expect(await say(w, 'ask', askBody(paid, 2), more)).toEqual(BUSY);
         expect(numberIn(w.db, 'SELECT live FROM links WHERE lid = ?1', paid.lid)).toBe(1);
-        // The node has caught up: the gift is handed out.
+        // The nodes are back: the gift is handed out.
+        w.nodes.down.clear();
         w.nodes.behind.clear();
-        expect(giftOf(await say(w, 'ask', askBody(paid, 1), more))).toBeGreaterThanOrEqual(0);
+        expect(giftOf(await say(w, 'ask', askBody(paid, 2), more))).toBeGreaterThanOrEqual(0);
     });
 });
 
@@ -869,7 +876,8 @@ describe('the questions one request sends to the nodes', () => {
         const w = world();
         const paid = await held(w, 3);
         const memory = failoverMemory();
-        const counted = countedFetch(w.nodes.fetch, 2);
+        // Room for two places: each is asked of two nodes.
+        const counted = countedFetch(w.nodes.fetch, 4);
         const chain = chainOver(counted, memory);
         const at = (i: number): Promise<unknown> => chain.at(unb64(paid.pkh[i]!, 20)!);
         expect(await at(0)).toMatchObject({ token: false });
@@ -892,8 +900,8 @@ describe('the questions one request sends to the nodes', () => {
         vi.stubGlobal('fetch', w.nodes.fetch);
         w.nodes.urls.length = 0;
         expect(await chainOver(counted, failoverMemory()).at(unb64(paid.pkh[0]!, 20)!)).toMatchObject({ token: false });
-        expect(w.nodes.urls).toHaveLength(1);
-        expect(counted.left()).toBe(4);
+        expect(w.nodes.urls).toHaveLength(2);
+        expect(counted.left()).toBe(3);
     });
 });
 

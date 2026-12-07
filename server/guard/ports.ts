@@ -49,11 +49,12 @@
  *     refused before the guard is asked.
  * 13. One rate rule of the platform per address on `/api/`, answered with 429, before any of this runs.
  * 14. The chain. One `Chain` per host of the page's list, joined by `failover`, in the list's order. Any error,
- *     and a transaction a node does not have, is 'unknown' and never empty. One kind of answer is asked of two
- *     nodes: a place's answer (`Chain.at`) that the guard would judge as holding no gift. It is given to the
- *     guard only when a second node's answer about the same place is judged the same; when the second differs
- *     or does not come, the place is 'unknown'. A place's answer that shows a gift, and every answer about a
- *     transaction (`Chain.spentOf`), is taken from the one node that gave it.
+ *     and a transaction a node does not have, is 'unknown' and never empty. A place (`Chain.at`) is asked of two
+ *     nodes at the same time. An answer that shows a gift is taken from the one node that gave it, at once. An
+ *     answer that the guard would judge as holding no gift is given to the guard only when two nodes have each
+ *     given such an answer; when a second one does not come, another node is asked in its place while the
+ *     call's time lasts, and without it the place is 'unknown'. Every answer about a transaction
+ *     (`Chain.spentOf`) is asked of one node at a time and taken from the one that gave it.
  * 15. What one request may cost. The most a single request does (its calls outward, and its time on the
  *     processor; the figures are the constants at the head of `guard.ts`) is checked against what the platform's
  *     plan allows one request before the adapter goes live. The hosted adapter counts the calls to the database

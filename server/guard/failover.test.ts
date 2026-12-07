@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CHRONIK_HOSTS } from '../../src/core/chain/chronik';
-import { HOME_MS, failover, failoverMemory } from './failover';
+import { HOME_MS, PAIR_MS, TOTAL_MS, failover, failoverMemory } from './failover';
+import type { FailoverOptions } from './failover';
+import { CHAIN_MS } from './guard';
 import type { Chain, Place } from './ports';
 
 /*
@@ -129,99 +131,253 @@ describe('the guard asks the page\'s list of nodes and moves on from one that is
     });
 });
 
-describe('an answer the adapter names is believed only on a second node\'s word', () => {
+describe('an answer the adapter names is asked of two nodes together and believed only on a second node\'s word', () => {
     const NONE: Place = { sats: 0n, token: false };
+    const LITTLE: Place = { sats: 100n, token: false };
     const doubt = (p: Place): boolean => !p.token && BigInt(p.sats) < 546n;
-    /** A node that says what it is given of a place, or behaves as `kind` says. */
-    function placed(place: Place, kind: Kind = 'ok'): Chain & { asked: number; kind: Kind; place: Place } {
-        const n = Object.assign(node(kind), { place });
-        n.at = () => {
-            n.asked++;
-            if (n.kind === 'ok') return Promise.resolve(n.place);
-            if (n.kind === 'unknown') return Promise.resolve('unknown' as const);
-            if (n.kind === 'throws') return Promise.reject(new Error('down'));
-            return new Promise<Place>(() => undefined);
+
+    /** What a made-up node does: a place it says, or no answer of one kind, and after how long. */
+    type Says = Place | 'unknown' | 'throws' | 'hangs';
+    type Timed = Chain & { asked: number; askedAt: number[]; says: Says; ms: number };
+
+    /**
+     * Time that is made up: nothing waits for a real clock. `timed` makes a node that answers after its own
+     * delay, `join` the fail-over over such nodes, and `run` lets time pass until a call has its answer and says
+     * when that was.
+     */
+    function madeUp() {
+        let t = 0;
+        const due: { at: number; fn: () => void; on: boolean }[] = [];
+        const now = (): number => t;
+        const after = (ms: number, fn: () => void): (() => void) => {
+            const entry = { at: t + ms, fn, on: true };
+            due.push(entry);
+            return () => {
+                entry.on = false;
+            };
         };
-        return n;
+        const world = {
+            now,
+            /** How many nodes are being asked, and the most there ever were. */
+            flying: 0,
+            most: 0,
+            timed(says: Says, ms = 0): Timed {
+                const n: Timed = {
+                    asked: 0,
+                    askedAt: [],
+                    says,
+                    ms,
+                    at: () => {
+                        n.asked++;
+                        n.askedAt.push(t);
+                        world.flying++;
+                        world.most = Math.max(world.most, world.flying);
+                        const said = n.says;
+                        return new Promise<Place | 'unknown'>((done, fail) => {
+                            if (said === 'hangs') return;
+                            after(n.ms, () => {
+                                world.flying--;
+                                if (said === 'throws') fail(new Error('down'));
+                                else done(said);
+                            });
+                        });
+                    },
+                    spentOf: () => {
+                        n.asked++;
+                        n.askedAt.push(t);
+                        return new Promise(done => after(n.ms, () => done(n.says === NONE ? 'unknown' : [{ pkh: PKH, spent: false }])));
+                    },
+                };
+                return n;
+            },
+            join(nodes: readonly Chain[], options: FailoverOptions = {}): Chain {
+                return failover(nodes, { doubt, now, after, ...options });
+            },
+            async run<T>(call: Promise<T>): Promise<{ said: T; at: number }> {
+                let ended: { said: T } | null = null;
+                void call.then(said => (ended = { said }));
+                for (;;) {
+                    for (let i = 0; i < 20; i++) await Promise.resolve();
+                    if (ended !== null) return { said: (ended as { said: T }).said, at: t };
+                    const next = due.filter(e => e.on).sort((a, b) => a.at - b.at)[0];
+                    if (next === undefined) throw new Error('the call waits for nothing that will come');
+                    t = next.at;
+                    next.on = false;
+                    next.fn();
+                }
+            },
+        };
+        return world;
     }
 
-    it('gives an answer that is not named on one node\'s word, as before', async () => {
-        const nodes = [placed(HELD), placed(NONE)];
-        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
-        expect(await chain.at(PKH)).toEqual(HELD);
-        expect(nodes.map(n => n.asked)).toEqual([1, 0]);
+    it('gives a gift as soon as either node says so, without waiting for the slower one', async () => {
+        const w = madeUp();
+        const nodes = [w.timed(NONE, 1500), w.timed(HELD, 200), w.timed(HELD)];
+        expect(await w.run(w.join(nodes).at(PKH))).toEqual({ said: HELD, at: 200 });
+        // Both were asked from the start, and no third.
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [0], []]);
+        // The same when the other never answers, and when the node asked first is the faster one.
+        const v = madeUp();
+        expect(await v.run(v.join([v.timed(HELD, 200), v.timed('hangs')]).at(PKH))).toEqual({ said: HELD, at: 200 });
+        const u = madeUp();
+        expect(await u.run(u.join([u.timed('hangs'), u.timed(HELD, 300)]).at(PKH))).toEqual({ said: HELD, at: 300 });
     });
 
-    it('gives a named answer when the next node says the same', async () => {
-        const nodes = [placed(NONE), placed({ sats: 100n, token: false }), placed(HELD)];
-        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
-        // The first node's own answer is the one given.
-        expect(await chain.at(PKH)).toEqual(NONE);
+    it('gives a named answer when both say one, after the slower of the two and not after both in turn', async () => {
+        const w = madeUp();
+        const nodes = [w.timed(NONE, 1500), w.timed(LITTLE, 300), w.timed(HELD)];
+        // The answer given is the one that came first.
+        expect(await w.run(w.join(nodes).at(PKH))).toEqual({ said: LITTLE, at: 1500 });
         expect(nodes.map(n => n.asked)).toEqual([1, 1, 0]);
-        // The node asked first stays the one that answered first.
-        expect(await chain.at(PKH)).toEqual(NONE);
-        expect(nodes.map(n => n.asked)).toEqual([2, 2, 0]);
+        // A node that takes longer than one asked alone is given still has its word heard: the two wait side by side.
+        expect(PAIR_MS).toBeGreaterThan(1500);
+        expect(PAIR_MS).toBeLessThan(TOTAL_MS);
+        expect(TOTAL_MS).toBeLessThan(CHAIN_MS);
     });
 
-    it('says unknown when the two differ, for as long as they do, and goes on asking the same node first', async () => {
-        const nodes = [placed(NONE), placed(HELD), placed(HELD)];
-        const memory = failoverMemory();
-        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt, memory });
-        expect(await chain.at(PKH)).toBe('unknown');
-        expect(nodes.map(n => n.asked)).toEqual([1, 1, 0]);
-        expect(memory).toEqual(failoverMemory());
-        expect(await chain.at(PKH)).toBe('unknown');
-        expect(nodes.map(n => n.asked)).toEqual([2, 2, 0]);
-        // Once they agree, the answer is given.
-        nodes[0]!.place = HELD;
-        expect(await chain.at(PKH)).toEqual(HELD);
-        expect(nodes.map(n => n.asked)).toEqual([3, 2, 0]);
-    });
-
-    it('asks on past a node that does not answer for the second word, and thinks no worse of the first', async () => {
-        for (const kind of ['unknown', 'throws', 'hangs'] as const) {
-            const nodes = [placed(NONE), placed(NONE, kind), placed(NONE)];
-            const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
-            expect(await chain.at(PKH)).toEqual(NONE);
-            expect(nodes.map(n => n.asked)).toEqual([1, 1, 1]);
-            // The first node answered and is still asked first.
-            nodes[0]!.place = HELD;
-            expect(await chain.at(PKH)).toEqual(HELD);
-            expect(nodes.map(n => n.asked)).toEqual([2, 1, 1]);
+    it('asks the next node when one of the two does not answer, and thinks no worse of the one that did', async () => {
+        for (const [kind, askedAt, at] of [
+            ['unknown', 100, 400],
+            ['throws', 100, 400],
+            ['hangs', 2000, 2300],
+        ] as const) {
+            const w = madeUp();
+            const memory = failoverMemory();
+            const nodes = [w.timed(NONE, 200), w.timed(kind, 100), w.timed(NONE, 300), w.timed(HELD)];
+            const chain = w.join(nodes, { memory });
+            expect(await w.run(chain.at(PKH))).toEqual({ said: NONE, at });
+            // The third is asked when the second is given up, not before; a fourth never.
+            expect(nodes.map(n => n.askedAt)).toEqual([[0], [0], [askedAt], []]);
+            expect(memory).toEqual(failoverMemory());
         }
     });
 
+    it('gives the gift when one node says none and another says a gift, whichever comes first', async () => {
+        const w = madeUp();
+        expect(await w.run(w.join([w.timed(NONE, 100), w.timed(HELD, 500)]).at(PKH))).toEqual({ said: HELD, at: 500 });
+        const v = madeUp();
+        expect(await v.run(v.join([v.timed(HELD, 500), v.timed(NONE, 100)]).at(PKH))).toEqual({ said: HELD, at: 500 });
+        // Also from a node asked in the place of one that did not answer.
+        const u = madeUp();
+        const nodes = [u.timed(NONE, 100), u.timed('throws', 200), u.timed(HELD, 300)];
+        expect(await u.run(u.join(nodes).at(PKH))).toEqual({ said: HELD, at: 500 });
+    });
+
     it('says unknown, never the named answer, when no second node answers', async () => {
-        const nodes = [placed(NONE), placed(NONE, 'throws'), placed(NONE, 'unknown')];
-        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
-        expect(await chain.at(PKH)).toBe('unknown');
+        const w = madeUp();
+        const nodes = [w.timed(NONE, 100), w.timed('throws', 100), w.timed('unknown', 100)];
+        expect((await w.run(w.join(nodes).at(PKH))).said).toBe('unknown');
         expect(nodes.map(n => n.asked)).toEqual([1, 1, 1]);
-        // With one node alone there is never a second word.
-        expect(await failover([placed(NONE)], { eachMs: 20, totalMs: 200, doubt }).at(PKH)).toBe('unknown');
-        expect(await failover([placed(HELD)], { eachMs: 20, totalMs: 200, doubt }).at(PKH)).toEqual(HELD);
+        // With one node alone there is never a second word; a gift is still taken from it.
+        const v = madeUp();
+        expect((await v.run(v.join([v.timed(NONE)]).at(PKH))).said).toBe('unknown');
+        expect((await v.run(v.join([v.timed(HELD)]).at(PKH))).said).toEqual(HELD);
         // And with one node alone left answering.
-        const lone = [placed(NONE, 'throws'), placed(NONE), placed(NONE, 'hangs')];
-        expect(await failover(lone, { eachMs: 20, totalMs: 200, doubt }).at(PKH)).toBe('unknown');
+        const u = madeUp();
+        const lone = [u.timed('throws', 50), u.timed(NONE, 100), u.timed('hangs')];
+        expect(await u.run(u.join(lone).at(PKH))).toEqual({ said: 'unknown', at: 50 + PAIR_MS });
+        // No node at all.
+        expect(await failover([], { doubt }).at(PKH)).toBe('unknown');
     });
 
-    it('fits both words into the time of one call', async () => {
-        // The second word would come from a node that never answers: the call ends when its time does.
-        const nodes = [placed(NONE), placed(NONE, 'hangs'), placed(NONE, 'hangs'), placed(NONE)];
-        const chain = failover(nodes, { eachMs: 30, totalMs: 50, doubt });
-        const t = Date.now();
-        expect(await chain.at(PKH)).toBe('unknown');
-        expect(Date.now() - t).toBeLessThan(200);
-        expect(nodes[3]!.asked).toBe(0);
-        // A first node that is down takes its wait, and the two that answer still fit.
-        const slow = [placed(NONE, 'hangs'), placed(NONE), placed(NONE)];
-        expect(await failover(slow, { eachMs: 30, totalMs: 100, doubt }).at(PKH)).toEqual(NONE);
+    it('says unknown when no node answers, and starts the next call past the ones that did not', async () => {
+        const w = madeUp();
+        const memory = failoverMemory();
+        const nodes = [w.timed('throws', 100), w.timed('unknown', 50), w.timed('throws', 100), w.timed(NONE, 100), w.timed(NONE, 100)];
+        const chain = w.join(nodes.slice(0, 3), { memory });
+        expect((await w.run(chain.at(PKH))).said).toBe('unknown');
+        expect(nodes.map(n => n.asked)).toEqual([1, 1, 1, 0, 0]);
+        // Over the whole list the same failures lead to the two that answer, and the next call starts there.
+        const all = failoverMemory();
+        expect((await w.run(w.join(nodes, { memory: all }).at(PKH))).said).toEqual(NONE);
+        expect(all.first).toBe(3);
+        expect((await w.run(w.join(nodes, { memory: all }).at(PKH))).said).toEqual(NONE);
+        expect(nodes.map(n => n.asked)).toEqual([2, 2, 2, 2, 2]);
     });
 
-    it('asks no second word about a transaction', async () => {
-        const nodes = [placed(NONE), placed(NONE)];
-        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
-        expect(await chain.spentOf('00')).toEqual([{ pkh: PKH, spent: false }]);
+    it('moves the node asked first only when that node did not answer', async () => {
+        // Only slower than its neighbour: it stays.
+        const w = madeUp();
+        const stays = failoverMemory();
+        expect((await w.run(w.join([w.timed(NONE, 1500), w.timed(NONE, 100)], { memory: stays }).at(PKH))).said).toEqual(NONE);
+        expect(stays.first).toBe(0);
+        // It did not answer and its neighbour did: the neighbour is asked first from then on.
+        const v = madeUp();
+        const moves = failoverMemory();
+        const nodes = [v.timed('hangs'), v.timed(NONE, 100), v.timed(NONE, 100)];
+        expect(await v.run(v.join(nodes, { memory: moves }).at(PKH))).toEqual({ said: NONE, at: PAIR_MS + 100 });
+        expect(moves.first).toBe(1);
+        expect((await v.run(v.join(nodes, { memory: moves }).at(PKH))).said).toEqual(NONE);
+        expect(nodes.map(n => n.asked)).toEqual([1, 2, 2]);
+        // It failed after its neighbour had: the next call starts past both.
+        const u = madeUp();
+        const past = failoverMemory();
+        const down = [u.timed('throws', 200), u.timed('throws', 100), u.timed(HELD, 100)];
+        expect((await u.run(u.join(down, { memory: past }).at(PKH))).said).toEqual(HELD);
+        expect(past.first).toBe(2);
+    });
+
+    it('ends with unknown, not with the named answer, when no more nodes may be asked part of the way', async () => {
+        // Room for two questions: the second node fails and no third may be asked.
+        const w = madeUp();
+        const memory = failoverMemory();
+        let left = 2;
+        const nodes = [w.timed(NONE, 100), w.timed('throws', 200), w.timed(NONE, 100)];
+        const counted = nodes.map(n => ({ ...n, at: (pkh: Uint8Array) => (left--, n.at(pkh)) }));
+        expect(await w.run(w.join(counted, { memory, open: () => left > 0 }).at(PKH))).toEqual({ said: 'unknown', at: 200 });
+        expect(nodes.map(n => n.asked)).toEqual([1, 1, 0]);
+        expect(memory).toEqual(failoverMemory());
+        // Room for one: one node is asked, its named answer is not given, a gift is.
+        for (const [says, said] of [
+            [NONE, 'unknown'],
+            [HELD, HELD],
+        ] as const) {
+            const v = madeUp();
+            let one = 1;
+            const pair = [v.timed(says, 100), v.timed(NONE, 100)];
+            const only = pair.map(n => ({ ...n, at: (pkh: Uint8Array) => (one--, n.at(pkh)) }));
+            expect((await v.run(v.join(only, { open: () => one > 0 }).at(PKH))).said).toEqual(said);
+            expect(pair.map(n => n.asked)).toEqual([1, 0]);
+        }
+    });
+
+    it('never has more than two nodes being asked', async () => {
+        const w = madeUp();
+        const nodes = [w.timed('throws', 300), w.timed('unknown', 100), w.timed('throws', 50), w.timed(NONE, 400), w.timed('unknown', 10), w.timed(NONE, 20)];
+        expect((await w.run(w.join(nodes).at(PKH))).said).toEqual(NONE);
+        expect(nodes.map(n => n.asked)).toEqual([1, 1, 1, 1, 1, 1]);
+        expect(w.most).toBe(2);
+        // And one only, once the first word is there.
+        const v = madeUp();
+        const calm = [v.timed(NONE, 10), v.timed('throws', 20), v.timed('throws', 30), v.timed(NONE, 40)];
+        expect((await v.run(v.join(calm).at(PKH))).said).toEqual(NONE);
+        expect(calm.map(n => n.askedAt)).toEqual([[0], [0], [20], [50]]);
+        expect(v.most).toBe(2);
+    });
+
+    it('fits everything into the time of one call', async () => {
+        // The second word would come from nodes that never answer: the call ends when its time does.
+        const w = madeUp();
+        const nodes = [w.timed(NONE, 100), w.timed('hangs'), w.timed('hangs'), w.timed(NONE)];
+        expect(await w.run(w.join(nodes).at(PKH))).toEqual({ said: 'unknown', at: TOTAL_MS });
+        expect(nodes.map(n => n.askedAt)).toEqual([[0], [0], [PAIR_MS], []]);
+        // Two that never answer: both are given up together, and the two after them still fit.
+        const v = madeUp();
+        const slow = [v.timed('hangs'), v.timed('hangs'), v.timed(NONE, 100), v.timed(NONE, 300)];
+        expect(await v.run(v.join(slow).at(PKH))).toEqual({ said: NONE, at: PAIR_MS + 300 });
+    });
+
+    it('asks about a transaction one node at a time, and no second word', async () => {
+        const w = madeUp();
+        const nodes = [w.timed(HELD, 100), w.timed(HELD, 100)];
+        const chain = w.join(nodes);
+        expect(await w.run(chain.spentOf('00'))).toEqual({ said: [{ pkh: PKH, spent: false }], at: 100 });
         expect(nodes.map(n => n.asked)).toEqual([1, 0]);
+        // A node that does not have it is left for the next, after it answered and not beside it.
+        const v = madeUp();
+        const behind = [v.timed(NONE, 100), v.timed(HELD, 100)];
+        expect(await v.run(v.join(behind).spentOf('00'))).toEqual({ said: [{ pkh: PKH, spent: false }], at: 200 });
+        expect(behind.map(n => n.askedAt)).toEqual([[0], [100]]);
     });
 });
 
