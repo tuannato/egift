@@ -9,6 +9,7 @@
  */
 import { SweepError, buildGiftSweep, buildSweep, deriveKey, giftsOf, holdings, placeOf, placeOfHash, plainPlace, readFragment, riddleRoot } from '../core';
 import type { Coin, PackageKey, PackageLink, Place, Sweep, TokenKind } from '../core';
+import { fromRescue } from '../core/rescue';
 
 /** One place a gift of the link may be at. The key stays inside this module's values and is never shown. */
 export interface Found {
@@ -29,7 +30,8 @@ export type Reading =
 
 /** Everything after the first `#` of what was pasted, or the text itself when it has none. */
 const fragmentOf = (text: string): string => {
-    const s = text.trim();
+    // A giver's rescue line is the root link of a guarded link: it is read as the plain shared link it holds.
+    const s = fromRescue(text).trim();
     const at = s.indexOf('#');
     return at < 0 ? s : s.slice(at);
 };
@@ -43,6 +45,10 @@ export async function findGifts(pasted: string, answer?: string): Promise<Readin
     const r = readFragment(fragmentOf(pasted));
     if (r.kind !== 'link') return r;
     const link = r.link;
+    // A guarded link is the posted one: its secret opens sealed keys the guard keeps, and is the root of no gift, so
+    // there is nothing for this tool to find under it (it never talks to the guard). Said as a link this tool cannot
+    // read, never searched: the giver's rescue line is what opens those gifts here.
+    if (link.guarded !== undefined) return { kind: 'newer' };
     let root = link.secret;
     if (link.riddle !== undefined) {
         if (answer === undefined || answer.trim() === '') return { kind: 'answer', link };

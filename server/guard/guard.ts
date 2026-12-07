@@ -1,0 +1,1398 @@
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, TXIDS_MAX, readRule, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
+import { FLOOR_SATS } from '../../src/core/limits';
+import type { GuardDeps, Place, Timer, TxOutput } from './ports';
+import { BODY_MAX, HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, b64, fields, hex, isB64, isTxid, mac, proofHash, unb64, utf8 } from './wire';
+
+/*
+ * The guard of a guarded link: it holds the sealed keys of a link's gifts, which it cannot open, and hands them out
+ * one at a time by the rule the giver chose. This file is the whole of its judgement and knows no platform: the
+ * store, the counts, the windows' entries, the chain, the clock, chance and the caller's network are given to it
+ * (`ports.ts`).
+ *
+ * How a request is answered. What the guard keeps for a link is one record. Every decision is made on the record
+ * as it is at that instant, in one go, with nothing awaited between reading it and writing it back (`commit`):
+ * the write is a compare-and-swap, and requests of one guard on one link take turns, so a decision is never made
+ * on a record somebody else changed. The chain is far away and slow, so it is never asked in the middle of a
+ * decision: a decision that needs to know whether a gift is there says which gifts it wants read (`Step.read`),
+ * the chain is asked, and the decision is made again from the start on the record as it is by then. A gift that
+ * went to somebody else in the meantime is simply not chosen the second time.
+ *
+ * What it never does: keep a network as it came (only a keyed hash of it), answer with anything secret, log a
+ * body, or throw at the caller. Only seats that were handed a gift are kept in the record, so the record stays
+ * small, and those who wait in a window are counted against their network before they are let in.
+ *
+ * The order gifts go in. Every link hands its gifts out in an order of its own, made by chance when the link is
+ * made and never shown (`Rec.o`, `orderOf`), not in the order of their numbers: which gift comes next is the
+ * link's own secret, and chance decides who gets the large one. Only a record written before there was such an
+ * order has none, and goes by its gifts' numbers as it always did.
+ *
+ * The board. A giver may let whoever looks see the places of the link's gifts (`rule.board`): those handed out, or
+ * all of them. A place is the hash of a public key and opens nothing; the page reads amounts and takers from the
+ * chain by it. The board is a list of gifts by their number, with no seat, no network and no time in it, so it
+ * never says who was handed which. No request names the gift it wants (`lost` is about the seat's own gift only),
+ * and the share of a network is the same with or without a board.
+ */
+
+const DAY = 86400;
+/** A link whose gifts are all known gone is forgotten this long after the last one went. */
+export const KEEP_GONE_SEC = 30 * DAY;
+// How long any link is kept, and how many transactions a giver may name: shared with the page (`core/guard/rule.ts`).
+export { KEEP_SEC, TXIDS_MAX };
+/** A link nobody paid for is forgotten once it is this old and every gift was read as not there. */
+export const KEEP_UNFUNDED_SEC = 7 * DAY;
+/** How often one call decides again (after a chain read, or a write that lost a race) before it says 'busy'. */
+export const LOOP_MAX = 50;
+/** How many gifts one call may read as not there before it gives up. A gift read as there is never counted. */
+export const CHAIN_TRIES = 5;
+/** How long a reading of "this gift is there" stands for everybody, so that a crowd does not ask the chain as one. */
+export const FRESH_SEC = 20;
+/** How old the reading of the funding transactions may be when a look is answered. */
+export const LOOK_FRESH_SEC = 30;
+/** The most places one step asks the chain about at once, reached only when asks crowd one another. */
+export const BATCH_MAX = 16;
+/** The most seats one window gathers. Those beyond wait with the others and are served first come afterwards. */
+export const ENTRANTS_MAX = 1000;
+/** Wrong proofs of one network within a minute, after which it is told 'busy'. */
+export const WRONG_PER_MIN = 10;
+/** New links of one network within an hour. */
+export const NEW_PER_HOUR = 20;
+/** Wrong passwords of one network at one link: this many in ten minutes, and this many in six hours. */
+export const PW_SHORT = 10;
+export const PW_SHORT_SEC = 600;
+export const PW_LONG = 30;
+export const PW_LONG_SEC = 21600;
+/** How long a reading of "not there" stands for a gift nobody was handed: such gifts are not asked about by every ask. */
+export const EMPTY_SEC = 60;
+/** How long the chain and the store are waited for, when the adapter does not say: then the chain is 'unknown' and the store 'busy'. */
+export const CHAIN_MS = 3000;
+export const STORE_MS = 5000;
+/** The most requests that wait their turn at one link; one more is told 'busy'. */
+export const QUEUE_MAX = 500;
+/** How long a reading of the giver's transactions that failed is not tried again. */
+export const TX_FAIL_SEC = 30;
+/**
+ * How old the reading of the giver's transactions may be when a seat says its gift is lost: within this floor the
+ * transactions are read once for the link, and the gift's own place is asked instead, which is one question and is
+ * always asked of the chain itself. So "lost" is always answered from the chain as it is now, at a small cost.
+ */
+export const LOST_FRESH_SEC = 3;
+/**
+ * How long a reading of "not there" stands for a gift that was handed out and that no transaction of the giver
+ * answers for. After this long the place is read again by an ask that looks for a gift to hand out, so that one
+ * reading from a node that lags is put right while the people of a link are still coming. Ten minutes, because
+ * most gifts called gone are truly gone and stay so: each then costs a link one question in that time at the most.
+ */
+export const GONE_AGAIN_SEC = 600;
+/** How long the chance of a link's order is (`Rec.o`). */
+const ORDER_BYTES = 16;
+
+export type Refused = 'bad' | 'unknown' | 'exists' | 'password' | 'network' | 'busy' | 'unfunded' | 'full';
+
+/** One gift as it is handed out: which, its sealed key, its place. */
+export interface WireGift {
+    readonly i: number;
+    readonly sealed: string;
+    readonly pkh: string;
+}
+
+export interface Look {
+    readonly when: RuleWhen;
+    /** How long a window lasts, 0 for none; and when the one that is open now ends, or null. */
+    readonly windowSec: number;
+    readonly windowEnd: number | null;
+    readonly perNet: number;
+    readonly password: boolean;
+    /** How many gifts the link was made with. */
+    readonly count: number;
+    /** Gifts that are still there. `exact`: read from the transactions that paid for them; else as far as the guard has learned. */
+    readonly left: number;
+    readonly exact: boolean;
+    /** Gifts nobody was handed yet (and that are not known gone). */
+    readonly free: number;
+    /** The next moment something happens (the set time, the next round, the end of a window), or null. */
+    readonly next: number | null;
+    /**
+     * The guard's own clock at this answer, in whole seconds. Every moment the guard names (`next`, `windowEnd`, a
+     * `wait`, an `until`, a `held`) is a moment of this clock: a page counts down to them by it, never by its
+     * device's, which may be minutes off and would then ask before the time or miss a short window.
+     */
+    readonly now: number;
+    /** Only when the giver's rule has a board: the gifts it shows, by their number. Never there otherwise. */
+    readonly board?: readonly BoardGift[];
+}
+
+/**
+ * One gift on the board: its number and its place, and nothing else of it. `given` comes only where the rule shows
+ * every gift (`all`), to tell those handed to somebody from the others; where only the gifts handed out are shown
+ * (`given`), every one listed is such a gift and the field is left out.
+ */
+export interface BoardGift {
+    readonly i: number;
+    readonly pkh: string;
+    readonly given?: boolean;
+}
+
+/**
+ * Every answer of the guard. `refused`: 'bad' a body that is not one; 'unknown' no such link, or a wrong proof (one
+ * answer for both, and for a link that was forgotten or dropped); 'exists' another body for a link's name that is
+ * or was taken; 'password' a wrong password, or a network that has to wait after too many (`until`); 'network' this
+ * network has had its share; 'busy' try again in a moment; 'unfunded' the gifts are not there (not paid for yet);
+ * 'full' the window that is open holds as many as it can, and this seat is not in its draw (`until`: its end).
+ * `gift` comes with every place of the link (the page must never send a gift to another gift of the same link),
+ * and with `gone` when the guard reads that this seat's gift is no longer there. `held`: until when the gift is
+ * kept for this seat alone (the moment it was first handed out and HOLD_SEC), told only to the seat it was first
+ * handed to and only while the gift is not read as gone; a second holder, who was never promised it, is told none.
+ * The moment may be past: the hold is then over.
+ * `wait`: ask again at that moment; with `draw` when the seat was entered in the draw of the window that ends then.
+ * `lost`: 'taken' the gift is gone and there is no other for this seat (nobody else was offered it: the seat itself
+ * took it or the giver took it back; or the one other gift there is for it, or for this seat, was given); 'there' it
+ * is not lost at all; 'unheld' this seat was never handed that gift.
+ */
+export type Answer =
+    | { readonly ok: true }
+    | { readonly refused: Refused; readonly until?: number }
+    | { readonly look: Look }
+    | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number }
+    | { readonly wait: number; readonly draw?: true }
+    | { readonly none: true }
+    | { readonly lost: 'taken' | 'there' | 'unheld' };
+
+export interface Guard {
+    /** One request: which operation, the body as it was parsed from JSON, and the caller's network. Never throws. */
+    handle(op: string, body: unknown, net: string): Promise<Answer>;
+    /** The same from the body's text: too long, or not JSON, is 'bad' before anything else is done. */
+    handleText(op: string, text: string, net: string): Promise<Answer>;
+}
+
+/*
+ * The record of one link, as JSON. The names are short because it is written whole on every hand-out.
+ * Gift i is `sealed[i]`, `pkh[i]` and `st[i]`. A gift's state: `a` when it was first handed out; `h` the seats it
+ * was handed to (one, or two once the first let HOLD_SEC pass; numbers into `seats`); `x` when it is read as gone
+ * (taken off again when it is read as there); `y` when the place of a gift that was handed out was last read as
+ * empty (such a reading is made again once it is GONE_AGAIN_SEC old); `s` when it was last read as there; `m` when a gift nobody was handed
+ * was last read as not there; `c` when one of the giver's transactions pays it; `t` when those transactions say it
+ * is spent and nobody was handed it (its place is read once before it is called gone); `u` when its place holds a
+ * coin those transactions do not explain (it is then read place by place); `r` once a seat that lost it was given
+ * another in its stead.
+ * A seat: its name, its network (a number into `nets`: the one it was first handed a gift on, the only one it is
+ * ever counted against), the gift it holds now, how many gifts count against its network, and a mark once it was
+ * given a gift in the stead of one it lost.
+ */
+interface GiftState {
+    a?: number;
+    h?: number[];
+    x?: 1;
+    y?: number;
+    s?: number;
+    m?: number;
+    c?: 1;
+    t?: 1;
+    u?: 1;
+    r?: 1;
+}
+type SeatRow = [id: string, net: number, gift: number, counted: number, replaced?: 1];
+type Slot = [seat: string, net: string];
+/** What a draw promised: gifts kept for `s` until `u`, and counted against their networks until `d`. */
+interface Win {
+    u: number;
+    d: number;
+    s: Slot[];
+}
+interface Rec {
+    v: 1;
+    made: number;
+    k: string;
+    p: string;
+    g: string;
+    rule: Rule;
+    sealed: string[];
+    pkh: string[];
+    st: GiftState[];
+    seats: SeatRow[];
+    nets: string[];
+    /** When a gift was first read as there; 0 before. */
+    f: number;
+    /** When the last gift became known gone; 0 while one is not. */
+    z: number;
+    /** Where the search for a free gift starts: it moves past gifts read as not there, so they hold nobody up. */
+    q: number;
+    /** The window that is open, or closed and not yet drawn: its moment and its chance. Who waits is in `Entries`. */
+    rel?: { t: number; seed: string };
+    wins?: Win[];
+    /** The transactions the giver named as paying for the gifts, and when they were last read. */
+    tx?: string[];
+    rt?: number;
+    /** On a link never seen paid and old enough to forget: how many gifts were read as not there, from the first. */
+    e?: number;
+    /**
+     * The chance the link's gifts are put in order by, to be handed out (`orderOf`): 16 bytes, made with the link.
+     * Never shown. Only a record written before every link had one is without it.
+     */
+    o?: string;
+}
+/** What is left of a link that was dropped or forgotten: its name stays taken until the link would have ended. */
+interface Dead {
+    v: 1;
+    dead: 1;
+    made: number;
+}
+
+type Fact = 'funded' | 'empty' | 'unknown';
+/** One reading of a place: what it said, and when it was made (a reading kept in memory is as old as it is). */
+interface Seen {
+    readonly fact: Fact;
+    readonly at: number;
+}
+
+/** One reading of a record on its way to an answer: `dirty` once it must be written back, `kill` to end the link. */
+interface Ctx {
+    readonly rec: Rec;
+    readonly now: number;
+    dirty: boolean;
+    kill: boolean;
+}
+
+/** What a request brings to a decision, beside the record. */
+interface Query {
+    readonly seat: string;
+    readonly tag: string;
+    readonly lost: number | null;
+    /** This call has itself read the giver's transactions, just now, and the record holds what they said. */
+    readonly txNow: boolean;
+    /** What this call has read on the chain, by gift. */
+    readonly known: ReadonlyMap<number, Seen>;
+    /** Those who waited in the window of `t`, once this call has fetched them. */
+    readonly draw: { readonly t: number; readonly list: readonly (readonly [string, string])[] } | null;
+    /** How many gifts to ask the chain about in one step. */
+    readonly batch: number;
+    /** How many gifts this call has read as not there. */
+    readonly spent: number;
+    readonly seed: () => string;
+    /** Where each gift stands in the order they are handed out in. Null (an old record only): by their numbers. */
+    readonly order: readonly number[] | null;
+}
+
+/** What a decision comes to: an answer, or what it must know first. */
+type Step =
+    | { readonly answer: Answer; readonly enter?: { readonly t: number; readonly end: number; readonly most: number } }
+    | { readonly read: number[]; readonly real?: true }
+    | { readonly draw: number };
+
+const BAD: Answer = { refused: 'bad' };
+const BUSY: Answer = { refused: 'busy' };
+const UNKNOWN: Answer = { refused: 'unknown' };
+const NONE: Answer = { none: true };
+const NETWORK: Answer = { refused: 'network' };
+const OK: Answer = { ok: true };
+
+const own = (o: object, f: string): boolean => Object.prototype.hasOwnProperty.call(o, f);
+
+const freeOf = (rec: Rec): number[] => rec.st.flatMap((s, i) => (!s.x && !s.h ? [i] : []));
+const handedEver = (rec: Rec): number => rec.st.reduce((n, s) => n + (s.a !== undefined ? 1 : 0), 0);
+/** Gifts a draw promised and that are still kept for their winners. */
+const reserved = (rec: Rec, now: number): number => (rec.wins ?? []).reduce((n, w) => n + (w.u > now ? w.s.length : 0), 0);
+
+/**
+ * Where each gift of a link stands in the order its gifts are handed out in: the gifts' numbers ranked by a keyed
+ * hash under a value made by chance for this link and kept in its record alone (`Rec.o`). The order comes from
+ * that chance and nothing else: not from the link's name, its places or anything a holder of the link has. The
+ * next gift to go is, to everyone, any of those left.
+ *
+ * Null for a record that has no such value at all: it was written before links had an order, and its gifts go by
+ * their numbers, as they did when it was made (where its search stands, `Rec.q`, is counted by number too).
+ * 'broken' for a value that is there and is not 16 bytes: the record was damaged. Nothing is handed out by the
+ * numbers instead, so that the order stays the link's own secret: the caller is told to try again.
+ */
+function orderOf(rec: Rec): number[] | null | 'broken' {
+    if (rec.o === undefined) return null;
+    const key = unb64(rec.o, ORDER_BYTES);
+    if (!key) return 'broken';
+    const ranked = rec.pkh.map((_, i) => ({ i, rank: hex(mac(key, utf8(String(i)))) }));
+    ranked.sort((x, y) => (x.rank < y.rank ? -1 : x.rank > y.rank ? 1 : x.i - y.i));
+    const at = new Array<number>(ranked.length);
+    ranked.forEach((r, n) => (at[r.i] = n));
+    return at;
+}
+
+/**
+ * The board of a link, as its rule allows, or undefined when the rule has none. "Handed out" is one thing only: the
+ * gift was handed to a seat (`h`, set with `a` and never taken off again). So a gift stays on the board when its
+ * hold has lapsed (it is still its first seat's, and at most offered to a second), when it was read as gone, and
+ * when its seat was given another in its stead (then both are handed out). A promise of a draw is no gift yet and
+ * is not on it: which gift a winner gets is decided when it comes for it. A gift nobody was handed and read as gone
+ * (not paid for, or taken back by the giver) is not handed out either: the chain says what became of it.
+ * Against the counts of the same answer: the gifts handed out are `count` less `free` less the gifts nobody was
+ * handed that are taken for gone; `left` counts handed and unhanded alike and is not read off the board.
+ *
+ * What is in it: the gift's number and its place, in the order of the numbers, and nothing else. No seat and no
+ * network, so it cannot say who was handed which; no time and no order of handing. The numbers are the giver's
+ * shuffled ones and say nothing of the order still to come (`orderOf`). Never a sealed key: the board is for
+ * anyone, and a sealed key is for the one seat it is handed to.
+ */
+function boardOf(rec: Rec): BoardGift[] | undefined {
+    const kind = rec.rule.board;
+    if (kind === undefined) return undefined;
+    const out: BoardGift[] = [];
+    rec.st.forEach((s, i) => {
+        const given = s.h !== undefined;
+        if (kind === 'all') out.push({ i, pkh: rec.pkh[i]!, given });
+        else if (given) out.push({ i, pkh: rec.pkh[i]! });
+    });
+    return out;
+}
+
+/** How many gifts a network has been handed, and has been promised by a draw (a promise let lapse counts a while longer). */
+function netCount(rec: Rec, tag: string): number {
+    const at = rec.nets.indexOf(tag);
+    let n = 0;
+    if (at >= 0) for (const s of rec.seats) if (s[1] === at) n += s[3];
+    for (const w of rec.wins ?? []) for (const e of w.s) if (e[1] === tag) n++;
+    return n;
+}
+
+/** How many gifts a drip has let out by now. */
+function released(w: Extract<RuleWhen, { kind: 'drip' }>, count: number, now: number): number {
+    if (now < w.t) return 0;
+    return Math.min(count, w.k * (Math.floor((now - w.t) / w.everySec) + 1));
+}
+
+/** When a drip's next round comes that still brings a gift, or null. */
+function nextRound(w: RuleWhen, count: number, now: number): number | null {
+    if (w.kind !== 'drip') return null;
+    if (now < w.t) return w.t;
+    const j = Math.floor((now - w.t) / w.everySec);
+    return (j + 1) * w.k < count ? w.t + (j + 1) * w.everySec : null;
+}
+
+/**
+ * The window that is open now: its release moment and its end, or null. A set time releases then; a drip releases
+ * at each round that still brings a gift. A window is shorter than a round (the rule says so), so two are never
+ * open at once.
+ */
+function openWindow(rec: Rec, now: number): { t: number; end: number } | null {
+    const len = rec.rule.windowSec;
+    const w = rec.rule.when;
+    if (len === 0 || w.kind === 'now' || now < w.t) return null;
+    let t = w.t;
+    if (w.kind === 'drip') {
+        const j = Math.floor((now - w.t) / w.everySec);
+        if (j * w.k >= rec.sealed.length) return null;
+        t = w.t + j * w.everySec;
+    }
+    return now < t + len ? { t, end: t + len } : null;
+}
+
+/** How many gifts may newly leave the free ones now: what is free, within what a drip has let out, less what a draw promised. */
+function room(rec: Rec, now: number): number {
+    const free = freeOf(rec).length;
+    const w = rec.rule.when;
+    const budget = w.kind === 'drip' ? released(w, rec.sealed.length, now) - handedEver(rec) : free;
+    return Math.min(free, budget) - reserved(rec, now);
+}
+
+/** Keep `z`, the moment the last gift went, in step with the gifts. */
+function fixGone(c: Ctx): void {
+    const all = c.rec.st.every(s => s.x);
+    if (all && c.rec.z === 0) c.rec.z = c.now;
+    else if (!all && c.rec.z !== 0) c.rec.z = 0;
+    else return;
+    c.dirty = true;
+}
+
+/**
+ * Write what this call read on the chain into the record. A gift read as there is there for everybody for a
+ * while (`s`: the moment of the reading itself, never later), and is no longer gone if it was; a gift that was
+ * handed out and is read as empty is gone, until it is read as there again: one empty reading from a node that
+ * lags is not for ever (its own seat asks again whenever it comes, and `seek` once the reading is old). A gift
+ * nobody was handed and read as empty is only remembered as such for a minute.
+ */
+function absorb(c: Ctx, known: ReadonlyMap<number, Seen>): void {
+    const { rec, now } = c;
+    for (const [i, { fact, at }] of known) {
+        const st = rec.st[i];
+        if (!st) continue;
+        if (fact === 'funded') {
+            if (st.s === undefined || at > st.s) {
+                st.s = at;
+                c.dirty = true;
+            }
+            if (st.x || st.m !== undefined || st.y !== undefined) {
+                delete st.x;
+                delete st.y;
+                delete st.m;
+                c.dirty = true;
+            }
+            if (st.t) {
+                // The transactions say spent and the place holds a coin: it was paid again by one they do not name.
+                delete st.t;
+                delete st.c;
+                st.u = 1;
+                c.dirty = true;
+            }
+            if (rec.f === 0) {
+                rec.f = now;
+                delete rec.e;
+                c.dirty = true;
+            }
+        } else if (fact === 'empty') {
+            if (st.s !== undefined) {
+                delete st.s;
+                c.dirty = true;
+            }
+            if (st.a !== undefined || st.t) {
+                if (!st.x || st.t || st.m !== undefined) {
+                    st.x = 1;
+                    delete st.t;
+                    delete st.m;
+                    c.dirty = true;
+                }
+                // When the place of a handed-out gift said so: the reading is made again once it is old (`seek`).
+                // The moment is written anew only then: asking after a gone gift again writes nothing.
+                if (st.a !== undefined && !within(now, st.y, GONE_AGAIN_SEC)) {
+                    st.y = at;
+                    c.dirty = true;
+                }
+            } else if (st.m === undefined || at > st.m) {
+                st.m = at;
+                c.dirty = true;
+            }
+        }
+    }
+    fixGone(c);
+}
+
+const within = (now: number, at: number | undefined, span: number): boolean => at !== undefined && now >= at && now - at < span;
+
+/** What is known of gift i right now without asking the chain, or undefined when it must be asked. */
+function fact(c: Ctx, q: Query, i: number): Fact | undefined {
+    const known = q.known.get(i);
+    if (known) return known.fact;
+    const st = c.rec.st[i]!;
+    if (within(c.now, st.s, FRESH_SEC)) return 'funded';
+    if (st.a === undefined && within(c.now, st.m, EMPTY_SEC)) return 'empty';
+    // A gift the giver's transactions pay, whose output was read as spent a moment ago, is gone without another look.
+    if (st.c && st.x && within(c.now, c.rec.rt, FRESH_SEC)) return 'empty';
+    return undefined;
+}
+
+/**
+ * The same for a seat that says its gift is lost: only what the chain said in this very call counts (a reading
+ * of the place itself, or of the giver's transactions), never what was remembered: "lost" is about this very
+ * moment. Where this call did not read the transactions itself (they were read for the link
+ * within LOST_FRESH_SEC), the place is asked.
+ */
+function factNow(c: Ctx, q: Query, i: number): Fact | undefined {
+    const known = q.known.get(i);
+    if (known) return known.fact;
+    const st = c.rec.st[i]!;
+    if (st.c && q.txNow && c.rec.rt === c.now) return st.x ? 'empty' : 'funded';
+    return undefined;
+}
+
+/**
+ * A gift that can be handed to this seat now, known to be there: its number, the gifts the chain must be asked
+ * about first, or why there is none. Free gifts first, in the link's own order (`orderOf`) from where the search
+ * stands; `Rec.q` is a position in that order, not a gift's number (on a record from before links had an order the
+ * two are the same). `keep` of them are promised to a draw's winners and are not for others. Only when no gift
+ * is free, and only where `held` allows it, a gift that one seat was handed HOLD_SEC ago or longer and that is not
+ * known gone, the longest held first: it then has two holders, and never a third. When this call has read as
+ * many gifts as not there as it may, it is told that the gifts are not there, not to try again at once.
+ */
+function seek(c: Ctx, q: Query, keep: number, held: boolean): number | { read: number[] } | 'none' | 'busy' | 'unfunded' {
+    const { rec, now } = c;
+    const n = rec.st.length;
+    const free = freeOf(rec);
+    const need: number[] = [];
+    const at = (i: number): number => (q.order ? q.order[i]! : i);
+    if (free.length > 0) {
+        if (free.length - keep <= 0) return 'none';
+        const line = q.order ? [...free].sort((x, y) => at(x) - at(y)) : free;
+        const from = line.findIndex(i => at(i) >= rec.q);
+        const order = from < 0 ? line : [...line.slice(from), ...line.slice(0, from)];
+        for (const i of order) {
+            const f = fact(c, q, i);
+            if (f === undefined) {
+                need.push(i);
+                if (need.length >= q.batch) break;
+            } else if (need.length > 0) {
+                break;
+            } else if (f === 'funded') {
+                return i;
+            } else if (f === 'unknown') {
+                return 'busy';
+            } else if (rec.q !== (at(i) + 1) % n) {
+                // Read as not there, and never handed out: not paid for yet, or taken back. The search moves on.
+                rec.q = (at(i) + 1) % n;
+                c.dirty = true;
+            }
+        }
+        if (need.length > 0) return q.spent >= CHAIN_TRIES ? 'unfunded' : { read: need };
+        // Every free gift was read as not there.
+        if (rec.f === 0) return 'unfunded';
+    }
+    if (!held) return 'none';
+    const old = rec.st
+        // A gift called gone by an old reading of its place stands in the line too: it is read again, and is
+        // chosen only if that reading says it is there after all. Not one the giver's transactions answer for:
+        // those are read with every ask.
+        .flatMap((s, g) =>
+            (!s.x || (!s.c && !within(now, s.y, GONE_AGAIN_SEC))) && s.h?.length === 1 && s.a! + HOLD_SEC <= now && rec.seats[s.h[0]!]![0] !== q.seat ? [g] : [],
+        )
+        // Gifts handed out in the same second stand as they did when they were free: in the link's order. Those
+        // called gone come after all the others, so that asking about them never holds up a gift that is there.
+        .sort((x, y) => (rec.st[x]!.x ?? 0) - (rec.st[y]!.x ?? 0) || rec.st[x]!.a! - rec.st[y]!.a! || at(x) - at(y));
+    for (const i of old) {
+        const f = fact(c, q, i);
+        if (f === undefined) {
+            need.push(i);
+            if (need.length >= q.batch) break;
+        } else if (need.length > 0) {
+            break;
+        } else if (f === 'funded') {
+            return i;
+        } else if (f === 'unknown') {
+            // A gift called gone that could not be asked about stays gone, and nothing stands behind it but
+            // others of its kind: there is no gift for this seat, and the chain is not asked on and on.
+            return rec.st[i]!.x ? 'none' : 'busy';
+        }
+    }
+    return need.length > 0 && q.spent < CHAIN_TRIES ? { read: need } : 'none';
+}
+
+/**
+ * Gift i as it is answered to `seat`. The seat it was first handed to is told until when it is kept for it alone:
+ * a page says that moment to its reader, and after a reload it can only know it from here (it keeps nothing of a
+ * link). It says nothing new to that seat, which was there when the gift was handed to it.
+ */
+function giftAnswer(rec: Rec, i: number, gone: boolean, seat: string): Answer {
+    const gift: WireGift = { i, sealed: rec.sealed[i]!, pkh: rec.pkh[i]! };
+    if (gone) return { gift, places: rec.pkh, gone: true };
+    const st = rec.st[i]!;
+    const first = st.a !== undefined && st.h !== undefined && rec.seats[st.h[0]!]?.[0] === seat;
+    return first ? { gift, places: rec.pkh, held: st.a! + HOLD_SEC } : { gift, places: rec.pkh };
+}
+
+/**
+ * Hand gift i to a seat: a seat the record does not hold yet is written with the network it is counted against.
+ * `counted` is false for the one gift given in the stead of a gift the guard itself offered to two.
+ */
+function give(c: Ctx, i: number, seat: string, tag: string, counted: boolean): Answer {
+    const { rec, now } = c;
+    let at = rec.seats.findIndex(s => s[0] === seat);
+    if (at < 0) {
+        let net = rec.nets.indexOf(tag);
+        if (net < 0) net = rec.nets.push(tag) - 1;
+        at = rec.seats.push([seat, net, i, 0]) - 1;
+    }
+    const row = rec.seats[at]!;
+    row[2] = i;
+    if (counted) row[3]++;
+    const st = rec.st[i]!;
+    if (st.h) st.h.push(at);
+    else {
+        st.h = [at];
+        st.a = now;
+    }
+    c.dirty = true;
+    return giftAnswer(rec, i, false, seat);
+}
+
+/**
+ * Close a window: put those who waited in an order made by chance (the keyed hash of the seat under the release's
+ * own random value, so the order has nothing to do with who asked first) and promise a gift to as many as there is
+ * room for and their networks allow. A promise is no gift yet: the winner is handed one, known to be there at that
+ * moment, when it asks again. A promise not called for within HOLD_SEC lapses, and then still counts against its
+ * network until the window of the next release has closed, so that a network's share holds from one round to the
+ * next.
+ */
+function settle(c: Ctx, list: readonly (readonly [string, string])[]): void {
+    const { rec, now } = c;
+    const rel = rec.rel!;
+    delete rec.rel;
+    c.dirty = true;
+    const until = rel.t + rec.rule.windowSec + HOLD_SEC;
+    if (now >= until) return;
+    const key = unb64(rel.seed, 16)!;
+    const ranked: { e: Slot; rank: string }[] = [];
+    const seen = new Set<string>();
+    for (const e of list) {
+        const seat = unb64(e[0], SEAT_BYTES);
+        if (!seat || typeof e[1] !== 'string' || seen.has(e[0])) continue;
+        seen.add(e[0]);
+        ranked.push({ e: [e[0], e[1]], rank: hex(mac(key, seat)) });
+    }
+    ranked.sort((x, y) => (x.rank < y.rank ? -1 : x.rank > y.rank ? 1 : 0));
+    const most = room(rec, now);
+    const won: Slot[] = [];
+    const more = new Map<string, number>();
+    for (const { e } of ranked) {
+        if (won.length >= most) break;
+        const n = more.get(e[1]) ?? 0;
+        if (netCount(rec, e[1]) + n >= rec.rule.perNet) continue;
+        more.set(e[1], n + 1);
+        won.push(e);
+    }
+    if (won.length === 0) return;
+    let debt = until;
+    const w = rec.rule.when;
+    if (w.kind === 'drip') {
+        const j = Math.floor((until - w.t) / w.everySec) + 1;
+        if (j * w.k < rec.sealed.length) debt = w.t + j * w.everySec + rec.rule.windowSec;
+    }
+    (rec.wins ??= []).push({ u: until, d: debt, s: won });
+}
+
+const word = (r: { read: number[] } | 'none' | 'busy' | 'unfunded'): Step => (typeof r !== 'string' ? r : { answer: r === 'none' ? NONE : { refused: r } });
+
+/**
+ * A seat that wants a gift it does not have: by the rule's time, its window, its network's share, and what is
+ * free. `instead` is the gift this seat lost in a race the guard made: the gift it is given then is not counted
+ * against its network, is the only one given for that lost gift and the only one this seat is ever given so, and
+ * comes from the free gifts alone: what another seat holds stays that seat's.
+ */
+function grant(c: Ctx, q: Query, tag: string, instead: number | null): Step {
+    const { rec, now } = c;
+    const w = rec.rule.when;
+    const handed = (i: number, net: string): Step => {
+        const answer = give(c, i, q.seat, net, instead === null);
+        if (instead !== null) {
+            rec.st[instead]!.r = 1;
+            rec.seats.find(s => s[0] === q.seat)![4] = 1;
+        }
+        return { answer };
+    };
+
+    // A draw's winner is past every other question: its place was counted when it won.
+    const win = instead === null ? rec.wins?.find(x => x.u > now && x.s.some(e => e[0] === q.seat)) : undefined;
+    if (win) {
+        const r = seek(c, q, 0, true);
+        if (typeof r !== 'number') return word(r);
+        const entry = win.s.find(e => e[0] === q.seat)!;
+        win.s = win.s.filter(e => e !== entry);
+        rec.wins = rec.wins!.filter(x => x.s.length > 0);
+        if (rec.wins.length === 0) delete rec.wins;
+        return handed(r, entry[1]);
+    }
+
+    if (w.kind !== 'now' && now < w.t) return { answer: { wait: w.t } };
+    const open = openWindow(rec, now);
+    if (open) {
+        // Nothing is handed out while a window is open; one who lost a gift waits for its end like everyone.
+        if (instead !== null) return { answer: { wait: open.end } };
+        // A network is let into a window only as often as it could still be handed a gift.
+        const most = rec.rule.perNet - netCount(rec, tag);
+        if (most <= 0) return { answer: NETWORK };
+        if (rec.rel?.t !== open.t) {
+            rec.rel = { t: open.t, seed: q.seed() };
+            c.dirty = true;
+        }
+        // `draw`: this seat is in the draw of this window (the answer is given only once it is entered). Every other
+        // wait (the set time, the next round, a promise that lapses) is without it, and a page says "you are in
+        // this draw" on this word alone: it cannot tell the kinds of wait apart by their moments.
+        return { answer: { wait: open.end, draw: true }, enter: { t: open.t, end: open.end, most } };
+    }
+
+    if (instead === null && netCount(rec, tag) >= rec.rule.perNet) return { answer: NETWORK };
+    if (freeOf(rec).length > 0 && room(rec, now) <= 0) {
+        // Gifts are there, and not for this seat yet: the next round brings more, or a promise lapses.
+        const lapse = (rec.wins ?? []).reduce<number | null>((t, x) => (x.u > now && (t === null || x.u < t) ? x.u : t), null);
+        const round = nextRound(w, rec.sealed.length, now);
+        const next = lapse === null ? round : round === null ? lapse : Math.min(lapse, round);
+        return { answer: next !== null ? { wait: next } : NONE };
+    }
+    const r = seek(c, q, reserved(rec, now), instead === null);
+    return typeof r === 'number' ? handed(r, tag) : word(r);
+}
+
+/** What an ask with good proofs comes to, on one reading of the record. */
+function decide(c: Ctx, q: Query): Step {
+    const { rec, now } = c;
+    absorb(c, q.known);
+    if (rec.wins) {
+        const live = rec.wins.filter(x => x.d > now);
+        if (live.length !== rec.wins.length) {
+            c.dirty = true;
+            if (live.length > 0) rec.wins = live;
+            else delete rec.wins;
+        }
+    }
+    if (rec.rel && now >= rec.rel.t + rec.rule.windowSec) {
+        if (q.draw?.t !== rec.rel.t) return { draw: rec.rel.t };
+        settle(c, q.draw.list);
+    }
+
+    const row = rec.seats.find(s => s[0] === q.seat);
+    if (q.lost !== null) {
+        if (!row || row[2] !== q.lost) return { answer: { lost: 'unheld' } };
+        // The chain is asked now, whatever was read a moment ago: "lost" is about this moment.
+        const f = factNow(c, q, q.lost);
+        if (f === undefined) return { read: [q.lost], real: true };
+        if (f === 'unknown') return { answer: BUSY };
+        if (f === 'funded') return { answer: { lost: 'there' } };
+        // Another gift only where the guard itself made the race: it offered this gift to a second seat. A gift
+        // that went while one seat held it was taken by that seat, or by the giver with the root link. And one
+        // other gift only, for the gift and for the seat.
+        const st = rec.st[q.lost]!;
+        if ((st.h?.length ?? 0) < 2 || st.r || row[4]) return { answer: { lost: 'taken' } };
+        return grant(c, q, rec.nets[row[1]]!, q.lost);
+    }
+    if (row) {
+        // The same seat is given the same gift, and told when the guard reads that it is gone.
+        const f = fact(c, q, row[2]);
+        if (f === undefined) return { read: [row[2]] };
+        return { answer: giftAnswer(rec, row[2], f === 'unknown' ? rec.st[row[2]]!.x === 1 : f === 'empty', q.seat) };
+    }
+    return grant(c, q, q.tag, null);
+}
+
+/** What a place holds, as the guard judges it: a gift is there when the place holds a token or at least the least a gift may be. */
+function judge(p: Place | 'unknown'): Fact {
+    try {
+        if (p === 'unknown' || p === null || typeof p !== 'object' || typeof p.token !== 'boolean') return 'unknown';
+        const raw = p.sats;
+        let sats: bigint;
+        if (typeof raw === 'bigint') sats = raw;
+        else if (typeof raw === 'number' && Number.isSafeInteger(raw)) sats = BigInt(raw);
+        else if (typeof raw === 'string' && /^[0-9]{1,20}$/.test(raw)) sats = BigInt(raw);
+        else return 'unknown';
+        if (sats < 0n) return 'unknown';
+        // Dust alone is no gift: a place holds a gift only with a token or a gift's least amount, so a taken gift reads as taken.
+        return p.token || sats >= FLOOR_SATS ? 'funded' : 'empty';
+    } catch {
+        return 'unknown';
+    }
+}
+
+/** A transaction's outputs as the guard uses them: the place each pays, as text, and whether it is spent; or null. */
+function outputs(o: TxOutput[] | 'unknown'): { pkh: string | null; spent: boolean }[] | null {
+    try {
+        if (!Array.isArray(o)) return null;
+        const out: { pkh: string | null; spent: boolean }[] = [];
+        for (const x of o) {
+            if (x === null || typeof x !== 'object' || typeof x.spent !== 'boolean') return null;
+            if (x.pkh !== null && !(x.pkh instanceof Uint8Array && x.pkh.length === PKH_BYTES)) return null;
+            out.push({ pkh: x.pkh === null ? null : b64(x.pkh), spent: x.spent });
+        }
+        return out;
+    } catch {
+        return null;
+    }
+}
+
+/** Forget what an earlier list of transactions said: which gifts it paid, and that gifts nobody was handed were gone by it. */
+function forgetReading(c: Ctx): void {
+    for (const st of c.rec.st) {
+        delete st.c;
+        delete st.t;
+        delete st.u;
+        if (st.a === undefined) delete st.x;
+    }
+    delete c.rec.rt;
+    c.dirty = true;
+    fixGone(c);
+}
+
+/**
+ * Write a reading of the giver's transactions into the record. A gift with a funding output unspent is there, as
+ * of now. A gift that was handed out and whose every funding output is spent is gone, with no look at its place.
+ * A gift nobody was handed and whose outputs are spent is only marked (`t`): its place is read once before it is
+ * called gone, since the giver may have paid it again with a transaction it did not name. Gifts the transactions
+ * do not pay, or that hold a coin they do not explain, are left to be read place by place.
+ */
+function applyReading(c: Ctx, tx: readonly string[], outs: readonly { pkh: string | null; spent: boolean }[][]): void {
+    const { rec, now } = c;
+    if (!rec.tx || rec.tx.join() !== tx.join()) return;
+    const paid = new Map<string, boolean>();
+    for (const list of outs) for (const o of list) if (o.pkh !== null) paid.set(o.pkh, (paid.get(o.pkh) ?? false) || !o.spent);
+    let any = false;
+    rec.pkh.forEach((pkh, i) => {
+        const st = rec.st[i]!;
+        const unspent = paid.get(pkh);
+        if (unspent === undefined || st.u) {
+            delete st.c;
+            delete st.t;
+            if (unspent !== undefined) any = true;
+            return;
+        }
+        any = true;
+        st.c = 1;
+        if (unspent) {
+            delete st.x;
+            delete st.y;
+            delete st.t;
+            delete st.m;
+            st.s = now;
+        } else if (st.a !== undefined) {
+            st.x = 1;
+            delete st.s;
+        } else if (!st.x) {
+            st.t = 1;
+            delete st.s;
+        }
+    });
+    rec.rt = now;
+    if (any && rec.f === 0) {
+        rec.f = now;
+        delete rec.e;
+    }
+    c.dirty = true;
+    fixGone(c);
+}
+
+export function makeGuard(deps: GuardDeps): Guard {
+    if (!(deps.salt instanceof Uint8Array) || deps.salt.length < 16) throw new Error('The salt must be at least 16 bytes');
+
+    /**
+     * A network as the guard counts it across links: half of its keyed hash under the server's salt. The network
+     * itself goes nowhere. This name is the same at every link, so it is used only where a count must be: for wrong
+     * proofs and new links (`k:` and `n:` of `Marks`), which live a minute and an hour. It is never written into a
+     * record or a window.
+     */
+    const tagOf = (net: string): string => b64(mac(deps.salt, utf8(net)).slice(0, 16));
+    /**
+     * A network as one link keeps it, in its record (for 400 days), in its windows and in its password counts: the
+     * keyed hash of the link's name and the network together. One network has another name at every link, so
+     * the store does not say that two links were asked from one network. The link's name goes first as its 16
+     * bytes, always that long, so no two pairs of link and network are ever the same message.
+     */
+    const linkTag = (lid: string, net: string): string => {
+        const name = unb64(lid, LID_BYTES)!;
+        const text = utf8(net);
+        const message = new Uint8Array(name.length + text.length);
+        message.set(name);
+        message.set(text, name.length);
+        return b64(mac(deps.salt, message).slice(0, 16));
+    };
+
+    /**
+     * Nothing far away is waited for without an end, so that a link's turn always passes to the next request. A
+     * store that is late is a store that failed (the caller is told to try again); a chain that is late could not
+     * be asked.
+     */
+    const timer: Timer = deps.timer ?? {
+        after(ms, fn) {
+            const id = setTimeout(fn, ms);
+            return () => clearTimeout(id);
+        },
+    };
+    const chainMs = deps.chainMs ?? CHAIN_MS;
+    const storeMs = deps.storeMs ?? STORE_MS;
+    function within<T>(ms: number, fn: () => Promise<T>): Promise<T> {
+        return new Promise<T>((done, fail) => {
+            const stop = timer.after(ms, () => fail(new Error('late')));
+            new Promise<T>(start => start(fn())).then(
+                v => {
+                    stop();
+                    done(v);
+                },
+                (e: unknown) => {
+                    stop();
+                    fail(e instanceof Error ? e : new Error('failed'));
+                },
+            );
+        });
+    }
+    const store = {
+        get: (lid: string) => within(storeMs, () => deps.store.get(lid)),
+        put: (lid: string, data: string, expect: number | null) => within(storeMs, () => deps.store.put(lid, data, expect)),
+        delete: (lid: string, expect: number) => within(storeMs, () => deps.store.delete(lid, expect)),
+    };
+    const bump = (key: string, spanSec: number, by: 1 | 0 = 1) => within(storeMs, () => deps.marks.bump(key, spanSec, by));
+    const entries = {
+        add: (lid: string, t: number, seat: string, net: string, mostOfNet: number) => within(storeMs, () => deps.entries.add(lid, t, seat, net, mostOfNet, ENTRANTS_MAX)),
+        all: (lid: string, t: number) => within(storeMs, () => deps.entries.all(lid, t)),
+        clear: (lid: string, t: number) => within(storeMs, () => deps.entries.clear(lid, t)),
+    };
+
+    /**
+     * One at a time under a name. Requests of this guard on one link take turns at the record, so that none of
+     * them decides on a record another is about to change: a crowd then costs no retries at all. No more than
+     * QUEUE_MAX wait for one link: one more is told to try again, so that what the guard holds in memory has a bound.
+     */
+    const turns = new Map<string, Promise<unknown>>();
+    const waiting = new Map<string, number>();
+    function inTurn<T>(name: string, fn: () => Promise<T>): Promise<T | 'busy'> {
+        const n = waiting.get(name) ?? 0;
+        if (n >= QUEUE_MAX) return Promise.resolve('busy');
+        waiting.set(name, n + 1);
+        const go = async (): Promise<T> => {
+            try {
+                return await fn();
+            } finally {
+                const left = waiting.get(name)! - 1;
+                if (left > 0) waiting.set(name, left);
+                else waiting.delete(name);
+            }
+        };
+        const run = (turns.get(name) ?? Promise.resolve()).then(go, go);
+        const tail = run.then(
+            () => undefined,
+            () => undefined,
+        );
+        turns.set(name, tail);
+        void tail.then(() => {
+            if (turns.get(name) === tail) turns.delete(name);
+        });
+        return run;
+    }
+
+    /** One question to the chain at a time per place or transaction: a crowd asking the same thing shares the answer. */
+    const flying = new Map<string, Promise<unknown>>();
+    function shared<T>(key: string, fn: () => Promise<T>): Promise<T> {
+        let p = flying.get(key) as Promise<T> | undefined;
+        if (!p) {
+            p = fn().finally(() => flying.delete(key));
+            flying.set(key, p);
+        }
+        return p;
+    }
+    /**
+     * Places read as "there", and when: such a reading stands for FRESH_SEC for every request of this guard on
+     * the same link, so that a crowd waiting its turn at the record does not each ask the chain about the same
+     * gift. It is kept by link and place: a link's readings are its own. What is given back carries the moment of
+     * the reading itself, so the record never takes an
+     * old reading for a new one. Only "there" is remembered; `real` asks the chain whatever is remembered.
+     */
+    const there = new Map<string, number>();
+    const placeOf = async (lid: string, pkh: string, real = false): Promise<Seen> => {
+        const now = deps.clock.now();
+        const key = `${lid}:${pkh}`;
+        const at = there.get(key);
+        if (!real && at !== undefined && now >= at && now - at < FRESH_SEC) return { fact: 'funded', at };
+        const fact = await shared(`p:${pkh}`, async (): Promise<Fact> => {
+            try {
+                return judge(await within(chainMs, () => deps.chain.at(unb64(pkh, PKH_BYTES)!)));
+            } catch {
+                // A chain that fails or is late is a chain that could not be asked: never "empty".
+                return 'unknown';
+            }
+        });
+        if (fact === 'funded') {
+            if (there.size >= 10_000) there.clear();
+            there.set(key, now);
+        } else there.delete(key);
+        return { fact, at: now };
+    };
+    const outputsOf = (txid: string): Promise<{ pkh: string | null; spent: boolean }[] | null> =>
+        shared(`t:${txid}`, async () => {
+            try {
+                return outputs(await within(chainMs, () => deps.chain.spentOf(txid)));
+            } catch {
+                return null;
+            }
+        });
+    /** Links whose transactions could not be read, and when: they are not read again with every request. */
+    const txFailed = new Map<string, number>();
+
+    /** A wrong proof, or a link that is not there: one answer for both, counted, and never a write of a record. */
+    async function wrong(tag: string): Promise<Answer> {
+        return (await bump(`k:${tag}`, 60)) > WRONG_PER_MIN ? BUSY : UNKNOWN;
+    }
+
+    /** End a link: its name stays taken, so that a name only ever means the one link it was made for. */
+    async function bury(lid: string, rec: Rec, version: number): Promise<boolean> {
+        const dead: Dead = { v: 1, dead: 1, made: rec.made };
+        if (!(await store.put(lid, JSON.stringify(dead), version))) return false;
+        if (rec.rel) {
+            try {
+                await entries.clear(lid, rec.rel.t);
+            } catch {
+                /* what waits in a window of a dead link is only litter */
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A link's record; 'dead' for a link that was dropped or forgotten (it is forgotten here when its time has come);
+     * null when the name is free. Nothing is asked of the chain.
+     */
+    async function load(lid: string, now: number): Promise<{ rec: Rec; version: number } | 'dead' | null> {
+        const cur = await store.get(lid);
+        if (!cur) return null;
+        const rec = JSON.parse(cur.data) as Rec | Dead;
+        if (now - rec.made >= KEEP_SEC) {
+            // Whatever it was, its time is over, and the name is free again. A record that changed meanwhile stays.
+            return (await store.delete(lid, cur.version)) ? null : 'dead';
+        }
+        if ('dead' in rec) return 'dead';
+        if (rec.z > 0 && now - rec.z >= KEEP_GONE_SEC) {
+            await bury(lid, rec, cur.version);
+            return 'dead';
+        }
+        return { rec, version: cur.version };
+    }
+
+    /**
+     * Decide on a link's record as it is now and write the outcome back, as one step: nothing is awaited between
+     * the reading and the writing but the store itself, and a write that finds the record changed reads it again.
+     * 'none' when there is no such link.
+     */
+    function commit<T>(lid: string, now: number, fn: (c: Ctx) => T): Promise<{ out: T } | 'none' | 'busy'> {
+        return inTurn<{ out: T } | 'none' | 'busy'>(lid, async () => {
+            for (let n = 0; n < LOOP_MAX; n++) {
+                const cur = await load(lid, now);
+                if (cur === null || cur === 'dead') return 'none';
+                const c: Ctx = { rec: cur.rec, now, dirty: false, kill: false };
+                const out = fn(c);
+                if (c.kill) {
+                    if (await bury(lid, c.rec, cur.version)) return { out };
+                } else if (!c.dirty || (await store.put(lid, JSON.stringify(c.rec), cur.version))) {
+                    return { out };
+                }
+            }
+            return 'busy';
+        });
+    }
+
+    /**
+     * Read the giver's transactions again when the last reading is older than `age`, and write what they say. A
+     * chain that does not answer changes nothing, and is not asked again for this link for TX_FAIL_SEC. The
+     * record after it, when it was written.
+     */
+    async function refresh(lid: string, rec: Rec, now: number, age: number): Promise<Rec | null> {
+        const tx = rec.tx;
+        if (!tx || (rec.rt !== undefined && now >= rec.rt && now - rec.rt < age)) return null;
+        const failed = txFailed.get(lid);
+        if (failed !== undefined && now >= failed && now - failed < TX_FAIL_SEC) return null;
+        const outs = await Promise.all(tx.map(outputsOf));
+        if (outs.some(o => o === null)) {
+            if (txFailed.size >= 10_000) txFailed.clear();
+            txFailed.set(lid, now);
+            return null;
+        }
+        txFailed.delete(lid);
+        const done = await commit(lid, now, c => {
+            applyReading(c, tx, outs as { pkh: string | null; spent: boolean }[][]);
+            return c.rec;
+        });
+        return typeof done === 'object' ? done.out : null;
+    }
+
+    /**
+     * A link never seen paid for, and old enough to forget: read its gifts, a few with each ask, from the first to
+     * the last. One read as there and the link stays for good; all read as not there and it is forgotten. What is
+     * read is given back so that the ask does not read it twice. A link whose rule names a time is given its seven
+     * days from that time: the giver may well pay for it shortly before, and a visitor who comes early must not
+     * be the end of it.
+     */
+    async function sweep(lid: string, rec: Rec, now: number): Promise<Map<number, Seen>> {
+        const known = new Map<number, Seen>();
+        const w = rec.rule.when;
+        const from = w.kind === 'now' ? rec.made : Math.max(rec.made, w.t);
+        if (rec.f !== 0 || now - from < KEEP_UNFUNDED_SEC) return known;
+        const start = rec.e ?? 0;
+        const which = rec.pkh.map((_, i) => i).slice(start, start + CHAIN_TRIES);
+        const seen = await Promise.all(which.map(i => placeOf(lid, rec.pkh[i]!)));
+        which.forEach((i, at) => known.set(i, seen[at]!));
+        await commit(lid, now, c => {
+            if (c.rec.f !== 0 || (c.rec.e ?? 0) !== start) return;
+            absorb(c, known);
+            if (c.rec.f !== 0 || seen.some(x => x.fact !== 'empty')) return;
+            c.rec.e = start + which.length;
+            c.dirty = true;
+            if (c.rec.e >= c.rec.pkh.length) c.kill = true;
+        });
+        return known;
+    }
+
+    async function opNew(body: unknown, net: string): Promise<Answer> {
+        const f = fields(body, ['lid', 'kHash', 'pwHash', 'giverHash', 'rule', 'gifts']);
+        if (!f) return BAD;
+        if (!isB64(f.lid, LID_BYTES) || !isB64(f.kHash, HASH_BYTES) || !isB64(f.pwHash, HASH_BYTES) || !isB64(f.giverHash, HASH_BYTES)) return BAD;
+        // Three proofs of three different things: two alike is a page that mixed them up.
+        if (f.kHash === f.pwHash || f.kHash === f.giverHash || f.pwHash === f.giverHash) return BAD;
+        const rule = readRule(f.rule);
+        if (!rule) return BAD;
+        const gifts = f.gifts;
+        if (!Array.isArray(gifts) || gifts.length < GUARD_GIFTS_MIN || gifts.length > GUARD_GIFTS_MAX) return BAD;
+        const sealed: string[] = [];
+        const pkh: string[] = [];
+        for (const g of gifts as unknown[]) {
+            const gf = fields(g, ['sealed', 'pkh']);
+            if (!gf || !isB64(gf.sealed, SEALED_BYTES) || !isB64(gf.pkh, PKH_BYTES)) return BAD;
+            // One place twice would be one gift handed out as two.
+            if (pkh.includes(gf.pkh)) return BAD;
+            sealed.push(gf.sealed);
+            pkh.push(gf.pkh);
+        }
+        const now = deps.clock.now();
+        const lid = f.lid;
+        const fresh: Rec = { v: 1, made: now, k: f.kHash, p: f.pwHash, g: f.giverHash, rule, sealed, pkh, st: sealed.map(() => ({})), seats: [], nets: [], f: 0, z: 0, q: 0 };
+        const same = (r: Rec): boolean =>
+            r.k === fresh.k && r.p === fresh.p && r.g === fresh.g && ruleJson(r.rule) === ruleJson(rule) && r.sealed.join() === sealed.join() && r.pkh.join() === pkh.join();
+        let counted = false;
+        for (let attempt = 0; attempt < LOOP_MAX; attempt++) {
+            const held = await load(lid, now);
+            // A name that was a link's stays that link's, for as long as the link would have lived.
+            if (held === 'dead') return { refused: 'exists' };
+            // The same body again is the page trying again: it is told what it was told. Another body is never
+            // taken for a link that is held: the sealed keys of a link are written once.
+            if (held) return same(held.rec) ? OK : { refused: 'exists' };
+            if (!counted) {
+                counted = true;
+                if ((await bump(`n:${tagOf(net)}`, 3600)) > NEW_PER_HOUR) return BUSY;
+                // Every link hands its gifts out in an order of its own (`orderOf`): its chance is made here, once,
+                // and only for a body that is about to be written: a name that is taken, or a network that made
+                // too many links, draws nothing. It is no part of the body (`same` does not look at it), so the
+                // same body again is still the same link, with the order it was first given.
+                fresh.o = b64(deps.random.bytes(ORDER_BYTES));
+            }
+            if (await store.put(lid, JSON.stringify(fresh), null)) return OK;
+        }
+        return BUSY;
+    }
+
+    async function opLook(body: unknown): Promise<Answer> {
+        const f = fields(body, ['lid']);
+        if (!f || !isB64(f.lid, LID_BYTES)) return BAD;
+        const now = deps.clock.now();
+        const held = await load(f.lid, now);
+        if (held === null || held === 'dead') return UNKNOWN;
+        // A look asks the chain only about the giver's transactions, and only when what it knows of them is old.
+        const rec = (await refresh(f.lid, held.rec, now, LOOK_FRESH_SEC)) ?? held.rec;
+        const w = rec.rule.when;
+        const windowEnd = openWindow(rec, now)?.end ?? null;
+        // The board, where the rule has one, is read off the record already in hand: no store, no chain. It is
+        // given without a proof of the password, as the counts are: a place is no secret of the link (it is on
+        // the chain), and a password is judged in one place only, the ask, where every try is counted.
+        const board = boardOf(rec);
+        return {
+            look: {
+                when: w,
+                windowSec: rec.rule.windowSec,
+                windowEnd,
+                perNet: rec.rule.perNet,
+                password: rec.rule.password,
+                count: rec.sealed.length,
+                // A gift nobody was handed and whose paying output is spent is taken for gone until its place says otherwise.
+                left: rec.st.filter(s => !s.x && !s.t).length,
+                exact: rec.rt !== undefined && rec.st.every(s => s.c),
+                free: freeOf(rec).filter(i => !rec.st[i]!.t).length,
+                next: windowEnd ?? (w.kind !== 'now' && now < w.t ? w.t : nextRound(w, rec.sealed.length, now)),
+                now,
+                ...(board !== undefined ? { board } : {}),
+            },
+        };
+    }
+
+    /**
+     * The password of one network at one link. Only wrong tries are counted, each as one step that no other can
+     * come between, in whichever guard it lands; a right try only reads the counts, so people in one room who
+     * send the right password at once are never in each other's way. Whoever has used the allowance up is
+     * refused, right or wrong alike and in the same words, until the ten minutes (or the six hours) are over:
+     * so no more than PW_SHORT tries in ten minutes and PW_LONG in six hours are ever told whether they were
+     * right. A try past the allowance is not counted against the six hours: it was told nothing. A
+     * count that cannot be written or read refuses the try without a word about it (the caller says 'busy').
+     * Null when the password is right and may be used.
+     */
+    async function password(lid: string, tag: string, now: number, right: boolean): Promise<Answer | null> {
+        const short = Math.floor(now / PW_SHORT_SEC);
+        const long = Math.floor(now / PW_LONG_SEC);
+        const shortKey = `p:${lid}:${tag}:${short}`;
+        const longKey = `P:${lid}:${tag}:${long}`;
+        const wait = (bucket: number, span: number): Answer => ({ refused: 'password', until: (bucket + 1) * span });
+        if (right) {
+            const [ns, nl] = await Promise.all([bump(shortKey, PW_SHORT_SEC, 0), bump(longKey, PW_LONG_SEC, 0)]);
+            return nl >= PW_LONG ? wait(long, PW_LONG_SEC) : ns >= PW_SHORT ? wait(short, PW_SHORT_SEC) : null;
+        }
+        const ns = await bump(shortKey, PW_SHORT_SEC);
+        // Past the ten already: told to wait, exactly as a right password would be now.
+        if (ns > PW_SHORT) return (await bump(longKey, PW_LONG_SEC, 0)) >= PW_LONG ? wait(long, PW_LONG_SEC) : wait(short, PW_SHORT_SEC);
+        const nl = await bump(longKey, PW_LONG_SEC);
+        // The try that uses the allowance up is told how long the network now waits.
+        if (nl >= PW_LONG) return wait(long, PW_LONG_SEC);
+        return ns >= PW_SHORT ? wait(short, PW_SHORT_SEC) : { refused: 'password' };
+    }
+
+    async function opAsk(body: unknown, net: string): Promise<Answer> {
+        const f = fields(body, ['lid', 'kProof', 'seat'], ['pwProof', 'lost']);
+        if (!f) return BAD;
+        const kProof = unb64(f.kProof, PROOF_BYTES);
+        if (!isB64(f.lid, LID_BYTES) || !kProof || !isB64(f.seat, SEAT_BYTES)) return BAD;
+        const pwProof = own(f, 'pwProof') ? unb64(f.pwProof, PROOF_BYTES) : null;
+        if (own(f, 'pwProof') && !pwProof) return BAD;
+        let lost: number | null = null;
+        if (own(f, 'lost')) {
+            if (typeof f.lost !== 'number' || !Number.isInteger(f.lost) || f.lost < 0 || f.lost >= GUARD_GIFTS_MAX) return BAD;
+            lost = f.lost;
+        }
+        const lid = f.lid;
+        const seat = f.seat;
+        const now = deps.clock.now();
+        // The network's name at this link, and no other: what the record, the window and the password counts keep.
+        const tag = linkTag(lid, net);
+        const held = await load(lid, now);
+        // The record holds the hash of each proof: what is compared is two hashes, which tell nothing by how long it takes.
+        if (held === null || held === 'dead' || held.rec.k !== b64(proofHash(kProof))) return wrong(tagOf(net));
+        const first = held.rec;
+        if (!first.rule.password) {
+            if (pwProof) return BAD;
+        } else {
+            if (!pwProof) return { refused: 'password' };
+            const refused = await password(lid, tag, now, first.p === b64(proofHash(pwProof)));
+            if (refused) return refused;
+        }
+
+        // Made once and never changed, so the record read first says it for every round of this call. A record
+        // whose order cannot be read is not handed out by its numbers instead: nothing is decided on it.
+        const order = orderOf(first);
+        if (order === 'broken') return BUSY;
+
+        // "Lost" from a seat that holds no such gift is answered from the record in hand, before the chain is asked
+        // anything and with nothing written: the chain is asked only about a gift the seat holds.
+        if (lost !== null) {
+            const row = first.seats.find(s => s[0] === seat);
+            if (!row || row[2] !== lost) return { lost: 'unheld' };
+        }
+
+        // What can be learned of the chain before deciding is learned first.
+        // One who says a gift is lost is answered from what the chain says now, not twenty seconds ago: the
+        // transactions are read again unless they were read for this link a moment ago (LOST_FRESH_SEC), and then
+        // the gift's own place is asked instead (`factNow`).
+        const read = await refresh(lid, first, now, lost === null ? FRESH_SEC : LOST_FRESH_SEC);
+        const txNow = lost !== null && read !== null;
+        const known = await sweep(lid, first, now);
+        let draw: Query['draw'] = null;
+        /** The window whose draw this call has seen written into the record: by itself, or by another before it. */
+        let settled: number | null = null;
+        let reads = 0;
+        try {
+            for (let round = 0; round < LOOP_MAX; round++) {
+                let spent = 0;
+                for (const k of known.values()) if (k.fact === 'empty') spent++;
+                // One gift is asked about; when another ask took it meanwhile, twice as many the next time, so
+                // that a crowd is served in a few steps. Past a gift read as not there, never beyond the limit.
+                const batch = spent === 0 ? Math.min(BATCH_MAX, 2 ** reads) : Math.max(1, Math.min(2 ** reads, CHAIN_TRIES - spent));
+                const q: Query = { seat, tag, lost, txNow, known, draw, batch, spent, seed: () => b64(deps.random.bytes(16)), order };
+                // Said anew by every decision, so that it speaks of the one whose record was written (or read
+                // unchanged): the window this call fetched is no longer waiting for its draw there.
+                let made = false;
+                const done = await commit(lid, now, c => {
+                    const step = decide(c, q);
+                    made = q.draw !== null && c.rec.rel?.t !== q.draw.t;
+                    return step;
+                });
+                if (done === 'none') return UNKNOWN;
+                if (done === 'busy') return BUSY;
+                if (made) settled = draw!.t;
+                const step = done.out;
+                if ('answer' in step) {
+                    if (!step.enter) return step.answer;
+                    const entered = await entries.add(lid, step.enter.t, seat, tag, step.enter.most);
+                    if (entered === 'in') return step.answer;
+                    if (entered === 'net') return NETWORK;
+                    // Not in the draw: a window that holds all it can says so, and one whose draw was made
+                    // meanwhile says to ask again, which then finds the window over.
+                    return entered === 'full' ? { refused: 'full', until: step.enter.end } : BUSY;
+                }
+                if ('read' in step) {
+                    const real = step.real === true;
+                    const seen = await Promise.all(step.read.map(i => placeOf(lid, first.pkh[i]!, real)));
+                    step.read.forEach((i, at) => known.set(i, seen[at]!));
+                    reads++;
+                } else {
+                    draw = { t: step.draw, list: await entries.all(lid, step.draw) };
+                }
+            }
+            return BUSY;
+        } finally {
+            if (draw && settled === draw.t) {
+                // The draw of that window is made and written (by this call or another): who waited in it is no
+                // longer needed. Only then: a call that fetched them and then failed (a write that lost, a store
+                // that was late or threw) leaves the record still waiting for its draw, and the next ask finds
+                // them, so that a draw is always made among those who waited. Left alone, they go with the
+                // adapter's own expiry.
+                try {
+                    await entries.clear(lid, draw.t);
+                } catch {
+                    /* litter */
+                }
+            }
+        }
+    }
+
+    async function opDrop(body: unknown, net: string): Promise<Answer> {
+        const f = fields(body, ['lid', 'giverProof']);
+        if (!f) return BAD;
+        const proof = unb64(f.giverProof, PROOF_BYTES);
+        if (!isB64(f.lid, LID_BYTES) || !proof) return BAD;
+        const now = deps.clock.now();
+        const held = await load(f.lid, now);
+        if (held === null || held === 'dead' || held.rec.g !== b64(proofHash(proof))) return wrong(tagOf(net));
+        const done = await commit(f.lid, now, c => {
+            c.kill = true;
+        });
+        return done === 'busy' ? BUSY : OK;
+    }
+
+    /**
+     * The giver's page says which transactions paid for the gifts. From then on what is left is read from those
+     * few transactions (each output names its spender), not place by place. The same list again changes nothing;
+     * another list takes its place.
+     */
+    async function opFunded(body: unknown, net: string): Promise<Answer> {
+        const f = fields(body, ['lid', 'giverProof', 'txids']);
+        if (!f) return BAD;
+        const proof = unb64(f.giverProof, PROOF_BYTES);
+        const txids = f.txids;
+        if (!isB64(f.lid, LID_BYTES) || !proof || !Array.isArray(txids) || txids.length < 1 || txids.length > TXIDS_MAX) return BAD;
+        const tx: string[] = [];
+        for (const t of txids as unknown[]) {
+            if (!isTxid(t) || tx.includes(t)) return BAD;
+            tx.push(t);
+        }
+        const lid = f.lid;
+        const now = deps.clock.now();
+        const held = await load(lid, now);
+        if (held === null || held === 'dead' || held.rec.g !== b64(proofHash(proof))) return wrong(tagOf(net));
+        const outs = await Promise.all(tx.map(outputsOf));
+        // A list is taken only once the chain has shown every transaction of it: the page tries again. The same
+        // list is then never taken while the chain is away and refused when it is back.
+        if (outs.some(o => o === null)) return BUSY;
+        const read = outs as { pkh: string | null; spent: boolean }[][];
+        // Transactions that pay none of the link's gifts are not its funding: a slip, and nothing to count by.
+        if (!read.some(list => list.some(o => o.pkh !== null && held.rec.pkh.includes(o.pkh)))) return BAD;
+        const done = await commit(lid, now, c => {
+            if (c.rec.tx?.join() !== tx.join()) {
+                forgetReading(c);
+                c.rec.tx = tx;
+            }
+            applyReading(c, tx, read);
+        });
+        if (done === 'none') return UNKNOWN;
+        if (done === 'busy') return BUSY;
+        txFailed.delete(lid);
+        return OK;
+    }
+
+    async function handle(op: string, body: unknown, net: string): Promise<Answer> {
+        try {
+            // The network is the adapter's to give: without one nothing can be counted, so nothing is done.
+            if (typeof net !== 'string' || net.length === 0 || net.length > 64) return BUSY;
+            if (op === 'new') return await opNew(body, net);
+            if (op === 'look') return await opLook(body);
+            if (op === 'ask') return await opAsk(body, net);
+            if (op === 'drop') return await opDrop(body, net);
+            if (op === 'funded') return await opFunded(body, net);
+            return BAD;
+        } catch {
+            // Whatever went wrong stays here: the caller is told to try again and nothing else.
+            return BUSY;
+        }
+    }
+
+    async function handleText(op: string, text: string, net: string): Promise<Answer> {
+        // In bytes, as the body came: a character may be several, and the count in characters is the cheaper test.
+        if (typeof text !== 'string' || text.length > BODY_MAX || utf8(text).length > BODY_MAX) return BAD;
+        let body: unknown;
+        try {
+            body = JSON.parse(text);
+        } catch {
+            return BAD;
+        }
+        return handle(op, body, net);
+    }
+
+    return { handle, handleText };
+}

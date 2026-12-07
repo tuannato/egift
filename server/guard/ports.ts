@@ -1,0 +1,289 @@
+/*
+ * What the guard's logic needs from the world around it. The logic (`guard.ts`) knows no platform: the Cloudflare
+ * file gives it these things and stays thin, and the tests give it the ones in memory below.
+ *
+ * The adapter is meant to run one guard per link in one place (a Durable Object), where the store, the counts and
+ * the entries are local and quick and only the chain is far away. Nothing here depends on that: every write is a
+ * compare-and-swap or an atomic count, so two guards on one link would still be right, only slower.
+ *
+ * What the hosted adapter must keep. The guard's judgement rests on what it is given here, and the tests give it
+ * stores in memory that keep every one of these by being one process. Each is a requirement, not advice: the
+ * promises the page makes hold only with all of them.
+ *
+ *  1. The store. `put` and `delete` are a true compare-and-swap, done by the store as one step; `put` with `null`
+ *     writes only if no record is there; a `get` reads what the last write wrote, everywhere and at once. Never a
+ *     key-value store that is consistent only after a while: every decision is made on the record as it is.
+ *  2. The counts (`Marks`). A bump is one statement that adds and gives the count back, with nothing between. A
+ *     count ends exactly `spanSec` after its FIRST bump; a later bump never moves that end.
+ *  3. The entries. `add` is one step together with all it judges by: the seats of that network already in the
+ *     window, the seats in all, and whether the window is closed. `all` closes the window in the same step as it
+ *     reads it. The mark that a window is closed is kept a day.
+ *  4. Forgetting. Records, counts and entries are swept by their dates (the list further down says when), by the
+ *     adapter's own alarm or timed run. That includes links nobody paid for and nobody asks about: the guard
+ *     forgets only what a request comes by. Before a record that might hold paid gifts is deleted early, the
+ *     chain is read; and the number of links kept in all has a cap, with an alarm to the operator when it is
+ *     near, so that the store's size is always known.
+ *  5. Chance. `Random.bytes` is `crypto.getRandomValues`, nothing else: it orders the gifts and the draws.
+ *  6. The salt. A secret of at least 16 bytes, set in the platform's secrets: not in the repository, and not in
+ *     the store it protects. A network's name comes from it, so it stays the same for as long as any link made
+ *     under it is live.
+ *  7. The clock. Whole seconds, from one source for every guard of the service.
+ *  8. Nothing of a body, a record or a proof is ever logged, and no error text that could carry one.
+ *  9. The same origin only. A request whose `Origin` header is there and is not the page's own origin is refused;
+ *     the content type must be `application/json`; the method must be POST; and no CORS header is ever sent, on
+ *     any answer: the guard is asked by its own page and by nothing else.
+ * 10. Every answer carries `cache-control: no-store` and `x-content-type-options: nosniff`.
+ * 11. The body is cut off at BODY_MAX bytes while it is being read, not measured after it was read whole.
+ * 12. The network (`net`). It is the address the platform itself says the request came from (its own
+ *     client-address header), never a header a caller can write. An IPv4 address whole;
+ *     an IPv6 address cut to its first 64 bits (one household is given that many); an IPv4 address written as
+ *     IPv6 turned back into IPv4. One spelling for each, always the same. Never empty: a request without one is
+ *     refused before the guard is asked.
+ * 13. One rate rule of the platform per address on `/api/`, answered with 429, before any of this runs.
+ * 14. The chain. One `Chain` per host of the page's list, joined by `failover`, in the list's order. Any error,
+ *     and a transaction a node does not have, is 'unknown' and never empty.
+ * 15. What one request may cost. The most a single request does (its calls outward, and its time on the
+ *     processor; the figures are the constants at the head of `guard.ts`) is checked against what the platform's
+ *     plan allows one request before the adapter goes live.
+ * 16. Every call the adapter makes outward (the store, the counts, the entries, each node) has a timeout of its own.
+ */
+
+/** One record as the store holds it: the text, and a number that changes with every write. */
+export interface Stored {
+    readonly version: number;
+    readonly data: string;
+}
+
+/**
+ * One record per link, under the link's name. `put` writes only if the record still has the version the caller
+ * read (`null`: only if there is no record), `delete` likewise, and each says whether it did. Two asks that read
+ * the same record can therefore never both hand out the same gift, and nothing is deleted that changed meanwhile.
+ */
+export interface Store {
+    get(lid: string): Promise<Stored | null>;
+    put(lid: string, data: string, expectVersion: number | null): Promise<boolean>;
+    delete(lid: string, expectVersion: number): Promise<boolean>;
+}
+
+/**
+ * Counts that are not worth a link's record: wrong proofs, wrong passwords and new links of one network.
+ * `bump` adds `by` (one; or nought, which only reads) to the count under `key` and gives the count after it, as
+ * ONE step that no other bump can come between (one SQL statement): a hundred requests at once are counted a
+ * hundred, in whichever process each lands. A count starts with its first bump of one and is forgotten `spanSec`
+ * later; a bump of nought never starts one. It throws when it could not count: the guard then refuses, since what
+ * it cannot count it must not answer.
+ */
+export interface Marks {
+    bump(key: string, spanSec: number, by?: 1 | 0): Promise<number>;
+}
+
+/** One who waits in a window: the seat, and the network it is counted against. */
+export type Entry = readonly [seat: string, net: string];
+
+/**
+ * Those who wait in a window, kept apart from the record so that a thousand people arriving in one half minute
+ * are a thousand small appends and not a thousand rewrites of one record. `release` is the window's moment.
+ * `net` is the network's name at this link (the keyed hash the guard makes of both), never the network itself.
+ * `add` is one step: 'in' when the seat is in the window (now, or already), 'net' when its network already has
+ * `mostOfNet` other seats there, 'full' when the window holds `mostInAll`, and 'closed' once `all` or `clear` was
+ * called for that window: its draw is being made or was made, and a seat added now would believe it had entered
+ * and never be drawn. `all` gives them in the order they came, and closes the window in the same step.
+ */
+export interface Entries {
+    add(lid: string, release: number, seat: string, net: string, mostOfNet: number, mostInAll: number): Promise<'in' | 'net' | 'full' | 'closed'>;
+    all(lid: string, release: number): Promise<Entry[]>;
+    clear(lid: string, release: number): Promise<void>;
+}
+
+/** What a place holds: its satoshis in all, and whether any coin there carries a token. */
+export interface Place {
+    readonly sats: bigint | number | string;
+    readonly token: boolean;
+}
+
+/** One output of a transaction: the hash it pays when it is a plain pay-to-public-key-hash, and whether it is spent. */
+export interface TxOutput {
+    readonly pkh: Uint8Array | null;
+    readonly spent: boolean;
+}
+
+/**
+ * The chain, as far as the guard looks at it. `at`: what the plain pay-to-public-key-hash place of `pkh` holds in
+ * unspent coins. `spentOf`: the outputs of a transaction, each with whether it was spent. Both answer 'unknown'
+ * whenever the chain could not be asked or did not answer clearly (and for a transaction it does not have): an
+ * error is never "empty", since a gift read as empty is told to its holder as gone.
+ *
+ * An adapter must not tie the guard to one node: it makes one `Chain` per host of the page's own list
+ * (`CHRONIK_HOSTS`) and joins them with `failover` (`failover.ts`), so that a node going down leaves the guard
+ * working as long as the page itself does.
+ */
+export interface Chain {
+    at(pkh: Uint8Array): Promise<Place | 'unknown'>;
+    spentOf(txid: string): Promise<TxOutput[] | 'unknown'>;
+}
+
+/**
+ * What the adapter must forget, and when. The logic forgets lazily, on a request that happens by; a link nobody
+ * asks about again is never looked at, so the adapter must end these itself (an alarm, or a sweep by date):
+ *  - a record: 400 days after its `made` (KEEP_SEC), whatever it holds; a tombstone (`dead`) the same, never
+ *    sooner, since the name must stay taken as long as the link would have lived;
+ *  - a count of `Marks`: `spanSec` after its first bump, exactly: a network waits as long as it was told, no
+ *    longer and no shorter;
+ *  - the entries of a window, and the mark that it is closed: they may go one day after the window's moment
+ *    (`release`), and must be gone when the link's record goes. Until then a closed window stays closed.
+ * Nothing else is kept. The adapter must also give every call here an end of its own where the platform has
+ * one; the guard gives up on a call after `storeMs` or `chainMs` whether or not the adapter does.
+ */
+
+/** A timer the guard can stop: `after` runs `fn` once in `ms` milliseconds unless what it returns was called first. */
+export interface Timer {
+    after(ms: number, fn: () => void): () => void;
+}
+
+/** The time, in whole seconds. */
+export interface Clock {
+    now(): number;
+}
+
+/** Bytes nobody can guess. */
+export interface Random {
+    bytes(n: number): Uint8Array;
+}
+
+export interface GuardDeps {
+    readonly store: Store;
+    readonly marks: Marks;
+    readonly entries: Entries;
+    readonly chain: Chain;
+    readonly clock: Clock;
+    readonly random: Random;
+    /**
+     * The server's secret salt: a network is only ever kept as a keyed hash under it, and in a link's record and
+     * windows as a hash of the link's name and the network together. At least 16 bytes.
+     */
+    readonly salt: Uint8Array;
+    /** How the guard waits: the platform's own timer when left out. */
+    readonly timer?: Timer;
+    /** How long a call to the chain, and one to the store, the counts or the entries, is waited for, in milliseconds (3000 and 5000 when left out). */
+    readonly chainMs?: number;
+    readonly storeMs?: number;
+}
+
+/** A turn of the event loop: what a real store, far away, takes at the least. */
+const turn = (): Promise<void> => new Promise(done => setTimeout(done, 0));
+
+/**
+ * A store in memory, for the tests. `beforePut` runs just before a write is compared: a test writes to the store
+ * from inside it to be the other request that got there first, or returns true to make this write lose outright.
+ * `lag` makes every call take a turn, so that requests made at once truly read the same record.
+ */
+export class MemoryStore implements Store {
+    readonly rows = new Map<string, Stored>();
+    beforePut: ((lid: string, data: string) => boolean | void | Promise<boolean | void>) | null = null;
+    lag = false;
+    gets = 0;
+    puts = 0;
+
+    async get(lid: string): Promise<Stored | null> {
+        this.gets++;
+        if (this.lag) await turn();
+        return this.rows.get(lid) ?? null;
+    }
+
+    async put(lid: string, data: string, expectVersion: number | null): Promise<boolean> {
+        if (this.beforePut && (await this.beforePut(lid, data)) === true) return false;
+        if (this.lag) await turn();
+        const cur = this.rows.get(lid);
+        if ((cur?.version ?? null) !== expectVersion) return false;
+        this.rows.set(lid, { version: (cur?.version ?? 0) + 1, data });
+        this.puts++;
+        return true;
+    }
+
+    async delete(lid: string, expectVersion: number): Promise<boolean> {
+        if (this.lag) await turn();
+        if (this.rows.get(lid)?.version !== expectVersion) return false;
+        this.rows.delete(lid);
+        return true;
+    }
+}
+
+/**
+ * Counts in memory, forgotten by the same clock the guard reads. The count itself is one step, as the port asks;
+ * `lag` puts a turn before it, as a count kept far away would have, and `broken` makes every count fail.
+ */
+export class MemoryMarks implements Marks {
+    private readonly rows = new Map<string, { n: number; until: number }>();
+    lag = false;
+    broken = false;
+    bumps = 0;
+
+    constructor(private readonly clock: Clock) {}
+
+    async bump(key: string, spanSec: number, by: 1 | 0 = 1): Promise<number> {
+        if (this.lag) await turn();
+        if (this.broken) throw new Error('The count could not be written');
+        this.bumps++;
+        const now = this.clock.now();
+        const row = this.rows.get(key);
+        const live = row && now < row.until ? row : null;
+        if (by === 0) return live?.n ?? 0;
+        const n = (live?.n ?? 0) + 1;
+        this.rows.set(key, { n, until: live?.until ?? now + spanSec });
+        return n;
+    }
+
+    /** The count under a key now, for a test. */
+    count(key: string): number {
+        const row = this.rows.get(key);
+        return row && this.clock.now() < row.until ? row.n : 0;
+    }
+
+    /** Every key held, for a test that looks for what must never be one. */
+    keys(): string[] {
+        return [...this.rows.keys()];
+    }
+}
+
+/** Entries in memory. `lag` puts a turn before each call. */
+export class MemoryEntries implements Entries {
+    private readonly rows = new Map<string, Entry[]>();
+    private readonly closed = new Set<string>();
+    lag = false;
+    adds = 0;
+
+    async add(lid: string, release: number, seat: string, net: string, mostOfNet: number, mostInAll: number): Promise<'in' | 'net' | 'full' | 'closed'> {
+        if (this.lag) await turn();
+        const key = `${lid}:${release}`;
+        if (this.closed.has(key)) return 'closed';
+        const list = this.rows.get(key) ?? [];
+        if (list.some(e => e[0] === seat)) return 'in';
+        if (list.filter(e => e[1] === net).length >= mostOfNet) return 'net';
+        if (list.length >= mostInAll) return 'full';
+        list.push([seat, net]);
+        this.rows.set(key, list);
+        this.adds++;
+        return 'in';
+    }
+
+    async all(lid: string, release: number): Promise<Entry[]> {
+        if (this.lag) await turn();
+        this.closed.add(`${lid}:${release}`);
+        return [...(this.rows.get(`${lid}:${release}`) ?? [])];
+    }
+
+    async clear(lid: string, release: number): Promise<void> {
+        this.closed.add(`${lid}:${release}`);
+        this.rows.delete(`${lid}:${release}`);
+    }
+
+    /** Those who wait in a window, for a test: unlike `all`, looking does not close it. */
+    peek(lid: string, release: number): Entry[] {
+        return [...(this.rows.get(`${lid}:${release}`) ?? [])];
+    }
+
+    /** How many lists are held, and how long all of them are together, for a test. */
+    size(): [lists: number, entries: number] {
+        return [this.rows.size, [...this.rows.values()].reduce((n, l) => n + l.length, 0)];
+    }
+}

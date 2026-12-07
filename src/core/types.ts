@@ -66,6 +66,13 @@ export interface PackageLink {
      * index 0 to count - 1). Absent from every link of nine gifts or fewer, which holds at most nine (`giftsOf`).
      */
     readonly count?: number;
+    /**
+     * A posted link: its gifts are handed out one at a time by the guard, and `secret` is NOT the root of any gift's
+     * key. It only opens the sealed keys the guard hands out (`guard/seal.ts`), so no key may ever be derived from it
+     * (`giftsOf`, `unlockKey` and `fundingPlaces` refuse such a link). Only with `many`, and with no riddle, spot,
+     * spots, lock time, `showAmount` or count. `password`: the guard also asks for a password the giver told.
+     */
+    readonly guarded?: { readonly password: boolean };
 }
 
 /**

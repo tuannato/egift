@@ -1,0 +1,160 @@
+import { GIFTS_MAX, isLockTime } from '../limits';
+
+/*
+ * The rule of a guarded link: how the giver chose the gifts to be handed out. It is kept at the guard and never in
+ * the link, so that more kinds can come later without a new link grammar. The giver's page and the guard read it
+ * with this one file, and it has one spelling as JSON (`ruleJson`): the same rule is the same string, so a "try
+ * again" sends the same body, and the guard can tell a second, different rule for a link it already holds.
+ *
+ * WHEN the gifts go out:
+ * - `now`: from the moment they are funded, first come.
+ * - `at`: nothing before the time `t`, then first come. (Nothing on the chain holds the gifts: the giver can still
+ *   take them back. It is the guard that waits.)
+ * - `drip`: from `t`, `k` gifts every `everySec` seconds, so that those who come late still find one.
+ * `windowSec`: at each release (the set time, each round of a drip) everyone who asks within the first `windowSec`
+ * seconds is put in an order made by chance, instead of the fastest finger winning. The giver picks the length; 0 is
+ * no window. A window needs a moment everybody knows beforehand, so it goes only with `at` or `drip`. With a drip
+ * it must be over before the next round begins.
+ * WHO: `perNet` is the most gifts one network may be handed, a number the giver sets. `password`: the guard also
+ * asks for the password (`seal.ts`).
+ * WHAT ANYONE WITH THE POSTED LINK MAY SEE (`board`): left out, only how many gifts there are and how many are left;
+ * `given`, also the places of the gifts that were handed to somebody; `all`, the places of every gift. A place is the
+ * hash of a gift's public key: with it a page reads the amount, and who took the gift, from the chain itself. The
+ * field is left out, never written as "none": a rule made before there was a board is spelled as it always was.
+ *
+ * The cap per network is what shares the gifts out among those who come: it is a number for each network, the
+ * giver's own choice, and the create screen says what a high one allows.
+ */
+
+/** How long a gift handed out is held for the one it was handed to, before the guard may offer it to another. */
+export const HOLD_SEC = 900;
+/** How long a window lasts when the giver did not say: what the create screen starts from. */
+export const WINDOW_DEFAULT_SEC = 30;
+/** The shortest and the longest window a giver may set. */
+export const WINDOW_MIN_SEC = 10;
+export const WINDOW_MAX_SEC = 600;
+/** A guarded link is a link shared by several: at least two gifts. */
+export const GUARD_GIFTS_MIN = 2;
+/** And at most what one press makes. */
+export const GUARD_GIFTS_MAX = GIFTS_MAX;
+
+/**
+ * Every link is forgotten by the guard this long after it was made; what is left then opens with the giver's rescue
+ * line only. Here, not with the guard's own figures, because the giver's page says the day to the giver.
+ */
+export const KEEP_SEC = 400 * 86400;
+/** The most transactions a giver names as the ones that paid for the gifts: the page sends no more, the guard reads no more. */
+export const TXIDS_MAX = 12;
+
+/** The limits of a drip. */
+export const DRIP_K_MAX = 10;
+export const DRIP_EVERY_MIN_SEC = 60;
+export const DRIP_EVERY_MAX_SEC = 86400;
+/** The most one network may be set to be handed: every gift of the largest link. */
+export const PER_NET_MAX = GIFTS_MAX;
+
+export type RuleWhen =
+    | { readonly kind: 'now' }
+    | { readonly kind: 'at'; readonly t: number }
+    | { readonly kind: 'drip'; readonly t: number; readonly k: number; readonly everySec: number };
+
+export interface Rule {
+    readonly v: 1;
+    readonly when: RuleWhen;
+    /** 0: no window. */
+    readonly windowSec: number;
+    readonly perNet: number;
+    readonly password: boolean;
+    /** Which gifts' places the guard shows to whoever looks; left out: none, only the counts. */
+    readonly board?: Board;
+}
+
+export type Board = 'given' | 'all';
+
+/**
+ * A plain object with exactly these own fields, and at most the ones of `optional` besides: one more, one fewer or
+ * one from a prototype is not the rule.
+ */
+function hasExactly(o: unknown, fields: readonly string[], optional: readonly string[] = []): o is Record<string, unknown> {
+    if (o === null || typeof o !== 'object' || Array.isArray(o)) return false;
+    // Every field it has, seen or not, is one of those named: counting them would let a hidden optional field make
+    // room for an unknown one. Then every field it must have is its own.
+    const own = Reflect.ownKeys(o);
+    return own.every(k => typeof k === 'string' && (fields.includes(k) || optional.includes(k))) && fields.every(f => Object.prototype.hasOwnProperty.call(o, f));
+}
+
+const wholeWithin = (n: unknown, min: number, max: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max;
+
+function readWhen(w: unknown): RuleWhen | null {
+    if (w === null || typeof w !== 'object') return null;
+    const kind = (w as { kind?: unknown }).kind;
+    if (kind === 'now') return hasExactly(w, ['kind']) ? { kind } : null;
+    // The time is held to the limits a lock time has (a whole minute, within the years this page works with), and,
+    // like a lock time in a link, never against the present: the guard decides what a time already past means.
+    if (kind === 'at') return hasExactly(w, ['kind', 't']) && isLockTime(w.t) ? { kind, t: w.t } : null;
+    if (kind === 'drip') {
+        if (!hasExactly(w, ['kind', 't', 'k', 'everySec']) || !isLockTime(w.t)) return null;
+        if (!wholeWithin(w.k, 1, DRIP_K_MAX) || !wholeWithin(w.everySec, DRIP_EVERY_MIN_SEC, DRIP_EVERY_MAX_SEC)) return null;
+        return { kind, t: w.t, k: w.k, everySec: w.everySec };
+    }
+    return null;
+}
+
+/**
+ * The rule in a value that came from outside (a JSON body, a screen's state): a fresh object with its fields in the
+ * one order, or null for anything that is not exactly a rule: an unknown field, another `v`, a value out of its
+ * limits, a window without a set time or as long as a drip's round, a board of a kind this file does not know.
+ * Never throws.
+ */
+export function readRule(x: unknown): Rule | null {
+    try {
+        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board'])) return null;
+        if (x.v !== 1 || typeof x.password !== 'boolean') return null;
+        const when = readWhen(x.when);
+        if (when === null) return null;
+        const windowSec = x.windowSec;
+        if (windowSec !== 0) {
+            if (!wholeWithin(windowSec, WINDOW_MIN_SEC, WINDOW_MAX_SEC) || when.kind === 'now') return null;
+            if (when.kind === 'drip' && windowSec >= when.everySec) return null;
+        }
+        const perNet = x.perNet;
+        if (!wholeWithin(perNet, 1, PER_NET_MAX)) return null;
+        const rule: Rule = { v: 1, when, windowSec, perNet, password: x.password };
+        // No board is no field at all, so that such a rule is the same text, byte for byte, as before boards were. A
+        // screen's state may hold the field with no value for "not chosen" (JSON cannot): that is no board too.
+        // Its own field only, like every other: one from a prototype is not the rule's.
+        const board = Object.prototype.hasOwnProperty.call(x, 'board') ? x.board : undefined;
+        if (board === undefined) return rule;
+        // A kind from a newer page is refused, never read as "none": the giver would believe it shown and it is not.
+        return board === 'given' || board === 'all' ? { ...rule, board } : null;
+    } catch {
+        return null;
+    }
+}
+
+/** Is this value exactly a rule? */
+export function isRule(x: unknown): x is Rule {
+    return readRule(x) !== null;
+}
+
+/**
+ * The one spelling of a rule: its JSON with the fields in the order of the type and no blanks. Throws on what is not
+ * a rule, so that nothing invalid is ever written.
+ */
+export function ruleJson(rule: Rule): string {
+    const r = readRule(rule);
+    if (r === null) throw new Error('Invalid rule');
+    // `readRule` built the object field by field in the one order, and JSON.stringify keeps that order.
+    return JSON.stringify(r);
+}
+
+/** A rule from its one spelling: null for a string that is not a rule, or is one spelled another way. Never throws. */
+export function parseRule(text: string): Rule | null {
+    try {
+        if (typeof text !== 'string' || text.length > 200) return null;
+        const r = readRule(JSON.parse(text));
+        return r !== null && ruleJson(r) === text ? r : null;
+    } catch {
+        return null;
+    }
+}

@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'vitest';
+import { GIFTS_MAX, LOCK_MAX_TIME, LOCK_MIN_TIME } from '../limits';
+import { T_2027 } from '../testkit';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, PER_NET_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, isRule, parseRule, readRule, ruleJson, type Rule } from './rule';
+
+const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false };
+
+describe('the rule of a guarded link', () => {
+    it('the numbers the guard shares', () => {
+        expect(HOLD_SEC).toBe(900);
+        expect([WINDOW_MIN_SEC, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC]).toEqual([10, 30, 600]);
+        expect(PER_NET_MAX).toBe(GIFTS_MAX);
+        expect(GUARD_GIFTS_MIN).toBe(2);
+        expect(GUARD_GIFTS_MAX).toBe(GIFTS_MAX);
+    });
+
+    it('every kind of rule is read, and written in one spelling whatever order its fields came in', () => {
+        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: 1, everySec: 60 }, { kind: 'drip', t: LOCK_MIN_TIME + 40, k: 10, everySec: 86400 }];
+        let n = 0;
+        for (const when of whens) {
+            for (const windowSec of [0, 10, 30, 59, 600]) {
+                for (const perNet of [1, 2, 30, 100]) {
+                    for (const password of [false, true]) {
+                        const rule: Rule = { v: 1, when, windowSec, perNet, password };
+                        // A window goes with a set time only, and is over before a drip's next round.
+                        const ok = windowSec === 0 || when.kind === 'at' || (when.kind === 'drip' && windowSec < when.everySec);
+                        expect(isRule(rule), JSON.stringify(rule)).toBe(ok);
+                        if (!ok) {
+                            expect(() => ruleJson(rule)).toThrow();
+                            continue;
+                        }
+                        n++;
+                        const text = ruleJson(rule);
+                        expect(parseRule(text)).toEqual(rule);
+                        // The same rule with its fields the other way round is the same string.
+                        const turned = Object.fromEntries(Object.entries({ ...rule, when: Object.fromEntries(Object.entries(when).reverse()) }).reverse());
+                        expect(JSON.stringify(turned)).not.toBe(text);
+                        expect(ruleJson(turned as unknown as Rule)).toBe(text);
+                        expect(parseRule(JSON.stringify(turned))).toBeNull();
+                    }
+                }
+            }
+        }
+        // Now: no window. At: all five. A drip every minute: up to 59. A drip every day: all five.
+        expect(n).toBe((1 + 5 + 4 + 5) * 4 * 2);
+    });
+
+    it('the spelling is pinned', () => {
+        expect(ruleJson(base)).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false}');
+        expect(ruleJson({ v: 1, when: { kind: 'at', t: T_2027 }, windowSec: 30, perNet: 1, password: true })).toBe('{"v":1,"when":{"kind":"at","t":1798761600},"windowSec":30,"perNet":1,"password":true}');
+        expect(ruleJson({ v: 1, when: { kind: 'drip', t: T_2027, k: 3, everySec: 600 }, windowSec: 120, perNet: 30, password: false })).toBe(
+            '{"v":1,"when":{"kind":"drip","t":1798761600,"k":3,"everySec":600},"windowSec":120,"perNet":30,"password":false}',
+        );
+    });
+
+    it('the cap per network is the giver\'s number, from one to every gift, whatever the rest of the rule', () => {
+        for (const perNet of [1, 2, 3, 29, 30, 100]) {
+            expect(isRule({ ...base, perNet }), String(perNet)).toBe(true);
+            expect(isRule({ ...base, perNet, when: { kind: 'at', t: T_2027 } })).toBe(true);
+            expect(isRule({ ...base, perNet, when: { kind: 'drip', t: T_2027, k: 2, everySec: 300 }, windowSec: 60 })).toBe(true);
+        }
+        for (const perNet of [0, -1, 101, 1.5, '2', null, undefined, Infinity, Number.NaN]) expect(isRule({ ...base, perNet }), String(perNet)).toBe(false);
+    });
+
+    it('a window is 0 or ten seconds to ten minutes, only with a set time, and shorter than a drip\'s round', () => {
+        const at = { ...base, when: { kind: 'at', t: T_2027 } };
+        const drip = { ...base, when: { kind: 'drip', t: T_2027, k: 2, everySec: 300 } };
+        for (const windowSec of [10, 30, 299, 600]) {
+            expect(isRule({ ...base, windowSec }), String(windowSec)).toBe(false);
+            expect(isRule({ ...at, windowSec })).toBe(true);
+            expect(isRule({ ...drip, windowSec })).toBe(windowSec < 300);
+        }
+        expect(isRule({ ...drip, windowSec: 300 })).toBe(false);
+        for (const windowSec of [9, 601, -30, 30.5, true, false, '30', null, undefined]) expect(isRule({ ...at, windowSec }), String(windowSec)).toBe(false);
+    });
+
+    it('anything else is not a rule', () => {
+        const drip = { kind: 'drip', t: T_2027, k: 2, everySec: 300 };
+        const bad: unknown[] = [
+            null, undefined, 1, 'x', [], [base], JSON.stringify(base),
+            { ...base, v: 2 }, { ...base, v: '1' }, { ...base, v: undefined },
+            { ...base, extra: 1 }, { ...base, turnstile: false },
+            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2 },
+            { v: 1, when: { kind: 'now' }, windowSec: 0, password: false },
+            { v: 1, when: { kind: 'now' }, perNet: 2, password: false },
+            { ...base, window: false }, { v: 1, when: { kind: 'now' }, window: false, perNet: 2, password: false },
+            { ...base, password: 1 }, { ...base, password: null },
+            { ...base, when: null }, { ...base, when: 'now' }, { ...base, when: {} }, { ...base, when: { kind: 'draw' } }, { ...base, when: ['now'] },
+            { ...base, when: { kind: 'now', t: T_2027 } },
+            { ...base, when: { kind: 'at' } }, { ...base, when: { kind: 'at', t: T_2027, k: 1 } },
+            { ...base, when: { kind: 'at', t: T_2027 + 1 } }, { ...base, when: { kind: 'at', t: T_2027 + 0.5 } }, { ...base, when: { kind: 'at', t: String(T_2027) } },
+            { ...base, when: { kind: 'at', t: LOCK_MIN_TIME - 20 } }, { ...base, when: { kind: 'at', t: LOCK_MAX_TIME } }, { ...base, when: { kind: 'at', t: 2_147_483_700 } },
+            { ...base, when: { ...drip, k: 0 } }, { ...base, when: { ...drip, k: 11 } }, { ...base, when: { ...drip, k: 1.5 } },
+            { ...base, when: { ...drip, everySec: 59 } }, { ...base, when: { ...drip, everySec: 86401 } }, { ...base, when: { ...drip, everySec: 60.5 } },
+            { ...base, when: { ...drip, t: T_2027 + 30 } }, { ...base, when: { ...drip, more: 1 } },
+            { ...base, when: { kind: 'drip', t: T_2027, k: 2 } },
+        ];
+        for (const x of bad) {
+            expect(readRule(x), JSON.stringify(x)).toBeNull();
+            expect(isRule(x)).toBe(false);
+        }
+        // A field that is only inherited is not the rule's own.
+        expect(readRule(Object.create(base))).toBeNull();
+        // The limits themselves are within.
+        expect(isRule({ ...base, when: { kind: 'at', t: LOCK_MIN_TIME + 40 } })).toBe(true);
+        expect(isRule({ ...base, when: { kind: 'at', t: LOCK_MAX_TIME - 7 } })).toBe(true);
+    });
+
+    it('a string is a rule only in the one spelling', () => {
+        const text = ruleJson(base);
+        expect(parseRule(text)).toEqual(base);
+        for (const other of [' ' + text, text + '\n', text.replace('":1', '": 1'), text.replace('"v":1', '"v":1.0'), text.replace('"v":1,', '"v":1,"v":1,'), '', 'null', '{', text.replace('false}', 'false,"x":1}')]) {
+            expect(parseRule(other), other).toBeNull();
+        }
+        expect(parseRule(1 as unknown as string)).toBeNull();
+    });
+
+    it('a board is one of two kinds, written last; a rule without one is spelled as it always was', () => {
+        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: 10, everySec: 86400 }];
+        for (const when of whens) {
+            for (const password of [false, true]) {
+                const plain: Rule = { v: 1, when, windowSec: 0, perNet: 100, password };
+                const text = ruleJson(plain);
+                expect(text).not.toContain('board');
+                expect(Object.keys(parseRule(text)!)).toEqual(['v', 'when', 'windowSec', 'perNet', 'password']);
+                for (const board of ['given', 'all'] as const) {
+                    const rule: Rule = { ...plain, board };
+                    expect(isRule(rule)).toBe(true);
+                    // The same rule's text with the board put behind it, and nothing else changed.
+                    expect(ruleJson(rule)).toBe(`${text.slice(0, -1)},"board":"${board}"}`);
+                    expect(parseRule(ruleJson(rule))).toEqual(rule);
+                    expect(parseRule(ruleJson(rule))).not.toEqual(plain);
+                    // Whatever order its fields came in, one spelling.
+                    const turned = Object.fromEntries(Object.entries(rule).reverse());
+                    expect(ruleJson(turned as unknown as Rule)).toBe(ruleJson(rule));
+                    expect(parseRule(JSON.stringify(turned))).toBeNull();
+                }
+            }
+        }
+        expect(ruleJson({ ...base, board: 'given' })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"board":"given"}');
+        expect(ruleJson({ ...base, board: 'all' })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"board":"all"}');
+        // The longest rule there is still fits what `parseRule` reads.
+        const longest = ruleJson({ v: 1, when: { kind: 'drip', t: LOCK_MAX_TIME - 7, k: 10, everySec: 86400 }, windowSec: 600, perNet: 100, password: false, board: 'given' });
+        expect(longest.length).toBeLessThanOrEqual(200);
+        expect(parseRule(longest)).not.toBeNull();
+    });
+
+    it('a board not chosen, held as a field with no value, is no board: the rule and its text are the plain ones', () => {
+        const r = readRule({ ...base, board: undefined })!;
+        expect(r).toEqual(base);
+        expect(Object.keys(r)).toEqual(Object.keys(base));
+        expect(ruleJson({ ...base, board: undefined })).toBe(ruleJson(base));
+    });
+
+    it('a board of any other kind is not a rule, and is never read as no board', () => {
+        for (const board of ['none', 'counts', 'taken', 'ALL', 'Given', ' all', '', null, true, false, 0, 1, ['all'], { kind: 'all' }]) {
+            expect(readRule({ ...base, board }), JSON.stringify(board)).toBeNull();
+            expect(isRule({ ...base, board })).toBe(false);
+            expect(() => ruleJson({ ...base, board } as unknown as Rule)).toThrow();
+        }
+        const text = ruleJson({ ...base, board: 'all' });
+        for (const other of [text.replace('"all"', '"some"'), text.replace('"all"', 'null'), text.replace(',"board":"all"', ',"board":"all","board":"all"'), text.replace('"password":false,"board":"all"', '"board":"all","password":false')]) {
+            expect(parseRule(other), other).toBeNull();
+        }
+        // A board does not stand in for a field the rule must have, nor let another field in beside it.
+        expect(readRule({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, board: 'all' })).toBeNull();
+        expect(readRule({ ...base, board: 'all', extra: 1 })).toBeNull();
+        // A board that does not show among the fields makes no room for a field that is not the rule's: counting
+        // fields would take the hidden one and the unknown one for the five and the board.
+        const hidden = (more: Record<string, unknown>, value: unknown = 'all'): unknown => Object.defineProperty({ ...base, ...more }, 'board', { value, enumerable: false });
+        expect(readRule(hidden({ extra: 1 }))).toBeNull();
+        expect(readRule(hidden({ extra: 1 }, undefined))).toBeNull();
+        expect(readRule(hidden({ o: 'AAAAAAAAAAAAAAAAAAAAAA' }))).toBeNull();
+        expect(isRule(hidden({ extra: 1 }))).toBe(false);
+        // The same in the time: no field hides another there either.
+        expect(readRule({ ...base, when: Object.defineProperty({ kind: 'now', extra: 1 }, 'hidden', { value: 1, enumerable: false }) })).toBeNull();
+        expect(readRule({ ...base, when: Object.defineProperty({ kind: 'now' }, 'hidden', { value: 1, enumerable: false }) })).toBeNull();
+        expect(readRule({ ...base, [Symbol('extra')]: 1 })).toBeNull();
+        // Hidden or not, a board that is the rule's own field is its board, and is spelled like any other.
+        expect(readRule(hidden({}))).toEqual({ ...base, board: 'all' });
+        expect(ruleJson(hidden({}) as Rule)).toBe(ruleJson({ ...base, board: 'all' }));
+        expect(readRule(Object.assign(Object.create({ board: 'all' }), base))).toEqual(base);
+    });
+
+    it('what is read is a fresh object, not the one given', () => {
+        const given = { v: 1, when: { kind: 'at', t: T_2027 }, windowSec: 0, perNet: 1, password: false };
+        const r = readRule(given)!;
+        expect(r).toEqual(given);
+        expect(r).not.toBe(given);
+        expect(r.when).not.toBe(given.when);
+    });
+});

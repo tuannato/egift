@@ -195,6 +195,11 @@ describe('the recovery tool, against the fixed vectors', () => {
         expect((await findGifts('hello')).kind).toBe('none');
         expect((await findGifts('')).kind).toBe('none');
         expect((await findGifts('https://egift.cash/snowbox/#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA_wEA')).kind).toBe('newer');
+        // A guarded link (tag 0x05), with and without a password: its secret is the root of no gift, so nothing is
+        // looked for under it. The same link without the mark is read as before.
+        expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BQEA')).toEqual({ kind: 'newer' });
+        expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BQEB')).toEqual({ kind: 'newer' });
+        expect((await findGifts('https://egift.cash/snowbox/#1.32.AAECAwQFBgcICQoLDA0ODw.snowbox')).kind).toBe('gifts');
     });
 
     it('coins typed by hand: one to a line, XEC or token; anything else is refused whole', () => {

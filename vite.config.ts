@@ -1,8 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { devGuard } from './dev/guard';
 
 export default defineConfig({
     server: { port: 5183, strictPort: true },
+    // The guard of guarded links, for the dev server only (`dev/guard.ts`): it applies to `serve` and is in no build.
+    plugins: [devGuard()],
     // The signing library's index pulls in every part of it; the page goes through `src/core/ecashLib.ts`, which does
     // the library's own start-up and then names only the files the page uses. Exactly 'ecash-lib': the files that
     // door reads ('ecash-lib/dist/…') are not redirected. Vitest reads this file too, so the tests go the same way.
@@ -31,7 +34,7 @@ export default defineConfig({
     },
     test: {
         environment: 'happy-dom',
-        include: ['src/**/*.test.ts'],
+        include: ['src/**/*.test.ts', 'server/**/*.test.ts'],
         testTimeout: 20000,
     },
 });

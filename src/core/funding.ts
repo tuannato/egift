@@ -47,6 +47,9 @@ export function fundingPlaces(link: string, keys: readonly PackageKey[], secret?
         const at = link.indexOf('#');
         const decoded = at < 0 ? null : decodeFragment(link.slice(at));
         if (decoded === null) return null;
+        // A posted link names no place: its secret is not the root of the gifts' keys. Gifts are funded where the
+        // root link says, and the posted link is checked by opening every sealed key (`guard/seal.ts`).
+        if (decoded.guarded !== undefined) return null;
         // The secret the keys were made from, when the caller still holds it: the link must carry that very one, or
         // (for a riddle link, whose keys cannot be derived again here) the receiver would look somewhere else.
         if (secret !== undefined && !sameBytes(secret, decoded.secret)) return null;

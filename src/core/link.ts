@@ -48,6 +48,22 @@ import { GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } 
  * before this tag says "newer" of every link that has it, rather than read only its first nine gifts. A count above
  * this page's most is "newer" too (a later page may allow more); a count of nine or less is not a link (that is the
  * spelling without the tag); a count beside a riddle is "newer" (a riddle with more than nine gifts is not known here).
+ *
+ * Tag 0x05, "guarded": exactly one byte; bit0 says a password is asked, every other bit is zero. The link is a posted
+ * link: its gifts are handed out one at a time by the guard (`guard/seal.ts`), and its secret is NOT the root of any
+ * gift's key: it only opens the sealed keys the guard hands out. So nothing may ever derive a gift's key from it, and
+ * the tag stands only where that cannot happen by another road: in a link with the "shared by several" bit, with no
+ * riddle, no spot field, and none of the tags 0x01 to 0x04. What it reads as, following tag 0x04:
+ * - a value that is not one byte long is not a link (`null`), as a count of another length is;
+ * - a value with any other bit set is "newer" (a later page may give the other bits a meaning), as a count above this
+ *   page's most is;
+ * - beside a riddle it is "newer", as a count there is (and so beside tag 0x02, which only a riddle has);
+ * - else, without the "shared by several" bit it is not a link (`null`), as a count there is;
+ * - beside a lock time, "show the amount first" or a count it is "newer" too: none is made by this page, each is
+ *   something a later page may make (the amount, say, told by the guard), and "newer" is the reading that never
+ *   opens anything.
+ * A page written before this tag says "newer" of every link that has it, rather than take the posted secret for the
+ * gifts' root and look at nine places that never held anything.
  */
 
 // The longest link: every field at its limit, and the nine addresses a shared link may name. (A link with a count names
@@ -91,19 +107,27 @@ function showAmountFits(riddle: boolean, timed: boolean, many: boolean): boolean
 const TAG_SHOW_AMOUNT = 0x03;
 /** The record that says how many gifts a shared link without a riddle holds, when they are more than nine. One byte. */
 const TAG_COUNT = 0x04;
+/** The record that says the link is a posted link, whose gifts the guard hands out. One byte of bits. */
+const TAG_GUARDED = 0x05;
+/** The one bit of that byte this page knows: a password is asked. */
+const GUARDED_PASSWORD = 1;
 
 /**
  * How many gifts a link holds, by its own words: one for a link to one gift; for a link shared by several, its count
  * when it has one, else nine (the most a link without a count may hold: its readers look at nine places).
  */
-export function giftsOf(link: Pick<PackageLink, 'many' | 'count'>): number {
+export function giftsOf(link: Pick<PackageLink, 'many' | 'count' | 'guarded'>): number {
+    // A posted link does not say how many gifts it has (the guard does), and its secret gives none of their keys.
+    // Every caller of this goes on to derive that many keys from the secret: refused here, so that one that forgot
+    // to ask what kind of link it has stops, instead of looking at places that never held anything.
+    if (link.guarded !== undefined) throw new Error('A guarded link does not hold its gifts');
     return link.many !== true ? 1 : (link.count ?? REQUEST_MAX);
 }
 
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
 /** base64url without padding. */
-function b64urlEncode(bytes: Uint8Array): string {
+export function b64urlEncode(bytes: Uint8Array): string {
     let out = '';
     let i = 0;
     for (; i + 3 <= bytes.length; i += 3) {
@@ -125,7 +149,7 @@ function b64urlEncode(bytes: Uint8Array): string {
  * Strict base64url decode: no padding, and only the canonical spelling
  * (re-encoding must give back the input), so one value has one link.
  */
-function b64urlDecode(s: string): Uint8Array | null {
+export function b64urlDecode(s: string): Uint8Array | null {
     if (!B64URL_RE.test(s) || s.length % 4 === 1) return null;
     const bytes = new Uint8Array(Math.floor((s.length * 3) / 4));
     let acc = 0;
@@ -268,6 +292,15 @@ export function encodeLink(link: PackageLink, origin: string): string {
         if (link.many !== true || link.riddle !== undefined || link.spots !== undefined || link.spot !== undefined) throw new Error('Only a shared link without a riddle has a count');
         more.push(TAG_COUNT, 1, link.count);
     }
+    if (link.guarded !== undefined) {
+        const g: unknown = link.guarded;
+        if (g === null || typeof g !== 'object' || Object.keys(g).length !== 1 || typeof (g as { password?: unknown }).password !== 'boolean') throw new Error('Invalid guard mark');
+        // The secret of a posted link opens sealed keys only. Refused beside everything that would have a page, old
+        // or new, derive a gift's key from it or look for a gift where the link says: the decoder holds the same rule.
+        if (link.many !== true || link.riddle !== undefined || link.spot !== undefined || link.spots !== undefined) throw new Error('Only a shared link without a riddle is guarded');
+        if (link.opensAt !== undefined || link.riddleWaits !== undefined || link.showAmount !== undefined || link.count !== undefined) throw new Error('A guarded link carries nothing else in its records');
+        more.push(TAG_GUARDED, 1, link.guarded.password ? GUARDED_PASSWORD : 0);
+    }
     if (more.length > 0) {
         flags |= FLAG_MORE;
         tail.push(b64urlEncode(new Uint8Array(more)));
@@ -306,8 +339,8 @@ export function readFragment(hash: string): LinkReading {
  * The records of the last field. `null`: not what any page writes. `newer`: well-formed as far as this page can
  * read, then a tag it does not know.
  */
-function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number } | null | 'newer' {
-    const out: { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number } = {};
+function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number; guarded?: { readonly password: boolean } } | null | 'newer' {
+    const out: { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number; guarded?: { readonly password: boolean } } = {};
     // At least one record: an empty field would be a second spelling of the link without it.
     if (bytes.length === 0) return null;
     let last = -1;
@@ -339,6 +372,16 @@ function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; sh
             if (n <= REQUEST_MAX) return null;
             if (n > GIFTS_MAX) return 'newer';
             out.count = n;
+            i += 3;
+            continue;
+        }
+        if (tag === TAG_GUARDED) {
+            // One byte, always.
+            if (bytes[i + 1] !== 1 || i + 3 > bytes.length) return null;
+            const bits = bytes[i + 2]!;
+            // A bit this page does not know: a later page's link, never read as far as the bit it does know.
+            if (bits & ~GUARDED_PASSWORD) return 'newer';
+            out.guarded = { password: (bits & GUARDED_PASSWORD) !== 0 };
             i += 3;
             continue;
         }
@@ -432,6 +475,7 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
     let riddleWaits: true | undefined;
     let showAmount: true | undefined;
     let count: number | undefined;
+    let guarded: { readonly password: boolean } | undefined;
     if (flags & FLAG_MORE) {
         const bytes = b64urlDecode(parts[next++]!);
         if (bytes === null) return null;
@@ -450,6 +494,16 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
             if (!(flags & FLAG_MANY)) return null;
             count = more.count;
         }
+        if (more.guarded !== undefined) {
+            // Beside a riddle: not something this page makes or reads (asked first, as for a count).
+            if (riddle !== undefined) return 'newer';
+            // Only a link shared by several is handed out by the guard.
+            if (!(flags & FLAG_MANY)) return null;
+            // Beside a lock time, the amount shown first or a count: not something this page makes or reads either,
+            // and never to be read as the link it would be without the tag (its secret gives no gift's key).
+            if (opensAt !== undefined || showAmount !== undefined || count !== undefined) return 'newer';
+            guarded = more.guarded;
+        }
     }
 
     const link: { -readonly [K in keyof PackageLink]: PackageLink[K] } = { version: 1, secret, wrapper };
@@ -464,5 +518,6 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
     if (riddleWaits !== undefined) link.riddleWaits = riddleWaits;
     if (showAmount !== undefined) link.showAmount = showAmount;
     if (count !== undefined) link.count = count;
+    if (guarded !== undefined) link.guarded = guarded;
     return link;
 }

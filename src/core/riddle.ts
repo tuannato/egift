@@ -100,6 +100,8 @@ export async function riddleRoot(secret: Uint8Array, answer: string): Promise<Ui
  * address that has never held anything.
  */
 export async function unlockKey(link: PackageLink, answer?: string): Promise<PackageKey> {
+    // A posted link's secret opens sealed keys only: a key derived from it is the key of no gift.
+    if (link.guarded !== undefined) throw new Error('A guarded link does not hold its gifts');
     if (link.riddle === undefined) return deriveKey(link.secret);
     if (answer === undefined) throw new Error('This gift is locked with a riddle');
     return deriveKey(await riddleRoot(link.secret, answer));
