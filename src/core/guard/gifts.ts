@@ -5,7 +5,7 @@ import { RIDDLE_ROUNDS } from '../limits';
 import { plainPlace } from '../lock';
 import { normaliseAnswer } from '../riddle';
 import type { PackageKey } from '../types';
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, readRule, type Board, type Rule, type RuleWhen } from './rule';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, readRule, type Board, type HoldStep, type Rule, type RuleWhen } from './rule';
 import { PASSWORD_MIN, SK_BYTES, giverProofOf, isBytes, kProofOf, lidOf, needSecret, openSk, proofHash, pwProofOf, rootFrom, sameBytes, sealKeyOf, sealSk, type GuardNew, type SealedGift } from './seal';
 
 /*
@@ -145,6 +145,8 @@ export interface GuardChoice {
     readonly perNet: number;
     /** What anyone with the posted link may see of the gifts; left out for the counts only. */
     readonly board?: Board | undefined;
+    /** How long a handed gift is kept for its receiver; left out for the usual length (`HOLD_SEC`). */
+    readonly holdSec?: HoldStep | undefined;
 }
 
 /** Everything a guarded link is made of, from one password: no part can say another thing than the others. */
@@ -165,7 +167,7 @@ export interface Guarded {
  */
 export async function makeGuarded(k: Uint8Array, m: Uint8Array, password: string | undefined, keys: readonly PackageKey[], choice: GuardChoice): Promise<Guarded> {
     const asked = password !== undefined;
-    const rule = readRule({ v: 1, when: choice?.when, windowSec: choice?.windowSec, perNet: choice?.perNet, password: asked, ...(choice?.board !== undefined ? { board: choice.board } : {}) });
+    const rule = readRule({ v: 1, when: choice?.when, windowSec: choice?.windowSec, perNet: choice?.perNet, password: asked, ...(choice?.board !== undefined ? { board: choice.board } : {}), ...(choice?.holdSec !== undefined ? { holdSec: choice.holdSec } : {}) });
     if (rule === null) throw new Error('Invalid rule');
     const body = await sealGifts(k, password, m, keys);
     return { body, rule, guarded: { password: asked } };

@@ -283,7 +283,7 @@ describe('ask: the chain', () => {
         expect(giftOf(await ask(w, l, 1, 'a'))).toBe(go(2));
         expect(w.chain.reads).toBe(3);
         expect(giftOf(await ask(w, l, 2, 'b'))).toBe(go(3));
-        expect(await ask(w, l, 3, 'c')).toEqual(NONE);
+        expect(await ask(w, l, 3, 'c')).toEqual({ wait: T0 + HOLD_SEC, kept: true });
     });
 
     it('reads five gifts at most as not there in one call, then stops, and goes on from there the next time', async () => {
@@ -392,11 +392,11 @@ describe('ask: holding and losing', () => {
         w.clock.t = T0 + 100;
         expect(giftOf(await ask(w, l, 2, 'b'))).toBe(go(1));
         w.clock.t = T0 + HOLD_SEC - 1;
-        expect(await ask(w, l, 3, 'c')).toEqual(NONE);
+        expect(await ask(w, l, 3, 'c')).toEqual({ wait: T0 + HOLD_SEC, kept: true });
         w.clock.t = T0 + HOLD_SEC;
         expect(giftOf(await ask(w, l, 3, 'c'))).toBe(go(0));
         // The second gift's fifteen minutes are not over.
-        expect(await ask(w, l, 4, 'd')).toEqual(NONE);
+        expect(await ask(w, l, 4, 'd')).toEqual({ wait: T0 + 100 + HOLD_SEC, kept: true });
         w.clock.t = T0 + 100 + HOLD_SEC;
         expect(giftOf(await ask(w, l, 4, 'd'))).toBe(go(1));
         w.clock.t = T0 + 10 * HOLD_SEC;
@@ -445,7 +445,8 @@ describe('ask: holding and losing', () => {
         w.clock.t = T0 + HOLD_SEC;
         expect(giftOf(await ask(w, l, 2, 'b'))).toBe(go(1));
         w.chain.spend(l.pkh[go(0)]!);
-        expect(await ask(w, l, 3, 'c')).toEqual(NONE);
+        // The other is still kept for the one it was handed to: that is the moment named.
+        expect(await ask(w, l, 3, 'c')).toEqual({ wait: T0 + 2 * HOLD_SEC, kept: true });
         // Gone, and when its place said so: that reading is made again only once it is old.
         expect(record(w, l).st[go(0)]).toEqual({ a: T0, h: [0], x: 1, y: T0 + HOLD_SEC });
     });
@@ -581,7 +582,7 @@ describe('ask: many at once', () => {
         w.store.lag = false;
         for (const s of [0, 37, 99]) expect(giftOf(await ask(w, l, s, `net-${s}`))).toBe(giftOf(answers[s]!));
         w.clock.t = T0 + HOLD_SEC - 1;
-        expect(await ask(w, l, 100, 'net-100')).toEqual(NONE);
+        expect(await ask(w, l, 100, 'net-100')).toEqual({ wait: T0 + HOLD_SEC, kept: true });
     });
 
     it('the same with the giver\'s transactions known: no place is read at all', async () => {
@@ -598,14 +599,14 @@ describe('ask: many at once', () => {
         expect(w.chain.reads).toBe(0);
     });
 
-    it('a hundred and fifty asks on a hundred gifts: a hundred gifts, fifty told none, nobody busy', async () => {
+    it('a hundred and fifty asks on a hundred gifts: a hundred gifts, fifty told when the first hold ends, nobody busy', async () => {
         const w = world();
         const l = await funded(w, 100);
         w.store.lag = true;
         w.chain.lag = true;
         const answers = await Promise.all(Array.from({ length: 150 }, (_, s) => ask(w, l, s, `net-${s}`)));
         expect(new Set(answers.filter(a => 'gift' in a).map(giftOf)).size).toBe(100);
-        expect(answers.filter(a => !('gift' in a))).toEqual(Array.from({ length: 50 }, () => NONE));
+        expect(answers.filter(a => !('gift' in a))).toEqual(Array.from({ length: 50 }, () => ({ wait: T0 + HOLD_SEC, kept: true })));
     });
 
     it('a write that loses to another guard on the same record is made again on the record as it then is', async () => {

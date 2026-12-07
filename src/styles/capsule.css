@@ -1194,6 +1194,24 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 /* The press under the countdown that goes to the question: quiet, the full width, and its words may wrap. */
 .timed .timed-go { width: 100%; min-height: 48px; padding: 10px 16px; line-height: 1.3; white-space: normal; }
 .timed-around { font-size: 14px; line-height: 1.45; }
+/* Every gift is in somebody's hands: the time to the next ask on one line, and under it how much of it is left. */
+.guard-wait-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 15px; line-height: 1.35; color: var(--dim); }
+.guard-wait-count { flex: none; font: 600 22px / 1.2 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.guard-wait-bar { height: 6px; margin-top: 8px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.guard-wait-bar-part { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+/* Where the count of the gifts is known, they stand there instead: those taken home, then those being held. */
+.guard-wait-strip { display: flex; gap: 3px; height: 10px; }
+.guard-wait-part { flex: 1 1 0; min-width: 8px; border-radius: 5px; background: var(--line); }
+.guard-wait-part--held { background: var(--accent); }
+/* The gifts above the time; with no figure to show, their button alone stands under it. */
+.guard-wait { display: flex; flex-direction: column; gap: inherit; }
+.guard-wait > :first-child:not(:has(> .guard-wait-strip)) { order: 1; }
+/* The numbers, and at their end the list's button (the bar, with nothing of it but the button), or the whole bar. */
+.guard-wait-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.guard-wait-strip + .guard-wait-foot { margin-top: 8px; }
+.guard-wait-said { flex: 1 1 150px; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; font-size: 13.5px; line-height: 1.4; color: var(--dim); }
+.guard-wait-n::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: var(--line); }
+.guard-wait-n--held::before { background: var(--accent); }
 .timed-blocks { font-size: 12px; line-height: 1.6; letter-spacing: 0.02em; }
 .timed .timed-safety { margin-top: 16px; font-size: 15px; }
 .screen-timed .cap-inner > h1 ~ .timed { margin-top: 14px; }

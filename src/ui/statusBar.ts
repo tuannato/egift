@@ -25,9 +25,12 @@ import type { BarList, BarRow, CardTab } from './barList';
 import { setUserText } from './text';
 import '../styles/bar.css';
 
-/** What the bar draws. `g` null: no gift zone (only the gate). */
+/**
+ * What the bar draws. `g` null: no gift zone (only the gate). `g` 'list': no box and no words, only the button of the
+ * list, at the end of a line the page itself wrote (the bar's parent: the card is as wide as that line).
+ */
 export interface BarState {
-    readonly g: 'reading' | 'readingMany' | 'there' | 'left' | 'none' | null;
+    readonly g: 'reading' | 'readingMany' | 'there' | 'left' | 'none' | 'list' | null;
     /** Gifts still there, and (with `n`) how many the link holds. */
     readonly k?: number;
     readonly n?: number;
@@ -310,8 +313,10 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
             }
             blocks.textContent = blocksText(s.blocks!);
         }
-        zone.hidden = s.g === null;
-        if (s.g !== null) {
+        const alone = s.g === 'list';
+        el.dataset.alone = alone ? 'yes' : 'no';
+        zone.hidden = s.g === null || alone;
+        if (s.g !== null && !alone) {
             // The glyph is made again only when the state's kind changes: a new one would restart the waiting pulse at
             // every repaint (a count of places read grows several times a second).
             if (glyphFor !== s.g) {
@@ -349,7 +354,7 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
             say.textContent = joinSentence([next, tk], LANG_INFO[getLang()]?.locale);
         }
         hideTray();
-        el.hidden = s.g === null && !g;
+        el.hidden = zone.hidden && !g && (rowsOf(s)?.length ?? 0) === 0;
         shown = s;
         setRows(rowsOf(s));
     };
@@ -359,7 +364,7 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
      * card opens on it. Nothing is read until it is pressed. Without the board, a link whose gifts are all gone has
      * nothing to press.
      */
-    const rowsOf = (s: BarState): readonly BarRow[] | null => (s.g === 'left' || (s.g === 'none' && tab !== null) ? (s.list ?? null) : null);
+    const rowsOf = (s: BarState): readonly BarRow[] | null => (s.g === 'left' || s.g === 'list' || (s.g === 'none' && tab !== null) ? (s.list ?? null) : null);
 
     // ---- The list ----
     const setRows = (next: readonly BarRow[] | null): void => {
@@ -379,6 +384,8 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         if (more.parentNode !== el) el.insertBefore(more, say);
         if (card) card.set(rows);
     };
+    /** What the card stands against, as wide as it: the bar, or the line of the page its button alone stands at the end of. */
+    const boxOf = (): DOMRect => ((shown?.g === 'list' ? el.parentElement : null) ?? el).getBoundingClientRect();
     /** Follows the bar while the card is open (the capsule moves and grows): one box read a frame, and only then. */
     let last = '';
     /** Where the card's room ends at the top (under the top bar), looked up once an opening. */
@@ -400,7 +407,7 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         const more = moreEl;
         if (!isOpen || !card || !more) return;
         if (!more.isConnected || more.closest('[hidden]') !== null) return close(false);
-        const r = el.getBoundingClientRect();
+        const r = boxOf();
         if (r.width === 0) return close(false);
         // Gone from view (hidden, scrolled away inside the capsule or off the screen), or no room left above it under
         // the top bar: closed, never left floating where the bar is not. What is in view is what is really visible
@@ -463,7 +470,7 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         document.body.append(card.el);
         last = '';
         // Followed only where there is a layout (a bar of no size at the start has none: nothing to follow).
-        const r = el.getBoundingClientRect();
+        const r = boxOf();
         floor = listFloor();
         scroller = el.closest('.cap-scroll');
         settleUntil = 0;

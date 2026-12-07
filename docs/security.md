@@ -305,14 +305,17 @@ password itself.
   shorter than a round. Everyone who asks within that time after a release
   is put in an order made by chance, so the fastest finger or network does
   not win. A network gets no more seats in a draw than the gifts it may
-  still be handed. A winner is promised a gift and has until 15 minutes
-  after the draw's end to come for it; the page asks by itself while it is
-  on the screen.
+  still be handed. A winner is promised a gift and has, from the draw's end,
+  the time the giver chose (below) to come for it; the page asks by itself
+  while it is on the screen.
 - The most gifts for one network: 1 to 100. It is a limit for each network,
   not for each person. People who share a network (an office, a school, a
   mobile carrier) share its limit, and some of them may be turned away. It
   does not stop someone who uses many networks. Where each person must get
   exactly one gift, a link for each person does that.
+- How long a gift is kept for the person it was handed to: 1, 3, 15 or 30
+  minutes, 15 unless the giver chooses another. A draw's winner has the same
+  time to come for the gift.
 - The password: see above.
 - What receivers may see of the gifts: only how many there are and how many
   are left; or also the addresses of the gifts handed out; or the address of
@@ -330,9 +333,11 @@ Fairness:
   the link is made and never shown. So chance decides who gets a large gift,
   not the gifts' numbers. No request can name the gift it wants.
 - The same seat asking again is given the same gift. A gift is held for the
-  seat it was first handed to for 15 minutes: take it home within that time.
+  seat it was first handed to for the time the giver chose: take it home
+  within that time.
 - After that, and only when no other gift is free, a later comer may be
-  handed the same gift as well.
+  handed the same gift as well. Someone who comes while every gift is handed
+  out and one is still kept is told when to ask again; that promises nothing.
 - A holder whose gift went to the other holder may be given another, once,
   where a gift nobody holds is left.
 

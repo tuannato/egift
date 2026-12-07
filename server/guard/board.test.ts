@@ -777,8 +777,8 @@ describe('what the board and the order of hand-out keep', () => {
                 // The two of this round are the next two of the secret order, not the two lowest numbers left.
                 expect(giftOf(await ask(w, l, a + 1, `n${a + 1}`))).toBe(go(a));
                 expect(giftOf(await ask(w, l, a + 2, `n${a + 2}`))).toBe(go(a + 1));
-                // The round is used up: the next one is named, and after the last there is none.
-                expect(await ask(w, l, a + 3, `n${a + 3}`)).toEqual(round < 2 ? { wait: T + (round + 1) * 60 } : { none: true });
+                // The round is used up: the next one is named, and after the last the end of the first hold.
+                expect(await ask(w, l, a + 3, `n${a + 3}`)).toEqual(round < 2 ? { wait: T + (round + 1) * 60 } : { wait: T + HOLD_SEC, kept: true });
                 const look = await see();
                 expect(handedGifts(look)).toEqual(shown(l, go.all.slice(0, a + 2)));
                 expect(look.free).toBe(4 - a);

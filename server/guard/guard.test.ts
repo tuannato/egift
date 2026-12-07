@@ -393,7 +393,7 @@ describe('funded: what is left, by the chain', () => {
         w.clock.t = T0 + FRESH_SEC;
         expect(giftOf(await ask(w, l, 1, 'a'))).toBe(go(2));
         expect(giftOf(await ask(w, l, 2, 'b'))).toBe(go(3));
-        expect(await ask(w, l, 3, 'c')).toEqual({ none: true });
+        expect(await ask(w, l, 3, 'c')).toEqual({ wait: T0 + FRESH_SEC + HOLD_SEC, kept: true });
         // Each of the two was read once at its place (the giver may have paid it again), and never again.
         expect(w.chain.reads).toBe(2);
         expect(go.all.map(i => record(w, l).st[i].x ?? 0)).toEqual([1, 1, 0, 0]);
@@ -401,7 +401,7 @@ describe('funded: what is left, by the chain', () => {
         w.chain.spend(l.pkh[go(2)]!);
         w.clock.t += FRESH_SEC;
         expect(await ask(w, l, 1, 'a')).toMatchObject({ gift: { i: go(2) }, gone: true });
-        expect(await ask(w, l, 4, 'd')).toEqual({ none: true });
+        expect(await ask(w, l, 4, 'd')).toEqual({ wait: T0 + FRESH_SEC + HOLD_SEC, kept: true });
         expect(w.chain.reads).toBe(2);
     });
 

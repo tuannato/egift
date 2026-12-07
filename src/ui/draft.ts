@@ -5,11 +5,12 @@ import { coversFee, oneLinkPref, showAmountPref } from './prefs';
 /**
  * The giver's choices for a guarded link, as they stand in the form: when the gifts go out (`at` is what stands in the
  * date-and-time field; `k` gifts every `every` minutes for rounds), the draw at the start (`window` seconds, 0 for
- * none), how many gifts one network may have, the password (asked for when `pwOn`), and what anyone with the posted
+ * none), how many gifts one network may have, how long a handed gift is kept for its receiver (`hold` seconds; the
+ * usual 900 is the rule's field left out), the password (asked for when `pwOn`), and what anyone with the posted
  * link may see of the gifts (`board`: `count` is the counts only, the rule's field left out). Texts are kept as typed.
  * `fresh`: nothing chosen yet for this gift, so the panel may start from the choices the giver kept last time.
  */
-export const freshGuard = (): { when: 'now' | 'at' | 'drip'; at: string; k: string; every: string; window: number; perNet: string; pwOn: boolean; password: string; board: 'count' | 'given' | 'all'; fresh: boolean } => ({ when: 'now', at: '', k: '3', every: '10', window: 0, perNet: '3', pwOn: false, password: '', board: 'count', fresh: true });
+export const freshGuard = (): { when: 'now' | 'at' | 'drip'; at: string; k: string; every: string; window: number; perNet: string; hold: 60 | 180 | 900 | 1800; pwOn: boolean; password: string; board: 'count' | 'given' | 'all'; fresh: boolean } => ({ when: 'now', at: '', k: '3', every: '10', window: 0, perNet: '3', hold: 900, pwOn: false, password: '', board: 'count', fresh: true });
 
 /**
  * What the person has typed on the create step, kept so a language switch does not empty the form. Never the secret.

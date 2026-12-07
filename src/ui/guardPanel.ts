@@ -4,8 +4,9 @@
  * carry it.
  *
  * One card of rows, a name on the left and its control on the right: when (a menu of three), the draw at the start
- * (a menu of fixed lengths, only where there is a moment everybody knows beforehand), how many gifts one network may
- * have (the app's own stepper), a password (a menu of two; the two boxes unfold under it), and what receivers may see
+ * (a menu of fixed lengths, only where there is a moment everybody knows beforehand), how long a handed gift is kept
+ * for the one it went to (four lengths side by side, the full width), how many gifts one network may have (the app's
+ * own stepper), a password (a menu of two; the two boxes unfold under it), and what receivers may see
  * of the gifts (a menu of three; a line under it says who sees the amounts). Under the card, one note on what the link
  * needs, and a fold that says what a row cannot.
  *
@@ -15,7 +16,7 @@
  */
 import { normaliseAnswer } from '../core';
 import type { GuardChoice } from '../core/guard/gifts';
-import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX, HOLD_SEC, KEEP_SEC, PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, readRule, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
+import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX, HOLD_SEC, HOLD_STEPS, KEEP_SEC, PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, holdOf, isHoldStep, readRule, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
 import { PASSWORD_MIN, canSeal } from '../core/guard/seal';
 import { isLockTime } from '../core/limits';
 import { t } from '../i18n';
@@ -45,6 +46,11 @@ export const EVERY_DEFAULT = 10;
  */
 export const PER_NET_QUIET = 3;
 
+/** The lengths a handed gift may be kept for its receiver, in seconds: the rule's own, the usual one among them. */
+const HOLD_CHOICES = [...HOLD_STEPS, HOLD_SEC].sort((a, b) => a - b);
+/** A hold this short or shorter is enough only for somebody whose wallet is ready: the panel says so. */
+const HOLD_SHORT = 180;
+
 /** When the server forgets a link made at `nowMs`, in unix seconds. */
 export const forgetAtOf = (nowMs: number): number => Math.floor(nowMs / 1000) + KEEP_SEC;
 
@@ -54,6 +60,7 @@ export function ruleWords(rule: Rule): string[] {
     const out = [w.kind === 'now' ? t('guard.rule.now') : w.kind === 'at' ? t('guard.rule.at', { time: fmtWhen(w.t) }) : t('guard.rule.drip', { k: w.k, every: fmtSpan(w.everySec), time: fmtWhen(w.t) })];
     if (rule.windowSec > 0) out.push(t('guard.rule.window', { len: fmtDraw(rule.windowSec) }));
     out.push(t('guard.rule.pernet', { n: rule.perNet }));
+    out.push(t('guard.rule.hold', { len: fmtSpan(holdOf(rule)) }));
     if (rule.password) out.push(t('guard.rule.pw'));
     if (rule.board !== undefined) out.push(t(rule.board === 'all' ? 'guard.rule.board.all' : 'guard.rule.board.given'));
     return out;
@@ -64,7 +71,7 @@ export type GuardPick = GuardChoice;
 
 /** The rule a choice and a password make, or null when they make none. */
 export const ruleOf = (choice: GuardPick, password: string | undefined): Rule | null =>
-    readRule({ v: 1, when: choice.when, windowSec: choice.windowSec, perNet: choice.perNet, password: password !== undefined, ...(choice.board !== undefined ? { board: choice.board } : {}) });
+    readRule({ v: 1, when: choice.when, windowSec: choice.windowSec, perNet: choice.perNet, password: password !== undefined, ...(choice.board !== undefined ? { board: choice.board } : {}), ...(choice.holdSec !== undefined ? { holdSec: choice.holdSec } : {}) });
 
 /** What the panel gives right now: the choice and the password (undefined: none), or the first thing missing and its field. */
 export type GuardState = { readonly choice: GuardPick; readonly password: string | undefined } | { readonly why: string; readonly field: HTMLElement | null };
@@ -127,6 +134,62 @@ function stepper(id: string, value: () => string, set: (v: string) => void, max:
     return { box: h('div', { class: o.row ? 'people-countbar guard-row-ctl' : 'people-countbar' }, h('div', { class: 'people-count-grp' }, dec, input, inc)), input, paint };
 }
 
+/**
+ * The row "kept for each person": how long a handed gift is kept for the one it went to. The four lengths stand side by
+ * side, the whole width of the card, so that each is one press. Above them: what the time is for, and what may happen
+ * after it. Under them, only where it applies: that the length is a short one; and where there is a draw, that this is
+ * not the draw's own length, since both rows are lengths of time.
+ */
+function holdRow(onPick: (sec: number) => void): { el: HTMLElement; paint(o: { hold: number; draw: boolean; working: boolean }): void } {
+    const parts = HOLD_CHOICES.map((sec, at) =>
+        h(
+            'button',
+            {
+                type: 'button',
+                class: 'seg-part',
+                role: 'radio',
+                'data-sec': String(sec),
+                'aria-checked': 'false',
+                onclick: () => onPick(sec),
+                onkeydown: (e: KeyboardEvent) => {
+                    const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+                    if (!d) return;
+                    e.preventDefault();
+                    const to = (at + d + HOLD_CHOICES.length) % HOLD_CHOICES.length;
+                    onPick(HOLD_CHOICES[to]!);
+                    parts[to]!.focus();
+                },
+            },
+            fmtSpan(sec),
+        ),
+    );
+    // In two pairs: where the four do not fit on one line, they stand two and two.
+    const pairs = [parts.slice(0, 2), parts.slice(2)].map(two => h('div', { class: 'guard-seg-pair', role: 'presentation' }, ...two));
+    const says = h('p', { id: 'f-guard-hold-says', class: 'field-msg', role: 'status', 'aria-live': 'polite' });
+    const el = h(
+        'div',
+        { class: 'guard-row guard-row--wide' },
+        h('span', { id: 'f-guard-hold-name', class: 'guard-row-name' }, t('guard.hold.label')),
+        h('p', { id: 'f-guard-hold-hint', class: 'guard-row-hint' }, t('guard.hold.why')),
+        h('div', { id: 'f-guard-hold', class: 'seg guard-seg', role: 'radiogroup', 'aria-labelledby': 'f-guard-hold-name', 'aria-describedby': 'f-guard-hold-hint f-guard-hold-says' }, ...pairs),
+        says,
+    );
+    return {
+        el,
+        paint(o) {
+            parts.forEach((x, i) => {
+                const on = HOLD_CHOICES[i] === o.hold;
+                x.setAttribute('aria-checked', String(on));
+                x.tabIndex = on ? 0 : -1;
+                x.disabled = o.working;
+            });
+            const text = [...(o.hold <= HOLD_SHORT ? [t('guard.hold.short')] : []), ...(o.draw ? [t('guard.hold.draw')] : [])].join(' ');
+            // Set only when it changes: the same words put in again may be read out again.
+            if (says.textContent !== text) says.textContent = text;
+        },
+    };
+}
+
 export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const g = draft.guard;
     let working = false;
@@ -143,6 +206,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         if (kept.when !== undefined) g.when = kept.when;
         if (kept.window !== undefined) g.window = kept.window;
         if (kept.perNet !== undefined) g.perNet = String(kept.perNet);
+        if (kept.hold !== undefined) g.hold = kept.hold;
         if (kept.k !== undefined) g.k = String(kept.k);
         if (kept.every !== undefined) g.every = String(kept.every);
         if (kept.pwOn !== undefined) g.pwOn = kept.pwOn;
@@ -157,7 +221,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const keep = (): void => {
         if (!guardedLinks()) return;
         const n = (s: string, max: number): number | undefined => whole(s, 1, max) ?? undefined;
-        saveGuardPrefs({ when: g.when, window: g.window, perNet: n(g.perNet, PER_NET_MAX), k: n(g.k, DRIP_K_MAX), every: n(g.every, everyMax), pwOn: g.pwOn, ...(g.board !== 'count' ? { board: g.board } : {}) });
+        saveGuardPrefs({ when: g.when, window: g.window, perNet: n(g.perNet, PER_NET_MAX), k: n(g.k, DRIP_K_MAX), every: n(g.every, everyMax), pwOn: g.pwOn, ...(g.board !== 'count' ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { hold: g.hold } : {}) });
     };
     const changed = (): void => {
         paint();
@@ -229,6 +293,12 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         { describedBy: 'f-guard-window-hint', row: true },
     );
     const windowRow = h('div', { class: 'guard-row' }, h('label', { class: 'guard-row-name', for: 'f-guard-window' }, t('guard.window.label')), windowPick.box, windowHint);
+
+    // ---- How long a handed gift is kept for the one it went to ----
+    const hold = holdRow(sec => {
+        g.hold = isHoldStep(sec) ? sec : HOLD_SEC;
+        changed();
+    });
 
     // ---- WHO: how many gifts one network may have ----
     const perNet = stepper('f-guard-pernet', () => g.perNet, v => ((g.perNet = v), changed()), PER_NET_MAX, { describedBy: 'f-guard-pernet-hint f-guard-pernet-warn', row: true });
@@ -308,7 +378,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const choices = h(
         'div',
         { class: 'stack guard-choices' },
-        h('div', { class: 'guard-card' }, whenRow, windowRow, perNetRow, pwRow, boardRow),
+        h('div', { class: 'guard-card' }, whenRow, windowRow, hold.el, perNetRow, pwRow, boardRow),
         h('p', { class: 'note guard-note' }, ...withStrong(t('guard.note'), 'server', t('guard.server'))),
         how,
     );
@@ -360,7 +430,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             if (normaliseAnswer(pw2.value) !== norm) return { why: t(pw2.value.trim() === '' ? 'guard.need.pw2' : 'guard.need.pw.same'), field: pw2 };
             password = g.password;
         }
-        const choice: GuardPick = { when: rule, windowSec: windowNow(), perNet: net, ...(g.board !== 'count' ? { board: g.board } : {}) };
+        const choice: GuardPick = { when: rule, windowSec: windowNow(), perNet: net, ...(g.board !== 'count' ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { holdSec: g.hold } : {}) };
         // The server reads the rule with the same function: what it would refuse is never sent.
         if (ruleOf(choice, password) === null) return { why: t('guard.need.time', { days: GUARD_KEEP_DAYS - 1 }), field: at };
         return { choice, password };
@@ -410,6 +480,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         perNetMore.hidden = !loud;
         // Empty when not said: a field that names it as its description would read it out though it is hidden.
         perNetWarn.textContent = loud ? t('guard.pernet.warn', { n: Math.min(net, gifts) }) : '';
+        hold.paint({ hold: g.hold, draw: windowNow() > 0, working });
         pwOn.select.value = g.pwOn ? 'yes' : 'no';
         pwMore.hidden = !g.pwOn;
         // The rule's own hint, until the two boxes differ: then that is what is said, in its place.
@@ -459,9 +530,9 @@ function howList(): HTMLElement {
         ...point(t('guard.when.label'), t('guard.how.when')),
         ...point(t('guard.window.label'), t('guard.how.window', { from: fmtDraw(WINDOW_STEPS[0]), to: fmtDraw(WINDOW_STEPS[WINDOW_STEPS.length - 1]!) })),
         ...point(t('guard.pernet.label'), t('guard.how.pernet')),
+        ...point(t('guard.hold.label'), t('guard.how.hold')),
         ...point(t('guard.pw.label'), t('guard.how.pw')),
         ...point(t('guard.board.label'), t('guard.how.board')),
-        ...point(t('guard.how.hold.t', { min: HOLD_SEC / 60 }), t('guard.how.hold', { min: HOLD_SEC / 60 })),
         ...point(t('guard.how.rescue.t'), t('guard.how.rescue', { days: GUARD_KEEP_DAYS })),
         ...point(t('guard.how.server.t'), t('guard.how.server')),
     );

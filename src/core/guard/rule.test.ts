@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIFTS_MAX, LOCK_MAX_TIME, LOCK_MIN_TIME } from '../limits';
 import { T_2027 } from '../testkit';
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, PER_NET_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, isRule, parseRule, readRule, ruleJson, type Rule } from './rule';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, PER_NET_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, holdOf, isRule, parseRule, readRule, ruleJson, type Rule } from './rule';
 
 const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false };
 
@@ -180,6 +180,79 @@ describe('the rule of a guarded link', () => {
         expect(readRule(hidden({}))).toEqual({ ...base, board: 'all' });
         expect(ruleJson(hidden({}) as Rule)).toBe(ruleJson({ ...base, board: 'all' }));
         expect(readRule(Object.assign(Object.create({ board: 'all' }), base))).toEqual(base);
+    });
+
+    it('a hold is one of the listed lengths, written after the board; the usual one is no field', () => {
+        expect([...HOLD_STEPS]).toEqual([60, 180, 1800]);
+        expect((HOLD_STEPS as readonly number[]).includes(HOLD_SEC)).toBe(false);
+        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: 10, everySec: 86400 }];
+        for (const when of whens) {
+            for (const board of [undefined, 'given', 'all'] as const) {
+                const plain: Rule = { v: 1, when, windowSec: when.kind === 'now' ? 0 : 30, perNet: 3, password: true, ...(board !== undefined ? { board } : {}) };
+                const text = ruleJson(plain);
+                expect(text).not.toContain('holdSec');
+                for (const holdSec of HOLD_STEPS) {
+                    const rule: Rule = { ...plain, holdSec };
+                    expect(isRule(rule)).toBe(true);
+                    // The same rule's text with the hold put behind it, and nothing else changed.
+                    expect(ruleJson(rule)).toBe(`${text.slice(0, -1)},"holdSec":${holdSec}}`);
+                    expect(parseRule(ruleJson(rule))).toEqual(rule);
+                    expect(holdOf(parseRule(ruleJson(rule))!)).toBe(holdSec);
+                    // Whatever order its fields came in, one spelling.
+                    const turned = Object.fromEntries(Object.entries(rule).reverse());
+                    expect(ruleJson(turned as unknown as Rule)).toBe(ruleJson(rule));
+                    expect(parseRule(JSON.stringify(turned))).toBeNull();
+                }
+            }
+        }
+        expect(ruleJson({ ...base, holdSec: 60 })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"holdSec":60}');
+        expect(ruleJson({ ...base, board: 'all', holdSec: 1800 })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"board":"all","holdSec":1800}');
+        // The longest rule there is still fits what `parseRule` reads.
+        const longest = ruleJson({ v: 1, when: { kind: 'drip', t: LOCK_MAX_TIME - 7, k: 10, everySec: 86400 }, windowSec: 600, perNet: 100, password: false, board: 'given', holdSec: 1800 });
+        expect(longest.length).toBeLessThanOrEqual(200);
+        expect(parseRule(longest)).not.toBeNull();
+    });
+
+    it('a rule made before there was a choice of hold is spelled as it always was', () => {
+        // The texts pinned above, once more and to the byte: nothing of the hold is in them.
+        expect(ruleJson(base)).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false}');
+        expect(ruleJson({ ...base, board: 'given' })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"board":"given"}');
+        const old = '{"v":1,"when":{"kind":"drip","t":1798761600,"k":3,"everySec":600},"windowSec":120,"perNet":30,"password":false}';
+        expect(ruleJson(parseRule(old)!)).toBe(old);
+        expect(Object.keys(parseRule(old)!)).toEqual(['v', 'when', 'windowSec', 'perNet', 'password']);
+        expect(holdOf(parseRule(old)!)).toBe(HOLD_SEC);
+        // A hold not chosen, held as a field with no value, is the usual one: the rule and its text are the plain ones.
+        expect(readRule({ ...base, holdSec: undefined })).toEqual(base);
+        expect(Object.keys(readRule({ ...base, holdSec: undefined })!)).toEqual(Object.keys(base));
+        expect(ruleJson({ ...base, holdSec: undefined } as unknown as Rule)).toBe(ruleJson(base));
+    });
+
+    it('the usual hold written out, and any length not listed, is not a rule', () => {
+        for (const holdSec of [900, 0, 1, 59, 61, 300, 3600, 21600, 86400, -60, 60.5, '60', '1800', null, true, false, [60], { n: 60 }, Infinity, Number.NaN]) {
+            expect(readRule({ ...base, holdSec }), JSON.stringify(holdSec)).toBeNull();
+            expect(isRule({ ...base, holdSec })).toBe(false);
+            expect(() => ruleJson({ ...base, holdSec } as unknown as Rule)).toThrow();
+        }
+        const text = ruleJson({ ...base, holdSec: 180 });
+        for (const other of [text.replace(':180}', ':900}'), text.replace(':180}', ':181}'), text.replace(':180}', ':"180"}'), text.replace(',"holdSec":180', ',"holdSec":180,"holdSec":180'), text.replace('"password":false,"holdSec":180', '"holdSec":180,"password":false'), text.replace('"holdSec"', '"claimSec"')]) {
+            expect(parseRule(other), other).toBeNull();
+        }
+        // Before the board is another spelling, and so no rule's text.
+        expect(parseRule('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"holdSec":60,"board":"all"}')).toBeNull();
+        // A hold does not stand in for a field the rule must have, nor let another field in beside it.
+        expect(readRule({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, holdSec: 60 })).toBeNull();
+        expect(readRule({ ...base, holdSec: 60, extra: 1 })).toBeNull();
+        // One from a prototype is not the rule's own.
+        expect(readRule(Object.assign(Object.create({ holdSec: 60 }), base))).toEqual(base);
+    });
+
+    it('the hold of anything that is not a listed length is the usual one', () => {
+        expect(holdOf(base)).toBe(900);
+        for (const holdSec of HOLD_STEPS) expect(holdOf({ ...base, holdSec })).toBe(holdSec);
+        for (const junk of [900, 0, -1, 61, 86400, 1e9, '60', null, undefined, {}, [], true, Number.NaN, Infinity]) expect(holdOf({ ...base, holdSec: junk } as never), JSON.stringify(junk)).toBe(900);
+        expect(holdOf(null)).toBe(900);
+        expect(holdOf(undefined)).toBe(900);
+        expect(holdOf(Object.create({ holdSec: 60 }) as never)).toBe(900);
     });
 
     it('what is read is a fresh object, not the one given', () => {

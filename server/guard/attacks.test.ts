@@ -160,7 +160,7 @@ describe('under pressure: shares, turns and timeouts', () => {
         const answers = await Promise.all(asks);
         expect(answers.filter(a => 'gift' in a)).toHaveLength(5);
         expect(answers.filter(a => JSON.stringify(a) === JSON.stringify(BUSY))).toHaveLength(5000 - QUEUE_MAX);
-        expect(answers.filter(a => JSON.stringify(a) === JSON.stringify(NONE))).toHaveLength(QUEUE_MAX - 5);
+        expect(answers.filter(a => JSON.stringify(a) === JSON.stringify({ wait: T0 + HOLD_SEC, kept: true }))).toHaveLength(QUEUE_MAX - 5);
     });
 });
 
@@ -282,7 +282,7 @@ describe('under pressure: the chain, the windows, the counts', () => {
         expect(await ask(w, l, 1, 'a')).toMatchObject({ gift: { i: go(1) }, gone: true });
     });
 
-    it('free gifts that are empty, with no list of transactions: never busy, and each is read once a minute', async () => {
+    it('free gifts that are empty, with no list of transactions: nobody is told to ask again for them, and each is read once a minute', async () => {
         const w = world();
         const l = await funded(w, 40);
         const go = turns(w, l);
@@ -293,10 +293,15 @@ describe('under pressure: the chain, the windows, the counts', () => {
         const reads = w.chain.reads;
         const answers: Answer[] = [];
         for (let s = 100; s < 130; s++) answers.push(await ask(w, l, s, `m${s}`));
-        // Each ask reads five gifts; while gifts are left unread it is told they are not there, and once all are known, "none".
+        // Each ask reads five gifts; while gifts are left unread it is told they are not there, and once
+        // all are known, of the gifts that were handed out: when the first is no longer kept. The ask that read the
+        // last five had no reading left for those, which are there: it is told to try again, once, and not that there is none.
         expect(answers.slice(0, 5)).toEqual(Array.from({ length: 5 }, () => ({ refused: 'unfunded' })));
-        expect(answers.slice(5)).toEqual(Array.from({ length: 25 }, () => NONE));
-        expect(w.chain.reads - reads).toBe(30);
+        expect(answers[5]).toEqual(BUSY);
+        expect(answers.slice(6)).toEqual(Array.from({ length: 24 }, () => ({ wait: T0 + HOLD_SEC, kept: true })));
+        expect(await ask(w, l, 105, 'm105')).toEqual({ wait: T0 + HOLD_SEC, kept: true });
+        // The thirty, and one of those handed out.
+        expect(w.chain.reads - reads).toBe(31);
         expect(await look(w, l)).toMatchObject({ count: 40, free: 30 });
         // A minute later they are read again, five an ask, and found if the giver paid meanwhile.
         w.chain.fund([l.pkh[go(12)]!]);

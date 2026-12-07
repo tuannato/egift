@@ -44,7 +44,7 @@ async function settlesAmongEntrants(w: World, l: TestLink): Promise<void> {
     const answers = await Promise.all(entrants.map(s => ask(w, l, s, `net${s}`)));
     expect(answers.filter(a => 'gift' in a)).toHaveLength(2);
     entrants.forEach((s, at) => expect('gift' in answers[at]!).toBe(won.includes(seat(s))));
-    expect(await ask(w, l, 99, 'late-net')).toEqual(NONE);
+    expect(await ask(w, l, 99, 'late-net')).toEqual({ wait: T + WIN + 5 + HOLD_SEC, kept: true });
 }
 
 describe('a draw is made among those who waited, whatever the store does at the close of the window', () => {

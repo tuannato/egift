@@ -86,7 +86,7 @@ const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(local
 const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx', 'gift.guard', 'gift.seat'];
 interface NewBody {
     lid: string;
-    rule: { v: number; when: { kind: string; t?: number; k?: number; everySec?: number }; windowSec: number; perNet: number; password: boolean; board?: string };
+    rule: { v: number; when: { kind: string; t?: number; k?: number; everySec?: number }; windowSec: number; perNet: number; password: boolean; board?: string; holdSec?: number };
     gifts: unknown[];
 }
 const news = (): NewBody[] => app!.guard.calls.filter(c => c.op === 'new').map(c => JSON.parse(c.body) as NewBody);
@@ -216,7 +216,7 @@ describe('the panel of a guarded link', () => {
         expect(menu('f-guard-when').value).toBe('now');
         expect([...menu('f-guard-when').options].map(o => o.textContent)).toEqual([t('guard.when.now'), t('guard.when.at'), t('guard.when.drip')]);
         // Every row is a name and its control in one card; the first has no hint, so its name takes the row's height.
-        expect(all('.guard-card > .guard-row').length).toBe(5);
+        expect(all('.guard-card > .guard-row').length).toBe(6);
         expect(row('f-guard-when').classList.contains('guard-row--bare')).toBe(true);
         expect(row('f-guard-when').querySelector('.guard-row-more')!.hasAttribute('hidden')).toBe(true);
         // The draw: in view, off, greyed, and why.
@@ -1231,6 +1231,150 @@ describe('the card of a guarded batch on "Gifts sent"', () => {
     });
 });
 
+describe('how long a gift is kept for the one it went to', () => {
+    const says = (): string => $('#f-guard-hold-says').textContent!;
+    const group = (): HTMLElement => $('#f-guard-hold');
+    const radios = (): HTMLButtonElement[] => [...group().querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    const chosen = (): string[] => radios().filter(x => x.getAttribute('aria-checked') === 'true').map(x => x.dataset.sec!);
+    const choose = (sec: string): void => radios().find(x => x.dataset.sec === sec)!.click();
+    const options = [
+        ['60', '1 min'],
+        ['180', '3 min'],
+        ['900', '15 min'],
+        ['1800', '30 min'],
+    ];
+    const restart = async (): Promise<void> => {
+        app!.stop();
+        resetCreate();
+        document.body.replaceChildren();
+        await guarded(3);
+    };
+
+    it('is one choice of four lengths that starts at the usual one, named and explained in view', async () => {
+        await guarded(3);
+        expect(radios().map(x => [x.dataset.sec, x.textContent])).toEqual(options);
+        expect(chosen()).toEqual(['900']);
+        expect(group().getAttribute('role')).toBe('radiogroup');
+        expect($(`#${group().getAttribute('aria-labelledby')!}`).textContent).toBe(t('guard.hold.label'));
+        // What it means is read with the choice, and is not inside a fold.
+        for (const id of group().getAttribute('aria-describedby')!.split(' ')) expect($(`#${id}`).closest('details')).toBeNull();
+        expect($('#f-guard-hold-hint').textContent).toBe(t('guard.hold.why'));
+        expect(says()).toBe('');
+        for (const [sec, short] of [['60', true], ['180', true], ['900', false], ['1800', false]] as const) {
+            choose(sec);
+            expect(says().includes(t('guard.hold.short')), sec).toBe(short);
+            expect(chosen(), sec).toEqual([sec]);
+        }
+    }, 40_000);
+
+    it('is one stop of the Tab key, and the arrow keys go round the four lengths', async () => {
+        await guarded(3);
+        const stops = (): (string | undefined)[] => radios().filter(x => x.tabIndex === 0).map(x => x.dataset.sec);
+        expect(stops()).toEqual(['900']);
+        const key = (k: string): void => void (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+        radios()[2]!.focus();
+        for (const [k, sec] of [['ArrowRight', '1800'], ['ArrowDown', '60'], ['ArrowUp', '1800'], ['ArrowLeft', '900'], ['Home', '900']] as const) {
+            key(k);
+            expect([chosen(), stops(), (document.activeElement as HTMLElement).dataset.sec], k).toEqual([[sec], [sec], sec]);
+        }
+    }, 30_000);
+
+    it('with a draw says that it is not the draw\'s own length, and only with a draw', async () => {
+        await guarded(3);
+        expect(says()).not.toContain(t('guard.hold.draw'));
+        pick('f-guard-when', 'at');
+        expect(says()).not.toContain(t('guard.hold.draw'));
+        pick('f-guard-window', '60');
+        expect(says()).toContain(t('guard.hold.draw'));
+        // The two are told apart: changing one leaves the other.
+        choose('180');
+        expect(menu('f-guard-window').value).toBe('60');
+        pick('f-guard-window', '0');
+        expect(says()).not.toContain(t('guard.hold.draw'));
+        expect(chosen()).toEqual(['180']);
+        // No draw is sent with "now", whatever was chosen for one before: nothing is said of it.
+        pick('f-guard-window', '60');
+        pick('f-guard-when', 'now');
+        expect(says()).not.toContain(t('guard.hold.draw'));
+    }, 40_000);
+
+    it('reaches the rule that is sent, and the read-back says it, the usual length too; that one is sent as no field', async () => {
+        await guarded(3);
+        app!.guard.force = { refused: 'busy' };
+        for (const sec of ['900', '60', '180', '1800', '900']) {
+            choose(sec);
+            submit();
+            expect(all('.confirm-rule').map(p => p.textContent), sec).toContain(t('guard.rule.hold', { len: fmtSpan(Number(sec)) }));
+            const hold = buttonByText(app!.root, t('create.confirm.hold'));
+            app!.root.querySelector<HTMLInputElement>('#f-wrote')?.click();
+            hold.click();
+            hold.click();
+            await until(() => app!.root.querySelector('.guard-fail') !== null);
+            await flush();
+            back();
+        }
+        const plain = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false };
+        expect(news().map(n => n.rule)).toEqual([plain, { ...plain, holdSec: 60 }, { ...plain, holdSec: 180 }, { ...plain, holdSec: 1800 }, plain]);
+        expect(app!.guard.calls.filter(c => c.op === 'new')[0]!.body).not.toContain('holdSec');
+        expect(ruleOf({ when: { kind: 'now' }, windowSec: 0, perNet: 3, holdSec: 60 }, undefined)!.holdSec).toBe(60);
+    }, 60_000);
+
+    it('a link made with it is taken by the guard, and is said with the link to post, in the rescue file and on the card of gifts sent', async () => {
+        stubClipboard();
+        await guarded(3);
+        choose('60');
+        await made();
+        const b = getBatch()!;
+        expect(b.guarded!.rule.holdSec).toBe(60);
+        expect(rescueFile(b, ['one', 'two', 'three'], false)).toContain(t('guard.rule.hold', { len: '1 min' }));
+        buttonByText($('.screen-created'), t('guard.rescue.copy')).click();
+        fundAll();
+        await until(() => !$('.guard-posted-wrap').hidden);
+        expect($('.guard-posted-wrap .guard-note').textContent).toContain(t('guard.short.hold', { len: '1 min' }));
+        const mine = (): ReturnType<typeof loadSent> => loadSent().filter(k => b.gifts.some(g => g.place.address === k.address));
+        await until(() => mine().length === 3);
+        expect(mine().every(k => parseRule(k.rule!)?.holdSec === 60)).toBe(true);
+    }, 60_000);
+
+    it('is kept for the next gift as one of the lengths, the usual one as nothing; what is kept wrong is read as the usual one', async () => {
+        await guarded(3);
+        choose('1800');
+        expect(JSON.parse(localStorage.getItem('gift.guard')!).hold).toBe(1800);
+        await restart();
+        expect(chosen()).toEqual(['1800']);
+        choose('900');
+        expect('hold' in JSON.parse(localStorage.getItem('gift.guard')!)).toBe(false);
+        await restart();
+        expect(chosen()).toEqual(['900']);
+        for (const bad of [900, 0, 61, 86400, '60', null, true, [60]]) {
+            localStorage.setItem('gift.guard', JSON.stringify({ perNet: 5, hold: bad }));
+            expect(loadGuardPrefs(), String(bad)).toEqual({ perNet: 5 });
+        }
+        await restart();
+        expect(chosen()).toEqual(['900']);
+        saveGuardPrefs({ hold: 61 as 60 });
+        expect(JSON.parse(localStorage.getItem('gift.guard')!)).toEqual({});
+    }, 60_000);
+
+    it('the rule in words always says it; in short words only when it is not the usual one', () => {
+        const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false };
+        expect(ruleWords(base)).toContain(t('guard.rule.hold', { len: '15 min' }));
+        expect(ruleWords({ ...base, holdSec: 1800 })).toContain(t('guard.rule.hold', { len: '30 min' }));
+        expect(ruleShort(base, ', ', false)).toBe([t('guard.short.now'), t('guard.short.pernet', { n: 3 })].join(', '));
+        expect(ruleShort({ ...base, holdSec: 180 }, ', ', false)).toBe([t('guard.short.now'), t('guard.short.pernet', { n: 3 }), t('guard.short.hold', { len: '3 min' })].join(', '));
+    });
+
+    it('the fold names no length as a fact, in any language', async () => {
+        await guarded(3);
+        const how = $<HTMLDetailsElement>('details.fold.guard-how');
+        const i = [...how.querySelectorAll('dt')].map(d => d.textContent).indexOf(t('guard.hold.label'));
+        expect(i).toBeGreaterThanOrEqual(0);
+        expect(how.querySelectorAll('dd')[i]!.textContent).toBe(t('guard.how.hold'));
+        for (const [lang, table] of Object.entries(tables_forTest())) expect(table['guard.how.hold'], lang).not.toMatch(/\d/);
+        expect(tables_forTest().vi!['guard.hold.label']).toBe('Giữ quà cho mỗi người');
+    }, 40_000);
+});
+
 describe('what receivers may see of the gifts (the board)', () => {
     const row = (): HTMLElement => menu('f-guard-board').closest('.guard-row') as HTMLElement;
     const hint = (): HTMLElement => $('#f-guard-board-hint');
@@ -1238,9 +1382,9 @@ describe('what receivers may see of the gifts (the board)', () => {
     it('is a row of the card after the password, built as the other menus, starting at the counts only with no line under it', async () => {
         await guarded(3);
         const rows = all('.guard-card > .guard-row');
-        expect(rows.length).toBe(5);
-        expect(rows[4]).toBe(row());
-        expect(rows[3]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
+        expect(rows.length).toBe(6);
+        expect(rows[5]).toBe(row());
+        expect(rows[4]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
         expect(row().className).toBe('guard-row guard-row--bare');
         expect(row().querySelector('label.guard-row-name')!.textContent).toBe(t('guard.board.label'));
         expect(row().querySelector('label.guard-row-name')!.getAttribute('for')).toBe('f-guard-board');

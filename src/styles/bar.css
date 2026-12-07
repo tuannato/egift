@@ -64,7 +64,12 @@
 @media (prefers-reduced-motion: reduce) { .sbar[data-tone="wait"] .sbar-glyph { animation: none; } }
 /* On a gift's own screen, and above the question. */
 .many-head { display: flex; flex-direction: column; gap: 6px; }
-.many-head > .lead { margin: 0; font-size: var(--t15); line-height: 1.45; color: var(--dim); max-width: none; }
+.many-head > .lead, .guard-held > .lead { margin: 0; font-size: var(--t15); line-height: 1.45; color: var(--dim); max-width: none; }
+/* A guarded link's gift: the time it is still kept for its reader, in a box above the sentence. */
+.guard-held { display: flex; flex-direction: column; gap: 8px; }
+.guard-held-box { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: var(--r-field, 14px); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); font-size: 15px; line-height: 1.3; color: var(--ink); }
+.guard-held-count { flex: none; font: 600 20px / 1 var(--mono); font-variant-numeric: tabular-nums; color: var(--accent); }
+.guard-held-figure { font-variant-numeric: tabular-nums; }
 .below > .sbar { margin: 0; }
 /* Beside a gift that is gone: the slide that opens the next one, a little apart from the bar above it. */
 .many-more > .slide { margin: 14px 0 4px; }
@@ -77,6 +82,12 @@
 .sbar > .sbar-more[hidden] { display: none; }
 .sbar-more::after { content: ""; position: absolute; inset: 0; z-index: 2; }
 .sbar-more > * { position: relative; z-index: 3; }
+/* The button by itself, at the end of a line the page wrote: no box, and a press that reaches 44 px. */
+.guard-wait-foot > .sbar { margin: 0; }
+.sbar[data-alone="yes"] { width: auto; min-height: 30px; margin: 0 0 0 auto; padding: 0; overflow: visible; background: none; box-shadow: none; }
+.sbar[data-alone="yes"] > .sbar-motif { display: none; }
+.sbar[data-alone="yes"] > .sbar-more { margin: 0; }
+.sbar[data-alone="yes"] > .sbar-more::after { inset: -7px -8px; }
 .sbar-more-ic { display: block; flex: none; }
 .sbar-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sbar[data-open="yes"] > .sbar-more { background: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }

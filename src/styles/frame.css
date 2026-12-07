@@ -643,7 +643,15 @@ html { touch-action: pan-x pan-y; }
 .guard-row-more .warning { margin: 0; }
 /* The draw while "now" is chosen: its name greys, its reason stays readable. */
 .guard-row[data-off="yes"] .guard-row-name { color: var(--mute); }
-.guard-row .people-countbar { padding-top: 0; }
+/* The stepper cannot shrink: its column is never narrower than it, or it would run past the card's edge. */
+.guard-row .people-countbar { padding-top: 0; min-width: max-content; }
+/* A row whose control takes the whole width: the name, what it means, the choices, and what is said of the choice. */
+.guard-row--wide { grid-template-columns: minmax(0, 1fr); }
+.guard-seg { flex-wrap: wrap; margin-top: 8px; }
+.guard-row--wide > .field-msg:not(:empty) { margin-top: 8px; }
+/* Four lengths on one line, or where a label would not fit, two and two. Shared out evenly, no label broken. */
+.guard-seg-pair { flex: 1 1 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.guard-seg .seg-part { min-width: max-content; min-height: 44px; padding: 0 5px; font-size: 14px; white-space: nowrap; }
 /* A line inside a row's extra block: again a name and a control. */
 .guard-sub { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .guard-sub-name { font-size: 14px; line-height: 1.35; color: var(--dim); }

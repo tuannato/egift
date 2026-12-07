@@ -21,13 +21,23 @@ import { GIFTS_MAX, isLockTime } from '../limits';
  * `given`, also the places of the gifts that were handed to somebody; `all`, the places of every gift. A place is the
  * hash of a gift's public key: with it a page reads the amount, and who took the gift, from the chain itself. The
  * field is left out, never written as "none": a rule made before there was a board is spelled as it always was.
+ * HOW LONG A GIFT IS KEPT (`holdSec`): a gift handed to somebody is kept for that one alone for this long, and a
+ * draw's winner has as long to come for the gift it won. The giver picks one of a few lengths (`HOLD_STEPS`); the
+ * usual one (`HOLD_SEC`) is no field at all, and is refused when written out, so that a rule has one spelling and a
+ * rule made before there was a choice is spelled as it always was.
  *
  * The cap per network is what shares the gifts out among those who come: it is a number for each network, the
  * giver's own choice, and the create screen says what a high one allows.
  */
 
-/** How long a gift handed out is held for the one it was handed to, before the guard may offer it to another. */
+/**
+ * How long a gift handed out is held for the one it was handed to, before the guard may offer it to another, when
+ * the giver chose no other length. A draw's winner has the same time to come for the gift.
+ */
 export const HOLD_SEC = 900;
+/** The other lengths a giver may choose, in seconds. Never the usual one: that is said by leaving the field out. */
+export const HOLD_STEPS = [60, 180, 1800] as const;
+export type HoldStep = (typeof HOLD_STEPS)[number];
 /** How long a window lasts when the giver did not say: what the create screen starts from. */
 export const WINDOW_DEFAULT_SEC = 30;
 /** The shortest and the longest window a giver may set. */
@@ -67,9 +77,24 @@ export interface Rule {
     readonly password: boolean;
     /** Which gifts' places the guard shows to whoever looks; left out: none, only the counts. */
     readonly board?: Board;
+    /** How long a handed gift is kept for its receiver, and a draw's winner has to come; left out: HOLD_SEC. */
+    readonly holdSec?: HoldStep;
 }
 
 export type Board = 'given' | 'all';
+
+/** One of the lengths a giver may choose beside the usual one. */
+export const isHoldStep = (x: unknown): x is HoldStep => (HOLD_STEPS as readonly unknown[]).includes(x);
+
+/**
+ * How long a link keeps a handed gift for its receiver, in seconds: the rule's own length when it is one of the
+ * listed ones, and the usual one for everything else. A rule that was stored is read as it was written and not
+ * judged again, so whatever stands in the field, the answer is always a length a giver could have chosen.
+ */
+export function holdOf(rule: { readonly holdSec?: unknown } | null | undefined): number {
+    const x = rule !== null && typeof rule === 'object' && Object.prototype.hasOwnProperty.call(rule, 'holdSec') ? rule.holdSec : undefined;
+    return isHoldStep(x) ? x : HOLD_SEC;
+}
 
 /**
  * A plain object with exactly these own fields, and at most the ones of `optional` besides: one more, one fewer or
@@ -103,12 +128,13 @@ function readWhen(w: unknown): RuleWhen | null {
 /**
  * The rule in a value that came from outside (a JSON body, a screen's state): a fresh object with its fields in the
  * one order, or null for anything that is not exactly a rule: an unknown field, another `v`, a value out of its
- * limits, a window without a set time or as long as a drip's round, a board of a kind this file does not know.
+ * limits, a window without a set time or as long as a drip's round, a board of a kind this file does not know, a
+ * hold that is not one of the listed lengths (the usual one written out is not: it is said by no field).
  * Never throws.
  */
 export function readRule(x: unknown): Rule | null {
     try {
-        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board'])) return null;
+        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board', 'holdSec'])) return null;
         if (x.v !== 1 || typeof x.password !== 'boolean') return null;
         const when = readWhen(x.when);
         if (when === null) return null;
@@ -119,14 +145,20 @@ export function readRule(x: unknown): Rule | null {
         }
         const perNet = x.perNet;
         if (!wholeWithin(perNet, 1, PER_NET_MAX)) return null;
-        const rule: Rule = { v: 1, when, windowSec, perNet, password: x.password };
+        const base: Rule = { v: 1, when, windowSec, perNet, password: x.password };
         // No board is no field at all, so that such a rule is the same text, byte for byte, as before boards were. A
         // screen's state may hold the field with no value for "not chosen" (JSON cannot): that is no board too.
         // Its own field only, like every other: one from a prototype is not the rule's.
         const board = Object.prototype.hasOwnProperty.call(x, 'board') ? x.board : undefined;
-        if (board === undefined) return rule;
         // A kind from a newer page is refused, never read as "none": the giver would believe it shown and it is not.
-        return board === 'given' || board === 'all' ? { ...rule, board } : null;
+        if (board !== undefined && board !== 'given' && board !== 'all') return null;
+        const rule: Rule = board === undefined ? base : { ...base, board };
+        // The same for the hold: the usual length is no field (a screen's state may hold it with no value), and it
+        // comes after the board, so that every rule written before there was a choice keeps its text. A length that
+        // is not listed is refused, the usual one written out too: one rule would otherwise have two spellings.
+        const holdSec = Object.prototype.hasOwnProperty.call(x, 'holdSec') ? x.holdSec : undefined;
+        if (holdSec === undefined) return rule;
+        return isHoldStep(holdSec) ? { ...rule, holdSec } : null;
     } catch {
         return null;
     }

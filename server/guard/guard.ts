@@ -1,4 +1,4 @@
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, TXIDS_MAX, readRule, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, TXIDS_MAX, holdOf, readRule, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
 import { FLOOR_SATS } from '../../src/core/limits';
 import type { GuardDeps, Place, Timer, TxOutput } from './ports';
 import { BODY_MAX, HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, b64, fields, hex, isB64, isTxid, mac, proofHash, unb64, utf8 } from './wire';
@@ -51,6 +51,11 @@ export const FRESH_SEC = 20;
 export const LOOK_FRESH_SEC = 30;
 /** The most places one step asks the chain about at once, reached only when asks crowd one another. */
 export const BATCH_MAX = 16;
+/**
+ * The same for gifts that have a holder already. What is read of those is never shared between asks (`seek`), so each
+ * of a crowd would ask about the same places: two at a time serves the most people with the fewest questions.
+ */
+export const BATCH_HELD = 2;
 /** The most seats one window gathers. Those beyond wait with the others and are served first come afterwards. */
 export const ENTRANTS_MAX = 1000;
 /** Wrong proofs of one network within a minute, after which it is told 'busy'. */
@@ -132,6 +137,11 @@ export interface Look {
     readonly now: number;
     /** Only when the giver's rule has a board: the gifts it shows, by their number. Never there otherwise. */
     readonly board?: readonly BoardGift[];
+    /**
+     * Only when the giver chose another length than the usual one (HOLD_SEC): how long a handed gift is kept for its
+     * receiver, and a draw's winner has to come. A length of the rule and no moment: it says nothing of any gift.
+     */
+    readonly holdSec?: number;
 }
 
 /**
@@ -153,10 +163,13 @@ export interface BoardGift {
  * 'full' the window that is open holds as many as it can, and this seat is not in its draw (`until`: its end).
  * `gift` comes with every place of the link (the page must never send a gift to another gift of the same link),
  * and with `gone` when the guard reads that this seat's gift is no longer there. `held`: until when the gift is
- * kept for this seat alone (the moment it was first handed out and HOLD_SEC), told only to the seat it was first
- * handed to and only while the gift is not read as gone; a second holder, who was never promised it, is told none.
- * The moment may be past: the hold is then over.
- * `wait`: ask again at that moment; with `draw` when the seat was entered in the draw of the window that ends then.
+ * kept for this seat alone (the moment it was first handed out and the link's hold, `holdOf`), told only to the
+ * seat it was first handed to and only while the gift is not read as gone; a second holder, who was never promised
+ * it, is told none. The moment may be past: the hold is then over.
+ * `wait`: ask again at that moment; with `draw` when the seat was entered in the draw of the window that ends then;
+ * with `kept` when every gift is handed out and the moment is the first at which one of them, still there, is no
+ * longer kept for its receiver alone (always a moment after this answer; it promises nothing: the receiver may take
+ * the gift home before, and whoever asks first then is served). No gift is named, and no other moment.
  * `lost`: 'taken' the gift is gone and there is no other for this seat (nobody else was offered it: the seat itself
  * took it or the giver took it back; or the one other gift there is for it, or for this seat, was given); 'there' it
  * is not lost at all; 'unheld' this seat was never handed that gift.
@@ -166,7 +179,7 @@ export type Answer =
     | { readonly refused: Refused; readonly until?: number }
     | { readonly look: Look }
     | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number }
-    | { readonly wait: number; readonly draw?: true }
+    | { readonly wait: number; readonly draw?: true; readonly kept?: true }
     | { readonly none: true }
     | { readonly lost: 'taken' | 'there' | 'unheld' };
 
@@ -192,7 +205,7 @@ export interface Guard {
 /*
  * The record of one link, as JSON. The names are short because it is written whole on every hand-out.
  * Gift i is `sealed[i]`, `pkh[i]` and `st[i]`. A gift's state: `a` when it was first handed out; `h` the seats it
- * was handed to (one, or two once the first let HOLD_SEC pass; numbers into `seats`); `x` when it is read as gone
+ * was handed to (one, or two once the first let the link's hold pass; numbers into `seats`); `x` when it is read as gone
  * (taken off again when it is read as there); `y` when the place of a gift that was handed out was last read as
  * empty (such a reading is made again once it is GONE_AGAIN_SEC old); `s` when it was last read as there; `m` when a gift nobody was handed
  * was last read as not there; `c` when one of the giver's transactions pays it; `t` when those transactions say it
@@ -272,6 +285,8 @@ type Fact = 'funded' | 'empty' | 'unknown';
 interface Seen {
     readonly fact: Fact;
     readonly at: number;
+    /** The chain itself was asked for this reading while this call waited: it is not one remembered from before. */
+    readonly real?: true;
 }
 
 /** One reading of a record on its way to an answer: `dirty` once it must be written back, `kill` to end the link. */
@@ -547,11 +562,22 @@ function factNow(c: Ctx, q: Query, i: number): Fact | undefined {
  * about first, or why there is none. Free gifts first, in the link's own order (`orderOf`) from where the search
  * stands; `Rec.q` is a position in that order, not a gift's number (on a record from before links had an order the
  * two are the same). `keep` of them are promised to a draw's winners and are not for others. Only when no gift
- * is free, and only where `held` allows it, a gift that one seat was handed HOLD_SEC ago or longer and that is not
- * known gone, the longest held first: it then has two holders, and never a third. When this call has read as
- * many gifts as not there as it may, it is told that the gifts are not there, not to try again at once.
+ * is free, and only where `held` allows it, a gift that one seat was handed the link's hold ago or longer and that
+ * is not known gone, the longest held first: it then has two holders, and never a third. When this call has read as
+ * many free gifts as not there as it may, it is told that the gifts are not there, not to try again at once.
+ * Gifts with a holder are another matter: 'none' ends the link for a page, so while one of those is neither known gone
+ * nor asked about, the answer is 'busy'. That comes to an end: such a call read CHAIN_TRIES gifts as not there, each of
+ * which the record then holds as gone (or, nobody having been handed it, as not there for EMPTY_SEC), so the next call
+ * starts after them.
+ *
+ * A gift that has a holder is handed to a second seat only on what the chain says of its place in this very call
+ * (`Seen.real`): its holder may have taken it home a moment ago, and what was remembered would not say so. So such a
+ * gift is always asked about first (`real`), whatever is remembered of it.
+ *
+ * `kept`: no gift can be handed now, and every gift is in somebody's hands. The moment is when the first of those
+ * still kept for their receiver alone stops being so (`keptUntil`).
  */
-function seek(c: Ctx, q: Query, keep: number, held: boolean): number | { read: number[] } | 'none' | 'busy' | 'unfunded' {
+function seek(c: Ctx, q: Query, keep: number, held: boolean): number | { read: number[]; real?: true } | { kept: number } | 'none' | 'busy' | 'unfunded' {
     const { rec, now } = c;
     const n = rec.st.length;
     const free = freeOf(rec);
@@ -584,32 +610,72 @@ function seek(c: Ctx, q: Query, keep: number, held: boolean): number | { read: n
         if (rec.f === 0) return 'unfunded';
     }
     if (!held) return 'none';
+    const hold = holdOf(rec.rule);
     const old = rec.st
         // A gift called gone by an old reading of its place stands in the line too: it is read again, and is
         // chosen only if that reading says it is there after all. Not one the giver's transactions answer for:
         // those are read with every ask.
         .flatMap((s, g) =>
-            (!s.x || (!s.c && !within(now, s.y, GONE_AGAIN_SEC))) && s.h?.length === 1 && s.a! + HOLD_SEC <= now && rec.seats[s.h[0]!]![0] !== q.seat ? [g] : [],
+            (!s.x || (!s.c && !within(now, s.y, GONE_AGAIN_SEC))) && s.h?.length === 1 && s.a! + hold <= now && rec.seats[s.h[0]!]![0] !== q.seat ? [g] : [],
         )
         // Gifts handed out in the same second stand as they did when they were free: in the link's order. Those
         // called gone come after all the others, so that asking about them never holds up a gift that is there.
         .sort((x, y) => (rec.st[x]!.x ?? 0) - (rec.st[y]!.x ?? 0) || rec.st[x]!.a! - rec.st[y]!.a! || at(x) - at(y));
     for (const i of old) {
-        const f = fact(c, q, i);
+        // Only what the chain said of the place in this call: never a reading remembered, by the record or the guard.
+        const seen = q.known.get(i);
+        const f = seen?.real ? seen.fact : undefined;
         if (f === undefined) {
             need.push(i);
-            if (need.length >= q.batch) break;
+            if (need.length >= Math.min(q.batch, BATCH_HELD)) break;
         } else if (need.length > 0) {
             break;
         } else if (f === 'funded') {
             return i;
         } else if (f === 'unknown') {
+            if (!rec.st[i]!.x) return 'busy';
             // A gift called gone that could not be asked about stays gone, and nothing stands behind it but
-            // others of its kind: there is no gift for this seat, and the chain is not asked on and on.
-            return rec.st[i]!.x ? 'none' : 'busy';
+            // others of its kind: none of them is for this seat, and the chain is not asked about each in turn.
+            break;
         }
     }
-    return need.length > 0 && q.spent < CHAIN_TRIES ? { read: need } : 'none';
+    // The gifts whose hold is over come first, and are asked about before anything is said of a later moment.
+    if (need.length > 0 && q.spent < CHAIN_TRIES) return { read: need, real: true };
+    // One of them was not asked about, and this call may ask no more: it may well be there, so it is not said that
+    // there is none. Only for those not known gone: the others are read again now and then, and nobody waits for that.
+    if (need.some(i => !rec.st[i]!.x)) return 'busy';
+    return keptUntil(c, q, hold);
+}
+
+/**
+ * No gift can be handed to this seat now. When one is still kept for the seat it was handed to, the moment that
+ * ends is worth coming back at: the gift may be handed on then, if it was not taken home. The first such moment is
+ * answered, or 'none' when there is no gift to wait for.
+ *
+ * A gift counts only when it was handed to one seat and no second, that seat is not the one asking, the gift is not
+ * known gone, its hold ends after now (never at this very second or before: a moment named is always still to
+ * come, so an ask made at it finds the hold over and is not sent back to the same moment), and it is there. "There"
+ * is what `fact` says: a reading of this call, or one made for the link within FRESH_SEC. A gift nothing is known
+ * of is asked about first, one at a time and within what a call may read as not there (CHAIN_TRIES); one read as
+ * not there is passed over. When the chain could not be asked about one, or this call may ask no more, nothing is
+ * known: no moment is named, and "none", which a page shows as the end of the link, is not said either. The answer is
+ * 'busy', as it is for a gift whose hold is over: a page asks again after a short wait that grows.
+ *
+ * Only called once every gift whose hold is over has been dealt with (`seek`), so nothing read here is in the way
+ * of handing one of those.
+ */
+function keptUntil(c: Ctx, q: Query, hold: number): { read: number[] } | { kept: number } | 'none' | 'busy' {
+    const { rec, now } = c;
+    const line = rec.st
+        .flatMap((s, g) => (!s.x && s.h?.length === 1 && s.a !== undefined && s.a + hold > now && rec.seats[s.h[0]!]?.[0] !== q.seat ? [g] : []))
+        .sort((x, y) => rec.st[x]!.a! - rec.st[y]!.a! || x - y);
+    for (const i of line) {
+        const f = fact(c, q, i);
+        if (f === 'funded') return { kept: rec.st[i]!.a! + hold };
+        if (f === 'unknown') return 'busy';
+        if (f === undefined) return q.spent < CHAIN_TRIES ? { read: [i] } : 'busy';
+    }
+    return 'none';
 }
 
 /**
@@ -622,7 +688,8 @@ function giftAnswer(rec: Rec, i: number, gone: boolean, seat: string): Answer {
     if (gone) return { gift, places: rec.pkh, gone: true };
     const st = rec.st[i]!;
     const first = st.a !== undefined && st.h !== undefined && rec.seats[st.h[0]!]?.[0] === seat;
-    return first ? { gift, places: rec.pkh, held: st.a! + HOLD_SEC } : { gift, places: rec.pkh };
+    // Never a moment after the link itself is forgotten.
+    return first ? { gift, places: rec.pkh, held: Math.min(st.a! + holdOf(rec.rule), endsAt(rec)) } : { gift, places: rec.pkh };
 }
 
 /**
@@ -657,7 +724,8 @@ function give(c: Ctx, i: number, seat: string, tag: string, counted: boolean): A
  * in `grant`) and `Entries.all` gives the seats by their ranks, so closing a window costs no hash and no sorting
  * however many waited. A seat is counted once, the first time it comes in the list, and a line that is no entry is
  * passed over. A promise is no gift yet: the winner is handed one, known to be there at that
- * moment, when it asks again. A promise not called for within HOLD_SEC lapses, and then still counts against its
+ * moment, when it asks again. A promise not called for within the link's hold (`holdOf`: the same length a handed
+ * gift is kept for) lapses, and then still counts against its
  * network until the window of the next release has closed, so that a network's share holds from one round to the
  * next.
  */
@@ -668,7 +736,7 @@ function settle(c: Ctx, list: readonly (readonly [string, string])[]): void {
     // A record written before windows were marked as opened is marked here: this window is never opened again.
     if (!(rec.rw !== undefined && rec.rw >= rel.t)) rec.rw = rel.t;
     c.dirty = true;
-    const until = rel.t + rec.rule.windowSec + HOLD_SEC;
+    const until = rel.t + rec.rule.windowSec + holdOf(rec.rule);
     if (now >= until) return;
     const line: Slot[] = [];
     const seen = new Set<string>();
@@ -697,7 +765,8 @@ function settle(c: Ctx, list: readonly (readonly [string, string])[]): void {
     (rec.wins ??= []).push({ u: until, d: debt, s: won });
 }
 
-const word = (r: { read: number[] } | 'none' | 'busy' | 'unfunded'): Step => (typeof r !== 'string' ? r : { answer: r === 'none' ? NONE : { refused: r } });
+const word = (r: { read: number[]; real?: true } | { kept: number } | 'none' | 'busy' | 'unfunded'): Step =>
+    typeof r === 'string' ? { answer: r === 'none' ? NONE : { refused: r } } : 'kept' in r ? { answer: { wait: r.kept, kept: true } } : r;
 
 /**
  * A seat that wants a gift it does not have: by the rule's time, its window, its network's share, and what is
@@ -1041,7 +1110,7 @@ export function makeGuard(deps: GuardDeps): Guard {
             if (there.size >= 10_000) there.clear();
             there.set(key, now);
         } else there.delete(key);
-        return { fact, at: now };
+        return { fact, at: now, real: true };
     };
     const outputsOf = (txid: string): Promise<{ pkh: string | null; spent: boolean }[] | null> =>
         shared(`t:${txid}`, async () => {
@@ -1246,6 +1315,7 @@ export function makeGuard(deps: GuardDeps): Guard {
         // given without a proof of the password, as the counts are: a place is no secret of the link (it is on
         // the chain), and a password is judged in one place only, the ask, where every try is counted.
         const board = boardOf(rec);
+        const hold = holdOf(rec.rule);
         return {
             look: {
                 when: w,
@@ -1261,6 +1331,8 @@ export function makeGuard(deps: GuardDeps): Guard {
                 next: windowEnd ?? (w.kind !== 'now' && now < w.t ? w.t : nextRound(w, rec.sealed.length, now)),
                 now,
                 ...(board !== undefined ? { board } : {}),
+                // Left out for the usual length, as the rule leaves it out: such a look is what it always was.
+                ...(hold !== HOLD_SEC ? { holdSec: hold } : {}),
             },
         };
     }

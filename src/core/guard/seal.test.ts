@@ -355,6 +355,17 @@ describe('one password, said three times: the seal, the rule, the posted link', 
         }
     });
 
+    it('the rule carries what else the giver chose: what receivers see, and how long a gift is kept', async () => {
+        for (const holdSec of [60, 180, 1800] as const) {
+            const g = await makeGuarded(K, M, undefined, keys, { ...choice, board: 'given', holdSec });
+            expect(g.rule).toEqual({ v: 1, ...choice, password: false, board: 'given', holdSec });
+            expect(await guardedAgrees(K, M, undefined, g)).toBe(true);
+        }
+        expect((await makeGuarded(K, M, undefined, keys, { ...choice, holdSec: undefined })).rule).toEqual({ v: 1, ...choice, password: false });
+        // The usual length is said by leaving it out.
+        await expect(makeGuarded(K, M, undefined, keys, { ...choice, holdSec: 900 as 60 })).rejects.toThrow('Invalid rule');
+    });
+
     it('refuses, before anything is sealed, a choice that is no rule and everything sealGifts refuses', async () => {
         await expect(makeGuarded(K, M, undefined, keys, { ...choice, perNet: 0 })).rejects.toThrow('Invalid rule');
         await expect(makeGuarded(K, M, undefined, keys, { ...choice, perNet: 101 })).rejects.toThrow('Invalid rule');

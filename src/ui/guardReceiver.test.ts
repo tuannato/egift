@@ -71,7 +71,28 @@ const title = (): string => $('.state-title')?.textContent ?? '';
 const dim = (): boolean => $('.plate')?.classList.contains('plate--dim') === true;
 const bar = (): string => {
     const el = $('.sbar');
-    return el === null || el.hidden ? '' : (el.querySelector('.sbar-words')?.textContent ?? '');
+    return el === null || el.hidden || el.querySelector<HTMLElement>('.sbar-zone')!.hidden ? '' : (el.querySelector('.sbar-words')?.textContent ?? '');
+};
+/** The button that opens the list of the gifts, where there is one to press. */
+const details = (): HTMLButtonElement | null => {
+    const el = $<HTMLButtonElement>('.sbar-more');
+    return el === null || el.closest('[hidden]') !== null ? null : el;
+};
+/** The card it opens: how many gifts it lists, or null when it is not open. */
+const card = (): number | null => {
+    const el = document.querySelectorAll('.sbl');
+    expect(el.length).toBeLessThan(2);
+    return el.length === 0 ? null : el[0]!.querySelectorAll('.sbl-row').length;
+};
+/** The gifts in two figures, where a screen shows them so. */
+const strip = (): string => {
+    const el = $('.guard-wait-strip');
+    return el === null || el.closest('[hidden]') !== null ? '' : [...$('.guard-wait-said')!.children].map(x => x.textContent).join(', ');
+};
+/** A guard's answer to every ask, and what its look says besides what it would. */
+const says = (w: World, ask: (now: number) => unknown, look: Record<string, unknown> | ((n: number) => Record<string, unknown>) = {}): void => {
+    let n = 0;
+    w.tamper((op, a) => (op === 'ask' ? ask(Math.floor(Date.now() / 1000)) : { look: { ...(a.look as object), ...(typeof look === 'function' ? look(++n) : look) } }));
 };
 async function until(fn: () => boolean, ms = 15_000): Promise<void> {
     const end = Date.now() + ms;
@@ -114,7 +135,7 @@ interface World {
 const SATS = (i: number): bigint => BigInt(100_000 + i * 1000);
 
 /** A guarded link left with the guard as its giver's page leaves it, its gifts paid for (unless `fund` says which, or none). */
-async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNet?: number; password?: string; board?: Board; fund?: readonly number[]; told?: boolean; known?: boolean; at?: number } = {}): Promise<World> {
+async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNet?: number; password?: string; board?: Board; holdSec?: 60 | 180 | 1800; fund?: readonly number[]; told?: boolean; known?: boolean; at?: number } = {}): Promise<World> {
     const chain = createDemoChain();
     const guard = fakeGuard(chain);
     const clock = (sec: number): void => {
@@ -126,7 +147,7 @@ async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNe
     const n = o.n ?? 3;
     const keys = Array.from({ length: n }, (_, i) => deriveKey(m, i));
     const places = keys.map(key => plainPlace(key).address);
-    const g = await makeGuarded(k, m, o.password, keys, { when: o.when ?? { kind: 'now' }, windowSec: o.windowSec ?? 0, perNet: o.perNet ?? 3, board: o.board });
+    const g = await makeGuarded(k, m, o.password, keys, { when: o.when ?? { kind: 'now' }, windowSec: o.windowSec ?? 0, perNet: o.perNet ?? 3, board: o.board, holdSec: o.holdSec });
     const lid = b64urlEncode(g.body.lid);
     if (o.known !== false) expect(await guard.send('new', JSON.stringify({ ...newToWire(g.body), rule: g.rule }))).toEqual({ ok: true });
     const fund = (i: number): void => chain.fund(places[i]!, SATS(i), { txid: 'ab'.repeat(32), outIdx: i });
@@ -198,6 +219,29 @@ function at(sec: number): string {
     if (d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate()) return fmtClock(sec);
     return `${fmtClock(sec)}, ${new Intl.DateTimeFormat(localeOf(getLang()), { day: 'numeric', month: 'long' }).format(d)}`;
 }
+/** A time as it runs, in seconds; null for anything else. */
+const secs = (said: string | null | undefined): number | null => {
+    const m = /^(\d\d):(\d\d)$/.exec(said ?? '');
+    return m === null ? null : Number(m[1]) * 60 + Number(m[2]);
+};
+/** The seconds the small print of the open gift names as a time that runs, or null when it is not that sentence. */
+function runningLine(said: string | null | undefined): number | null {
+    const [before, after] = t('gd.held.note.run').split('{left}') as [string, string];
+    if (said === null || said === undefined || !said.startsWith(before) || !said.endsWith(after)) return null;
+    return secs(said.slice(before.length, said.length - after.length));
+}
+/** The seconds left that the closed gift's box shows beside "kept for you", or null when it shows none. */
+function runningBox(): number | null {
+    const figure = $('.invite [role="timer"]');
+    const box = figure?.parentElement;
+    if (!figure || !box || box.closest('[hidden]') !== null) return null;
+    expect(box.textContent).toBe(t('gd.held.run.label') + figure.textContent);
+    // The sentence under it says what to do before then.
+    expect(lead()).toBe(t('gd.held.run'));
+    return secs(figure.textContent);
+}
+/** The line above the slide of a gift still closed. */
+const lead = (): string => $('.invite .lead')?.textContent ?? '';
 const asksLost = (w: World): Record<string, unknown>[] => w.sent('ask').filter(b => 'lost' in b);
 const newer = (): boolean => app!.root.querySelector('h1')?.textContent === t('pkg.newer.title');
 /** Take the open gift home to an address, and wait until the chain says it left. Which address. */
@@ -226,10 +270,10 @@ describe('a guarded link that hands out at once', () => {
         expect(w.guard.calls.map(c => c.op)).toEqual(['look', 'ask']);
         expect(Object.keys(w.sent('look')[0]!)).toEqual(['lid']);
         expect(Object.keys(w.sent('ask')[0]!).sort()).toEqual(['kProof', 'lid', 'seat']);
-        // The gift is kept for this person until a quarter of an hour from now, and says so above its slide.
-        const held = Math.floor(Date.now() / 1000) + HOLD_SEC;
-        const lead = $('.invite .many-head .lead')!.textContent!;
-        expect([fmtClock(held - 1), fmtClock(held), fmtClock(held + 1)].map(time => t('gd.held', { time }))).toContain(lead);
+        // The gift is kept for this person for a quarter of an hour from now, and says so above its slide.
+        const left = runningBox()!;
+        expect(left).toBeGreaterThan(HOLD_SEC - 30);
+        expect(left).toBeLessThanOrEqual(HOLD_SEC);
         // The first screen of the link this person sees: who hands the gift out, and what that server sees.
         expect([...main().querySelectorAll('.below .note')].map(x => x.textContent)).toContain(t('gd.server'));
         expect(text()).not.toContain(t('gd.again'));
@@ -240,9 +284,10 @@ describe('a guarded link that hands out at once', () => {
         // Home: the take panel says the deadline once more; the money leaves the gift's own place and no other.
         buttonByText(main(), t('pkg.take')).click();
         await flush();
-        // The whole line, with the same moment the line above the slide named.
-        const time = [fmtClock(held - 1), fmtClock(held), fmtClock(held + 1)].find(x => t('gd.held', { time: x }) === lead)!;
-        expect([...main().querySelectorAll('.fine .note')].map(x => x.textContent)).toContain(t('gd.held.note', { time }));
+        // The whole line, with what is left of the same time.
+        const still = [...main().querySelectorAll('.fine .note')].map(x => runningLine(x.textContent)).find(x => x !== null)!;
+        expect(still).toBeGreaterThan(HOLD_SEC - 60);
+        expect(still).toBeLessThanOrEqual(left);
         // A guarded gift has no link of its own: nothing offers to show "this link" as a QR.
         expect([...main().querySelectorAll('button')].some(x => x.textContent?.trim() === t('pkg.qr'))).toBe(false);
         const to = plainGift(newSecret()).address;
@@ -306,7 +351,7 @@ describe('a guarded link that hands out at once', () => {
         await until(invited);
         const asks = w.sent('ask').length;
         setLang('vi');
-        await until(() => $('.invite .lead')?.textContent?.startsWith(tables_forTest().vi['gd.held'].split('{time}')[0]!) === true);
+        await until(() => $('.invite .lead')?.textContent === tables_forTest().vi['gd.held.run']);
         await flush(20);
         expect(w.sent('ask').length).toBe(asks);
         setLang('en');
@@ -402,7 +447,7 @@ describe('a draw', () => {
         expect($('.timed-count')!.textContent).toMatch(/^00:(2\d|3[01])$/);
         expect($('.timed-certain')!.textContent).toBe(t('gd.draw.in'));
         expect($('.timed-around')!.textContent).toBe(t('gd.draw.same', { len: fmtDraw(30) }));
-        // No count of the gifts while the draw is on, and nothing of who else is in it.
+        // No count of gifts the guard does not know to be paid for, and nothing of who else is in the draw.
         expect(bar()).toBe('');
         expect(text()).toContain(t('pkg.empty.scam'));
         neverSaid();
@@ -413,7 +458,7 @@ describe('a draw', () => {
         await until(invited);
     }, 40_000);
 
-    it('a draw that holds all it can: the seat is told so and when the page asks again, with no bar', async () => {
+    it('a draw that holds all it can: the seat is told so and when the page asks again; no count of gifts not known to be paid for', async () => {
         const w = await world({ when: { kind: 'at', t: T }, windowSec: 30, at: T + 1 });
         w.guard.before = op => {
             w.guard.force = op === 'ask' ? { refused: 'full', until: T + 30 } : null;
@@ -439,7 +484,8 @@ describe('rounds', () => {
         expect($('.timed-label')!.textContent).toBe(t('gd.turn.label'));
         expect($('.timed-count')!.textContent).toMatch(/^00:0[0-3]$/);
         expect($('.timed-certain')!.textContent).toBe(t('gd.turn.taken'));
-        expect($('.timed-around')!.textContent).toBe(t('gd.turn.next', { min: 15 }));
+        // No draw here: what comes next is a round, and no winner's time is spoken of.
+        expect($('.timed-around')!.textContent).toBe(t('gd.turn.next.round'));
         expect(bar()).toBe(t('pkg.bar.left.about', { k: 3, n: 3 }));
         expect(dim()).toBe(false);
         neverSaid();
@@ -607,14 +653,24 @@ describe('what cannot be handed out', () => {
         await until(invited);
     }, 30_000);
 
-    it('every gift handed out: said once, without the bar that would say it twice', async () => {
+    it('every gift handed out and taken home: said once, without the bar where the giver lets nothing be seen', async () => {
         const w = await world({ n: 2 });
         expect((await w.other(1, 'net-a')).gift).toBeDefined();
         expect((await w.other(2, 'net-b')).gift).toBeDefined();
+        for (const p of w.places) w.chain.steal(p);
+        // What the guard read of them a moment ago no longer stands.
+        w.clock(Math.floor(Date.now() / 1000) + 60);
         open(w);
         await until(() => title() === t('pkg.many.none.short'));
         expect($('.state-next')!.textContent).toBe(t('gd.none.body'));
-        expect($('.sbar')).toBeNull();
+        // The look the page made first counted two, so it made another after the guard's answer.
+        await until(() => w.guard.calls.filter(c => c.op === 'look').length === 2);
+        await new Promise(r => setTimeout(r, 50));
+        // The title says it: a bar with no list to open would only say it again.
+        expect(bar()).toBe('');
+        expect($('.sbar')!.hidden).toBe(true);
+        expect(details()).toBeNull();
+        expect(strip()).toBe('');
         expect(dim()).toBe(true);
         expect(buttonByText(main(), t('take.check'))).not.toBeNull();
         expect(text()).toContain(t('pkg.empty.scam'));
@@ -629,7 +685,7 @@ describe('what cannot be handed out', () => {
 });
 
 describe('what receivers see of the gifts', () => {
-    /** The rows of the bar's list on the screen of a network that has had its share: the one screen here that keeps its bar. */
+    /** The rows of the bar's list on the screen of a network that has had its share. */
     async function rowsAt(board: Board | undefined): Promise<string[]> {
         const w = await world({ perNet: 1, board });
         expect((await w.other(1, w.guard.net)).gift).toBeDefined();
@@ -672,8 +728,8 @@ describe('a gift that went to somebody else', () => {
         w.clock(Math.floor(Date.now() / 1000) + HOLD_SEC + 120);
         open(w);
         await until(invited);
-        // Nobody promised this gift to the newcomer: no time is named.
-        expect($('.invite .lead')!.textContent).toBe(t('gd.held.over'));
+        // Nobody promised this gift to the newcomer: no time is named, and it is said that somebody else has it too.
+        expect(lead()).toBe(t('gd.held.second'));
         const mine = await reveal(w);
         expect(mine).toBeLessThan(2);
         // The third gift is paid for, and the first holder takes the gift on screen.
@@ -682,7 +738,9 @@ describe('a gift that went to somebody else', () => {
         w.chain.steal(w.places[mine]!);
         await until(() => w.sent('ask').some(b => b.lost === mine), 30_000);
         // The guard made this race, and has one gift nobody was handed: that one comes on screen, closed.
-        await until(() => invited() && $('.invite .lead')?.textContent !== t('gd.held.over'), 30_000);
+        await until(() => invited() && lead() !== t('gd.held.second'), 30_000);
+        // It is the first to be handed that one: kept for it, from now.
+        expect(runningBox()).not.toBeNull();
         // One line says why another gift is there; the server is not introduced a second time.
         const notes = [...main().querySelectorAll('.below .note')].map(x => x.textContent);
         expect(notes).toContain(t('gd.again'));
@@ -779,6 +837,522 @@ describe('"lost" is said only of a gift that went to somebody else', () => {
         expect(asksLost(w).length).toBe(1);
         // Nobody else was offered this gift: the guard has no other for it, and the screen stays.
         expect(invited()).toBe(false);
+    }, 60_000);
+});
+
+describe('the count of the gifts and the list of them, on the screens that wait and the one that has none', () => {
+    const none = (): boolean => title() === t('pkg.many.none.short');
+    const kept = (): boolean => title() === t('gd.kept.title');
+    const count = (): number => secs($('.below [role="timer"]')?.textContent) ?? -1;
+    /** Presses the button, and waits until the places of the list were read. */
+    async function openCard(): Promise<void> {
+        await flush(30);
+        details()!.click();
+        await until(() => card() !== null);
+    }
+    const isAfter = (a: Element, x: Element): boolean => (x.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+    for (const [name, ask, at] of [
+        ['a draw', { wait: T + 26, draw: true }, 'gd.draw.title'],
+        ['a draw that is full', { refused: 'full', until: T + 26 }, 'gd.turn.title'],
+    ] as const) {
+        it(`${name}: the count where the gifts are known to be paid for, under the time and above the warning; the list where there is one`, async () => {
+            for (const exact of [true, false]) {
+                for (const board of ['all', undefined] as const) {
+                    const w = await world({ board, when: { kind: 'at', t: T }, windowSec: 30, at: T + 1 });
+                    says(w, () => ask, { exact });
+                    open(w);
+                    await until(() => title() === t(at));
+                    const on = `${exact} ${board}`;
+                    expect(bar(), on).toBe(exact ? t('pkg.many.left.short', { k: 3, n: 3 }) : '');
+                    expect(details() !== null, on).toBe(board !== undefined);
+                    expect($('.sbar')!.closest('[hidden]') === null, on).toBe(exact || board !== undefined);
+                    expect(isAfter($('.sbar')!, $('.timed')!) && isAfter($('.scam')!, $('.sbar')!)).toBe(true);
+                    if (board !== undefined) {
+                        await openCard();
+                        expect(card(), on).toBe(3);
+                        const was = count();
+                        await until(() => count() < was);
+                        expect(card(), on).toBe(3);
+                    }
+                    app!.stop();
+                    app = null;
+                    expect(card(), on).toBeNull();
+                    document.body.replaceChildren();
+                    forgetGuarded();
+                }
+            }
+        }, 60_000);
+    }
+
+    it('a draw: gifts that become known as paid for are counted then, and the list that is open stays open', async () => {
+        const w = await world({ board: 'all', when: { kind: 'at', t: T }, windowSec: 30, at: T + 1 });
+        says(w, () => ({ wait: T + 26, draw: true }), n => ({ exact: n > 1 }));
+        open(w);
+        await until(() => title() === t('gd.draw.title'));
+        await openCard();
+        expect(bar()).toBe('');
+        show('hidden');
+        show('visible');
+        await until(() => bar() === t('pkg.many.left.short', { k: 3, n: 3 }));
+        expect(card()).toBe(3);
+    }, 30_000);
+
+    it('every gift is held: the list\'s button at the end of the numbers, or by itself; nothing where the giver lets nothing be seen', async () => {
+        for (const exact of [true, false]) {
+            for (const board of ['all', undefined] as const) {
+                const w = await world({ n: 5, board });
+                says(w, now => ({ wait: now + 300, kept: true }), { exact, left: 2, free: 0 });
+                open(w);
+                await until(kept);
+                const on = `${exact} ${board}`;
+                expect(bar(), on).toBe('');
+                expect(strip(), on).toBe(exact ? `${t('gd.kept.taken', { n: 3 })}, ${t('gd.kept.held', { n: 2 })}` : '');
+                expect(details() !== null, on).toBe(board !== undefined);
+                // What the bar says to one who listens is not said beside the numbers.
+                expect($('.sbar-say')!.textContent).toBe('');
+                if (board !== undefined) expect(details()!.closest('.guard-wait-foot')!.firstElementChild === $('.guard-wait-said'), on).toBe(exact);
+                app!.stop();
+                app = null;
+                document.body.replaceChildren();
+                forgetGuarded();
+            }
+        }
+    }, 60_000);
+
+    it('every gift is held: the card is the one the bar opens, stays open while the time runs, a look comes and the page is told to wait once more, and leaves nothing behind when a gift comes', async () => {
+        const w = await world({ n: 5, board: 'all', told: true });
+        let gift = false;
+        let more = 0;
+        w.tamper((op, a) => {
+            if (op === 'ask') return gift ? a : { wait: Math.floor(Date.now() / 1000) + 300 + 60 * more, kept: true };
+            return { look: { ...(a.look as object), left: 4 - more, free: 0 } };
+        });
+        open(w);
+        await until(kept);
+        const button = details()!;
+        expect(button.getAttribute('aria-expanded')).toBe('false');
+        // Nothing of the receivers is fetched or read before they are chosen.
+        expect(document.querySelector('.sbl')).toBeNull();
+        await openCard();
+        expect(button.getAttribute('aria-expanded')).toBe('true');
+        expect(button.getAttribute('aria-controls')).toBe(document.querySelector('.sbl')!.id);
+        expect([...document.querySelectorAll('.sbl [role="tab"]')].map(x => x.textContent)).toEqual([t('board.col.gifts'), t('rboard.entry')]);
+        expect(card()).toBe(5);
+        const was = count();
+        await until(() => count() < was);
+        expect(card()).toBe(5);
+        // A look that counts one less, and a later moment to wait for.
+        more = 1;
+        show('hidden');
+        show('visible');
+        await until(() => strip() === `${t('gd.kept.taken', { n: 2 })}, ${t('gd.kept.held', { n: 3 })}` && count() > 300);
+        expect(card()).toBe(5);
+        expect(details()).toBe(button);
+        expect(button.getAttribute('aria-expanded')).toBe('true');
+        gift = true;
+        show('hidden');
+        show('visible');
+        await until(invited);
+        expect(card()).toBeNull();
+        expect(button.isConnected).toBe(false);
+        expect(button.getAttribute('aria-expanded')).toBe('false');
+        await new Promise(r => setTimeout(r, 1500));
+        expect(card()).toBeNull();
+    }, 40_000);
+
+    it('the card closes by Escape and by a press elsewhere, and the button has the focus back', async () => {
+        const w = await world({ n: 5, board: 'all' });
+        says(w, now => ({ wait: now + 300, kept: true }), { exact: true, left: 2, free: 0 });
+        open(w);
+        await until(kept);
+        await openCard();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        expect(card()).toBeNull();
+        expect(document.activeElement).toBe(details());
+        await openCard();
+        $('.state-title')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        expect(card()).toBeNull();
+    }, 30_000);
+
+    it('none, and none left: the bar says so, its list opens on who took them, and the guard is looked at once', async () => {
+        const w = await world({ n: 2, board: 'all' });
+        says(w, () => ({ none: true }), { left: 0, free: 0 });
+        open(w);
+        await until(none);
+        await until(() => bar() === t('pkg.many.none.short') && details() !== null);
+        expect(strip()).toBe('');
+        await openCard();
+        expect(document.querySelector('.sbl [role="tab"][aria-selected="true"]')!.textContent).toContain(t('rboard.entry'));
+        await flush(30);
+        expect(w.sent('look').length).toBe(1);
+        // Checked again, the screen goes and the card with it.
+        buttonByText(main(), t('take.check')).click();
+        expect(card()).toBeNull();
+    }, 30_000);
+
+    it('none, and some still with their holders: the two numbers, never a count of gifts left; only from a look made after the answer', async () => {
+        const held = `${t('gd.kept.taken', { n: 3 })}, ${t('gd.kept.held', { n: 2 })}`;
+        for (const [exact, board, free, want] of [
+            [true, 'all', 0, held],
+            [true, undefined, 0, held],
+            [false, 'all', 0, ''],
+            [false, undefined, 0, ''],
+            // A count that goes against the guard's own answer is not shown.
+            [true, 'all', 1, ''],
+        ] as const) {
+            const w = await world({ n: 5, board });
+            let go = (): void => {};
+            const gate = new Promise<void>(r => (go = r));
+            let n = 0;
+            w.tamper((op, a) => {
+                if (op === 'ask') return { none: true };
+                // The first look is from before the answer and counts one more.
+                const look = { look: { ...(a.look as object), exact, left: ++n === 1 ? 3 : 2, free } };
+                return n === 1 ? look : gate.then(() => look);
+            });
+            open(w);
+            await until(none);
+            await until(() => w.sent('look').length === 2);
+            const on = `${exact} ${board} ${free}`;
+            expect([bar(), strip()], on).toEqual(['', '']);
+            go();
+            await flush(30);
+            expect([bar(), strip()], on).toEqual(['', want]);
+            expect(details() !== null, on).toBe(board !== undefined);
+            expect([w.sent('look').length, w.sent('ask').length], on).toEqual([2, 1]);
+            app!.stop();
+            app = null;
+            document.body.replaceChildren();
+            forgetGuarded();
+        }
+    }, 60_000);
+
+    it('none, after gifts that were counted are gone: the look that follows says so, and no number of the old one is shown', async () => {
+        const w = await world({ n: 5, board: 'all' });
+        const seen: string[] = [];
+        says(w, () => ({ none: true }), n => ({ exact: true, free: 0, left: n === 1 ? 2 : 0 }));
+        open(w);
+        await until(() => {
+            if (none()) seen.push(strip());
+            return bar() === t('pkg.many.none.short');
+        });
+        expect(seen.every(s => s === '')).toBe(true);
+        expect(details()).not.toBeNull();
+    }, 30_000);
+
+    it('none, and the guard cannot be looked at: the list alone, and no number', async () => {
+        const w = await world({ n: 5, board: 'all' });
+        let n = 0;
+        w.tamper((op, a) => (op === 'ask' ? { none: true } : ++n === 1 ? { look: { ...(a.look as object), exact: true, left: 2, free: 0 } } : { error: 'busy' }));
+        open(w);
+        await until(() => none() && n > 1);
+        await flush(30);
+        expect([bar(), strip()]).toEqual(['', '']);
+        expect(details()).not.toBeNull();
+    }, 30_000);
+});
+
+describe('every gift is handed out and some are still kept for others', () => {
+    /** Two gifts, both in other hands: handed out `ago` seconds before this page is opened. */
+    async function taken(o: Parameters<typeof world>[0], ago: number): Promise<{ w: World; t0: number }> {
+        const w = await world({ n: 2, ...o });
+        const t0 = Math.floor(Date.now() / 1000);
+        w.clock(t0);
+        for (const s of [1, 2]) expect((await w.other(s, `net-${s}`, o?.password)).gift).toBeDefined();
+        w.clock(t0 + ago);
+        return { w, t0 };
+    }
+    const count = (): number => {
+        return secs($('.below [role="timer"]')?.textContent) ?? -1;
+    };
+    /** The gifts as the strip shows them, one letter for each part (t: taken home, h: held), and the words under it; null when it is not there. */
+    const counts = (): { strip: string; said: string[] } | null => {
+        const strip = $('.guard-wait-strip');
+        if (strip === null || strip.closest('[hidden]') !== null) return null;
+        expect(strip.getAttribute('aria-hidden')).toBe('true');
+        return { strip: [...strip.children].map(x => (x.classList.contains('guard-wait-part--held') ? 'h' : 't')).join(''), said: [...$('.guard-wait-said')!.children].map(x => x.textContent!) };
+    };
+    /** How much of the hold the bar shows as left, in hundredths; null when the bar is not there. */
+    const part = (): number | null => {
+        const el = $('.guard-wait-bar');
+        if (el === null || el.closest('[hidden]') !== null) return null;
+        return parseFloat((el.firstElementChild as HTMLElement).style.width);
+    };
+    const waiting = (): boolean => title() === t('gd.kept.title');
+
+    it('counts down to when the first is kept no longer, says it may be handed on and not that it will, and asks then by itself', async () => {
+        setGuardJitterForTests(0, 0);
+        const { w } = await taken({ holdSec: 60 }, 56);
+        open(w);
+        await until(waiting);
+        expect(count()).toBeGreaterThan(0);
+        expect(count()).toBeLessThanOrEqual(5);
+        for (const key of ['gd.kept.label', 'gd.kept.may', 'gd.kept.note'] as const) expect(text()).toContain(t(key));
+        // The gifts are still there: nothing is dimmed. How many is not known for certain, so no number is said.
+        expect(bar()).toBe('');
+        expect(counts()).toBeNull();
+        expect(part()).toBeGreaterThan(0);
+        expect(part()).toBeLessThan(10);
+        expect(dim()).toBe(false);
+        expect(text()).toContain(t('pkg.empty.scam'));
+        expect(text()).not.toContain(t('gd.none.body'));
+        neverSaid();
+        expect(w.sent('ask').length).toBe(1);
+        await until(invited, 15_000);
+        expect(w.sent('ask').length).toBe(2);
+        // Somebody else was handed it before, and that is what is said: no time is promised.
+        expect(lead()).toBe(t('gd.held.second'));
+        expect(runningBox()).toBeNull();
+    }, 40_000);
+
+    it('where the gifts left are counted for certain: how many were taken home and how many are held, and no bar of the time beside it', async () => {
+        const { w } = await taken({ n: 4, told: true }, 10);
+        // The other two of the four: one taken home, one held.
+        for (const s of [3, 4]) expect((await w.other(s, `net-${s}`)).gift).toBeDefined();
+        w.chain.steal(w.places[0]!);
+        w.clock(Math.floor(Date.now() / 1000) + 120);
+        open(w);
+        await until(waiting);
+        await until(() => counts()?.strip === 'thhh');
+        expect(counts()!.said).toEqual([t('gd.kept.taken.one'), t('gd.kept.held', { n: 3 })]);
+        expect(part()).toBeNull();
+        // The time to the next ask stands as ever.
+        expect(count()).toBeGreaterThan(0);
+        // A look that comes later is followed.
+        w.chain.steal(w.places[1]!);
+        w.clock(Math.floor(Date.now() / 1000) + 180);
+        show('hidden');
+        show('visible');
+        await until(() => counts()?.strip === 'tthh');
+        expect(counts()!.said).toEqual([t('gd.kept.taken', { n: 2 }), t('gd.kept.held', { n: 2 })]);
+    }, 60_000);
+
+    it('the strip: a part for each gift up to twenty, two parts in proportion for more; what is none is left out; what does not fit is not shown', async () => {
+        const cases: [Record<string, unknown>, string | null, string[]][] = [
+            [{ count: 5, left: 5 }, 'hhhhh', [t('gd.kept.held', { n: 5 })]],
+            [{ count: 20, left: 1 }, 't'.repeat(19) + 'h', [t('gd.kept.taken', { n: 19 }), t('gd.kept.held.one')]],
+            [{ count: 21, left: 6 }, 'th', [t('gd.kept.taken', { n: 15 }), t('gd.kept.held', { n: 6 })]],
+            [{ count: 100, left: 100 }, 'h', [t('gd.kept.held', { n: 100 })]],
+            [{ count: 5, left: 2, exact: false }, null, []],
+            [{ count: 5, left: 0 }, null, []],
+            [{ count: 5, left: 6 }, null, []],
+            [{ count: 5, left: 2, free: 1 }, null, []],
+            [{ count: 5, left: 2, free: undefined }, 'ttthh', [t('gd.kept.taken', { n: 3 }), t('gd.kept.held', { n: 2 })]],
+        ];
+        for (const [said, strip, words] of cases) {
+            const w = await world();
+            w.tamper((op, a) => (op === 'ask' ? { wait: Math.floor(Date.now() / 1000) + 450, kept: true } : { look: { ...(a.look as object), exact: true, free: 0, ...said } }));
+            open(w);
+            await until(waiting);
+            const name = JSON.stringify(said);
+            expect(counts()?.strip ?? null, name).toBe(strip);
+            expect(counts()?.said ?? [], name).toEqual(words);
+            if (strip === null) expect(Math.round(part()! / 10), name).toBe(5);
+            else expect(part(), name).toBeNull();
+            if (said.count === 21) expect([...$('.guard-wait-strip')!.children].map(x => (x as HTMLElement).style.flexGrow)).toEqual(['15', '6']);
+            app!.stop();
+            app = null;
+            document.body.replaceChildren();
+            forgetGuarded();
+        }
+    }, 60_000);
+
+    it('a page told to wait once more looks again, once, and the strip follows; the first visit makes one look', async () => {
+        setGuardJitterForTests(0, 0);
+        const w = await world({ n: 5, told: true, holdSec: 60 });
+        const t0 = Math.floor(Date.now() / 1000);
+        w.clock(t0);
+        for (const s of [1, 2, 3, 4]) expect((await w.other(s, `net-${s}`)).gift).toBeDefined();
+        w.clock(t0 + 40);
+        const last = ((await w.other(5, 'net-5')).gift as { i: number }).i;
+        w.clock(t0 + 56);
+        open(w);
+        await until(waiting);
+        expect(counts()?.strip).toBe('hhhhh');
+        expect([w.sent('look').length, w.sent('ask').length]).toEqual([1, 1]);
+        // Four are taken home before their hold is over: the page asks then, and is told of the fifth.
+        w.places.forEach((p, i) => i !== last && w.chain.steal(p));
+        await until(() => w.sent('ask').length === 2, 15_000);
+        await until(() => counts()?.strip === 'tttth');
+        expect(counts()!.said).toEqual([t('gd.kept.taken', { n: 4 }), t('gd.kept.held.one')]);
+        expect(waiting()).toBe(true);
+        expect(count()).toBeGreaterThan(5);
+        await new Promise(r => setTimeout(r, 1500));
+        expect([w.sent('look').length, w.sent('ask').length]).toEqual([2, 2]);
+    }, 60_000);
+
+    it('the bar of the time is full at most, whatever the moment', async () => {
+        const w = await world();
+        w.tamper((op, a) => (op === 'ask' ? { wait: Math.floor(Date.now() / 1000) + 5000, kept: true } : a));
+        open(w);
+        await until(waiting);
+        expect(part()).toBe(100);
+    }, 30_000);
+
+    it('in Vietnamese in the words chosen for it, and in all thirteen languages', () => {
+        const vi = tables_forTest().vi!;
+        expect([vi['gd.kept.title'], vi['gd.kept.label'], vi['gd.kept.may'], vi['gd.kept.note'], vi['gd.held.second']]).toEqual([
+            'Các món còn lại đều đang có người giữ',
+            'Trang sẽ hỏi lại sau',
+            'Món nào tới lúc đó chưa được mang về có thể sẽ được trao cho bạn.',
+            'Người đang giữ vẫn có thể lấy trước. Hãy để trang này mở trên màn hình.',
+            'Món này đã được trao cho người khác trước bạn và họ chưa mang về. Ai mang về trước thì được.',
+        ]);
+        expect(Object.keys(tables_forTest()).length).toBe(13);
+    });
+
+    it('taken home before the moment: the page asks then, and says there is none', async () => {
+        setGuardJitterForTests(0, 0);
+        const { w } = await taken({ holdSec: 60 }, 56);
+        open(w);
+        await until(waiting);
+        for (const p of w.places) w.chain.steal(p);
+        await until(() => title() === t('pkg.many.none.short'), 15_000);
+        // That is the end of it: nothing more is asked.
+        const asks = w.sent('ask').length;
+        await new Promise(r => setTimeout(r, 1500));
+        expect(w.sent('ask').length).toBe(asks);
+    }, 40_000);
+
+    it('however near or past the moment, the page does not ask again sooner than the least time, and counts down to when it will', async () => {
+        for (const off of [1, 0, -100]) {
+            setGuardJitterForTests(0, 3000);
+            const w = await world();
+            w.tamper((op, a) => (op === 'ask' ? { wait: Math.floor(Date.now() / 1000) + off, kept: true } : a));
+            open(w);
+            await until(waiting);
+            const first = performance.now();
+            expect(count(), String(off)).toBeGreaterThanOrEqual(2);
+            await until(() => w.sent('ask').length === 2, 10_000);
+            expect(performance.now() - first, String(off)).toBeGreaterThan(2500);
+            app!.stop();
+            app = null;
+            document.body.replaceChildren();
+        }
+    }, 60_000);
+
+    it('that least time is ten seconds, and the wait by chance up to five where the others have two', async () => {
+        for (const [kept, most] of [[true, 5000], [false, 2000]] as const) {
+            forgetGuarded();
+            vi.spyOn(Math, 'random').mockReturnValue(1);
+            const w = await world();
+            w.tamper((op, a) => (op === 'ask' ? { wait: Math.floor(Date.now() / 1000) + (kept ? 1 : 10), ...(kept ? { kept: true } : {}) } : a));
+            const timers = vi.spyOn(globalThis, 'setTimeout');
+            open(w);
+            await until(() => title() !== '');
+            const waits = timers.mock.calls.map(c => c[1] as number).filter(ms => ms > 8000 && ms <= 10_000 + most);
+            expect(waits.some(ms => ms > 10_000 + most - 1600), `${kept}: ${waits.join()}`).toBe(true);
+            app!.stop();
+            app = null;
+            document.body.replaceChildren();
+            vi.restoreAllMocks();
+        }
+    }, 40_000);
+
+    it('back on the screen the page asks at once: a phone that slept through the moment is handed the gift', async () => {
+        const { w } = await taken({}, 10);
+        open(w);
+        await until(waiting);
+        show('hidden');
+        w.clock(Math.floor(Date.now() / 1000) + HOLD_SEC + 60);
+        await flush(20);
+        expect(w.sent('ask').length).toBe(1);
+        show('visible');
+        await until(invited);
+        expect(w.sent('ask').length).toBe(2);
+    }, 40_000);
+
+    it('a device that slept with the page in view is noticed too', async () => {
+        const { w } = await taken({}, 10);
+        open(w);
+        await until(waiting);
+        const real = Date.now.bind(Date);
+        vi.spyOn(Date, 'now').mockImplementation(() => real() + (HOLD_SEC + 60) * 1000);
+        await until(invited, 15_000);
+    }, 40_000);
+
+    it('with a password, the page asks again with the one typed and does not ask for it twice', async () => {
+        const { w } = await taken({ password: 'tet2027' }, 10);
+        open(w);
+        await until(() => title() === t('gd.pw.title'));
+        type($('#gd-pw') as HTMLInputElement, 'tet2027');
+        $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(waiting, 30_000);
+        expect($('#gd-pw')).toBeNull();
+        w.clock(Math.floor(Date.now() / 1000) + HOLD_SEC + 60);
+        show('hidden');
+        show('visible');
+        await until(invited, 30_000);
+        expect(w.sent('ask').every(b => typeof b.pwProof === 'string')).toBe(true);
+        expect(JSON.stringify(stored())).not.toContain('tet2027');
+    }, 90_000);
+
+    it('is told by the guard\'s word alone: at the link\'s own time too, and without the word the screen is the one it was', async () => {
+        const w = await world({ when: { kind: 'at', t: T }, at: T - 100 });
+        let word = true;
+        w.tamper((op, a) => (op === 'ask' && 'wait' in a ? { wait: a.wait, ...(word ? { kept: true } : {}) } : a));
+        open(w);
+        await until(waiting);
+        // A guard from before there was such a word: the wait for the link's time.
+        word = false;
+        show('hidden');
+        show('visible');
+        await until(() => title() === t('gd.wait.title', { time: at(T) }));
+    }, 40_000);
+
+    it('a guard that is busy when the page asks again leaves the screen as it is', async () => {
+        const { w } = await taken({}, 10);
+        open(w);
+        await until(waiting);
+        w.guard.before = op => {
+            w.guard.force = op === 'ask' ? { refused: 'busy' } : null;
+        };
+        show('hidden');
+        show('visible');
+        await until(() => w.sent('ask').length >= 2);
+        await flush(20);
+        expect(waiting()).toBe(true);
+    }, 40_000);
+});
+
+describe('how long the giver keeps a gift, as the page reads it', () => {
+    /** Rounds with a draw (or one set time with one), in which the gifts let out so far are a winner's who has not come; no round is left, unless `n` is more. */
+    async function turn(o: { holdSec?: 60 | 180 | 1800; n?: number; when?: RuleWhen }, change?: (look: Record<string, unknown>) => unknown): Promise<string> {
+        const w = await world({ n: 2, when: { kind: 'drip', t: T, k: 1, everySec: 60 }, windowSec: 30, at: T + 1, ...o });
+        await w.other(1, 'net-a');
+        if (o.when?.kind === 'at') await w.other(2, 'net-b');
+        else {
+            w.clock(T + 61);
+            await w.other(2, 'net-b');
+        }
+        w.clock(o.when?.kind === 'at' ? T + 32 : T + 92);
+        if (change) w.tamper((op, a) => (op === 'look' ? { look: change(a.look as Record<string, unknown>) } : a));
+        open(w);
+        await until(() => title() === t('gd.turn.title'));
+        const said = $('.timed-around')!.textContent!;
+        app!.stop();
+        app = null;
+        document.body.replaceChildren();
+        return said;
+    }
+
+    it('with a draw, the wait for a winner names the time a winner has', async () => {
+        expect(await turn({ n: 3 })).toBe(t('gd.turn.next', { len: '15 min' }));
+        expect(await turn({ n: 3, holdSec: 1800 })).toBe(t('gd.turn.next', { len: '30 min' }));
+    }, 40_000);
+
+    it('a round to come is named only where there is one', async () => {
+        // The last round has come, or there never was a second.
+        expect(await turn({})).toBe(t('gd.turn.next.win', { len: '15 min' }));
+        expect(await turn({ holdSec: 1800 })).toBe(t('gd.turn.next.win', { len: '30 min' }));
+        expect(await turn({ when: { kind: 'at', t: T }, holdSec: 180 })).toBe(t('gd.turn.next.win', { len: '3 min' }));
+    }, 40_000);
+
+    it('a length that cannot be right does not make the link unreadable', async () => {
+        for (const bad of [0, -60, 59, 1e9, 60.5, '60', null, {}]) expect(await turn({}, look => ({ ...look, holdSec: bad })), JSON.stringify(bad)).toBe(t('gd.turn.next.win', { len: '15 min' }));
+        // One this page does not offer yet is said as it is.
+        expect(await turn({}, look => ({ ...look, holdSec: 3600 }))).toBe(t('gd.turn.next.win', { len: '1 h' }));
     }, 60_000);
 });
 
@@ -960,33 +1534,107 @@ describe('the gift on screen', () => {
     }, 30_000);
 
     /** A gift handed out, and the page loaded again `left` seconds before its hold ends. */
-    async function nearEnd(left: number): Promise<{ w: World; held: number }> {
-        const w = await world();
+    async function nearEnd(left: number, holdSec?: 60 | 180 | 1800): Promise<World> {
+        const w = await world({ holdSec });
         const t0 = Math.floor(Date.now() / 1000);
         open(w);
         await until(invited);
-        w.clock(t0 + HOLD_SEC - left);
+        w.clock(t0 + (holdSec ?? HOLD_SEC) - left);
         reload(w);
         await until(invited);
-        return { w, held: t0 + HOLD_SEC };
+        return w;
     }
-    const heldLines = (held: number, key: 'gd.held' | 'gd.held.note'): string[] => [held - 1, held, held + 1].map(x => t(key, { time: fmtClock(x) }));
 
     it('the line above the slide flips at the end of the hold, by itself', async () => {
-        const { held } = await nearEnd(3);
-        const lead = (): string => $('.invite .lead')?.textContent ?? '';
-        expect(heldLines(held, 'gd.held')).toContain(lead());
+        await nearEnd(3);
+        expect(runningBox()).toBeLessThanOrEqual(4);
         await until(() => lead() === t('gd.held.over'), 10_000);
     }, 40_000);
 
+    it.each([60, 180] as const)('a gift kept for %i seconds: the time left runs, and then the line says it is over', async holdSec => {
+        await nearEnd(4, holdSec);
+        const from = runningBox()!;
+        expect(from).toBeGreaterThan(0);
+        expect(from).toBeLessThanOrEqual(5);
+        await until(() => (runningBox() ?? 99) < from, 5_000);
+        await until(() => lead() === t('gd.held.over'), 10_000);
+    }, 40_000);
+
+    it('a hold of a quarter of an hour runs from the first moment, and from fifteen minutes at the most, however long the look took to come', async () => {
+        const w = await world();
+        // The guard's clock is read as the look is made: by the time it is here, the page's copy is behind by so much.
+        w.tamper((op, a) => (op === 'look' ? new Promise(done => setTimeout(() => done(a), 2500)) : a));
+        open(w);
+        await until(invited);
+        const end = Date.now() + 3500;
+        const seen: (number | null)[] = [];
+        while (Date.now() < end) {
+            seen.push(runningBox());
+            await new Promise(r => setTimeout(r, 20));
+        }
+        expect(seen).not.toContain(null);
+        expect(Math.max(...(seen as number[]))).toBe(900);
+        expect(seen.at(-1)).toBeLessThanOrEqual(900);
+        await reveal(w);
+        const said = [...main().querySelectorAll('.fine .note')].map(x => runningLine(x.textContent)).find(x => x !== null);
+        expect(said).toBeGreaterThan(800);
+    }, 40_000);
+
+    it('a gift kept for half an hour: the hour and minute it ends at, and with a quarter of an hour left the time that runs', async () => {
+        const w = await world({ holdSec: 1800 });
+        const t0 = Math.floor(Date.now() / 1000);
+        open(w);
+        await until(invited);
+        expect([t0 - 1, t0, t0 + 1, t0 + 2, t0 + 3, t0 + 4, t0 + 5].map(x => t('gd.held', { time: at(x + 1800) }))).toContain(lead());
+        w.clock(t0 + 1800 - 903);
+        reload(w);
+        await until(() => runningBox() !== null, 20_000);
+        expect(runningBox()).toBeLessThanOrEqual(900);
+    }, 60_000);
+
+    it('the time that runs is not read out as it changes', async () => {
+        const w = await world();
+        open(w);
+        await until(invited);
+        expect(runningBox()).not.toBeNull();
+        expect($('.invite [role="timer"]')!.getAttribute('aria-live')).toBe('off');
+    }, 30_000);
+
+    it('a device that slept through the hold: the page looks at the guard afresh, and says the hold is over', async () => {
+        const w = await world({ holdSec: 180 });
+        open(w);
+        await until(invited);
+        expect(runningBox()).toBeGreaterThan(100);
+        const asks = w.sent('ask').length;
+        // Ten minutes pass on the device's clock while the page's own timer stands.
+        const real = Date.now.bind(Date);
+        vi.spyOn(Date, 'now').mockImplementation(() => real() + 600_000);
+        await until(() => lead() === t('gd.held.over'), 10_000);
+        // It was looked at, not asked for a gift.
+        expect(w.sent('ask').length).toBe(asks);
+    }, 30_000);
+
+    it('one who comes back to a gift of their own that is gone is not told that somebody else had it first', async () => {
+        const w = await world();
+        open(w);
+        await until(invited);
+        // The guard read the gift as gone and says so; the page itself reads it as still there, and shows it.
+        w.tamper((op, a) => (op === 'ask' && 'gift' in a ? { gift: a.gift, places: a.places, gone: true } : a));
+        reload(w);
+        await until(() => w.sent('ask').length >= 2);
+        await until(invited);
+        expect(lead()).toBe(t('gd.held.over'));
+    }, 40_000);
+
     it('on the open gift the line that named the end of the hold goes when the hold ends', async () => {
-        const { w, held } = await nearEnd(4);
+        const w = await nearEnd(6);
         await reveal(w);
         buttonByText(main(), t('pkg.take')).click();
         await flush();
         const fine = (): (string | null)[] => [...main().querySelectorAll('.fine .note')].map(x => x.textContent);
-        expect(heldLines(held, 'gd.held.note').some(line => fine().includes(line))).toBe(true);
-        await until(() => !heldLines(held, 'gd.held.note').some(line => fine().includes(line)), 10_000);
+        const said = (): boolean => fine().some(x => runningLine(x) !== null);
+        expect(said()).toBe(true);
+        await until(() => !said(), 10_000);
         // The rest of the small print stands.
         // A guarded gift is this seat's own: others with the link are handed other gifts, so the shared link's sentence would be untrue.
         expect(fine()).toContain(t('gd.temp'));

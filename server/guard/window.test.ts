@@ -63,8 +63,8 @@ describe('when: a few at a time', () => {
         expect(await ask(w, l, 5, 'n5')).toEqual({ wait: T + 120 });
         w.clock.t = T + 120;
         expect(giftOf(await ask(w, l, 5, 'n5'))).toBe(go(4));
-        // Every gift is out and held: there is no round to wait for.
-        expect(await ask(w, l, 6, 'n6')).toEqual(NONE);
+        // Every gift is out and held: there is no round to wait for, only the end of the first hold.
+        expect(await ask(w, l, 6, 'n6')).toEqual({ wait: T + HOLD_SEC, kept: true });
     });
 
     it('keeps what a round nobody came to let out for those who come later', async () => {
@@ -118,7 +118,7 @@ describe('window', () => {
             const a = await ask(w, l, s, `n${s}`);
             if ('gift' in a) got.set(s, a.gift.i);
             // Three gifts are promised to the three chosen: the others are told when a promise would lapse.
-            else expect(a, String(s)).toEqual(got.size < 3 ? { wait: T + WIN + HOLD_SEC } : NONE);
+            else expect(a, String(s)).toEqual(got.size < 3 ? { wait: T + WIN + HOLD_SEC } : { wait: T + WIN + HOLD_SEC, kept: true });
         }
         expect([...got.keys()].sort()).toEqual(order.slice(0, 3).sort());
         expect([...got.values()].sort()).toEqual([0, 1, 2]);
@@ -210,7 +210,7 @@ describe('window', () => {
         expect(await ask(w, l, 8, 'n8')).toEqual({ wait: T + WIN + HOLD_SEC });
         expect(giftOf(await ask(w, l, 2, 'n2'))).toBe(go(1));
         expect(giftOf(await ask(w, l, 1, 'n1'))).toBe(go(2));
-        expect(await ask(w, l, 8, 'n8')).toEqual(NONE);
+        expect(await ask(w, l, 8, 'n8')).toEqual({ wait: T + WIN + 1 + HOLD_SEC, kept: true });
     });
 
     it('a promise not called for within the hold lapses, and the gift goes to who comes', async () => {
@@ -228,10 +228,11 @@ describe('window', () => {
         w.clock.t = T + WIN + HOLD_SEC;
         expect(giftOf(await ask(w, l, 3, 'n3'))).toBe(go(1));
         expect(record(w, l).wins).toBeUndefined();
-        // The one who was chosen and stayed away is a newcomer now, and finds nothing: the other gift was taken.
+        // The one who was chosen and stayed away is a newcomer now, and finds no gift to have now: the other was taken, and
+        // this one is kept for the one it went to.
         w.chain.spend(l.pkh[go(0)]!);
         w.clock.t += FRESH_SEC;
-        expect(await ask(w, l, 2, 'n2')).toEqual(NONE);
+        expect(await ask(w, l, 2, 'n2')).toEqual({ wait: T + WIN + 2 * HOLD_SEC, kept: true });
     });
 
     it('a window nobody came back to in time promises nothing', async () => {

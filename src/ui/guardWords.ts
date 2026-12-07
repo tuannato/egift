@@ -3,7 +3,7 @@
  * and the card of a batch sent on the home screen. Small and with nothing of the giver's piece in it, because the
  * home screen is part of the shop: it reads the rule kept with a sent batch, and needs no more than these words.
  */
-import type { Rule } from '../core/guard/rule';
+import { HOLD_SEC, holdOf, type Rule } from '../core/guard/rule';
 import { getLang, localeOf, t } from '../i18n';
 import type { Child } from './dom';
 import { h } from './dom';
@@ -56,6 +56,8 @@ export function ruleShort(rule: Rule, sep: string, noPassword: boolean): string 
     const parts = [w.kind === 'now' ? t('guard.short.now') : w.kind === 'at' ? t('guard.short.at', { time: fmtWhen(w.t) }) : drip(w.k, w.everySec, w.t)];
     if (rule.windowSec > 0) parts.push(t('guard.short.window', { len: fmtDraw(rule.windowSec) }));
     parts.push(t('guard.short.pernet', { n: rule.perNet }));
+    // Only a length the giver chose: the usual one goes without saying.
+    if (holdOf(rule) !== HOLD_SEC) parts.push(t('guard.short.hold', { len: fmtSpan(holdOf(rule)) }));
     if (rule.password) parts.push(t('guard.short.pw'));
     else if (noPassword) parts.push(t('guard.short.nopw'));
     if (rule.board !== undefined) parts.push(t(rule.board === 'all' ? 'guard.short.board.all' : 'guard.short.board.given'));
