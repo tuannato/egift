@@ -25,6 +25,7 @@ import { formatAtoms, formatXec } from '../core/money';
 import { formatRecipe, parseRecipe } from '../core/recipe';
 import { GIFTS_MAX, isLockTime } from '../core/limits';
 import { KEEP_SEC, parseRule } from '../core/guard/rule';
+import { WRAPPER_LIMITS } from '../stage/format';
 import { localeOf, t } from '../i18n';
 import type { Lang } from '../i18n';
 import { cleanUserText } from './text';
@@ -69,6 +70,8 @@ export interface Kept {
     readonly token?: KeptToken;
     /** How the giver dressed the wrapper (a recipe in its one spelling), so the record wears what the gift wore. */
     readonly dress?: string;
+    /** Which of its wrapper's own pictures the gift wore (`wrappers/picks.ts`), when the wrapper has several. */
+    readonly pick?: number;
 }
 
 const DIGITS = /^\d{1,30}$/;
@@ -121,6 +124,7 @@ function clean(x: unknown): Kept | null {
     if (typeof r.fee === 'string' && DIGITS.test(r.fee)) out.fee = r.fee;
     const dress = dressOf(r.dress);
     if (dress !== undefined) out.dress = dress;
+    if (typeof r.pick === 'number' && Number.isInteger(r.pick) && r.pick >= 0 && r.pick < WRAPPER_LIMITS.maxPicks) out.pick = r.pick;
     const tk = r.token as Record<string, unknown> | undefined;
     if (typeof tk === 'object' && tk !== null && typeof tk.atoms === 'string' && DIGITS.test(tk.atoms)) {
         // Named or not at all: an id, decimals and the token's own words go together, for the giver's token only.

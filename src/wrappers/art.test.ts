@@ -32,9 +32,11 @@ describe('wrapper art', () => {
         for (const w of WRAPPERS) {
             expect(wrapperProblems(w), w.id).toEqual([]);
             for (const l of w.layers) {
-                const p = join(PUBLIC, w.id, l.art);
-                expect(existsSync(p), p).toBe(true);
-                named.add(p);
+                for (const art of l.picks ?? [l.art]) {
+                    const p = join(PUBLIC, w.id, art);
+                    expect(existsSync(p), p).toBe(true);
+                    named.add(p);
+                }
             }
             // The pictures of its colourways are named by the wrapper as each colourway dresses it.
             colourwaysOf(w.id).forEach((_, art) => {

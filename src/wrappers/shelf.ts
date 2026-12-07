@@ -35,10 +35,13 @@ export function wrapperIfHere(id: string): WrapperDef | undefined {
     return here?.wrapperById(id);
 }
 
-/** One wrapper's full definition, or undefined when there is no such wrapper or it could not be fetched. */
+/** One wrapper's full definition, for a look at it (`nextPick`), or undefined when there is no such wrapper or it could not be fetched. */
 export function fullWrapper(id: string): Promise<WrapperDef | undefined> {
     return loadWrappers().then(
-        m => m.wrapperById(id),
+        m => {
+            const def = m.wrapperById(id);
+            return def && m.nextPick(def);
+        },
         () => undefined,
     );
 }

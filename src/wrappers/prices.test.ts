@@ -27,6 +27,7 @@ const PRICED: Record<string, bigint> = {
     keys: 500_000n,
     pop: 1_000_000n,
     terminal: 500_000n,
+    plushies: 1_000_000n,
 };
 
 /**
@@ -37,7 +38,7 @@ const PRICED: Record<string, bigint> = {
 const EARLIER: Record<string, readonly { sats: bigint; payTo: string; until: number }[]> = {};
 
 describe('the price table', () => {
-    it('sixteen wrappers have a price, paid to the project; every other wrapper is free', () => {
+    it('seventeen wrappers have a price, paid to the project; every other wrapper is free', () => {
         for (const w of WRAPPERS) {
             const o = offerOf(w);
             const want = PRICED[w.id];

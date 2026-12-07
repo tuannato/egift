@@ -174,6 +174,11 @@ export interface LayerDef {
     readonly id: string;
     /** File name of an SVG in the wrapper's folder: `[a-z0-9-]+\.svg`. */
     readonly art: string;
+    /**
+     * The pictures this layer may wear, `art` the first of them: a gift wears one, always the same one
+     * (`wrappers/picks.ts`). Every layer of a wrapper that has them has as many.
+     */
+    readonly picks?: readonly string[];
     /** [x, y, width, height] of the layer on the canvas, in wrapper units. */
     readonly box: readonly [number, number, number, number];
     /** Pivot for turn/scale/fold, as fractions of the box. Default [0.5, 0.5]. */
@@ -259,6 +264,7 @@ export const WRAPPER_LIMITS = {
     maxOpenMs: 6000,
     minIdlePeriodMs: 1200,
     maxScatterCount: 40,
+    maxPicks: 24,
     idPattern: /^[a-z0-9-]{1,24}$/,
     artPattern: /^[a-z0-9-]+\.svg$/,
     colorPattern: /^#[0-9a-fA-F]{6}$/,

@@ -628,7 +628,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             const dressedDef = plain
                 ? Promise.all([loadWrappers(), import('../../wrappers/looks')]).then(([m, looks]) => {
                       const full = m.wrapperById(k.wrapper);
-                      return full ? looks.dressed(full, k.dress) : undefined;
+                      return full ? m.picked(looks.dressed(full, k.dress), k.pick ?? 0) : undefined;
                   })
                 : Promise.resolve(undefined);
             void dressedDef.then(keepsakeLook).then(

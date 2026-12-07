@@ -71,6 +71,8 @@ import { wish } from './wish';
 import { balloons } from './balloons';
 import { rings } from './rings';
 import { aisle } from './aisle';
+import { claw } from './claw';
+import { plushies } from './plushies';
 
 /**
  * The wrapper of a locked gift, before its riddle is answered: whatever the
@@ -79,7 +81,7 @@ import { aisle } from './aisle';
  */
 export const LOCK_WRAPPER: WrapperDef = lock;
 
-export const WRAPPERS: readonly WrapperDef[] = [wafer, bauhaus, lixi, mecha, signal, fold, cake, letter, inkwash, snowbox, fireworks, dopaper, lantern, bouquet, lace, cloudmoon, diploma, wreath, skyline, basket, latte, dawn, pumpkin, rangoli, paperbag, archmoon, vinyl, bottle, seeds, crane, cradle, orbit, curtain, medal, neon, sakura, compass, cylinder, airmail, beacon, lotus, keys, domino, chest, aurora, pop, flap, drone, stars, umbrella, starship, terminal, hanukkiah, harvest, bauble, shutters, fir, midnight, balldrop, confetti, candybox, papercut, firecrackers, fanous, diya, wish, balloons, rings, aisle];
+export const WRAPPERS: readonly WrapperDef[] = [wafer, bauhaus, lixi, mecha, signal, fold, cake, letter, inkwash, snowbox, fireworks, dopaper, lantern, bouquet, lace, cloudmoon, diploma, wreath, skyline, basket, latte, dawn, pumpkin, rangoli, paperbag, archmoon, vinyl, bottle, seeds, crane, cradle, orbit, curtain, medal, neon, sakura, compass, cylinder, airmail, beacon, lotus, keys, domino, chest, aurora, pop, flap, drone, stars, umbrella, starship, terminal, hanukkiah, harvest, bauble, shutters, fir, midnight, balldrop, confetti, candybox, papercut, firecrackers, fanous, diya, wish, balloons, rings, aisle, claw, plushies];
 
 export function wrapperById(id: string): WrapperDef | undefined {
     return WRAPPERS.find(w => w.id === id);
@@ -88,3 +90,5 @@ export function wrapperById(id: string): WrapperDef | undefined {
 // What a wrapper costs, which are for a holiday, and the words of a wrapper in a language: kept apart from the
 // definitions so that the shop can read them without fetching every wrapper's scene.
 export * from './meta';
+// The wrappers that give each gift a picture of its own.
+export * from './picks';

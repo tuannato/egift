@@ -1,7 +1,7 @@
 import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, tokenOnly, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, guardedLinks, deriveKey, encodeLink, entitlement, stampedIn, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
 import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta, TxDetail, WatchNews } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
-import { offerOf, wrapperById, inLang, LOCK_WRAPPER } from '../../wrappers';
+import { offerOf, wrapperById, inLang, LOCK_WRAPPER, giftNumber, pickOf, picked, picksOf } from '../../wrappers';
 import { dressed } from '../../wrappers/looks';
 import { artUrl } from '../../wrappers/artUrl';
 import type { WrapperDef } from '../../stage';
@@ -782,7 +782,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             ENTITLED.add(paidFor(spotAddress, wanted.id));
         }
         if (typeof Image !== 'function') return;
-        for (const l of dressed(wanted, link.recipe).layers) {
+        for (const l of picked(dressed(wanted, link.recipe), giftNumber(spotAddress)).layers) {
             const img = new Image();
             img.decoding = 'async';
             img.src = artUrl(wanted.id, l.art);
@@ -900,6 +900,18 @@ export interface Member {
     readonly grp: Group;
     readonly gi: number;
     readonly carry?: Carry;
+    /** The addresses of its link's gifts, in their order, where `grp` does not hold them all (a guarded link). */
+    readonly all?: readonly string[];
+}
+
+/** A wrapper that gives each gift a picture of its own, wearing this gift's (`wrappers/picks.ts`). Any other: itself. */
+function wornBy(def: WrapperDef, link: PackageLink, key: PackageKey, m?: Member): WrapperDef {
+    if (picksOf(def) === 0) return def;
+    const own = placeOf(link, key).address;
+    // The gifts of its link, in an order that is the same for everyone: those the link names, or the group it is one of.
+    const all = m?.all ?? link.spots?.map(s => placeOfHash(link, s).address) ?? m?.grp.places.map(p => p.address) ?? [];
+    const i = all.indexOf(own);
+    return picked(def, i < 0 ? giftNumber(own) : giftNumber(all[0]!, i));
 }
 
 /**
@@ -908,13 +920,14 @@ export interface Member {
  * first look (a paid wrapper's included) stands for the link, and is not asked for again (nor noted as paid for here).
  */
 function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part?: SharedPart, net?: readonly PackageKey[], m?: Member): Dispose {
-    if (m?.carry?.def !== undefined) return openPackage(root, ctx, link, key, m.carry.def, part, net, m);
+    // Already open, its picture has been seen: the gift that takes its place keeps it. Still closed, it wears its own.
+    if (m?.carry?.def !== undefined) return openPackage(root, ctx, link, key, m.carry.opened === true ? m.carry.def : wornBy(m.carry.def, link, key, m), part, net, m);
     const wanted = wrapperById(link.wrapper);
     const offer = wanted ? offerOf(wanted) : ({ kind: 'free' } as const);
     // The look the giver chose (the link's recipe) dresses the wrapper the link names, and only that one: the
     // default wrapper standing in for it, below, is shown as it is. The recipe is not signed; what it cannot
     // mean changes nothing.
-    const worn = wanted ? dressed(wanted, link.recipe) : undefined;
+    const worn = wanted ? wornBy(dressed(wanted, link.recipe), link, key, m) : undefined;
     if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part, net, m);
     // Where the gift is: the link's lock time, when it has one, is part of the address.
     const place = placeOf(link, key);
@@ -2680,6 +2693,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                             wrapper: link.wrapper ?? '',
                             // The look is kept only when it was worn: the wrapper shown was the one the link names.
                             ...(def?.id === link.wrapper && dressOf(link.recipe) !== undefined ? { dress: dressOf(link.recipe)! } : {}),
+                            ...(def?.id === link.wrapper && pickOf(def) !== undefined ? { pick: pickOf(def)! } : {}),
                             ...(wish !== undefined ? { wish } : {}),
                             sats: String(BigInt(before?.sats ?? '0') + sats),
                             ...(fee !== undefined ? { fee } : {}),
@@ -2790,7 +2804,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         if (!rec || mem.whole !== true) return null;
         const said = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
         const kplain = wrapperById(rec.wrapper);
-        const kdef = kplain ? dressed(kplain, rec.dress) : undefined;
+        const kdef = kplain ? picked(dressed(kplain, rec.dress), rec.pick ?? 0) : undefined;
         const name = nameOf(kdef);
         // The wrapper's still picture, made ready before any press: the download itself must not wait.
         let look: KeepsakeLook | null = null;

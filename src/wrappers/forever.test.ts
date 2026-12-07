@@ -13,6 +13,7 @@ import { BATCH_MAX, STAMP_ALL_MAX_OUTPUTS, batchOpReturnRaw, stampAllOpReturnRaw
 import { wrapperProblems as problems } from '../stage';
 import { WRAPPERS, wrapperById } from './index';
 import { ACCENTS, dressed } from './looks';
+import { giftNumber, pickOf, picked } from './picks';
 import { formatRecipe, parseRecipe } from '../core/recipe';
 
 /** Every wrapper id that has ever shipped. Add to it; never take from it. */
@@ -29,6 +30,7 @@ const SHIPPED = [
     'fanous', 'diya',
     'wish', 'balloons', 'rings', 'aisle',
     'wafer', 'bauhaus',
+    'claw', 'plushies',
 ] as const;
 
 describe('links are forever', () => {
@@ -160,6 +162,18 @@ describe('links are forever', () => {
             ['#5E4065', '#FFFFFF', '#CFB2D6', '#1A0F1C'],
             ['#5E3D9E', '#FFFFFF', '#BCA9F7', '#151120'],
         ]);
+    });
+
+    // Which toy a gift gives goes by its number and by where a toy stands in the list: neither ever changes.
+    it('a gift of a claw wrapper gives the same toy for ever', () => {
+        const toys = ['bear', 'rabbit', 'capy', 'fox', 'panda', 'cat', 'octopus', 'penguin', 'frog', 'elephant', 'owl', 'whale'].map(k => `toy-${k}.svg`);
+        for (const id of ['claw', 'plushies']) {
+            const lists = wrapperById(id)!.layers.flatMap(l => (l.picks ? [l.picks] : []));
+            expect(lists.length, id).toBeGreaterThan(0);
+            for (const l of lists) expect(l, id).toEqual(toys);
+        }
+        expect(giftNumber('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e')).toBe(524803029);
+        expect(pickOf(picked(wrapperById('claw')!, giftNumber('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e', 3)))).toBe((524803029 + 3) % 12);
     });
 
     it('a dressed link written in November 2026 still reads the same and dresses the gift the same way', () => {

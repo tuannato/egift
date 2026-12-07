@@ -1091,7 +1091,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         // One gift, so nothing ever takes its place from here: another gift comes only from the guard (`askLost`).
         group.view = { moveTo() {}, ended: () => showGift(), none() {} };
         grp = group;
-        giftOff = kit.gift(root, ctx, link, g.key, part, { grp: group, gi: 0 });
+        giftOff = kit.gift(root, ctx, link, g.key, part, { grp: group, gi: 0, all: g.places });
     }
 
     /**

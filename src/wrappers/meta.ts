@@ -15,6 +15,7 @@ import type { PastTerms, WrapperOffer } from '../core';
  * On 17 November 2026 a sixth at 5,000 XEC (cylinder), then
  * one more at 10,000 XEC (beacon) and two more at 5,000 XEC (airmail, keys).
  * On 22 November 2026 one more at 10,000 XEC (pop) and one at 5,000 XEC (terminal).
+ * On 8 December 2026 one more at 10,000 XEC (plushies).
  */
 const PROJECT_ADDRESS = 'ecash:qr38yephwnwfv5pp0r6w7hxcp25607keg5uratxner';
 const XEC = 100n;
@@ -26,6 +27,7 @@ const PRICES: Readonly<Record<string, bigint>> = {
     orbit: 10_000n * XEC,
     beacon: 10_000n * XEC,
     pop: 10_000n * XEC,
+    plushies: 10_000n * XEC,
     basket: 5_000n * XEC,
     paperbag: 5_000n * XEC,
     diploma: 5_000n * XEC,

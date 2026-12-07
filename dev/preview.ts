@@ -6,8 +6,10 @@
  *   /dev/preview.html?id=lixi&t=end       fully open
  *   /dev/preview.html?id=lixi&sheet=8     contact sheet of 8 stills, closed to open
  *   /dev/preview.html?id=lixi&play=1      live: idle loops, click to open
+ *   &pick=3                               wearing that one of its own pictures (`src/wrappers/picks.ts`)
  */
 import { artBase, artQuery } from '../src/wrappers/artUrl';
+import { picked } from '../src/wrappers/picks';
 import { mountStage, openLength, wrapperProblems, type WrapperDef } from '../src/stage';
 
 const q = new URLSearchParams(location.search);
@@ -40,9 +42,10 @@ function still(def: WrapperDef, ms: number, className: string, caption?: string)
 async function main(): Promise<void> {
     if (!/^[a-z0-9-]{1,24}$/.test(id)) return fail('bad id');
     const mod = (await import(/* @vite-ignore */ `../src/wrappers/${id}.ts`)) as Record<string, unknown>;
-    const def = (mod.default ?? Object.values(mod)[0]) as WrapperDef;
-    const problems = wrapperProblems(def);
+    const plain = (mod.default ?? Object.values(mod)[0]) as WrapperDef;
+    const problems = wrapperProblems(plain);
     if (problems.length > 0) return fail(problems.join('\n'));
+    const def = picked(plain, Number(q.get('pick') ?? 0));
     const end = openLength(def);
 
     if (q.has('sheet')) {

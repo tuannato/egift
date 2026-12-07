@@ -331,6 +331,7 @@ function problemsOf(def: unknown, p: string[]): void {
 
     // Layers.
     const layerIds = new Set<string>();
+    let picks: number | undefined;
     if (!Array.isArray(w.layers)) {
         p.push('layers must be a list.');
     } else {
@@ -345,7 +346,7 @@ function problemsOf(def: unknown, p: string[]): void {
                 p.push(`${where} must be an object.`);
                 continue;
             }
-            const f = props(l, ['id', 'art', 'box', 'origin', 'start', 'blend', 'depth'], where, p);
+            const f = props(l, ['id', 'art', 'picks', 'box', 'origin', 'start', 'blend', 'depth'], where, p);
             if (f.depth !== undefined) numberIn(f.depth, 0, 1, `${where} depth`, p);
             if (f.blend !== undefined && (typeof f.blend !== 'string' || !BLENDS.includes(f.blend))) {
                 p.push(`${where} blend must be one of ${BLENDS.join(', ')}, not ${shown(f.blend)}.`);
@@ -355,6 +356,17 @@ function problemsOf(def: unknown, p: string[]): void {
                 layerIds.add(f.id);
             }
             pattern(f.art, WRAPPER_LIMITS.artPattern, `${where} art`, 'a plain file name like "body.svg" (lowercase letters, digits, dashes; no path, no query)', p);
+            if (f.picks !== undefined) {
+                const list: unknown = f.picks;
+                if (!Array.isArray(list) || list.length < 2 || list.length > WRAPPER_LIMITS.maxPicks) {
+                    p.push(`${where} picks must be a list of 2 to ${WRAPPER_LIMITS.maxPicks} file names.`);
+                } else {
+                    for (const a of list as unknown[]) pattern(a, WRAPPER_LIMITS.artPattern, `${where} pick`, 'a plain file name like "body.svg"', p);
+                    if (!list.includes(f.art)) p.push(`${where} art must be one of its picks.`);
+                    if (picks !== undefined && picks !== list.length) p.push(`${where} must have as many picks as the other layers that have them.`);
+                    picks = list.length;
+                }
+            }
             if (tuple(f.box, 4, `${where} box`, p)) {
                 const b = f.box as readonly number[];
                 if (b[2]! <= 0 || b[3]! <= 0) p.push(`${where} box must have a positive width and height.`);
