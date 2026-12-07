@@ -22,7 +22,7 @@ import { t } from '../i18n';
 import { h } from './dom';
 import type { Child } from './dom';
 import { guardCall, type GuardFail, type GuardResult, type GuardSend } from './guardClient';
-import { fmtDay, forgetAtOf, ruleWords, type GuardPick } from './guardPanel';
+import { LOOK_AGAIN_MS, fmtDay, forgetAtOf, ruleWords, type GuardPick } from './guardPanel';
 import { ruleShort, withStrong } from './guardWords';
 import { isInAppBrowser } from './inapp';
 import { copyText, linkButtons } from './linkBox';
@@ -284,6 +284,20 @@ export interface PostedStep {
     stop(): void;
 }
 
+/**
+ * What to say beside the link to post once the time the giver set is past, at `nowMs`; nothing before it, or with no
+ * time. It says what the server then does (`server/guard`). At a set time: a gift to each who comes; but while the draw
+ * lasts nothing is handed out, and who comes is put in it. In rounds: every round due and not yet handed out goes as one,
+ * whether a draw is on or not.
+ */
+export function lateSays(rule: Rule, nowMs: number): string {
+    const w = rule.when;
+    if (w.kind === 'now' || nowMs < w.t * 1000) return '';
+    if (w.kind === 'drip') return t('guard.posted.drip');
+    if (rule.windowSec === 0) return t('guard.posted.at');
+    return t(nowMs < (w.t + rule.windowSec) * 1000 ? 'guard.posted.draw' : 'guard.posted.drawn');
+}
+
 function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: GuardSend; waits?: readonly number[] }): PostedStep {
     const g = o.batch.guarded!;
     const waits = o.waits ?? FUNDED_WAITS_MS;
@@ -330,6 +344,22 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
         // Copying it is the next thing to do here: the solid button.
         buttonsHost.replaceWith(linkButtons({ link: g.posted, onSaved: () => {}, select: () => box.select(), primary: true }));
     };
+    // The time the giver set is past: said when the link is shown, or at that moment if the link stands there already.
+    const late = h('p', { class: 'warning guard-posted-late', role: 'status', hidden: true });
+    let turn: ReturnType<typeof setTimeout> | null = null;
+    const paintLate = (): void => {
+        if (turn !== null) clearTimeout(turn);
+        turn = null;
+        const now = Date.now();
+        const says = shown() ? lateSays(g.rule, now) : '';
+        late.hidden = says === '';
+        say(late, says);
+        const w = g.rule.when;
+        if (gone || !shown() || w.kind === 'now') return;
+        // The next moment at which what is said changes: the time itself, then the end of the draw.
+        const next = [w.t, w.t + g.rule.windowSec].find(x => x * 1000 > now);
+        if (next !== undefined) turn = setTimeout(paintLate, Math.min(next * 1000 - now, LOOK_AGAIN_MS));
+    };
     const qrHost = h('div', { class: 'qr-host' });
     let qrOpen = false;
     const qr = h('button', { type: 'button', class: 'btn btn-quiet', 'aria-expanded': 'false' }, t('link.qr.show'));
@@ -360,6 +390,7 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
         { class: 'linkbox-wrap guard-posted-wrap', hidden: true },
         box,
         buttonsHost,
+        late,
         // People who open the link stop at the password: the giver is reminded to tell it (never shown here).
         g.rule.password ? h('p', { class: 'warning guard-posted-pw' }, t('guard.posted.pw')) : null,
         h('p', { class: 'note guard-note' }, ...withStrong(t('guard.posted.body', { rule: ruleShort(g.rule, ', ', false), date: fmtDay(g.forgetAt) }), 'server', t('guard.server'))),
@@ -382,6 +413,7 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
         // Shown once the guard knows the payments; or, when it could not be told, with the line that says what that costs.
         if (shown()) fill();
         link.hidden = !shown();
+        paintLate();
     };
     const rest = (): void => {
         if (timer !== null) clearTimeout(timer);
@@ -444,6 +476,7 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
         stop() {
             gone = true;
             rest();
+            if (turn !== null) clearTimeout(turn);
         },
     };
 }

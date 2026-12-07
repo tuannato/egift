@@ -418,7 +418,10 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         reveal(riddlePanel, question);
     });
     const amountBeat = h('div', { class: 'beat' }, amountField, chips, amountMsg, feeNote, feeRow);
-    const optButtons = h('div', { class: 'opt-btns', role: 'group', 'aria-label': t('create.opt.label') }, peopleBtn, tokenBtn, riddleBtn, timedOffered ? timedBtn : null);
+    // A guarded link is chosen: the two options it is not used with are greyed, and why is said right under them, on a
+    // row of its own as the last button is.
+    const optNot = h('p', { id: 'f-opt-not', class: 'note opt-btn--row', hidden: true }, t('create.opt.guard'));
+    const optButtons = h('div', { class: 'opt-btns', role: 'group', 'aria-label': t('create.opt.label') }, peopleBtn, tokenBtn, riddleBtn, timedOffered ? timedBtn : null, optNot);
     const options = h('div', { class: 'beat opts' }, peoplePanel, tokenPanel, riddlePanel, timedOffered ? timedPanelEl : null, optButtons);
     const OPTS = timedOffered ? (['people', 'token', 'riddle', 'timed'] as const) : (['people', 'token', 'riddle'] as const);
     /** Which options are open, from what the giver has chosen: called by every repaint. */
@@ -442,6 +445,14 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         optButtons.hidden = open.people && open.token && open.riddle && (open.timed || !timedOffered);
         timed?.sync({ riddleOn: draft.riddleOn, working });
         for (const b of [peopleBtn, tokenBtn, riddleBtn, timedBtn, tokenOnlyBtn, ...options.querySelectorAll<HTMLButtonElement>('.opt-cancel')]) b.disabled = working;
+        // Never both ways at once: with one of the two on, `people.sync` just before this has let the guarded link go.
+        const guardOn = people.guarded();
+        optNot.hidden = !guardOn;
+        for (const b of [riddleBtn, timedBtn]) {
+            b.disabled = working || guardOn;
+            if (guardOn) b.setAttribute('aria-describedby', optNot.id);
+            else b.removeAttribute('aria-describedby');
+        }
         // What several gifts come to, and who pays their fees, is said with the rows; for one gift, under its amount.
         const home = open.people ? peoplePanel : amountBeat;
         if (feeNote.parentElement !== home) home.append(feeNote, feeRow);
@@ -1436,9 +1447,11 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const gs = people.guardState();
         const kit = people.guardKit();
         const rule = guarded && kit !== null && gs !== null && 'choice' in gs ? kit.ruleOf(gs.choice, gs.password) : null;
+        // That its time is near, if it is: the panel keeps this line right for as long as the read-back stands.
+        const soon = people.guardSoon();
         const guardLines: HTMLElement[] =
             rule !== null && kit !== null
-                ? [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...kit.ruleWords(rule).map(x => h('p', { class: 'note confirm-rule' }, x)), h('p', { class: 'warning' }, t('guard.honest', { date: kit.fmtDay(kit.forgetAtOf(Date.now())) }))]
+                ? [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...kit.ruleWords(rule).map(x => h('p', { class: 'note confirm-rule' }, x)), ...(soon !== null ? [soon] : []), h('p', { class: 'warning' }, t('guard.honest', { date: kit.fmtDay(kit.forgetAtOf(Date.now())) }))]
                 : [];
         const hold = holdButton({
             label: t('create.confirm.hold'),

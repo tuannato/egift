@@ -920,6 +920,25 @@ describe('the count of the gifts and the list of them, on the screens that wait 
         }
     }, 60_000);
 
+    it('every gift is held: a keyboard on the list\'s button stays on it when the page is told to wait once more', async () => {
+        const w = await world({ n: 5, board: 'all', told: true });
+        let more = 0;
+        w.tamper((op, a) => (op === 'ask' ? { wait: Math.floor(Date.now() / 1000) + 300 + 60 * more, kept: true } : { look: { ...(a.look as object), left: 4, free: 0 } }));
+        open(w);
+        await until(kept);
+        const button = details()!;
+        button.focus();
+        expect(document.activeElement).toBe(button);
+        const screen = $('.state-title');
+        more = 1;
+        show('hidden');
+        show('visible');
+        await until(() => count() > 300);
+        expect($('.state-title')).not.toBe(screen);
+        expect(details()).toBe(button);
+        expect(document.activeElement).toBe(button);
+    }, 30_000);
+
     it('every gift is held: the card is the one the bar opens, stays open while the time runs, a look comes and the page is told to wait once more, and leaves nothing behind when a gift comes', async () => {
         const w = await world({ n: 5, board: 'all', told: true });
         let gift = false;
@@ -1625,6 +1644,22 @@ describe('the gift on screen', () => {
         await until(invited);
         expect(lead()).toBe(t('gd.held.over'));
     }, 40_000);
+
+    it('a device that slept on the password form: the time shown is the one the guard keeps the gift for', async () => {
+        const w = await world({ password: 'tet2027', holdSec: 60 });
+        open(w);
+        await until(() => title() === t('gd.pw.title'));
+        expect(w.sent('look').length).toBe(1);
+        // Five minutes pass on the device's clock (and so on the guard's) while the page's own timer stands.
+        const real = Date.now.bind(Date);
+        vi.spyOn(Date, 'now').mockImplementation(() => real() + 300_000);
+        type($('#gd-pw') as HTMLInputElement, 'tet2027');
+        $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(invited, 30_000);
+        expect(w.sent('look').length).toBe(2);
+        expect(runningBox()).toBeGreaterThan(40);
+        expect(runningBox()).toBeLessThanOrEqual(60);
+    }, 60_000);
 
     it('on the open gift the line that named the end of the hold goes when the hold ends', async () => {
         const w = await nearEnd(6);

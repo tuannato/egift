@@ -929,6 +929,19 @@ describe('the card stays open while it is used, and closes when the bar is out o
         bar.destroy();
         spy.mockRestore();
     });
+    it('a gift handed out, or not paid for, has longer words: the address goes on a line of its own', () => {
+        const list = rowsOf(3);
+        const l = barList('sbl-g', list, () => {});
+        const amt = (): string | undefined => l.el.querySelector<HTMLElement>('.sbl-list')!.dataset.amt;
+        expect(amt()).toBe('no');
+        l.set(list.map((r, i) => (i === 1 ? { ...r, given: true } : r)));
+        expect(amt()).toBe('yes');
+        l.set(list.map((r, i) => (i === 1 ? { ...r, st: 'unknown' as const, unpaid: true } : r)));
+        expect(amt()).toBe('yes');
+        l.set(list);
+        expect(amt()).toBe('no');
+        l.destroy();
+    });
     it('rows given again unchanged after the language changed are drawn in the new language', () => {
         const list = rowsOf(2);
         const l = barList('sbl-l', list, () => {});

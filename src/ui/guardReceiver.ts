@@ -169,7 +169,8 @@ interface Board {
 /** What this tab remembers of one guarded link, under the link as the router holds it. No part of it is ever stored. */
 interface Memory {
     keys?: GuardKeys;
-    look?: { readonly look: Look; readonly at: number };
+    /** The guard's last look, when it came by the page's own timer (`at`), and by the device's clock (`wall`). */
+    look?: { readonly look: Look; readonly at: number; readonly wall: number };
     gift?: Held;
     /** The gifts this tab already told the guard were gone: asked once each. */
     readonly lostAsked: Set<number>;
@@ -637,6 +638,9 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const look = m.look?.look;
         const dim = sc.s === 'lock' || sc.s === 'network' || sc.s === 'none' || sc.s === 'unfunded' || sc.s === 'unknown' || sc.s === 'cannot';
         p.plateEl.classList.toggle('plate--dim', dim);
+        // The bar's button goes on into the new screen: a keyboard that stood on it stays on it (drawing the screen already moves it).
+        const at = document.activeElement;
+        const had = at instanceof HTMLElement && p.below.contains(at) ? at : null;
         barOn = false;
         let nodes: HTMLElement[];
         const keep = t('gd.wait.auto');
@@ -715,6 +719,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         if (!barOn) bar.hide();
         p.below.replaceChildren(...nodes);
         paintBar();
+        if (had !== null && had !== document.activeElement && p.below.contains(had)) had.focus({ preventScroll: true });
         if (sc.s === 'pw') p.below.querySelector<HTMLInputElement>('#gd-pw')?.focus({ preventScroll: true });
     }
 
@@ -750,7 +755,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     async function refresh(): Promise<void> {
         const r = await guardCall(ctx.guard, 'look', JSON.stringify({ lid: lidText }), readLook);
         if (gone || !r.ok || !fits(r.value)) return;
-        m.look = { look: r.value, at: performance.now() };
+        m.look = { look: r.value, at: performance.now(), wall: Date.now() };
         noteBoard();
         // The gifts became known as paid for (or no longer are) while the page waits for the time: the bar follows.
         if (scene?.s === 'before' && scene.bar !== r.value.exact) put({ ...scene, bar: r.value.exact });
@@ -842,14 +847,16 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         if (o.quiet !== true || scene === null) put({ s: 'load', text: o.draw === true ? 'gd.draw.reading' : 'gd.load' });
         // Asked by a page that waits for a gift kept for somebody else, with no look of its own.
         let waited = scene?.s === 'kept';
-        if (o.fresh === true || m.look === undefined || performance.now() - m.look.at > LOOK_OLD_MS) {
+        // A look from before the device slept no longer tells the guard's time (`serverNow`): one is made afresh.
+        const slept = m.look !== undefined && Math.abs(Date.now() - m.look.wall - (performance.now() - m.look.at)) > SLEPT_MS;
+        if (o.fresh === true || m.look === undefined || slept || performance.now() - m.look.at > LOOK_OLD_MS) {
             waited = false;
             const r = await guardCall(ctx.guard, 'look', JSON.stringify({ lid: lidText }), readLook);
             if (gone) return;
             if (!r.ok) return failed(r, o);
             // A link that says it has a password and a guard that asks none (or the other way round): not this link's guard.
             if (!fits(r.value)) return invalid();
-            m.look = { look: r.value, at: performance.now() };
+            m.look = { look: r.value, at: performance.now(), wall: Date.now() };
             noteBoard();
         }
         const look = m.look!.look;

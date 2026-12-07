@@ -35,6 +35,8 @@ export interface PeopleBlock {
     guarded(): boolean;
     /** The giver's choices for the guarded link as they stand, or what is missing; null when the link is not guarded. */
     guardState(): GuardState | null;
+    /** The reminder that the guarded link's hand-out is near, for the read-back (hidden while it is not); null with no panel. */
+    guardSoon(): HTMLElement | null;
     /** The giver's piece of the page, once it has arrived (it is asked for when the guarded answer is chosen). */
     guardKit(): typeof import('./guardGiver') | null;
     /** Why a guarded link cannot be chosen now (a riddle, a set time), in words; null when it can. */
@@ -704,6 +706,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             // Not here yet (or it could not be fetched): nothing is made until the choices can be read.
             return panel !== null ? panel.state() : { why: t(kitFailed ? 'pkg.neterr' : 'pkg.loading'), field: null };
         },
+        guardSoon: () => panel?.soon ?? null,
         guardKit: () => kit,
         guardWhyNot,
         chooseGuard() {
@@ -712,6 +715,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         },
         stop() {
             gone = true;
+            panel?.stop();
         },
         open() {
             if (!draft.peopleOpen) toggle.click();
@@ -721,6 +725,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             draft.oneLink = oneLinkPref();
             // The choices go with the table, and the panel that showed them is built again when asked for.
             resetGuard();
+            panel?.stop();
             panel = null;
             guardHost.replaceChildren(h('p', { class: 'note' }, t('pkg.loading')));
             draft.split = null;

@@ -315,6 +315,9 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         }
         const alone = s.g === 'list';
         el.dataset.alone = alone ? 'yes' : 'no';
+        // The button alone starts from the plain fit: in the stacked one, left from a fuller bar, the bar has no width
+        // and would not be measured again.
+        if (alone) el.dataset.fit = 'a';
         zone.hidden = s.g === null || alone;
         if (s.g !== null && !alone) {
             // The glyph is made again only when the state's kind changes: a new one would restart the waiting pulse at

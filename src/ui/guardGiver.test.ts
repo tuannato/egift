@@ -159,10 +159,11 @@ describe('several people: a link each, one link, or one guarded link', () => {
         expect(draft.oneLink).toBe(false);
     });
 
-    it('cannot be chosen with a riddle or a lock time, and says why in a line; choosing one of those lets it go', async () => {
+    it('cannot be chosen with a riddle or a lock time, and says why in a line', async () => {
         await guarded(3);
         const not = $('.people-guard-not');
         expect(not.hidden).toBe(true);
+        mode('one').click();
         opt('riddle').click();
         expect(draft.guarded).toBe(false);
         expect(mode('guard').disabled).toBe(true);
@@ -170,6 +171,96 @@ describe('several people: a link each, one link, or one guarded link', () => {
         expect(not.textContent).toBe(t('guard.not.riddle'));
         // Not hidden: the answer stays where it was, greyed, with its reason.
         expect(mode('guard').hidden).toBe(false);
+        mode('guard').click();
+        expect(draft.guarded).toBe(false);
+        // The time in the riddle's place: the same, with its own reason.
+        $<HTMLButtonElement>('.opt-panel[data-opt="riddle"] .opt-cancel').click();
+        expect(mode('guard').disabled).toBe(false);
+        opt('timed').click();
+        expect(mode('guard').disabled).toBe(true);
+        expect(not.textContent).toBe(t('guard.not.timed'));
+        $<HTMLButtonElement>('.opt-panel[data-opt="timed"] .opt-cancel').click();
+        mode('guard').click();
+        expect(draft.guarded).toBe(true);
+    });
+
+    /** The two options a guarded link is not used with: greyed, with the reason in view and tied to each; or neither. */
+    const greyed = (on: boolean, where: string): void => {
+        const not = $('#f-opt-not');
+        expect(not.hidden, where).toBe(!on);
+        for (const id of ['riddle', 'timed']) {
+            expect(opt(id).disabled, `${where} ${id}`).toBe(on);
+            expect(opt(id).getAttribute('aria-describedby'), `${where} ${id}`).toBe(on ? 'f-opt-not' : null);
+        }
+        expect(opt('token').disabled, where).toBe(false);
+    };
+
+    it('chosen, the riddle and the set time are greyed, with why and what to do in view; another answer brings them back', async () => {
+        await guarded(3);
+        greyed(true, 'guard');
+        const not = $('#f-opt-not');
+        expect(not.textContent).toBe(t('create.opt.guard'));
+        expect(not.closest('.opt-btns')).not.toBeNull();
+        expect(not.closest('details')).toBeNull();
+        // A press on either changes nothing.
+        opt('riddle').click();
+        opt('timed').click();
+        expect([draft.riddleOn, draft.timedOn, draft.guarded]).toEqual([false, false, true]);
+        mode('each').click();
+        greyed(false, 'each');
+        mode('guard').click();
+        greyed(true, 'guard again');
+        mode('one').click();
+        greyed(false, 'one');
+        // Not before several people are asked about, either.
+        $<HTMLButtonElement>('.opt-panel[data-opt="people"] .opt-cancel').click();
+        greyed(false, 'closed');
+    });
+
+    it('one row left, or the panel of several people closed, brings the two options back, and they work', async () => {
+        await guarded(2);
+        greyed(true, 'two rows');
+        $<HTMLButtonElement>('.people-remove').click();
+        expect(all('.people-row').length).toBe(1);
+        greyed(false, 'one row');
+        opt('riddle').click();
+        expect(draft.riddleOn).toBe(true);
+        $<HTMLButtonElement>('.opt-panel[data-opt="riddle"] .opt-cancel').click();
+        $<HTMLButtonElement>('.people-inc').click();
+        mode('guard').click();
+        greyed(true, 'two rows again');
+        $<HTMLButtonElement>('.opt-panel[data-opt="people"] .opt-cancel').click();
+        greyed(false, 'closed');
+        opt('timed').click();
+        expect(draft.timedOn).toBe(true);
+    });
+
+    it('a form that arrives with both on is never greyed on both sides: the guarded link gives way, and its reason can be cancelled', async () => {
+        for (const id of ['riddle', 'timed'] as const) {
+            Object.assign(draft, { peopleOpen: true, people: Array.from({ length: 3 }, () => ({ name: '', amount: '1000', answer: '' })), guarded: true, riddleOn: id === 'riddle', timedOn: id === 'timed' });
+            app = boot();
+            await flush();
+            expect(draft.guarded, id).toBe(false);
+            expect(mode('guard').disabled, id).toBe(true);
+            expect($('#f-opt-not').hidden, id).toBe(true);
+            // The option that is on has its way out, and the other one is not greyed.
+            const other = id === 'riddle' ? 'timed' : 'riddle';
+            expect(opt(other).disabled, id).toBe(false);
+            const cancel = $<HTMLButtonElement>(`.opt-panel[data-opt="${id}"] .opt-cancel`);
+            expect(cancel.disabled, id).toBe(false);
+            cancel.click();
+            expect(mode('guard').disabled, id).toBe(false);
+            mode('guard').click();
+            greyed(true, id);
+            app.stop();
+            app = null;
+            resetCreate();
+            document.body.replaceChildren();
+        }
+    });
+
+    it('the reason under the two options names the answers by the very words on their buttons, in every language', () => {
+        for (const [lang, table] of Object.entries(tables_forTest())) for (const k of ['people.guard', 'guard.when.at', 'guard.when.label'] as const) expect(table['create.opt.guard'].includes(table[k]), `${lang} ${k}`).toBe(true);
     });
 
     it('needs its choices to be whole: a count per network of 1..100, a password of six typed twice when one is wanted', async () => {
@@ -1094,6 +1185,259 @@ describe('the steps of a guarded batch, in their words', () => {
             } else expect(text).not.toMatch(/the guard\b|determined attacker/);
         }
     });
+});
+
+/** The page's clock and its timers in the test's hand, from a whole minute on. Promises still go on by themselves. */
+function holdClock(): number {
+    const now = Math.ceil(Date.now() / 60_000) * 60_000;
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
+    return now / 1000;
+}
+
+describe('a hand-out that is near', () => {
+    afterEach(() => vi.useRealTimers());
+    const line = (): HTMLElement => $('#f-guard-at-soon');
+    const said = (): string => t('guard.soon', { min: 10 });
+    const near = (on: boolean, where: string): void => {
+        expect(line().hidden, where).toBe(!on);
+        expect(line().textContent, where).toBe(on ? said() : '');
+    };
+
+    it('under ten minutes away is said under the time, calmly, and blocks nothing; ten or more is not; nor is no time at all', async () => {
+        await guarded(3);
+        const now = holdClock();
+        for (const when of ['at', 'drip'] as const) {
+            pick('f-guard-when', when);
+            for (const [min, on] of [[9, true], [10, false], [11, false], [1, true]] as const) {
+                type(box('f-guard-at'), whenValue(now + min * 60));
+                near(on, `${when} ${min}`);
+                expect(createBtn().disabled, `${when} ${min}`).toBe(false);
+                expect($('#f-guard-at-msg').classList.contains('field-msg--bad'), `${when} ${min}`).toBe(false);
+            }
+        }
+        expect(line().classList.contains('field-msg--bad')).toBe(false);
+        expect(line().getAttribute('role')).toBe('status');
+        expect(box('f-guard-at').getAttribute('aria-describedby')).toContain('f-guard-at-soon');
+        pick('f-guard-when', 'now');
+        near(false, 'now');
+        // A time that is past is an error of its own, not a near one.
+        pick('f-guard-when', 'at');
+        type(box('f-guard-at'), whenValue(now - 60));
+        near(false, 'past');
+        expect($('#f-guard-at-msg').classList.contains('field-msg--bad')).toBe(true);
+    }, 40_000);
+
+    it('the time the panel itself starts with is not near, whatever the minute', async () => {
+        await guarded(3);
+        const now = holdClock();
+        for (let m = 0; m < 5; m++) {
+            vi.setSystemTime((now + m * 60) * 1000);
+            draft.guard.at = '';
+            pick('f-guard-when', 'now');
+            pick('f-guard-when', 'at');
+            near(false, `${m}`);
+        }
+    }, 40_000);
+
+    it('comes by itself as the time draws near, is put in once, and goes when the time is past; a longer wait is waited out', async () => {
+        await guarded(3);
+        const now = holdClock();
+        pick('f-guard-when', 'at');
+        type(box('f-guard-at'), whenValue(now + 11 * 60));
+        near(false, 'eleven');
+        vi.advanceTimersByTime(60_000);
+        near(false, 'ten sharp');
+        vi.advanceTimersByTime(10);
+        near(true, 'a moment under ten');
+        // Repainted over and over: the words of both lines stand as they are, and are not put in again.
+        const marks = [line().firstChild, $('#f-guard-at-msg').firstChild];
+        type(box('f-guard-pernet'), '2');
+        pick('f-guard-window', '30');
+        vi.advanceTimersByTime(60_000);
+        expect([line().firstChild, $('#f-guard-at-msg').firstChild].every((x, i) => x !== null && x === marks[i])).toBe(true);
+        near(true, 'nine');
+        vi.advanceTimersByTime(9 * 60_000);
+        near(false, 'past');
+        expect($('#f-guard-at-msg').textContent).toBe(t('guard.need.time', { days: GUARD_KEEP_DAYS - 1 }));
+        // Two months ahead, further than one timer can be set for: nothing is said before its moment.
+        const far = now + 60 * 86400;
+        vi.setSystemTime(now * 1000);
+        type(box('f-guard-at'), whenValue(far));
+        vi.advanceTimersByTime(60 * 86400_000 - 600_000);
+        near(false, 'far, ten sharp');
+        vi.advanceTimersByTime(10);
+        near(true, 'far, near');
+    }, 40_000);
+
+    it('nothing of it waits once the panel is put away: several people cancelled, another rule, or the screen left', async () => {
+        await guarded(3);
+        const now = holdClock();
+        const waits = (): number => vi.getTimerCount();
+        const none = waits();
+        pick('f-guard-when', 'at');
+        type(box('f-guard-at'), whenValue(now + 30 * 60));
+        expect(waits()).toBe(none + 1);
+        pick('f-guard-when', 'now');
+        expect(waits()).toBe(none);
+        pick('f-guard-when', 'at');
+        expect(waits()).toBe(none + 1);
+        $<HTMLButtonElement>('.opt-panel[data-opt="people"] .opt-cancel').click();
+        expect(waits()).toBe(none);
+        opt('people').click();
+        mode('guard').click();
+        pick('f-guard-when', 'at');
+        // (What the page itself waits for as it brings the panel into view is over in a moment.)
+        vi.advanceTimersByTime(1000);
+        expect(waits()).toBe(none + 1);
+        app!.stop();
+        app = null;
+        expect(waits()).toBe(none);
+    }, 40_000);
+
+    it('is said again in the read-back if it holds then, or once it comes to hold there; not a live line there', async () => {
+        await guarded(3);
+        const now = holdClock();
+        pick('f-guard-when', 'at');
+        const again = (): HTMLElement => $('.confirm-step .confirm-soon');
+        type(box('f-guard-at'), whenValue(now + 9 * 60));
+        submit();
+        expect(again().hidden).toBe(false);
+        expect(again().textContent).toBe(said());
+        expect(again().getAttribute('role')).toBeNull();
+        expect(again().closest('details')).toBeNull();
+        buttonByText($('.confirm-step'), t('create.confirm.cancel')).click();
+        type(box('f-guard-at'), whenValue(now + 11 * 60));
+        submit();
+        expect(again().hidden).toBe(true);
+        expect(again().textContent).toBe('');
+        vi.advanceTimersByTime(61_000);
+        expect(again().hidden).toBe(false);
+        expect(again().textContent).toBe(said());
+        buttonByText($('.confirm-step'), t('create.confirm.cancel')).click();
+        pick('f-guard-when', 'now');
+        submit();
+        expect(again().hidden).toBe(true);
+        // A link each has no such line at all.
+        buttonByText($('.confirm-step'), t('create.confirm.cancel')).click();
+        mode('each').click();
+        submit();
+        expect(app!.root.querySelector('.confirm-soon')).toBeNull();
+    }, 40_000);
+});
+
+describe('the link to post, once its time has passed', () => {
+    afterEach(() => vi.useRealTimers());
+    const MIN = 60;
+
+    /** The step that posts the link, for a batch the screens made, given this rule; its time is `at` (seconds) from now. */
+    async function posted(rule: (now: number) => Rule['when'], windowSec = 0) {
+        await guarded(2);
+        await made();
+        const b = getBatch()!;
+        const now = holdClock();
+        const full = readRule({ ...b.guarded!.rule, when: rule(now), windowSec });
+        expect(full).not.toBeNull();
+        const none = vi.getTimerCount();
+        const s = b.guarded!.kit.postedStep({ batch: { ...b, guarded: { ...b.guarded!, rule: full! } }, gifts: ['one', 'two'], send: async () => ({ ok: true }) });
+        const [, , link] = s.el as HTMLElement[];
+        const late = link!.querySelector<HTMLElement>('.guard-posted-late')!;
+        const show = async (): Promise<void> => {
+            s.sync({ ready: true, txids: ['ab'.repeat(32)], rounds: 0 });
+            for (let i = 0; i < 20 && !s.shown(); i++) await vi.advanceTimersByTimeAsync(0);
+            expect(s.shown()).toBe(true);
+        };
+        return { s, late, show, waits: () => vi.getTimerCount() - none };
+    }
+    const reads = (el: HTMLElement): string | null => (el.hidden ? null : el.textContent);
+
+    it('at a set time: nothing before it; as it passes on screen, one sentence, put in once', async () => {
+        const x = await posted(now => ({ kind: 'at', t: now + 2 * MIN }));
+        expect(reads(x.late)).toBeNull();
+        await x.show();
+        expect(reads(x.late)).toBeNull();
+        expect(x.late.textContent).toBe('');
+        expect(x.late.getAttribute('role')).toBe('status');
+        vi.advanceTimersByTime(2 * MIN * 1000 - 1);
+        expect(reads(x.late)).toBeNull();
+        vi.advanceTimersByTime(1);
+        expect(reads(x.late)).toBe(t('guard.posted.at'));
+        const mark = x.late.firstChild;
+        x.s.sync({ ready: true, txids: ['ab'.repeat(32)], rounds: 1 });
+        expect(x.late.firstChild).toBe(mark);
+        // Nothing more to wait for; and the link is as it was.
+        expect(x.waits()).toBe(0);
+        x.s.stop();
+    }, 40_000);
+
+    it('already past when the link is first shown: said then, and not before', async () => {
+        const x = await posted(now => ({ kind: 'at', t: now - 5 * MIN }));
+        expect(reads(x.late)).toBeNull();
+        expect(x.late.textContent).toBe('');
+        await x.show();
+        expect(reads(x.late)).toBe(t('guard.posted.at'));
+        x.s.stop();
+    }, 40_000);
+
+    it('with a draw: while it lasts, that who comes is in it; once it is over, that its time has passed too', async () => {
+        const x = await posted(now => ({ kind: 'at', t: now + MIN }), 30);
+        await x.show();
+        expect(reads(x.late)).toBeNull();
+        vi.advanceTimersByTime(MIN * 1000);
+        expect(reads(x.late)).toBe(t('guard.posted.draw'));
+        vi.advanceTimersByTime(30_000 - 1);
+        expect(reads(x.late)).toBe(t('guard.posted.draw'));
+        vi.advanceTimersByTime(1);
+        expect(reads(x.late)).toBe(t('guard.posted.drawn'));
+        x.s.stop();
+        const y = await (async () => {
+            vi.useRealTimers();
+            app!.stop();
+            clearBatch();
+            resetCreate();
+            document.body.replaceChildren();
+            return posted(now => ({ kind: 'at', t: now - MIN }), 30);
+        })();
+        await y.show();
+        expect(reads(y.late)).toBe(t('guard.posted.drawn'));
+        y.s.stop();
+    }, 40_000);
+
+    it('in rounds: from the first round on, with a draw or without, that the rounds due go out together', async () => {
+        for (const draw of [0, 30]) {
+            const x = await posted(now => ({ kind: 'drip', t: now + MIN, k: 1, everySec: 600 }), draw);
+            await x.show();
+            expect(reads(x.late), String(draw)).toBeNull();
+            for (const wait of [MIN, 15, 60, 600]) {
+                vi.advanceTimersByTime(wait * 1000);
+                expect(reads(x.late), `${draw} ${wait}`).toBe(t('guard.posted.drip'));
+            }
+            x.s.stop();
+            vi.useRealTimers();
+            app!.stop();
+            clearBatch();
+            resetCreate();
+            document.body.replaceChildren();
+        }
+    }, 40_000);
+
+    it('handed out from the start, nothing is ever said; put away, nothing waits', async () => {
+        const x = await posted(() => ({ kind: 'now' }));
+        await x.show();
+        expect(x.waits()).toBe(0);
+        vi.advanceTimersByTime(3600_000);
+        expect(reads(x.late)).toBeNull();
+        x.s.stop();
+        vi.useRealTimers();
+        app!.stop();
+        clearBatch();
+        resetCreate();
+        document.body.replaceChildren();
+        const y = await posted(now => ({ kind: 'at', t: now + 60 * 86400 }));
+        await y.show();
+        expect(y.waits()).toBe(1);
+        y.s.stop();
+        expect(y.waits()).toBe(0);
+    }, 40_000);
 });
 
 describe('the rule in short words', () => {

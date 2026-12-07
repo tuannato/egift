@@ -51,6 +51,11 @@ const HOLD_CHOICES = [...HOLD_STEPS, HOLD_SEC].sort((a, b) => a - b);
 /** A hold this short or shorter is enough only for somebody whose wallet is ready: the panel says so. */
 const HOLD_SHORT = 180;
 
+/** A hand-out nearer than this, in seconds, is said to be near: saving the line, paying and posting take a while. */
+export const SOON_SEC = 600;
+/** The longest a screen waits before it looks at the clock again: a timer cannot be set for weeks ahead. */
+export const LOOK_AGAIN_MS = 3_600_000;
+
 /** When the server forgets a link made at `nowMs`, in unix seconds. */
 export const forgetAtOf = (nowMs: number): number => Math.floor(nowMs / 1000) + KEEP_SEC;
 
@@ -78,8 +83,12 @@ export type GuardState = { readonly choice: GuardPick; readonly password: string
 
 export interface GuardPanel {
     readonly el: HTMLElement;
+    /** The reminder that the hand-out is near, once more, for the read-back: kept as the panel's own is, hidden when there is none. */
+    readonly soon: HTMLElement;
     state(): GuardState;
     sync(o: { working: boolean; gifts: number }): void;
+    /** The panel is put away: nothing of it waits for a moment any more. */
+    stop(): void;
 }
 
 const whole = (text: string, min: number, max: number): number | null => {
@@ -197,7 +206,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     let gifts = 2;
     const everyMax = DRIP_EVERY_MAX_SEC / 60;
     /** A time a little ahead of now, in view, for the giver to change: where a set time starts. */
-    const soon = (): string => whenValue(Math.ceil((Date.now() / 1000 + 600) / 300) * 300);
+    const soon = (): string => whenValue(Math.ceil((Date.now() / 1000 + SOON_SEC) / 300) * 300);
     // A gift that starts with nothing chosen starts from what the giver chose last time (never a password, never a
     // time: a time needed starts a little ahead of now, as if just chosen).
     if (g.fresh) {
@@ -252,13 +261,17 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         },
         { row: true },
     );
-    const at = h('input', { id: 'f-guard-at', class: 'input timed-when', type: 'datetime-local', step: '60', 'aria-describedby': 'f-guard-at-msg' });
+    const at = h('input', { id: 'f-guard-at', class: 'input timed-when', type: 'datetime-local', step: '60', 'aria-describedby': 'f-guard-at-msg f-guard-at-soon' });
     at.value = g.at;
     at.addEventListener('input', () => {
         g.at = at.value;
         changed();
     });
     const atMsg = h('p', { id: 'f-guard-at-msg', class: 'field-msg', role: 'status', 'aria-live': 'polite' });
+    // A time that is near is as good as any: what is said of it is a reminder, and blocks nothing.
+    const atSoon = h('p', { id: 'f-guard-at-soon', class: 'field-msg', role: 'status', 'aria-live': 'polite', hidden: true });
+    // Read with the rest of the read-back, so not a live line of its own: the panel's is the one that speaks up.
+    const soonAgain = h('p', { class: 'warning confirm-soon', hidden: true });
     // Said beside the field when it is the first round's: as the row's own name it would stand above the rounds.
     const atLabel = h('label', { class: 'guard-sub-name', for: 'f-guard-at' }, t('guard.at.drip'));
     const k = stepper('f-guard-k', () => g.k, v => ((g.k = v), changed()), DRIP_K_MAX, { row: false });
@@ -277,7 +290,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         h('div', { class: 'guard-sub' }, h('label', { class: 'guard-sub-name', for: 'f-guard-k' }, t('guard.drip.k')), k.box),
         h('div', { class: 'guard-sub' }, h('label', { class: 'guard-sub-name', for: 'f-guard-every' }, t('guard.drip.every')), every.box),
     );
-    const whenMore = h('div', { class: 'guard-row-more' }, drip, atLabel, at, atMsg);
+    const whenMore = h('div', { class: 'guard-row-more' }, drip, atLabel, at, atMsg, atSoon);
     const whenRow = h('div', { class: 'guard-row guard-row--bare' }, h('label', { class: 'guard-row-name', for: 'f-guard-when' }, t('guard.when.label')), when.box, whenMore);
 
     // ---- The draw at the start: only where everybody knows the moment beforehand ----
@@ -445,6 +458,34 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         return t('guard.drip.sum', { n: gifts, k: kk, rounds, time: fmtWhen(at0 + (rounds - 1) * everyMin() * 60) });
     }
 
+    let turn: ReturnType<typeof setTimeout> | null = null;
+    let gone = false;
+    /**
+     * What is said under the time, and the wait for the moment at which it changes by itself: the time comes near,
+     * then it is past. That moment repaints these lines alone, since the rest of the form may be in the middle of
+     * being typed in.
+     */
+    function paintTime(): void {
+        if (turn !== null) clearTimeout(turn);
+        turn = null;
+        if (gone) return;
+        const at0 = g.when !== 'now' ? time() : null;
+        const bad = typeof at0 === 'string' && g.at !== '';
+        // Both set only when they change: the same words put in again may be read out again.
+        const says = typeof at0 === 'number' ? atSays(at0) : bad ? at0 : '';
+        if (atMsg.textContent !== says) atMsg.textContent = says;
+        atMsg.classList.toggle('field-msg--bad', bad);
+        const left = typeof at0 === 'number' ? at0 * 1000 - Date.now() : null;
+        const near = left !== null && left < SOON_SEC * 1000;
+        const soonSays = near ? t('guard.soon', { min: SOON_SEC / 60 }) : '';
+        for (const x of [atSoon, soonAgain]) {
+            x.hidden = !near;
+            if (x.textContent !== soonSays) x.textContent = soonSays;
+        }
+        // One thousandth past the moment it comes near: at ten minutes sharp it is not near yet.
+        if (left !== null) turn = setTimeout(paintTime, Math.min(near ? left : left - SOON_SEC * 1000 + 1, LOOK_AGAIN_MS));
+    }
+
     function paint(): void {
         const can = canSeal();
         cannot.hidden = can;
@@ -460,10 +501,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         atLabel.hidden = g.when !== 'drip';
         if (g.when === 'drip') at.removeAttribute('aria-label');
         else at.setAttribute('aria-label', t('guard.at.label'));
-        const at0 = timed ? time() : 0;
-        const bad = typeof at0 === 'string' && g.at !== '';
-        atMsg.textContent = typeof at0 === 'string' ? (bad ? at0 : '') : timed ? atSays(at0) : '';
-        atMsg.classList.toggle('field-msg--bad', bad);
+        paintTime();
         every.select.value = String(everyMin());
         // A length that no longer fits between two rounds gives way to the longest that does.
         if (g.window > 0 && timed && !fits(g.window)) g.window = [...WINDOW_STEPS].reverse().find(fits) ?? 0;
@@ -501,7 +539,12 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
 
     return {
         el,
+        soon: soonAgain,
         state,
+        stop() {
+            gone = true;
+            if (turn !== null) clearTimeout(turn);
+        },
         sync(s) {
             working = s.working;
             gifts = s.gifts;

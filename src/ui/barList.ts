@@ -285,7 +285,9 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
         }
         // Wider numbers when there are ten or more, wider still at a hundred ("100/100").
         ul.dataset.wide = n >= 100 ? 'xl' : n >= 10 ? 'yes' : 'no';
-        ul.dataset.amt = cur.some(r => r.sats !== null) ? 'yes' : 'no';
+        // One line a row only where that leaves the address its room: not with an amount, nor with the longer words of a
+        // gift handed out or not paid for.
+        ul.dataset.amt = cur.some(r => r.sats !== null || r.given === true || r.unpaid === true) ? 'yes' : 'no';
         more.hidden = shown >= n;
         if (!more.hidden) more.replaceChildren(t('pkg.bar.list.more', { n: n - shown }), icon(DOWN, 14, 1.8));
     }
