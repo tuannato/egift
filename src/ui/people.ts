@@ -1,7 +1,9 @@
 import { FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, cryptoRandom, formatXec, normaliseAnswer, parseXec, splitEven, splitRandom } from '../core';
 import { getLang, t } from '../i18n';
 import { h } from './dom';
-import { draft } from './draft';
+import { draft, resetGuard } from './draft';
+import { guardedLinks } from '../core/gate';
+import type { GuardState } from './guardGiver';
 import { oneLinkPref, setOneLinkPref } from './prefs';
 import { NAME_MAX } from './kept';
 
@@ -10,7 +12,8 @@ import { NAME_MAX } from './kept';
  *
  * Closed, the create step is as it always was. Opened, each row is one gift: a name (the giver's own word for it,
  * optional), an amount, and, when the gifts are locked with a riddle, an answer of its own (optional: a row
- * without one opens with the answer all share). Above the rows stand a switch (a link each, or one link for all)
+ * without one opens with the answer all share). Above the rows stands one question with three answers (a link each,
+ * one link that anyone who has it can open, or one guarded link, whose choices unfold under it; `guardGiver.ts`)
  * and the total, which is always the sum of the rows and can be shared out over them, evenly or by chance.
  * Nothing here makes a key: the rows are only what the giver typed, kept in `draft` so that a language switch does
  * not empty them.
@@ -26,8 +29,20 @@ export interface PeopleBlock {
     /** The table is open: the gifts are its rows, not the one amount. */
     active(): boolean;
     rows(): readonly Person[];
-    /** One link for all is chosen, and there are rows enough for it to mean something. */
+    /** One link for all is chosen (plain or guarded), and there are rows enough for it to mean something. */
     one(): boolean;
+    /** That one link is a guarded one. */
+    guarded(): boolean;
+    /** The giver's choices for the guarded link as they stand, or what is missing; null when the link is not guarded. */
+    guardState(): GuardState | null;
+    /** The giver's piece of the page, once it has arrived (it is asked for when the guarded answer is chosen). */
+    guardKit(): typeof import('./guardGiver') | null;
+    /** Why a guarded link cannot be chosen now (a riddle, a set time), in words; null when it can. */
+    guardWhyNot(): string | null;
+    /** Choose the guarded answer, as a press on it would. False when it cannot be chosen. */
+    chooseGuard(): boolean;
+    /** The screen is put away: nothing that arrives later may touch it. */
+    stop(): void;
     /** Open the table (two rows to start with, sharing the amount already typed), as a press on its own toggle would. */
     open(): void;
     /** Empty the table and close it: the gift is one gift again. */
@@ -42,7 +57,7 @@ export interface PeopleBlock {
     field(what: 'amount' | 'answer' | 'total', i?: number): HTMLElement | null;
     /** Repaint for what changed outside: the riddle switched on or off, the form busy, a row's amount found wrong. */
     /** `tried`: Create was pressed, so a row that lacks its answer is marked whether or not it was touched. */
-    sync(o: { riddleOn: boolean; working: boolean; badAmounts: ReadonlySet<number>; badAnswers: ReadonlySet<number>; tried?: boolean; shared?: string }): void;
+    sync(o: { riddleOn: boolean; working: boolean; badAmounts: ReadonlySet<number>; badAnswers: ReadonlySet<number>; tried?: boolean; shared?: string; timedOn?: boolean }): void;
 }
 
 /** The fewest gifts the count may be set to (a row can still be taken off by its own ×, down to one). */
@@ -55,6 +70,7 @@ const plain = (sats: bigint): string => String(sats / 100n) + (sats % 100n === 0
 
 export function peopleBlock(opts: { firstAmount: () => string; onChange: () => void }): PeopleBlock {
     let riddleOn = false;
+    let timedOn = false;
     let working = false;
     let shared = '';
     /** The rows whose answer box the giver has been in: an empty box is not called wrong before that. */
@@ -66,29 +82,75 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     let typedBad = false;
     const list = h('div', { class: 'people-rows' });
 
-    // ---- A link each, or one link for all: a switch of two parts ----
-    const part = (one: boolean): HTMLButtonElement =>
+    // ---- One question, three answers: a link each, one link anyone who has it can open, or one guarded link ----
+    type Mode = 'each' | 'one' | 'guard';
+    const MODES: readonly Mode[] = ['each', 'one', 'guard'];
+    const modeNow = (): Mode => (draft.guarded ? 'guard' : draft.oneLink ? 'one' : 'each');
+    /**
+     * A guarded link is several gifts with nothing else to hold them back: a riddle guards by its answers already,
+     * and a set time is one of the guard's own choices. Said in a line under the question, never hidden.
+     */
+    const guardWhyNot = (): string | null => (riddleOn ? t('guard.not.riddle') : timedOn ? t('guard.not.timed') : null);
+    const part = (m: Mode): HTMLButtonElement =>
         h(
             'button',
             {
                 type: 'button',
                 class: 'seg-part',
                 role: 'radio',
-                'data-mode': one ? 'one' : 'each',
+                'data-mode': m,
                 'aria-checked': 'false',
-                onclick: () => setOne(one),
+                onclick: () => setMode(m),
                 onkeydown: (e: KeyboardEvent) => {
-                    if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) return;
+                    const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+                    if (!d) return;
                     e.preventDefault();
-                    setOne(!one);
-                    (one ? eachBtn : oneBtn).focus();
+                    const open = MODES.filter(x => !modeParts[x].disabled && !modeParts[x].hidden);
+                    const to = open[(open.indexOf(m) + d + open.length) % open.length];
+                    if (to === undefined) return;
+                    setMode(to);
+                    modeParts[to].focus();
                 },
             },
-            t(one ? 'people.one' : 'people.each'),
+            t(m === 'guard' ? 'people.guard' : m === 'one' ? 'people.one' : 'people.each'),
         );
-    const eachBtn = part(false);
-    const oneBtn = part(true);
-    const mode = h('div', { class: 'seg people-mode', role: 'radiogroup', 'aria-label': t('people.mode') }, eachBtn, oneBtn);
+    const modeParts: Record<Mode, HTMLButtonElement> = { each: part('each'), one: part('one'), guard: part('guard') };
+    const mode = h('div', { class: 'seg people-mode', role: 'radiogroup', 'aria-label': t('people.mode') }, modeParts.each, modeParts.one, modeParts.guard);
+    const guardNot = h('p', { class: 'note people-guard-not', hidden: true });
+    // The guarded link's choices unfold here. They are a piece only a giver fetches, asked for at the first choice.
+    const guardHost = h('div', { class: 'people-guard', hidden: true }, h('p', { class: 'note' }, t('pkg.loading')));
+    let kit: typeof import('./guardGiver') | null = null;
+    let panel: import('./guardGiver').GuardPanel | null = null;
+    let kitAsked = false;
+    let kitFailed = false;
+    let gone = false;
+    function loadGuard(): void {
+        if (panel !== null || kitAsked) return;
+        if (kit !== null) {
+            panel = kit.guardPanel({ onChange: opts.onChange });
+            guardHost.replaceChildren(panel.el);
+            return;
+        }
+        kitAsked = true;
+        kitFailed = false;
+        void import('./guardGiver').then(
+            m => {
+                kitAsked = false;
+                if (gone) return;
+                kit = m;
+                panel = m.guardPanel({ onChange: opts.onChange });
+                guardHost.replaceChildren(panel.el);
+                opts.onChange();
+            },
+            () => {
+                kitAsked = false;
+                if (gone) return;
+                kitFailed = true;
+                guardHost.replaceChildren(h('p', { class: 'warning' }, t('pkg.neterr')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: loadGuard }, t('common.retry')));
+                opts.onChange();
+            },
+        );
+    }
     // What one shared link costs is said in view, never behind a press, right under the switch. With no riddle: that
     // whoever has the link can take part after part. With one: that an answer known, or guessed, is all it takes.
     const oneWarn = h('p', { class: 'warning people-one-warn', hidden: true }, t('people.one.warn'));
@@ -140,7 +202,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         countSaid,
         ask,
     );
-    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, totalBlock, lead, list, countBar, capNote, oneOpen, oneStatus, sameWarn);
+    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, guardNot, guardHost, totalBlock, lead, list, countBar, capNote, oneOpen, oneStatus, sameWarn);
     /** The most rows: nine with a riddle, else `GIFTS_MAX`. */
     const most = (): number => (riddleOn ? REQUEST_MAX : GIFTS_MAX);
     const mark = h('span', { class: 'people-mark', 'aria-hidden': 'true' }, draft.peopleOpen ? '−' : '+');
@@ -256,17 +318,31 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         lead.textContent = t('people.lead', { max: most() });
         // Off because of the riddle (not because `GIFTS_MAX` is the most there is): said why, under the button.
         capNote.hidden = !(riddleOn && n >= REQUEST_MAX);
+        // A guarded link that can no longer be one (a riddle or a time was switched on, or one row is left) gives way
+        // to the answer that stood before it; why is said under the question.
+        const whyNot = guardWhyNot();
+        // Switched off for this page (`core/gate.ts`): the third answer is not there at all, and nothing of it is fetched.
+        const offered = guardedLinks();
+        if (draft.guarded && (!offered || whyNot !== null || n < 2)) draft.guarded = false;
         // One link for all is a choice about several gifts: one row is one gift with its one link.
-        const one = draft.oneLink && n >= 2;
+        const one = (draft.oneLink || draft.guarded) && n >= 2;
         mode.hidden = n < 2;
-        for (const [b, on] of [[eachBtn, !draft.oneLink], [oneBtn, draft.oneLink]] as const) {
-            b.setAttribute('aria-checked', String(on));
-            b.tabIndex = on ? 0 : -1;
-            b.disabled = working;
+        const now = modeNow();
+        for (const m of MODES) {
+            modeParts[m].setAttribute('aria-checked', String(m === now));
+            modeParts[m].tabIndex = m === now ? 0 : -1;
+            modeParts[m].disabled = working || (m === 'guard' && whyNot !== null);
         }
-        oneWarn.hidden = !one;
+        modeParts.guard.hidden = !offered;
+        guardNot.hidden = !offered || n < 2 || whyNot === null;
+        guardNot.textContent = whyNot ?? '';
+        guardHost.hidden = !(draft.guarded && n >= 2);
+        if (draft.guarded) loadGuard();
+        panel?.sync({ working, gifts: n });
+        // A guarded link says what it is in its own panel; the plain one, what it costs, right under the question.
+        oneWarn.hidden = !one || draft.guarded;
         oneWarn.textContent = t(riddleOn ? 'people.one.lock' : 'people.one.warn');
-        oneOpen.hidden = !one || riddleOn;
+        oneOpen.hidden = !one || riddleOn || draft.guarded;
         oneStatus.hidden = !one || !riddleOn || draft.riddleHide;
         // The answer a row opens with: its own, or the one all share (whatever that will be). Two rows with one answer
         // are two gifts behind it: someone who knows it can take them all.
@@ -332,11 +408,20 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         // A live region: written only when what it says changes, so it is not read again on every repaint.
         if (countMsg.textContent !== say) countMsg.textContent = say;
     }
-    function setOne(one: boolean): void {
-        if (working || draft.oneLink === one) return;
-        draft.oneLink = one;
-        // Kept for the next gift: what was chosen last is where the switch starts.
-        setOneLinkPref(one);
+    function setMode(m: Mode): void {
+        if (working || modeNow() === m) return;
+        if (m === 'guard') {
+            if (!guardedLinks() || guardWhyNot() !== null) return;
+            // Not remembered: the next gift starts from the choice between the two plain answers.
+            draft.guarded = true;
+        } else {
+            draft.guarded = false;
+            if (draft.oneLink !== (m === 'one')) {
+                draft.oneLink = m === 'one';
+                // Kept for the next gift: what was chosen last is where the switch starts.
+                setOneLinkPref(draft.oneLink);
+            }
+        }
         paintState();
         opts.onChange();
     }
@@ -612,13 +697,32 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         focusLast() {
             rowParts[rowParts.length - 1]?.name.focus();
         },
-        one: () => draft.peopleOpen && draft.oneLink && draft.people.length >= 2,
+        one: () => draft.peopleOpen && (draft.oneLink || draft.guarded) && draft.people.length >= 2,
+        guarded: () => guardedLinks() && draft.peopleOpen && draft.guarded && draft.people.length >= 2,
+        guardState() {
+            if (!(guardedLinks() && draft.peopleOpen && draft.guarded && draft.people.length >= 2)) return null;
+            // Not here yet (or it could not be fetched): nothing is made until the choices can be read.
+            return panel !== null ? panel.state() : { why: t(kitFailed ? 'pkg.neterr' : 'pkg.loading'), field: null };
+        },
+        guardKit: () => kit,
+        guardWhyNot,
+        chooseGuard() {
+            setMode('guard');
+            return draft.guarded;
+        },
+        stop() {
+            gone = true;
+        },
         open() {
             if (!draft.peopleOpen) toggle.click();
         },
         clear() {
             draft.people.length = 0;
             draft.oneLink = oneLinkPref();
+            // The choices go with the table, and the panel that showed them is built again when asked for.
+            resetGuard();
+            panel = null;
+            guardHost.replaceChildren(h('p', { class: 'note' }, t('pkg.loading')));
             draft.split = null;
             draft.peopleWas = null;
             totalSays();
@@ -644,6 +748,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         field: (what, i = 0) => (what === 'total' ? (totalBlock.hidden ? (rowParts[0]?.amount ?? null) : total) : (rowParts[i]?.[what] ?? null)),
         sync(o) {
             riddleOn = o.riddleOn;
+            timedOn = o.timedOn === true;
             working = o.working;
             tried = o.tried === true;
             shared = o.shared ?? '';

@@ -1,8 +1,14 @@
 /** Helpers for the UI tests. Not part of the app: nothing imports this but tests. */
-import { createDemoChain, forgetSweeps, setAbsentWaitForTests, setLostWaitForTests } from '../core';
+import { createDemoChain, forgetSweeps, placeOfHash, setAbsentWaitForTests, setLostWaitForTests } from '../core';
+import { b64urlDecode } from '../core/link';
+import { makeGuard, type Answer } from '../../server/guard/guard';
+import { MemoryEntries, MemoryMarks, MemoryStore, type Chain as GuardChain } from '../../server/guard/ports';
+import type { GuardOp, GuardSend } from './guardClient';
 import { setSwitchJitterForTests } from './screens/switch';
 import { forgetTakes } from './screens/takeHome';
 import { forgetPackages } from './screens/package';
+import { forgetGuarded } from './guardReceiver';
+import { forgetSeat } from './guardSeat';
 import { resetCreate } from './screens/create';
 import { resetHome } from './screens/home';
 import { resetSound } from './sound';
@@ -22,9 +28,96 @@ export const flush = async (n = 6): Promise<void> => {
     for (let i = 0; i < n; i++) await new Promise(r => setTimeout(r, 0));
 };
 
+/**
+ * The guard of guarded links, for a screen test: the guard's own rules (`server/guard`), with its stores in memory
+ * and the test's pretend chain as its chain, behind the same road a page takes to the real one. Nothing is faked
+ * but the wire: what a screen is answered is what the real guard would answer.
+ */
+export interface FakeGuard {
+    readonly send: GuardSend;
+    /** Every request, in order: the operation and the body as it was sent. */
+    readonly calls: { op: GuardOp; body: string }[];
+    /** The guard cannot be reached: every request fails as a broken connection does. */
+    down: boolean;
+    /** Answer every request with this instead of asking the guard (a refusal, say); null asks the guard. */
+    force: unknown;
+    /** Ask the guard directly, as another page would (a receiver's, in a later step). */
+    ask(op: string, body: unknown, net?: string): Promise<Answer>;
+    /** The network the page's own requests come from. */
+    net: string;
+    /** Seconds the guard's clock stands ahead of this machine's (behind, when negative): a test moves the guard's time with it. */
+    skew: number;
+    /** Run before each of the page's requests is answered: a test holds an answer back with it, or changes the world first. */
+    before: ((op: GuardOp) => void | Promise<void>) | null;
+}
+
+export function fakeGuard(chain: DemoChain): FakeGuard {
+    const clock = { now: (): number => Math.floor(Date.now() / 1000) + fake.skew };
+    /** The places of every link the guard was given, and the coins seen at them by transaction: what `spentOf` answers from. */
+    const places = new Set<string>();
+    const seen = new Map<string, Map<string, string>>();
+    const addressOf = (pkh: Uint8Array): string => placeOfHash({}, pkh).address;
+    const hex = (b: Uint8Array): string => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+    const unhex = (s: string): Uint8Array => new Uint8Array(s.match(/../g)!.map(x => parseInt(x, 16)));
+    const guardChain: GuardChain = {
+        async at(pkh) {
+            try {
+                const s = await chain.read(addressOf(pkh));
+                return { sats: s.coins.reduce((a, c) => a + c.sats, 0n), token: s.hasToken };
+            } catch {
+                return 'unknown';
+            }
+        },
+        // The pretend chain keeps no outputs by script, so a transaction's outputs are gathered from the coins at the
+        // places the guard holds: one seen there is unspent, one seen there before and gone is spent.
+        async spentOf(txid) {
+            try {
+                const now = new Set<string>();
+                for (const pkh of places) {
+                    const s = await chain.read(addressOf(unhex(pkh)));
+                    for (const c of s.coins) {
+                        if (c.txid !== txid || c.token) continue;
+                        now.add(`${pkh}:${c.outIdx}`);
+                        let of = seen.get(txid);
+                        if (!of) seen.set(txid, (of = new Map()));
+                        of.set(`${pkh}:${c.outIdx}`, pkh);
+                    }
+                }
+                const of = seen.get(txid);
+                if (!of) return 'unknown';
+                return [...of].map(([key, pkh]) => ({ pkh: unhex(pkh), spent: !now.has(key) }));
+            } catch {
+                return 'unknown';
+            }
+        },
+    };
+    const guard = makeGuard({ store: new MemoryStore(), marks: new MemoryMarks(clock), entries: new MemoryEntries(), chain: guardChain, clock, random: { bytes: n => crypto.getRandomValues(new Uint8Array(n)) }, salt: new Uint8Array(32).fill(9) });
+    const fake: FakeGuard = {
+        calls: [],
+        down: false,
+        force: null,
+        net: 'giver-net',
+        skew: 0,
+        before: null,
+        ask: (op, body, net = 'other-net') => guard.handle(op, body, net),
+        async send(op, body) {
+            fake.calls.push({ op, body });
+            if (fake.before !== null) await fake.before(op);
+            if (fake.down) throw new Error('the guard cannot be reached');
+            if (fake.force !== null) return fake.force;
+            const answer = await guard.handleText(op, body, fake.net);
+            if (op === 'new' && 'ok' in answer) for (const g of (JSON.parse(body) as { gifts: { pkh: string }[] }).gifts) places.add(hex(b64urlDecode(g.pkh)!));
+            // As it travels: through JSON, like the real answer.
+            return JSON.parse(JSON.stringify(answer)) as unknown;
+        },
+    };
+    return fake;
+}
+
 export interface Booted {
     root: HTMLElement;
     chain: DemoChain;
+    guard: FakeGuard;
     stop: () => void;
 }
 
@@ -46,6 +139,8 @@ export function resetPage(lang: Lang = 'en'): void {
     clearBatch();
     forgetTakes();
     forgetPackages();
+    forgetGuarded();
+    forgetSeat();
     resetCreate();
     resetHome();
     resetSound();
@@ -76,13 +171,15 @@ export function resetPage(lang: Lang = 'en'): void {
  * most tests are about what comes after, so by default this steps through the
  * shop's one button to the create screen. `{ stay: true }` stays in the shop.
  */
-export function boot(chain: DemoChain = createDemoChain(), opts: { stay?: boolean } = {}): Booted {
+export function boot(chain: DemoChain = createDemoChain(), opts: { stay?: boolean; guard?: FakeGuard } = {}): Booted {
     const root = document.createElement('div');
     root.id = 'app';
     document.body.append(root);
-    const stop = startApp(root, chain, undefined, ALL);
+    // `guard`: a guard made before the page (a link is left with it first, as its giver did), or kept across a reload.
+    const guard = opts.guard ?? fakeGuard(chain);
+    const stop = startApp(root, chain, undefined, ALL, guard.send);
     if (!opts.stay) (root.querySelector('.screen-home .home-go') as HTMLButtonElement | null)?.click();
-    return { root, chain, stop };
+    return { root, chain, guard, stop };
 }
 
 export function buttonByText(root: ParentNode, text: string): HTMLButtonElement {

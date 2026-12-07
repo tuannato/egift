@@ -1,0 +1,1235 @@
+/**
+ * A guarded link as the people it was posted to see it (`guardReceiver.ts`). Every screen here comes from what the
+ * guard's own rules answer (`server/guard`, behind the test world's road), on the test's pretend chain; the few
+ * answers a test cannot bring about by living through them (a draw that is full, a network locked out for hours, a
+ * busy server) are put on the road as the guard words them.
+ */
+import { readFileSync, existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../stage', async orig => {
+    const real = await orig<typeof import('../stage')>();
+    const { fakeMountStage } = await import('./fakestage');
+    return { ...real, mountStage: fakeMountStage };
+});
+
+/** What the receivers' board of a guarded link was made from, each time one was made: looked at by the test of its nicknames. */
+const boards = vi.hoisted(() => ({ made: [] as (() => { readonly link: { readonly secret: Uint8Array } })[] }));
+vi.mock('./boardEntry', async orig => {
+    const real = await orig<typeof import('./boardEntry')>();
+    const boardEntryFor: typeof real.boardEntryFor = (key, make) => {
+        boards.made.push(make);
+        return real.boardEntryFor(key, make);
+    };
+    return { ...real, boardEntryFor };
+});
+
+import { createDemoChain, deriveKey, encodeLink, formatXec, newSecret, plainPlace, setGuardedLinksForTests } from '../core';
+import type { DemoChain, PackageKey } from '../core';
+import { makeGuarded, guardKeys } from '../core/guard/gifts';
+import { HOLD_SEC } from '../core/guard/rule';
+import type { Board, RuleWhen } from '../core/guard/rule';
+import { giverProofOf, newToWire, sealSk } from '../core/guard/seal';
+import { b64urlDecode, b64urlEncode } from '../core/link';
+import { plainGift } from '../core/testkit';
+import { getLang, localeOf, setLang, t, tables_forTest } from '../i18n';
+import { scriptOfAddress } from './boardEntry';
+import { destroyCapsules } from './capsule';
+import { forgetGuarded, setGuardJitterForTests } from './guardReceiver';
+import { forgetSeat, seatRoot } from './guardSeat';
+import { forgetPackages } from './screens/package';
+import { forgetTakes } from './screens/takeHome';
+import { fmtDraw } from './guardWords';
+import type { GuardOp, GuardSend } from './guardClient';
+import { boot, buttonByText, fakeGuard, flush, resetPage, type, type Booted, type FakeGuard } from './testkit';
+import { fmtClock } from './timedText';
+
+let app: Booted | null = null;
+beforeEach(() => {
+    resetPage('en');
+    // Guarded links ship switched off (`core/gate.ts`): these tests are about them, so they switch them on.
+    setGuardedLinksForTests(true);
+    setGuardJitterForTests(0);
+    boards.made.length = 0;
+    show('visible');
+});
+afterEach(() => {
+    setGuardedLinksForTests(null);
+    app?.stop();
+    app = null;
+    destroyCapsules();
+    show('visible');
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
+
+const main = (): HTMLElement => app!.root.querySelector('main') as HTMLElement;
+const text = (): string => main().textContent ?? '';
+const $ = <T extends HTMLElement>(sel: string): T | null => main().querySelector<T>(sel);
+const title = (): string => $('.state-title')?.textContent ?? '';
+const dim = (): boolean => $('.plate')?.classList.contains('plate--dim') === true;
+const bar = (): string => {
+    const el = $('.sbar');
+    return el === null || el.hidden ? '' : (el.querySelector('.sbar-words')?.textContent ?? '');
+};
+async function until(fn: () => boolean, ms = 15_000): Promise<void> {
+    const end = Date.now() + ms;
+    while (!fn()) {
+        if (Date.now() > end) throw new Error('timed out: ' + text().slice(0, 300));
+        await new Promise(r => setTimeout(r, 10));
+    }
+}
+function show(state: 'visible' | 'hidden'): void {
+    Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+}
+const stored = (): Record<string, string | null> => Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]));
+const hex = (b: Uint8Array): string => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+
+/** A whole minute well ahead of this machine's clock: the guard's clock is set around it by each test. */
+const T = (Math.floor(Date.now() / 60_000) + 600) * 60;
+
+interface World {
+    readonly chain: DemoChain;
+    readonly guard: FakeGuard;
+    readonly k: Uint8Array;
+    readonly m: Uint8Array;
+    readonly keys: readonly PackageKey[];
+    readonly places: readonly string[];
+    readonly frag: string;
+    readonly lid: string;
+    /** Set the guard's clock to this moment. */
+    clock(sec: number): void;
+    /** Another person asks for a gift: a seat of their own, on the network named. The guard's answer. */
+    other(seat: number, net: string, password?: string): Promise<Record<string, unknown>>;
+    /** The requests the page sent, by operation. */
+    sent(op: 'look' | 'ask'): Record<string, unknown>[];
+    fund(i: number): void;
+    /** The giver's page tells the guard which transaction paid for the gifts. */
+    tell(): Promise<void>;
+    /** Change what the guard answers the page, on its way to the page (the guard itself decides as ever). */
+    tamper(change: (op: GuardOp, answer: Record<string, unknown>) => unknown): void;
+}
+const SATS = (i: number): bigint => BigInt(100_000 + i * 1000);
+
+/** A guarded link left with the guard as its giver's page leaves it, its gifts paid for (unless `fund` says which, or none). */
+async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNet?: number; password?: string; board?: Board; fund?: readonly number[]; told?: boolean; known?: boolean; at?: number } = {}): Promise<World> {
+    const chain = createDemoChain();
+    const guard = fakeGuard(chain);
+    const clock = (sec: number): void => {
+        guard.skew = sec - Math.floor(Date.now() / 1000);
+    };
+    if (o.at !== undefined) clock(o.at);
+    const k = newSecret();
+    const m = newSecret();
+    const n = o.n ?? 3;
+    const keys = Array.from({ length: n }, (_, i) => deriveKey(m, i));
+    const places = keys.map(key => plainPlace(key).address);
+    const g = await makeGuarded(k, m, o.password, keys, { when: o.when ?? { kind: 'now' }, windowSec: o.windowSec ?? 0, perNet: o.perNet ?? 3, board: o.board });
+    const lid = b64urlEncode(g.body.lid);
+    if (o.known !== false) expect(await guard.send('new', JSON.stringify({ ...newToWire(g.body), rule: g.rule }))).toEqual({ ok: true });
+    const fund = (i: number): void => chain.fund(places[i]!, SATS(i), { txid: 'ab'.repeat(32), outIdx: i });
+    for (const i of o.fund ?? keys.map((_, i) => i)) fund(i);
+    const tell = async (): Promise<void> => {
+        expect(await guard.ask('funded', { lid, giverProof: b64urlEncode(giverProofOf(m)), txids: ['ab'.repeat(32)] }, 'giver-net')).toEqual({ ok: true });
+    };
+    if (o.told === true) await tell();
+    guard.calls.length = 0;
+    const url = encodeLink({ version: 1, secret: k, wrapper: 'signal', many: true, guarded: g.guarded }, location.origin);
+    return {
+        chain,
+        guard,
+        k,
+        m,
+        keys,
+        places,
+        frag: url.slice(url.indexOf('#')),
+        lid,
+        clock,
+        fund,
+        tell,
+        tamper(change) {
+            const send = guard.send;
+            const changed: GuardSend = async (op, body) => {
+                const a = await send(op, body);
+                return a !== null && typeof a === 'object' ? change(op, a as Record<string, unknown>) : a;
+            };
+            (guard as { send: GuardSend }).send = changed;
+        },
+        async other(seat, net, password) {
+            const ks = await guardKeys(k, password);
+            const body = { lid, kProof: b64urlEncode(ks.kProof), seat: b64urlEncode(new Uint8Array(16).fill(seat)), ...(password !== undefined ? { pwProof: b64urlEncode(ks.pwProof) } : {}) };
+            return (await guard.ask('ask', body, net)) as unknown as Record<string, unknown>;
+        },
+        sent: op => guard.calls.filter(c => c.op === op).map(c => JSON.parse(c.body) as Record<string, unknown>),
+    };
+}
+function open(w: World): void {
+    history.replaceState(null, '', '/' + w.frag);
+    app = boot(w.chain, { stay: true, guard: w.guard });
+}
+/** The page loaded again: nothing of the tab is left, only what the browser keeps. */
+function reload(w: World): void {
+    app!.stop();
+    document.body.replaceChildren();
+    destroyCapsules();
+    forgetGuarded();
+    forgetPackages();
+    forgetTakes();
+    setGuardJitterForTests(0);
+    forgetSeat();
+    open(w);
+}
+const invited = (): boolean => $('.invite') !== null;
+/** Which gift is on screen, told by the amount it shows once opened (each gift holds its own). */
+async function reveal(w: World): Promise<number> {
+    await until(invited);
+    await flush();
+    ($('.tap') as HTMLButtonElement).click();
+    const at = (): number => w.keys.findIndex((_, j) => ($('.amount-block')?.textContent ?? '').includes(formatXec(SATS(j), 'en')));
+    await until(() => at() >= 0);
+    return at();
+}
+/** A moment as the page says it: the hour and minute, with the day when that is not today. */
+function at(sec: number): string {
+    const d = new Date(sec * 1000);
+    const today = new Date();
+    if (d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate()) return fmtClock(sec);
+    return `${fmtClock(sec)}, ${new Intl.DateTimeFormat(localeOf(getLang()), { day: 'numeric', month: 'long' }).format(d)}`;
+}
+const asksLost = (w: World): Record<string, unknown>[] => w.sent('ask').filter(b => 'lost' in b);
+const newer = (): boolean => app!.root.querySelector('h1')?.textContent === t('pkg.newer.title');
+/** Take the open gift home to an address, and wait until the chain says it left. Which address. */
+async function takeHomeFrom(w: World, i: number): Promise<string> {
+    buttonByText(main(), t('pkg.take')).click();
+    await flush();
+    const to = plainGift(newSecret()).address;
+    type($('#th-addr') as HTMLInputElement, to);
+    buttonByText($('.panel-take')!, t('take.go')).click();
+    let kind = '';
+    await until(() => (void w.chain.read(w.places[i]!).then(st => (kind = st.kind)), kind === 'taken'));
+    await flush(30);
+    return to;
+}
+/** What must never be said to someone who waits. */
+function neverSaid(): void {
+    expect(text()).not.toMatch(/people (are )?waiting|tries left|on the list|still whole/i);
+}
+
+describe('a guarded link that hands out at once', () => {
+    it('asks the guard, opens the sealed key it is handed and shows the gift as every gift is shown; the gift goes home by the usual way, and the guard is not asked for another', async () => {
+        const w = await world();
+        open(w);
+        await until(invited);
+        // One look, then one ask: with the proof of the link, this browser's seat, and no word of a password.
+        expect(w.guard.calls.map(c => c.op)).toEqual(['look', 'ask']);
+        expect(Object.keys(w.sent('look')[0]!)).toEqual(['lid']);
+        expect(Object.keys(w.sent('ask')[0]!).sort()).toEqual(['kProof', 'lid', 'seat']);
+        // The gift is kept for this person until a quarter of an hour from now, and says so above its slide.
+        const held = Math.floor(Date.now() / 1000) + HOLD_SEC;
+        const lead = $('.invite .many-head .lead')!.textContent!;
+        expect([fmtClock(held - 1), fmtClock(held), fmtClock(held + 1)].map(time => t('gd.held', { time }))).toContain(lead);
+        // The first screen of the link this person sees: who hands the gift out, and what that server sees.
+        expect([...main().querySelectorAll('.below .note')].map(x => x.textContent)).toContain(t('gd.server'));
+        expect(text()).not.toContain(t('gd.again'));
+        // The bar that counts the gifts is not on the invite.
+        expect(bar()).toBe('');
+        expect(dim()).toBe(false);
+        const i = await reveal(w);
+        // Home: the take panel says the deadline once more; the money leaves the gift's own place and no other.
+        buttonByText(main(), t('pkg.take')).click();
+        await flush();
+        // The whole line, with the same moment the line above the slide named.
+        const time = [fmtClock(held - 1), fmtClock(held), fmtClock(held + 1)].find(x => t('gd.held', { time: x }) === lead)!;
+        expect([...main().querySelectorAll('.fine .note')].map(x => x.textContent)).toContain(t('gd.held.note', { time }));
+        // A guarded gift has no link of its own: nothing offers to show "this link" as a QR.
+        expect([...main().querySelectorAll('button')].some(x => x.textContent?.trim() === t('pkg.qr'))).toBe(false);
+        const to = plainGift(newSecret()).address;
+        type($('#th-addr') as HTMLInputElement, to);
+        buttonByText($('.panel-take')!, t('take.go')).click();
+        let kind = '';
+        await until(() => (void w.chain.read(w.places[i]!).then(st => (kind = st.kind)), kind === 'taken'));
+        for (const [j, p] of w.places.entries()) if (j !== i) expect((await w.chain.read(p)).kind).toBe('funded');
+        // A gift this person took home is not one that went to somebody else: the guard is not asked for another.
+        await flush(30);
+        expect(w.sent('ask').filter(b => 'lost' in b).length).toBe(0);
+        // The screen stays the one of a gift taken home.
+        expect($('.invite')).toBeNull();
+        expect($('.state-title')).toBeNull();
+    }, 60_000);
+
+    it('keeps nothing but the seat: sixteen random bytes, and no part of the link, the key or the address', async () => {
+        const w = await world();
+        open(w);
+        await until(invited);
+        const s = stored();
+        expect(Object.keys(s)).toEqual(['gift.seat']);
+        expect(s['gift.seat']).toMatch(/^[0-9a-f]{32}$/);
+        expect(sessionStorage.length).toBe(0);
+        const all = JSON.stringify(s);
+        for (const secret of [w.k, w.m, ...w.keys.map(key => key.sk)]) {
+            expect(all).not.toContain(hex(secret));
+            expect(all).not.toContain(b64urlEncode(secret));
+        }
+        // The seat the guard is sent is not the bytes kept: it is made from them for this one link.
+        const seat = w.sent('ask')[0]!.seat as string;
+        expect(seat).not.toBe(b64urlEncode(Uint8Array.from(s['gift.seat']!.match(/../g)!.map(x => parseInt(x, 16)))));
+        // The address bar is as it was, and nothing was sent with the secret in it.
+        expect(location.hash).toBe(w.frag);
+        expect(location.search).toBe('');
+        for (const c of w.guard.calls) {
+            expect(c.body).not.toContain(b64urlEncode(w.k));
+            expect(c.body).not.toContain(hex(w.k));
+        }
+    }, 30_000);
+
+    it('the page loaded again within the hold comes back to the same gift; a browser that kept nothing is a newcomer', async () => {
+        const w = await world();
+        open(w);
+        const first = await reveal(w);
+        const seat = localStorage.getItem('gift.seat');
+        reload(w);
+        expect(await reveal(w)).toBe(first);
+        expect(localStorage.getItem('gift.seat')).toBe(seat);
+        expect(new Set(w.sent('ask').map(b => b.seat)).size).toBe(1);
+        // The same deadline as before: the hold runs from when the gift was first handed out.
+        localStorage.clear();
+        reload(w);
+        expect(await reveal(w)).not.toBe(first);
+        expect(new Set(w.sent('ask').map(b => b.seat)).size).toBe(2);
+    }, 60_000);
+
+    it('a screen drawn again in another language stays on its gift and asks the guard for nothing new', async () => {
+        const w = await world();
+        open(w);
+        await until(invited);
+        const asks = w.sent('ask').length;
+        setLang('vi');
+        await until(() => $('.invite .lead')?.textContent?.startsWith(tables_forTest().vi['gd.held'].split('{time}')[0]!) === true);
+        await flush(20);
+        expect(w.sent('ask').length).toBe(asks);
+        setLang('en');
+    }, 30_000);
+
+    it('switched off, a guarded link is a link a newer page made, and the guard is not asked', async () => {
+        const w = await world();
+        setGuardedLinksForTests(false);
+        open(w);
+        await flush(20);
+        expect(app!.root.querySelector('h1')?.textContent).toBe(t('pkg.newer.title'));
+        expect(app!.root.querySelector('.screen-invalid')).not.toBeNull();
+        expect(w.guard.calls.length).toBe(0);
+        expect(localStorage.getItem('gift.seat')).toBeNull();
+    }, 30_000);
+});
+
+describe('a set time', () => {
+    it('waits with the time, a countdown on the guard\'s clock and the bar; when the time comes the page asks by itself', async () => {
+        // The device's clock is ten hours off the guard's: the countdown follows the guard.
+        const w = await world({ when: { kind: 'at', t: T }, at: T - 3, told: true });
+        open(w);
+        await until(() => title() !== '');
+        expect(title()).toBe(t('gd.wait.title', { time: at(T) }));
+        expect($('.timed-label')!.textContent).toBe(t('gd.left.label'));
+        expect($('.timed-count')!.getAttribute('role')).toBe('timer');
+        expect($('.timed-count')!.textContent).toMatch(/^00:0[0-3]$/);
+        expect($('.timed-certain')!.textContent).toBe(t('gd.wait.first'));
+        expect($('.timed-around')!.textContent).toBe(t('gd.wait.auto'));
+        expect(t('gd.wait.auto')).toContain('Keep this page open on your screen');
+        // Every gift paid for and known to the guard: the count is said plainly.
+        expect(bar()).toBe(t('pkg.many.left.short', { k: 3, n: 3 }));
+        expect(text()).toContain(t('gd.server'));
+        expect(text()).toContain(t('pkg.empty.scam'));
+        expect(dim()).toBe(false);
+        neverSaid();
+        expect(w.sent('ask').length).toBe(1);
+        // No press, no reload: at the time the page asks, and the gift is there.
+        await until(invited, 10_000);
+        expect(w.sent('ask').length).toBe(2);
+        // The server was already spoken of on the waiting screen: not again under the slide.
+        expect([...main().querySelectorAll('.below .note')].map(x => x.textContent)).not.toContain(t('gd.server'));
+    }, 30_000);
+
+    it('far from the time the figure is in words; no count is said of gifts the guard does not know to be paid for, and it is said once it does', async () => {
+        // Nothing is paid for, and the guard was told of no payment: it counts keys, not gifts.
+        const w = await world({ when: { kind: 'at', t: T }, at: T - 2 * 3600 - 300, fund: [] });
+        open(w);
+        await until(() => title() !== '');
+        expect($('.timed-count')!.textContent).not.toMatch(/^\d\d:\d\d$/);
+        expect($('.timed-count')!.textContent).toMatch(/2/);
+        expect(bar()).toBe('');
+        expect($('.sbar')).toBeNull();
+        expect($('.below .many-head')).toBeNull();
+        expect(text()).not.toMatch(/3\/3/);
+        // The giver pays, and the giver's page tells the guard: back on the screen, the count is there.
+        for (const i of [0, 1, 2]) w.fund(i);
+        await w.tell();
+        show('hidden');
+        show('visible');
+        await until(() => bar() === t('pkg.many.left.short', { k: 3, n: 3 }));
+        expect(title()).toBe(t('gd.wait.title', { time: at(T) }));
+    }, 30_000);
+
+    it('back on the screen, the page asks at once: a phone that slept through the time is handed its gift', async () => {
+        const w = await world({ when: { kind: 'at', t: T }, at: T - 600 });
+        open(w);
+        await until(() => title() !== '');
+        show('hidden');
+        await flush(10);
+        const asks = w.sent('ask').length;
+        w.clock(T + 5);
+        // Still in the background: nothing is asked.
+        await flush(20);
+        expect(w.sent('ask').length).toBe(asks);
+        show('visible');
+        await until(invited);
+        expect(w.sent('look').length).toBe(2);
+        expect(w.sent('ask').length).toBe(asks + 1);
+    }, 30_000);
+});
+
+describe('a draw', () => {
+    it('says before the time that those there in the first stretch are drawn; in the draw, that the seat is in it; after it, hands the gift', async () => {
+        const w = await world({ when: { kind: 'at', t: T }, windowSec: 30, at: T - 2 });
+        open(w);
+        await until(() => title() !== '');
+        expect($('.timed-certain')!.textContent).toBe(t('gd.wait.draw', { len: fmtDraw(30) }));
+        // The time comes: the page asks, and is in the draw.
+        await until(() => title() === t('gd.draw.title'), 10_000);
+        expect($('.timed-label')!.textContent).toBe(t('gd.draw.label'));
+        // (The guard's clock is told in whole seconds: the figure may stand a second high, never low.)
+        expect($('.timed-count')!.textContent).toMatch(/^00:(2\d|3[01])$/);
+        expect($('.timed-certain')!.textContent).toBe(t('gd.draw.in'));
+        expect($('.timed-around')!.textContent).toBe(t('gd.draw.same', { len: fmtDraw(30) }));
+        // No count of the gifts while the draw is on, and nothing of who else is in it.
+        expect(bar()).toBe('');
+        expect(text()).toContain(t('pkg.empty.scam'));
+        neverSaid();
+        // The draw ends while the page was away: back on the screen it reads the result.
+        w.clock(T + 31);
+        show('hidden');
+        show('visible');
+        await until(invited);
+    }, 40_000);
+
+    it('a draw that holds all it can: the seat is told so and when the page asks again, with no bar', async () => {
+        const w = await world({ when: { kind: 'at', t: T }, windowSec: 30, at: T + 1 });
+        w.guard.before = op => {
+            w.guard.force = op === 'ask' ? { refused: 'full', until: T + 30 } : null;
+        };
+        open(w);
+        await until(() => title() === t('gd.turn.title'));
+        expect($('.timed-certain')!.textContent).toBe(t('gd.full.taken'));
+        expect($('.timed-around')!.textContent).toBe(t('gd.full.next'));
+        expect($('.timed-count')!.textContent).toMatch(/^00:(2\d|30)$/);
+        expect(bar()).toBe('');
+        expect(dim()).toBe(false);
+        neverSaid();
+    }, 30_000);
+});
+
+describe('rounds', () => {
+    it('between rounds it is not this seat\'s turn: the next moment, the bar, and the page asks again by itself', async () => {
+        const w = await world({ when: { kind: 'drip', t: T, k: 1, everySec: 60 }, at: T + 57 });
+        // The first round's one gift went to someone else.
+        expect((await w.other(1, 'net-a')).gift).toBeDefined();
+        open(w);
+        await until(() => title() === t('gd.turn.title'));
+        expect($('.timed-label')!.textContent).toBe(t('gd.turn.label'));
+        expect($('.timed-count')!.textContent).toMatch(/^00:0[0-3]$/);
+        expect($('.timed-certain')!.textContent).toBe(t('gd.turn.taken'));
+        expect($('.timed-around')!.textContent).toBe(t('gd.turn.next', { min: 15 }));
+        expect(bar()).toBe(t('pkg.bar.left.about', { k: 3, n: 3 }));
+        expect(dim()).toBe(false);
+        neverSaid();
+        await until(invited, 10_000);
+    }, 30_000);
+
+    it('before the first round the title says so', async () => {
+        const w = await world({ when: { kind: 'drip', t: T, k: 1, everySec: 60 }, at: T - 100 });
+        open(w);
+        await until(() => title() !== '');
+        expect(title()).toContain(fmtClock(T));
+        expect(title().startsWith(t('gd.wait.title.drip', { time: '' }).trim())).toBe(true);
+        expect($('.timed-count')!.textContent).toBe('01:40');
+    }, 30_000);
+});
+
+describe('one network\'s share', () => {
+    it('a network that has had its share is told how many, sees the bar, is told to try another network, and can ask again', async () => {
+        const w = await world({ perNet: 1 });
+        // Somebody on the same wifi was handed the one gift this network gets.
+        expect((await w.other(1, w.guard.net)).gift).toBeDefined();
+        open(w);
+        await until(() => title() === t('gd.net.title'));
+        expect($('.state-next')!.textContent).toBe(t('gd.net.body', { n: 1 }));
+        expect(text()).toContain(t('gd.net.try'));
+        expect(bar()).toBe(t('pkg.bar.left.about', { k: 3, n: 3 }));
+        expect(dim()).toBe(true);
+        expect(text()).toContain(t('pkg.empty.scam'));
+        // On another network the same press is answered with a gift.
+        w.guard.net = 'mobile';
+        buttonByText(main(), t('common.retry')).click();
+        await until(invited);
+    }, 30_000);
+});
+
+describe('a password', () => {
+    it('is asked for before anything else; too short is wrong without a question to the guard, wrong is said, right opens the gift; nothing of it is kept', async () => {
+        const w = await world({ password: 'tet2027' });
+        open(w);
+        await until(() => title() === t('gd.pw.title'));
+        expect($('.state-next')!.textContent).toBe(t('gd.pw.body'));
+        const input = (): HTMLInputElement => $('#gd-pw') as HTMLInputElement;
+        expect(input().type).toBe('text');
+        expect(input().getAttribute('autocomplete')).toBe('off');
+        expect(main().querySelector('label[for="gd-pw"]')!.textContent).toBe(t('guard.pw.label'));
+        expect($('.riddle-wrong')!.textContent).toBe('');
+        // The line about paying stands between the field and the button, and the server is named.
+        const form = $('form.riddle-form')!;
+        expect([...form.children].map(c => c.className.split(' ')[0])).toEqual(['field', 'warning', 'btn']);
+        expect(text()).toContain(t('gd.server'));
+        expect(dim()).toBe(false);
+        expect(w.sent('ask').length).toBe(0);
+        const submit = (value: string): void => {
+            type(input(), value);
+            form.isConnected ? form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) : $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        };
+        // Shorter than any password of this page.
+        submit('abc');
+        await until(() => $('.riddle-wrong')?.textContent === t('gd.pw.wrong'));
+        expect(w.sent('ask').length).toBe(0);
+        expect(input().classList.contains('input--bad')).toBe(true);
+        expect(input().value).toBe('abc');
+        // Wrong: the guard says so, and what was typed is still in the field.
+        type(input(), 'tet2028');
+        $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(() => w.sent('ask').length === 1);
+        await until(() => $('.riddle-wrong')?.textContent === t('gd.pw.wrong') && input().value === 'tet2028');
+        expect(Object.keys(w.sent('ask')[0]!).sort()).toEqual(['kProof', 'lid', 'pwProof', 'seat']);
+        // Right, in capitals: the same password.
+        type(input(), 'TET2027');
+        $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(invited, 30_000);
+        expect(await reveal(w)).toBeGreaterThanOrEqual(0);
+        const all = JSON.stringify(stored()) + location.href + w.guard.calls.map(c => c.body).join();
+        expect(all.toLowerCase()).not.toContain('tet2027');
+        expect(Object.keys(stored())).toEqual(['gift.seat']);
+        // The server was named on the password's screen: not again under the slide.
+        expect([...main().querySelectorAll('.below .note')].map(x => x.textContent)).not.toContain(t('gd.server'));
+    }, 90_000);
+
+    it('before the time, the password screen says when the gifts are handed out', async () => {
+        const w = await world({ password: 'tet2027', when: { kind: 'at', t: T }, at: T - 600 });
+        open(w);
+        await until(() => title() === t('gd.pw.title'));
+        expect($('.state-next')!.textContent).toContain(fmtClock(T));
+        expect($('.state-next')!.textContent!.endsWith(t('gd.pw.body'))).toBe(true);
+    }, 30_000);
+
+    it('a network that typed too many wrong ones is told until when, with the wrapper dimmed and no field', async () => {
+        const w = await world({ password: 'tet2027' });
+        open(w);
+        await until(() => title() === t('gd.pw.title'));
+        const until0 = Math.floor(Date.now() / 1000) + 600;
+        w.guard.before = op => {
+            w.guard.force = op === 'ask' ? { refused: 'password', until: until0 } : null;
+        };
+        type($('#gd-pw') as HTMLInputElement, 'tet2027');
+        $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(() => title() === t('gd.lock.title'), 30_000);
+        expect($('.state-next')!.textContent).toBe(t('gd.lock.body', { time: fmtClock(until0) }));
+        expect($('#gd-pw')).toBeNull();
+        expect(dim()).toBe(true);
+        expect(text()).toContain(t('pkg.empty.scam'));
+        // Back on the screen before the time: the guard is not asked for a gift again.
+        const asks = w.sent('ask').length;
+        show('hidden');
+        show('visible');
+        await flush(20);
+        expect(w.sent('ask').length).toBe(asks);
+    }, 60_000);
+});
+
+describe('what cannot be handed out', () => {
+    it('a guard that cannot be reached: said with a way to try again, the wrapper not dimmed; reached again, the gift', async () => {
+        const w = await world();
+        w.guard.down = true;
+        open(w);
+        await until(() => title() === t('gd.down.title'));
+        expect($('.state-next')!.textContent).toBe(t('gd.down.body'));
+        expect(dim()).toBe(false);
+        expect(text()).toContain(t('pkg.empty.scam'));
+        w.guard.down = false;
+        buttonByText(main(), t('common.retry')).click();
+        await until(invited);
+    }, 30_000);
+
+    it('a busy guard: the page says so and tries again by itself', async () => {
+        const w = await world();
+        let n = 0;
+        w.guard.before = () => {
+            w.guard.force = n++ < 1 ? { refused: 'busy' } : null;
+        };
+        open(w);
+        await until(() => text().includes(t('gd.busy')));
+        expect($('.loading')).not.toBeNull();
+        await until(invited, 10_000);
+    }, 30_000);
+
+    it('a link the guard does not hold: said plainly, dimmed, with nothing to press', async () => {
+        const w = await world({ known: false });
+        open(w);
+        await until(() => title() === t('gd.unknown.title'));
+        expect($('.state-next')!.textContent).toBe(t('gd.unknown.body'));
+        expect(dim()).toBe(true);
+        expect(main().querySelector('.below button')).toBeNull();
+        expect(text()).toContain(t('pkg.empty.scam'));
+        // Nothing was asked for: the guard was only looked at.
+        expect(w.sent('ask').length).toBe(0);
+    }, 30_000);
+
+    it('gifts not paid for yet: the words every unpaid gift has, and "check again" finds them once they are', async () => {
+        const w = await world({ fund: [] });
+        open(w);
+        await until(() => title() === t('pkg.empty'));
+        expect($('.state-next')!.textContent).toBe(t('pkg.empty.next'));
+        expect(dim()).toBe(true);
+        expect(bar()).toBe('');
+        expect(text()).toContain(t('pkg.empty.scam'));
+        w.fund(0);
+        w.fund(1);
+        w.fund(2);
+        // The guard remembers for a minute that the gifts were not there.
+        w.clock(Math.floor(Date.now() / 1000) + 120);
+        buttonByText(main(), t('take.check')).click();
+        await until(invited);
+    }, 30_000);
+
+    it('every gift handed out: said once, without the bar that would say it twice', async () => {
+        const w = await world({ n: 2 });
+        expect((await w.other(1, 'net-a')).gift).toBeDefined();
+        expect((await w.other(2, 'net-b')).gift).toBeDefined();
+        open(w);
+        await until(() => title() === t('pkg.many.none.short'));
+        expect($('.state-next')!.textContent).toBe(t('gd.none.body'));
+        expect($('.sbar')).toBeNull();
+        expect(dim()).toBe(true);
+        expect(buttonByText(main(), t('take.check'))).not.toBeNull();
+        expect(text()).toContain(t('pkg.empty.scam'));
+    }, 30_000);
+
+    it('an answer in words this page does not know is a link a newer page made, never guessed at', async () => {
+        const w = await world();
+        w.guard.force = { look: { when: { kind: 'later' } } };
+        open(w);
+        await until(() => app!.root.querySelector('h1')?.textContent === t('pkg.newer.title'));
+    }, 30_000);
+});
+
+describe('what receivers see of the gifts', () => {
+    /** The rows of the bar's list on the screen of a network that has had its share: the one screen here that keeps its bar. */
+    async function rowsAt(board: Board | undefined): Promise<string[]> {
+        const w = await world({ perNet: 1, board });
+        expect((await w.other(1, w.guard.net)).gift).toBeDefined();
+        open(w);
+        await until(() => title() === t('gd.net.title') && bar() !== '');
+        const more = $<HTMLButtonElement>('.sbar-more');
+        if (more === null || more.hidden) return [];
+        // Every place on the list has been read.
+        await flush(30);
+        more.click();
+        await until(() => document.querySelectorAll('.sbl-row').length > 0);
+        await flush(10);
+        const rows = [...document.querySelectorAll('.sbl-row .sbl-st')].map(x => x.textContent ?? '');
+        // Addresses are shown shortened only.
+        for (const a of document.querySelectorAll('.sbl-addr')) for (const p of w.places) expect(a.textContent).not.toBe(p);
+        return rows;
+    }
+
+    it('no board: only the count, and nothing to open', async () => {
+        expect(await rowsAt(undefined)).toEqual([]);
+    }, 30_000);
+
+    it('the gifts handed out: only those, marked as handed out while they are still there', async () => {
+        expect(await rowsAt('given')).toEqual([t('pkg.bar.list.given')]);
+    }, 30_000);
+
+    it('every gift: all of them, the one handed out marked, wherever in the order it stands', async () => {
+        const rows = await rowsAt('all');
+        expect([...rows].sort()).toEqual([t('pkg.bar.list.given'), t('pkg.bar.list.there'), t('pkg.bar.list.there')].sort());
+    }, 30_000);
+});
+
+describe('a gift that went to somebody else', () => {
+    it('a second holder whose gift is taken tells the guard, and is shown the other gift the guard then hands it', async () => {
+        // Two gifts paid for, a third not yet: two people are handed the two, and let the hold pass.
+        const w = await world({ n: 3, fund: [0, 1] });
+        const a = (await w.other(1, 'net-a')).gift as { pkh: string };
+        expect(a).toBeDefined();
+        expect((await w.other(2, 'net-b')).gift).toBeDefined();
+        w.clock(Math.floor(Date.now() / 1000) + HOLD_SEC + 120);
+        open(w);
+        await until(invited);
+        // Nobody promised this gift to the newcomer: no time is named.
+        expect($('.invite .lead')!.textContent).toBe(t('gd.held.over'));
+        const mine = await reveal(w);
+        expect(mine).toBeLessThan(2);
+        // The third gift is paid for, and the first holder takes the gift on screen.
+        w.fund(2);
+        w.clock(Math.floor(Date.now() / 1000) + HOLD_SEC + 300);
+        w.chain.steal(w.places[mine]!);
+        await until(() => w.sent('ask').some(b => b.lost === mine), 30_000);
+        // The guard made this race, and has one gift nobody was handed: that one comes on screen, closed.
+        await until(() => invited() && $('.invite .lead')?.textContent !== t('gd.held.over'), 30_000);
+        // One line says why another gift is there; the server is not introduced a second time.
+        const notes = [...main().querySelectorAll('.below .note')].map(x => x.textContent);
+        expect(notes).toContain(t('gd.again'));
+        expect(notes).not.toContain(t('gd.server'));
+        expect(await reveal(w)).toBe(2);
+        expect(asksLost(w).length).toBe(1);
+        // Drawn again in another language, the guard is not told a second time.
+        setLang('vi');
+        await flush(30);
+        setLang('en');
+        await flush(30);
+        expect(asksLost(w).length).toBe(1);
+    }, 60_000);
+});
+
+describe('"lost" is said only of a gift that went to somebody else', () => {
+    /**
+     * The page is handed, and opens, a gift somebody else holds too (two gifts paid for and handed out, their holds
+     * passed), and then a third gift is paid for: the guard made this race, and has one other gift for it.
+     */
+    async function second(): Promise<{ w: World; i: number }> {
+        const w = await world({ n: 3, fund: [0, 1] });
+        expect((await w.other(1, 'net-a')).gift).toBeDefined();
+        expect((await w.other(2, 'net-b')).gift).toBeDefined();
+        w.clock(Math.floor(Date.now() / 1000) + HOLD_SEC + 120);
+        open(w);
+        const i = await reveal(w);
+        expect(i).toBeLessThan(2);
+        w.fund(2);
+        w.clock(Math.floor(Date.now() / 1000) + HOLD_SEC + 300);
+        return { w, i };
+    }
+
+    it('taken home here, then the posted link opened again in the same browser: the gift is shown as taken and the guard is not told "lost"', async () => {
+        const { w, i } = await second();
+        await takeHomeFrom(w, i);
+        expect(asksLost(w).length).toBe(0);
+        // The page loaded again: the same seat, nothing remembered of the take.
+        const asks = w.sent('ask').length;
+        reload(w);
+        await until(() => w.sent('ask').length > asks && $('.screen-package') !== null && !invited() && $('.loading') === null);
+        await flush(40);
+        expect(asksLost(w).length).toBe(0);
+        // Nothing new came on screen for it: the third gift is still nobody's.
+        expect(invited()).toBe(false);
+        expect(new Set(w.sent('ask').map(b => b.seat)).size).toBe(1);
+        // The third gift is still nobody's: the next newcomer is handed it.
+        expect(((await w.other(7, 'net-c')).gift as { i: number }).i).toBe(2);
+    }, 60_000);
+
+    it('taken home here, then drawn again in another language: not told "lost"', async () => {
+        const { w, i } = await second();
+        await takeHomeFrom(w, i);
+        setLang('vi');
+        await flush(40);
+        setLang('en');
+        await flush(40);
+        expect(asksLost(w).length).toBe(0);
+        expect(invited()).toBe(false);
+    }, 60_000);
+
+    it('gone to the address this browser keeps as the reader\'s own (taken home in another tab): not told "lost"', async () => {
+        const mine = plainGift(newSecret()).address;
+        localStorage.setItem('gift.dest', mine);
+        const { w, i } = await second();
+        w.chain.steal(w.places[i]!, { to: [scriptOfAddress(mine)!] });
+        await until(() => !invited() && $('.amount-block') === null);
+        await flush(40);
+        expect(asksLost(w).length).toBe(0);
+    }, 60_000);
+
+    it('a holder who was away when the gift went, and opens the link again: not told "lost" (this tab never saw the gift there)', async () => {
+        const { w, i } = await second();
+        app!.stop();
+        w.chain.steal(w.places[i]!);
+        reload(w);
+        await until(() => w.sent('ask').length >= 2 && $('.screen-package') !== null && $('.loading') === null);
+        await flush(40);
+        expect(asksLost(w).length).toBe(0);
+        expect(invited()).toBe(false);
+    }, 60_000);
+
+    it('taken by someone else while this tab watched it there: told once, and never again however often the screen is drawn', async () => {
+        const w = await world();
+        open(w);
+        const i = await reveal(w);
+        w.chain.steal(w.places[i]!);
+        await until(() => asksLost(w).length === 1);
+        expect(asksLost(w)[0]!.lost).toBe(i);
+        setLang('vi');
+        await flush(40);
+        setLang('en');
+        await flush(40);
+        expect(asksLost(w).length).toBe(1);
+        // Nobody else was offered this gift: the guard has no other for it, and the screen stays.
+        expect(invited()).toBe(false);
+    }, 60_000);
+});
+
+describe('a wait that is no draw', () => {
+    it('rounds with a draw, after the last round, waiting for a promise to lapse: "not your turn yet", never "you are in this draw"', async () => {
+        // Two gifts, one a round, a draw of 30 seconds at each. A minute divides the quarter of an hour of a hold:
+        // the lapse of a promise falls on the moment a draw of a later round would end, were there one.
+        const w = await world({ n: 2, when: { kind: 'drip', t: T, k: 1, everySec: 60 }, windowSec: 30, at: T + 1 });
+        expect(await w.other(1, 'net-a')).toEqual({ wait: T + 30, draw: true });
+        w.clock(T + 61);
+        expect(await w.other(2, 'net-b')).toEqual({ wait: T + 90, draw: true });
+        // Both draws are over, both winners have a promise and neither came for it.
+        w.clock(T + 95);
+        open(w);
+        await until(() => title() !== '');
+        expect(w.sent('ask').length).toBe(1);
+        expect(title()).toBe(t('gd.turn.title'));
+        expect($('.timed-certain')!.textContent).toBe(t('gd.turn.taken'));
+        expect(text()).not.toContain(t('gd.draw.in'));
+        expect(text()).not.toContain(t('gd.draw.title'));
+        // The moment waited for is the lapse of the first promise: 900 seconds after the first draw ended.
+        expect(((T + 30 + HOLD_SEC - 30 - T) % 60) === 0).toBe(true);
+        expect($('.timed-count')!.textContent).toMatch(/^1[34]:\d\d$/);
+    }, 30_000);
+
+    it('a wait the guard marks as a draw is one, whatever its moment; without the mark it is none', async () => {
+        const w = await world({ when: { kind: 'at', t: T }, windowSec: 30, at: T + 5 });
+        // The same moment, once without the word and then with it.
+        let mark = false;
+        w.tamper((op, a) => (op === 'ask' && 'wait' in a ? (mark ? { wait: a.wait, draw: true } : { wait: a.wait }) : a));
+        open(w);
+        await until(() => title() !== '');
+        expect(title()).toBe(t('gd.turn.title'));
+        mark = true;
+        show('hidden');
+        show('visible');
+        await until(() => title() === t('gd.draw.title'));
+        expect($('.timed-certain')!.textContent).toBe(t('gd.draw.in'));
+    }, 30_000);
+});
+
+describe('a browser or an answer the page can do nothing with', () => {
+    it('a browser that cannot open sealed keys is told so in words of its own, with nothing to press, and the guard is never asked', async () => {
+        const w = await world();
+        const real = globalThis.crypto;
+        // A page that is not on https: random bytes, and no `subtle`.
+        vi.stubGlobal('crypto', { getRandomValues: <A extends ArrayBufferView>(a: A): A => real.getRandomValues(a) });
+        open(w);
+        await until(() => title() !== '');
+        expect(title()).toBe(t('gd.cannot.title'));
+        expect($('.state-next')!.textContent).toBe(t('gd.cannot.body'));
+        expect(text()).not.toContain(t('gd.down.body'));
+        expect(main().querySelector('.below button')).toBeNull();
+        expect(dim()).toBe(true);
+        expect(text()).toContain(t('pkg.empty.scam'));
+        await flush(40);
+        // No gift is asked for (it would be kept for this seat and never opened), and no seat is made.
+        expect(w.guard.calls.length).toBe(0);
+        expect(localStorage.getItem('gift.seat')).toBeNull();
+        // Drawn again: the same, and still nothing asked.
+        setLang('vi');
+        await until(() => title() === tables_forTest().vi['gd.cannot.title']);
+        setLang('en');
+        await flush(20);
+        expect(w.guard.calls.length).toBe(0);
+    }, 30_000);
+
+    /** The page is answered `change(the guard's own answer)` to its ask, and must say "a newer page" with nothing of a gift on screen. */
+    async function strange(change: (w: World, a: Record<string, unknown>) => unknown | Promise<unknown>, o: Parameters<typeof world>[0] = {}): Promise<World> {
+        const w = await world(o);
+        w.tamper((op, a) => (op === 'ask' ? change(w, a) : a));
+        open(w);
+        await until(newer);
+        expect(app!.root.querySelector('.screen-invalid')).not.toBeNull();
+        expect(invited()).toBe(false);
+        expect($('.tap')).toBeNull();
+        expect(text()).not.toContain(t('gd.down.title'));
+        // Not asked again by itself: the same answer would come.
+        const calls = w.guard.calls.length;
+        await flush(40);
+        expect(w.guard.calls.length).toBe(calls);
+        return w;
+    }
+    type Wire = { i: number; sealed: string; pkh: string };
+
+    it('a sealed key that does not open: a link a newer page made, not a connection to check, and nothing is shown of it', async () => {
+        await strange((_w, a) => {
+            const g = a.gift as Wire;
+            const sealed = b64urlDecode(g.sealed)!;
+            sealed[sealed.length - 1]! ^= 1;
+            return { ...a, gift: { ...g, sealed: b64urlEncode(sealed) } };
+        });
+    }, 30_000);
+
+    it('a sealed key that opens to the key of another place: the same, and that key is used for nothing', async () => {
+        const w = await strange(async (w0, a) => {
+            const g = a.gift as Wire;
+            const ks = await guardKeys(w0.k);
+            // Sealed rightly for this gift's number and place, and holding the key of a place that is not the gift's.
+            const sealed = await sealSk(ks.sealKey, ks.lid, g.i, b64urlDecode(g.pkh)!, w0.keys[(g.i + 1) % w0.keys.length]!.sk);
+            return { ...a, gift: { ...g, sealed: b64urlEncode(sealed) } };
+        });
+        for (const p of w.places) expect((await w.chain.read(p)).kind).toBe('funded');
+    }, 30_000);
+
+    it('places that do not hold the gift\'s own place: the same (the list is what keeps a gift from being sent to a sibling)', async () => {
+        await strange((_w, a) => ({ ...a, places: (a.places as string[]).filter(p => p !== (a.gift as Wire).pkh) }));
+    }, 30_000);
+
+    it('an answer of a shape this page does not know: the same', async () => {
+        await strange(() => ({ granted: true }));
+    }, 30_000);
+
+    it('"lost" answered to one who said nothing was lost: the same', async () => {
+        await strange(() => ({ lost: 'taken' }));
+    }, 30_000);
+
+    it('a look that says of the password what the link does not: the same, before anything is asked', async () => {
+        const w = await world();
+        w.tamper((op, a) => (op === 'look' ? { look: { ...(a.look as object), password: true } } : a));
+        open(w);
+        await until(newer);
+        expect(w.sent('ask').length).toBe(0);
+        expect($('#gd-pw')).toBeNull();
+    }, 30_000);
+
+    it('a board longer than the link has gifts: the same', async () => {
+        const w = await world({ board: 'all' });
+        w.tamper((op, a) => {
+            if (op !== 'look') return a;
+            const look = a.look as { board: unknown[] };
+            return { look: { ...look, board: [...look.board, { pkh: b64urlEncode(new Uint8Array(20).fill(7)), given: false }] } };
+        });
+        open(w);
+        await until(newer);
+        expect(w.sent('ask').length).toBe(0);
+    }, 30_000);
+
+    it('a hold named further off than any hold lasts is not put on screen: the gift is shown as kept for nobody', async () => {
+        const w = await world();
+        w.tamper((op, a) => (op === 'ask' && 'gift' in a ? { ...a, held: Math.floor(Date.now() / 1000) + HOLD_SEC + 2 * 86_400 } : a));
+        open(w);
+        await until(invited);
+        expect($('.invite .lead')!.textContent).toBe(t('gd.held.over'));
+    }, 30_000);
+
+    it('something that goes wrong on the way does not leave "asking the server" up: said as not asked, and "try again" works', async () => {
+        const w = await world();
+        // The seat cannot be made: the browser's random bytes fail.
+        const spy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(() => {
+            throw new Error('no random bytes');
+        });
+        open(w);
+        await until(() => title() === t('gd.down.title'));
+        expect($('.loading')).toBeNull();
+        expect(w.sent('ask').length).toBe(0);
+        spy.mockRestore();
+        buttonByText(main(), t('common.retry')).click();
+        await until(invited);
+    }, 30_000);
+});
+
+describe('the gift on screen', () => {
+    it('the places the guard named are never a destination: a sibling gift\'s address is refused as one of this link\'s', async () => {
+        const w = await world();
+        open(w);
+        const i = await reveal(w);
+        buttonByText(main(), t('pkg.take')).click();
+        await flush();
+        const sibling = w.places[(i + 1) % w.places.length]!;
+        type($('#th-addr') as HTMLInputElement, sibling);
+        await until(() => text().includes(t('take.addr.link')));
+        const go = buttonByText($('.panel-take')!, t('take.go'));
+        go.click();
+        await flush(40);
+        // Nothing left the gift, and nothing arrived at its sibling beyond what the giver paid.
+        expect((await w.chain.read(w.places[i]!)).kind).toBe('funded');
+        expect((await w.chain.read(sibling)).xecSats).toBe(SATS((i + 1) % w.places.length));
+    }, 30_000);
+
+    /** A gift handed out, and the page loaded again `left` seconds before its hold ends. */
+    async function nearEnd(left: number): Promise<{ w: World; held: number }> {
+        const w = await world();
+        const t0 = Math.floor(Date.now() / 1000);
+        open(w);
+        await until(invited);
+        w.clock(t0 + HOLD_SEC - left);
+        reload(w);
+        await until(invited);
+        return { w, held: t0 + HOLD_SEC };
+    }
+    const heldLines = (held: number, key: 'gd.held' | 'gd.held.note'): string[] => [held - 1, held, held + 1].map(x => t(key, { time: fmtClock(x) }));
+
+    it('the line above the slide flips at the end of the hold, by itself', async () => {
+        const { held } = await nearEnd(3);
+        const lead = (): string => $('.invite .lead')?.textContent ?? '';
+        expect(heldLines(held, 'gd.held')).toContain(lead());
+        await until(() => lead() === t('gd.held.over'), 10_000);
+    }, 40_000);
+
+    it('on the open gift the line that named the end of the hold goes when the hold ends', async () => {
+        const { w, held } = await nearEnd(4);
+        await reveal(w);
+        buttonByText(main(), t('pkg.take')).click();
+        await flush();
+        const fine = (): (string | null)[] => [...main().querySelectorAll('.fine .note')].map(x => x.textContent);
+        expect(heldLines(held, 'gd.held.note').some(line => fine().includes(line))).toBe(true);
+        await until(() => !heldLines(held, 'gd.held.note').some(line => fine().includes(line)), 10_000);
+        // The rest of the small print stands.
+        // A guarded gift is this seat's own: others with the link are handed other gifts, so the shared link's sentence would be untrue.
+        expect(fine()).toContain(t('gd.temp'));
+        expect(fine()).not.toContain(t('pkg.temp'));
+    }, 40_000);
+});
+
+describe('time', () => {
+    it('a device that slept: its clock moved on and the page\'s timer did not, so the page looks at the guard afresh and asks, with no press', async () => {
+        const w = await world({ when: { kind: 'at', t: T }, at: T - 300 });
+        open(w);
+        await until(() => title() !== '');
+        expect($('.timed-count')!.textContent).toMatch(/^0[45]:\d\d$/);
+        expect(w.sent('look').length).toBe(1);
+        // Ten minutes pass on the device's clock (and so on the guard's) while the page's own timer stands.
+        const real = Date.now.bind(Date);
+        vi.spyOn(Date, 'now').mockImplementation(() => real() + 600_000);
+        await until(invited, 10_000);
+        expect(w.sent('look').length).toBe(2);
+        expect(w.sent('ask').length).toBe(2);
+    }, 30_000);
+
+    it('a moment more than six hours off is waited for in steps of six hours, with a look and no ask at each', async () => {
+        const timers = vi.spyOn(globalThis, 'setTimeout');
+        const FAR = 6 * 3600_000;
+        const far = (): (() => void)[] => timers.mock.calls.filter(c => c[1] === FAR).map(c => c[0] as () => void);
+        const w = await world({ when: { kind: 'at', t: T }, at: T - 7 * 3600 });
+        open(w);
+        await until(() => title() !== '' && far().length === 1);
+        expect($('.timed-count')!.textContent).not.toMatch(/^\d\d:\d\d$/);
+        // No timer is set for longer than that.
+        expect(timers.mock.calls.some(c => typeof c[1] === 'number' && c[1] > FAR)).toBe(false);
+        expect([w.sent('look').length, w.sent('ask').length]).toEqual([1, 1]);
+        // Six hours on: the guard is looked at, not asked, and the rest is waited for the same way.
+        far()[0]!();
+        await until(() => w.sent('look').length === 2 && far().length === 2);
+        expect(w.sent('ask').length).toBe(1);
+        expect(title()).toBe(t('gd.wait.title', { time: at(T) }));
+    }, 30_000);
+
+    it('a screen that is left asks nothing more and sets nothing more to happen', async () => {
+        const w = await world({ when: { kind: 'at', t: T }, at: T - 2 });
+        open(w);
+        await until(() => title() !== '');
+        app!.stop();
+        app = null;
+        const calls = w.guard.calls.length;
+        const timers = vi.spyOn(globalThis, 'setTimeout');
+        const ticks = vi.spyOn(globalThis, 'setInterval');
+        // Past the time the page waited for, and back on the screen: nothing.
+        await new Promise(r => setTimeout(r, 3500));
+        show('hidden');
+        show('visible');
+        await new Promise(r => setTimeout(r, 300));
+        expect(w.guard.calls.length).toBe(calls);
+        // Only this test's own two waits were set.
+        expect(timers.mock.calls.length).toBe(2);
+        expect(ticks.mock.calls.length).toBe(0);
+    }, 30_000);
+});
+
+describe('the password, after too many wrong tries', () => {
+    it('when the wait is over the form comes back with what was typed, and the page does not ask by itself', async () => {
+        const w = await world({ password: 'tet2027' });
+        open(w);
+        await until(() => title() === t('gd.pw.title'));
+        const until0 = Math.floor(Date.now() / 1000) + 2;
+        w.guard.before = op => {
+            w.guard.force = op === 'ask' ? { refused: 'password', until: until0 } : null;
+        };
+        type($('#gd-pw') as HTMLInputElement, 'tet2027');
+        $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(() => title() === t('gd.lock.title'), 30_000);
+        expect(w.sent('ask').length).toBe(1);
+        w.guard.before = null;
+        w.guard.force = null;
+        await until(() => title() === t('gd.pw.title'), 10_000);
+        expect(($('#gd-pw') as HTMLInputElement).value).toBe('tet2027');
+        expect($('.riddle-wrong')!.textContent).toBe('');
+        expect(dim()).toBe(false);
+        await flush(40);
+        expect(w.sent('ask').length).toBe(1);
+        // The person sends it: now it is asked with.
+        $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(invited, 30_000);
+        expect(w.sent('ask').length).toBe(2);
+    }, 60_000);
+});
+
+describe('this browser\'s seat', () => {
+    const bytes = (text: string): number[] => text.match(/../g)!.map(x => parseInt(x, 16));
+
+    it('two links opened in one browser are two different seats, from the same sixteen bytes kept', async () => {
+        const a = await world();
+        const b = await world();
+        open(a);
+        await until(invited);
+        const kept = localStorage.getItem('gift.seat');
+        app!.stop();
+        open(b);
+        await until(invited);
+        expect(localStorage.getItem('gift.seat')).toBe(kept);
+        const seats = [a.sent('ask')[0]!.seat, b.sent('ask')[0]!.seat];
+        expect(seats[0]).not.toBe(seats[1]);
+        for (const seat of seats) expect(b64urlDecode(seat as string)!.length).toBe(16);
+    }, 30_000);
+
+    it('something else kept under its name is not used: new bytes take its place', () => {
+        for (const junk of ['', 'hello', 'AB'.repeat(16), 'ab'.repeat(15), 'ab'.repeat(17), '{"seat":1}']) {
+            forgetSeat();
+            localStorage.setItem('gift.seat', junk);
+            const root = seatRoot();
+            expect(root.length).toBe(16);
+            const now = localStorage.getItem('gift.seat')!;
+            expect(now).toMatch(/^[0-9a-f]{32}$/);
+            expect(now).not.toBe(junk);
+            expect([...root]).toEqual(bytes(now));
+        }
+    });
+
+    it('a browser that refuses to keep anything: the seat lasts as long as the page, and the link opens all the same', async () => {
+        const refuse = (): never => {
+            throw new Error('refused');
+        };
+        vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse, removeItem: refuse, clear: refuse, key: refuse, length: 0 });
+        forgetSeat();
+        const one = seatRoot();
+        expect(one.length).toBe(16);
+        expect(seatRoot()).toBe(one);
+        const w = await world();
+        open(w);
+        await until(invited);
+        expect(w.sent('ask').length).toBe(1);
+        // A page loaded again is a newcomer.
+        forgetSeat();
+        expect([...seatRoot()]).not.toEqual([...one]);
+    }, 30_000);
+
+    it('two tabs that both found nothing and both wrote: the page uses what is kept after its own write, as every later page will', () => {
+        const other = 'c3'.repeat(16);
+        const kept = new Map<string, string>();
+        // The other tab's write lands right after this one's.
+        vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, k === 'gift.seat' ? other : v) });
+        forgetSeat();
+        const mine = seatRoot();
+        expect([...mine]).toEqual(bytes(other));
+        // A page loaded later reads the same.
+        forgetSeat();
+        expect([...seatRoot()]).toEqual([...mine]);
+    });
+});
+
+describe('the board of a guarded link', () => {
+    it('is made from the link\'s public name: the posted secret is never handed to it', async () => {
+        const w = await world({ perNet: 1, board: 'all' });
+        expect((await w.other(1, w.guard.net)).gift).toBeDefined();
+        open(w);
+        await until(() => title() === t('gd.net.title') && boards.made.length > 0);
+        for (const make of boards.made) {
+            const secret = make().link.secret;
+            expect(b64urlEncode(secret)).toBe(w.lid);
+            expect(hex(secret)).not.toBe(hex(w.k));
+        }
+    }, 30_000);
+
+    /** The rows of the list, on the screen of a network that has had its share, after `then` changed the world. */
+    async function rows(o: Parameters<typeof world>[0], then: (w: World, handed: number) => void): Promise<string[]> {
+        const w = await world({ perNet: 1, ...o });
+        const g = (await w.other(1, w.guard.net)).gift as { i: number };
+        expect(g).toBeDefined();
+        then(w, g.i);
+        open(w);
+        await until(() => title() === t('gd.net.title') && bar() !== '');
+        await flush(30);
+        $<HTMLButtonElement>('.sbar-more')!.click();
+        await until(() => document.querySelectorAll('.sbl-row').length > 0);
+        await flush(10);
+        return [...document.querySelectorAll('.sbl-row .sbl-st')].map(x => x.textContent ?? '');
+    }
+
+    it('a gift handed out and since taken home says "taken", not "handed out"', async () => {
+        expect(await rows({ board: 'given' }, (w, i) => w.chain.steal(w.places[i]!))).toEqual([t('pkg.bar.list.taken')]);
+    }, 30_000);
+
+    it('a gift that was never paid for says "not funded", not "not known"', async () => {
+        const list = await rows({ board: 'all', fund: [0, 1] }, () => {});
+        expect([...list].sort()).toEqual([t('pkg.bar.list.given'), t('pkg.bar.list.there'), t('sent.row.empty')].sort());
+        expect(list).not.toContain(t('pkg.bar.list.unknown'));
+    }, 30_000);
+});
+
+describe('what is shipped', () => {
+    const cwd = process.cwd();
+    const read = (f: string): string => readFileSync(f, 'utf8').replace(/import\s+type\s[^;]+;/g, '');
+    const targets = (f: string, re: RegExp): string[] =>
+        [...read(f).matchAll(re)].flatMap(m => {
+            const base = resolve(dirname(f), m[1]!);
+            return [base, base + '.ts', join(base, 'index.ts')].filter(p => existsSync(p) && p.endsWith('.ts')).slice(0, 1);
+        });
+    const STATIC = /(?:from\s+|import\s+)['"](\.[^'"]+)['"]/g;
+    const ANY = /(?:from\s+|import\s*\(\s*|import\s+)['"](\.[^'"]+)['"]/g;
+    function graph(entry: string, re: RegExp): Set<string> {
+        const seen = new Set<string>();
+        const todo = [entry];
+        while (todo.length > 0) {
+            const f = todo.pop()!;
+            if (seen.has(f)) continue;
+            seen.add(f);
+            todo.push(...targets(f, re));
+        }
+        return seen;
+    }
+    const receiver = join(cwd, 'src/ui/guardReceiver.ts');
+    const seat = join(cwd, 'src/ui/guardSeat.ts');
+
+    it('the receiver\'s guard code is fetched only when a guarded link is opened: one import that waits, in the gift screen, and no other', () => {
+        const all = [...graph(join(cwd, 'src/main.ts'), ANY)];
+        expect(all).toContain(receiver);
+        expect(all).toContain(seat);
+        // Nothing the page loads at once reaches it.
+        const atOnce = graph(join(cwd, 'src/main.ts'), STATIC);
+        expect(atOnce.has(receiver)).toBe(false);
+        expect(atOnce.has(seat)).toBe(false);
+        for (const f of all) {
+            const src = read(f);
+            if (f !== receiver) expect(/['"][^'"]*\/guardSeat['"]/.test(src), f).toBe(false);
+            if (/screens\/package\.ts$/.test(f)) {
+                expect(src.match(/import\(\s*['"]\.\.\/guardReceiver['"]\s*\)/g)?.length).toBe(1);
+                expect(/from\s+['"]\.\.\/guardReceiver['"]/.test(src)).toBe(false);
+            } else expect(/['"][^'"]*\/guardReceiver['"]/.test(src), f).toBe(false);
+        }
+    });
+
+    it('nothing a giver alone needs comes with it, and nothing only tests use', () => {
+        const g = graph(receiver, ANY);
+        for (const f of g) {
+            expect(/guardGiver\.ts$|guardPanel\.ts$|guardPrefs\.ts$|screens\/create\.ts$|screens\/created\.ts$/.test(f), f).toBe(false);
+            expect(f.startsWith(join(cwd, 'server')), f).toBe(false);
+            expect(/testkit|\.test\.ts$/.test(f), f).toBe(false);
+        }
+        const src = readFileSync(receiver, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+        expect(/giverProof|sealGifts|makeGuarded|deriveKey|'drop'|'new'/.test(src)).toBe(false);
+        // The posted secret opens sealed keys and names the link: it is never a root of gifts, and never stored.
+        expect(/localStorage|sessionStorage|indexedDB|document\.cookie|innerHTML|console\./.test(src)).toBe(false);
+    });
+});

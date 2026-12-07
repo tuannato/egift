@@ -3,12 +3,22 @@ import { SHELF as WRAPPERS } from '../wrappers/shelf';
 import { coversFee, oneLinkPref, showAmountPref } from './prefs';
 
 /**
+ * The giver's choices for a guarded link, as they stand in the form: when the gifts go out (`at` is what stands in the
+ * date-and-time field; `k` gifts every `every` minutes for rounds), the draw at the start (`window` seconds, 0 for
+ * none), how many gifts one network may have, the password (asked for when `pwOn`), and what anyone with the posted
+ * link may see of the gifts (`board`: `count` is the counts only, the rule's field left out). Texts are kept as typed.
+ * `fresh`: nothing chosen yet for this gift, so the panel may start from the choices the giver kept last time.
+ */
+export const freshGuard = (): { when: 'now' | 'at' | 'drip'; at: string; k: string; every: string; window: number; perNet: string; pwOn: boolean; password: string; board: 'count' | 'given' | 'all'; fresh: boolean } => ({ when: 'now', at: '', k: '3', every: '10', window: 0, perNet: '3', pwOn: false, password: '', board: 'count', fresh: true });
+
+/**
  * What the person has typed on the create step, kept so a language switch does not empty the form. Never the secret.
  * `coverFee` starts as the giver last left it (`prefs.ts`): on, unless they switched it off.
  * `recipe` is how they dressed the chosen wrapper (`core/recipe.ts`), in its one spelling; empty for the wrapper as it is.
  * `people` are the rows of "several people" (a name, an amount, an answer of their own), `peopleOpen` whether that
  * table stands in for the one amount, `oneLink` whether all of them share one link, `split` how the rows' amounts were
- * last shared out of the total (null once a row was typed by hand).
+ * last shared out of the total (null once a row was typed by hand). `guarded` and `guard`: the one link is handed out by
+ * the guard, and how.
  */
 export const draft = {
     amount: '',
@@ -29,6 +39,9 @@ export const draft = {
     people: [] as { name: string; amount: string; answer: string }[],
     peopleOpen: false,
     oneLink: oneLinkPref(),
+    /** The one link is a guarded one (`core/guard`). Never remembered between visits: each gift starts without it. */
+    guarded: false,
+    guard: freshGuard(),
     split: null as 'even' | 'random' | null,
     /** The rows' amounts as they stood when "token only" fixed them at the least amount, to put back when it is switched off. */
     peopleWas: null as { amounts: string[]; split: 'even' | 'random' | null } | null,
@@ -39,6 +52,12 @@ export const draft = {
     when: '',
     riddleWaits: false,
 };
+
+/** Put the guarded link's choices back as a new gift starts with them. The object stays the same one: a panel holds it. */
+export function resetGuard(): void {
+    draft.guarded = false;
+    Object.assign(draft.guard, freshGuard());
+}
 
 /** The wrapper the shop handed over (or the last one picked on the create step). */
 export function chooseWrapper(id: string): void {

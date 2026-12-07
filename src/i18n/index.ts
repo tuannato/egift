@@ -73,6 +73,7 @@ export const SAFETY_KEYS: readonly Key[] = [
     'take.token.wallet',
     'pkg.recovery',
     'pkg.temp',
+    'gd.temp',
     'pkg.notpaid',
     'create.truth.1',
     'create.truth.2',
@@ -84,6 +85,8 @@ export const SAFETY_KEYS: readonly Key[] = [
     'created.startover.unsaved',
     'pkg.timed.safety',
     'create.timed.warn',
+    'guard.honest',
+    'guard.rescue.keep',
 ];
 
 /** The languages whose tables carry every safety key, in switch order. */

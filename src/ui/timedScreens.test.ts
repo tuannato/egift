@@ -1437,7 +1437,7 @@ describe('the create step: open at a set time', () => {
 
 describe('funding a timed gift: the time is held against the trusted clock again at the press', () => {
     const opened: string[] = [];
-    const ctx = (chain: DemoChain = createDemoChain()): Ctx => ({ chain, nav: { toHome() {}, toCreate() {}, toCreated() {} } });
+    const ctx = (chain: DemoChain = createDemoChain()): Ctx => ({ chain, guard: async () => ({ refused: 'busy' }), nav: { toHome() {}, toCreate() {}, toCreated() {} } });
     const timedLink = encodeLink({ version: 1, secret: SECRET, wrapper: 'snowbox', opensAt: T }, ORIGIN);
     function mount(): HTMLElement {
         opened.length = 0;

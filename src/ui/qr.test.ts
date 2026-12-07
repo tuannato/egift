@@ -53,7 +53,7 @@ function fakeCard(given: 'shared' | 'downloaded' | 'closed' | Error = 'downloade
     return { load, makeQrCard, giveQrCard, png };
 }
 
-const ctx = (): Ctx => ({ chain: createDemoChain(), nav: { toHome() {}, toCreate() {}, toCreated() {} } });
+const ctx = (): Ctx => ({ chain: createDemoChain(), guard: async () => ({ refused: 'busy' }), nav: { toHome() {}, toCreate() {}, toCreated() {} } });
 let stop: (() => void) | null = null;
 function mount(): HTMLElement {
     const root = document.createElement('div');

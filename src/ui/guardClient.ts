@@ -1,0 +1,83 @@
+/*
+ * The page's way to the guard of a guarded link: a small server on the page's own domain that keeps the sealed keys
+ * of a link's gifts and hands them out one at a time (`core/guard/seal.ts`). This file is only the asking: one
+ * request, one answer, and every way it can fail folded into a few that a screen can put into words. A receiver's
+ * page loads it too, so nothing a giver alone needs is here.
+ *
+ * A request is a POST of JSON to `/api/guard/<operation>` on this same origin, with no cookie and no referrer
+ * (the address of a gift page carries its secret after `#`, which a browser never sends, and nothing else of the
+ * address is the guard's business). Nothing is ever stored, and nothing is ever logged.
+ */
+
+export type GuardOp = 'new' | 'look' | 'ask' | 'funded' | 'drop';
+
+/**
+ * How a request travels: the operation and its body as text, to the guard's answer as it was parsed from JSON.
+ * It rejects when the guard could not be reached. The page's own is `fetchSend`; a test gives one that runs the
+ * guard's rules in memory.
+ */
+export type GuardSend = (op: GuardOp, body: string) => Promise<unknown>;
+
+/** Why the guard refused, in its own words (`server/guard/guard.ts`). */
+export type GuardRefusal = 'bad' | 'unknown' | 'exists' | 'password' | 'network' | 'unfunded' | 'full';
+
+/**
+ * What did not work. `unreachable`: no answer at all. `strange`: something answered, and not in words this page
+ * knows (a newer guard, or something that is not the guard): said apart, because trying again will not help.
+ * `busy`: the guard asks to be tried again in a moment. `refused`: it answered no, with its reason, and `until`
+ * (unix seconds) when it says how long.
+ */
+export type GuardFail = { readonly ok: false; readonly why: 'unreachable' | 'busy' | 'strange' } | { readonly ok: false; readonly why: 'refused'; readonly reason: GuardRefusal; readonly until?: number };
+export type GuardResult<T> = { readonly ok: true; readonly value: T } | GuardFail;
+
+/** How long an answer is waited for. */
+export const GUARD_WAIT_MS = 15_000;
+
+const REFUSALS: readonly string[] = ['bad', 'unknown', 'exists', 'password', 'network', 'unfunded', 'full'];
+
+/** The page's own road to the guard. */
+export const fetchSend: GuardSend = async (op, body) => {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), GUARD_WAIT_MS);
+    try {
+        const res = await fetch(`/api/guard/${op}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+            credentials: 'omit',
+            referrerPolicy: 'no-referrer',
+            cache: 'no-store',
+            redirect: 'error',
+            signal: stop.signal,
+        });
+        // The host in front of the guard turns a crowd away with these, and with no JSON.
+        if (res.status === 429 || res.status === 503) return { refused: 'busy' };
+        return (await res.json()) as unknown;
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+/**
+ * One question to the guard. `read` takes what this operation is answered with out of the answer, or gives
+ * undefined for an answer that is not one of its own: that, like a refusal in a word this page does not know, is
+ * told as "strange". Never throws.
+ */
+export async function guardCall<T>(send: GuardSend, op: GuardOp, body: string, read: (answer: Record<string, unknown>) => T | undefined): Promise<GuardResult<T>> {
+    try {
+        const a = await send(op, body);
+        if (a === null || typeof a !== 'object' || Array.isArray(a)) return { ok: false, why: 'strange' };
+        const answer = a as Record<string, unknown>;
+        const refused = answer.refused;
+        if (refused === 'busy') return { ok: false, why: 'busy' };
+        if (typeof refused === 'string') {
+            if (!REFUSALS.includes(refused)) return { ok: false, why: 'strange' };
+            const until = answer.until;
+            return { ok: false, why: 'refused', reason: refused as GuardRefusal, ...(typeof until === 'number' && Number.isFinite(until) ? { until } : {}) };
+        }
+        const value = read(answer);
+        return value === undefined ? { ok: false, why: 'strange' } : { ok: true, value };
+    } catch {
+        return { ok: false, why: 'unreachable' };
+    }
+}

@@ -3,6 +3,7 @@ import type { Chain } from '../core';
 import { clear, h } from './dom';
 import type { Dispose } from './dom';
 import type { Ctx, DemoCtx } from './ctx';
+import type { GuardSend } from './guardClient';
 import { LANGS, LANG_INFO, getLang, hasLang, loadLang, onLangChange, setLang, t } from '../i18n';
 import { isInAppBrowser } from './inapp';
 import { ribbon } from './ribbon';
@@ -10,8 +11,9 @@ import { hasMade } from './session';
 import { prefersReducedMotion } from './stageCard';
 import { isBusy, onBusyChange } from './busy';
 import { mountHome } from './screens/home';
-import { timedGifts } from '../core/gate';
+import { guardedLinks, timedGifts } from '../core/gate';
 import { readFragment } from '../core/link';
+import { fromRescue } from '../core/rescue';
 import { ambientLayer } from './ambient';
 import { destroyCapsules } from './capsule';
 import { startLight } from './light';
@@ -54,9 +56,14 @@ export type ScreenSource = Screens | (() => Promise<Screens>);
 
 function linkFromHash(hash: string): PackageLink | null | 'newer' {
     try {
-        const r = readFragment(hash);
+        // A giver's rescue line in the address bar is the root link it holds: a plain shared link.
+        const r = readFragment(fromRescue(hash));
         // Made by a newer page: said as that, and never read as far as this page can.
         if (r.kind !== 'link') return r.kind === 'newer' ? 'newer' : null;
+        // A guarded link (`core/guard`): its secret opens sealed keys kept by the guard and is the root of no gift.
+        // With guarded links switched off (`core/gate.ts`) it is said as "newer", never looked under for gifts; on,
+        // the gift's screens hand it to the piece that asks the guard (`screens/package.ts`).
+        if (r.link.guarded !== undefined) return guardedLinks() ? r.link : 'newer';
         // A timed gift while timed gifts are switched off (`core/gate.ts`): refused here, before any screen is
         // fetched, like a link that cannot be read.
         return r.link.opensAt !== undefined && !timedGifts() ? null : r.link;
@@ -65,7 +72,11 @@ function linkFromHash(hash: string): PackageLink | null | 'newer' {
     }
 }
 
-export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefined, screens: ScreenSource): () => void {
+/**
+ * `guard`: the road to the guard of guarded links. Left out, it is the page's own (`guardClient.ts`), fetched the
+ * first time something is asked of the guard: a visitor who never meets a guarded link never carries it.
+ */
+export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefined, screens: ScreenSource, guard?: GuardSend): () => void {
     let route: Route = chooseRoute();
     if (import.meta.env.DEV && demo) {
         const first = demo.first ?? null;
@@ -75,6 +86,7 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
 
     const ctx: Ctx = {
         chain,
+        guard: guard ?? ((op, body) => import('./guardClient').then(m => m.fetchSend(op, body))),
         demo,
         nav: {
             toHome() {

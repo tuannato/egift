@@ -12,11 +12,15 @@ function files(dir: string): string[] {
 describe('source hygiene', () => {
     const root = join(process.cwd(), 'src');
     // Every file under `src` that is shipped: the screens, the money core, the stage and the wrappers alike.
-    const sources = files(root).filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/testkit|fakestage/.test(f));
+    // And the guard's own code under `server/`: it is never part of the page, and is held to the same rules.
+    const shipped = (f: string): boolean => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/testkit|fakestage/.test(f);
+    const sources = [...files(root), ...files(join(process.cwd(), 'server'))].filter(shipped);
 
     it('no-source-file-uses-innerHTML', () => {
         expect(sources.length).toBeGreaterThan(100);
-        for (const part of ['/core/', '/stage/', '/wrappers/', '/ui/', '/i18n/']) expect(sources.some(f => f.includes(part)), part).toBe(true);
+        for (const part of ['/core/', '/stage/', '/wrappers/', '/ui/', '/i18n/', '/server/guard/']) expect(sources.some(f => f.includes(part)), part).toBe(true);
+        // The count above is the page's own: the server's files are few and must not be what reaches it.
+        expect(sources.filter(f => f.startsWith(root)).length).toBeGreaterThan(100);
         const bad = /innerHTML|insertAdjacentHTML|outerHTML|document\.write|eval\(|new Function/;
         for (const f of sources) expect(bad.test(readFileSync(f, 'utf8')), f).toBe(false);
     });
@@ -82,11 +86,39 @@ describe('source hygiene', () => {
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|address|sats|wrapper|wish/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
     });
 
+    it('the file that keeps a guarded link\'s choices writes one named key, from its own reading, and never a password or a time', () => {
+        const f = sources.find(x => x.endsWith('ui/guardPrefs.ts'))!;
+        const s = readFileSync(f, 'utf8');
+        expect(s).toContain("const GUARD_KEY = 'gift.guard';");
+        expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(GUARD_KEY'))).toBe(true);
+        expect(s.match(/localStorage\.setItem\(/g)?.length).toBe(1);
+        // What is written has been through the same reading as what is read.
+        expect(s).toContain('localStorage.setItem(GUARD_KEY, JSON.stringify(cleanPrefs(p)));');
+        expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|password\b|\.at\b|address|sats|wish/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
+        // The fields it may hold, each read on its own: the choices of the panel, and what receivers may see as one of two words.
+        expect([...s.matchAll(/\{ (\w+): r\.\1 \}/g)].map(m => m[1])).toEqual(['when', 'window', 'perNet', 'k', 'every', 'pwOn', 'board']);
+        expect(s).toContain("r.board === 'given' || r.board === 'all' ? { board: r.board } : {}");
+    });
+
+    it('the file that keeps this browser\'s seat at guarded links writes one named key: sixteen random bytes, and nothing of a link, a gift or a password', () => {
+        const f = sources.find(x => x.endsWith('ui/guardSeat.ts'))!;
+        const s = readFileSync(f, 'utf8');
+        expect(s).toContain("const SEAT_KEY = 'gift.seat';");
+        expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(SEAT_KEY'))).toBe(true);
+        expect(s.match(/localStorage\.setItem\(/g)?.length).toBe(1);
+        // What is written is the bytes made by chance on this very line's page, as hexadecimal digits.
+        expect(s).toContain('own = crypto.getRandomValues(new Uint8Array(16));');
+        expect(s).toContain('localStorage.setItem(SEAT_KEY, toHex(own));');
+        // It reaches no other file: nothing of a link, a key or the guard's answers can come into it.
+        expect(/\bimport\b/.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
+        expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|password\b|address|sats|wish|lid\b|pkh|Date\b/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
+    });
+
     it('no source file writes to storage except the language, the kept gifts, the favourites, the saved looks, the take-home address, the giver\'s fee choice and the choice of light graphics, and none uses style attributes', () => {
         for (const f of sources) {
             const s = readFileSync(f, 'utf8');
             expect(/sessionStorage|indexedDB|document\.cookie/.test(s), f).toBe(false);
-            if (!f.endsWith('i18n/index.ts') && !f.endsWith('ui/kept.ts') && !f.endsWith('ui/fav.ts') && !f.endsWith('ui/looks.ts') && !f.endsWith('ui/dest.ts') && !f.endsWith('ui/prefs.ts') && !f.endsWith('ui/calm.ts')) expect(/localStorage/.test(s), f).toBe(false);
+            if (!f.endsWith('i18n/index.ts') && !f.endsWith('ui/kept.ts') && !f.endsWith('ui/fav.ts') && !f.endsWith('ui/looks.ts') && !f.endsWith('ui/dest.ts') && !f.endsWith('ui/prefs.ts') && !f.endsWith('ui/calm.ts') && !f.endsWith('ui/guardPrefs.ts') && !f.endsWith('ui/guardSeat.ts')) expect(/localStorage/.test(s), f).toBe(false);
             expect(/cssText|\bstyle:\s*['"`]|setAttribute\(\s*['"]style/.test(s), f).toBe(false);
             expect(/console\./.test(s), f).toBe(false);
         }

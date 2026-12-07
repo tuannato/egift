@@ -33,6 +33,11 @@ export interface BarState {
     readonly n?: number;
     /** Some gift could not be read: `k` is "at least". */
     readonly least?: boolean;
+    /**
+     * `k` is as far as a guarded link's server has learned: gifts it does not know gone, of which some may be
+     * (`look.exact` false). Said as "about", never as "at least": the true figure can only be lower.
+     */
+    readonly about?: boolean;
     /** The link shows its amount: line 2 keeps its room even before the figure is known. */
     readonly line2?: boolean;
     /** Sats for line 2: one gift's, or (with `total`) what the gifts still there hold together. Null: not known (yet). */
@@ -135,6 +140,7 @@ function wordsOf(s: BarState, short: boolean): string {
             return t(short ? 'pkg.many.none.short' : 'pkg.many.none');
         case 'left':
             if (s.least === true) return t('pkg.bar.left.least', { k });
+            if (s.about === true) return t('pkg.bar.left.about', { k, n: s.n ?? k });
             return t(short ? 'pkg.many.left.short' : 'pkg.many.left', { k, n: s.n ?? k });
         default:
             return '';

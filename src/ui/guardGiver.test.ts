@@ -1,0 +1,1545 @@
+import { readFileSync, existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../stage', async orig => {
+    const real = await orig<typeof import('../stage')>();
+    const { fakeMountStage } = await import('./fakestage');
+    return { ...real, mountStage: fakeMountStage };
+});
+
+vi.mock('../core', async orig => {
+    const real = await orig<typeof import('../core')>();
+    return { ...real, newSecret: vi.fn(real.newSecret), shuffled: vi.fn(real.shuffled), encodeLink: vi.fn(real.encodeLink) };
+});
+
+import { decodeFragment, deriveKey, encodeLink, fundingPlaces, newSecret, setGuardedLinksForTests, shuffled } from '../core';
+import { b64urlEncode } from '../core/link';
+import { lidOf } from '../core/guard/seal';
+import { RESCUE_PREFIX, fromRescue, rescueLine } from '../core/rescue';
+import { findGifts } from '../recover/recover';
+import { KEEP_SEC as SERVER_KEEP_SEC, TXIDS_MAX as SERVER_TXIDS_MAX } from '../../server/guard/guard';
+import { KEEP_SEC, TXIDS_MAX } from '../core/guard/rule';
+import { t, tables_forTest } from '../i18n';
+import '../i18n/all';
+import { loadSent, rememberSentMany } from './kept';
+import { loadGuardPrefs, saveGuardPrefs } from './guardPrefs';
+import { fmtDay, fmtDraw, fmtSpan, ruleShort } from './guardWords';
+import { fmtWhen } from './timedText';
+import { readRule, type Rule } from '../core/guard/rule';
+import { plainGift } from '../core/testkit';
+import { parseRule } from '../core/guard/rule';
+import { draft } from './draft';
+import type { GuardSend } from './guardClient';
+import { FUNDED_WAITS_MS, GUARD_KEEP_DAYS, ruleOf, ruleWords, guardDrop, guardFunded, guardNew, newFromText, prepareGuarded, rescueFile, textsAgree } from './guardGiver';
+import { resetCreate } from './screens/create';
+import { clearBatch, getBatch } from './session';
+import { whenValue } from './timedPanel';
+import { boot, buttonByText, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
+
+let app: Booted | null = null;
+beforeEach(() => {
+    resetPage('en');
+    vi.clearAllMocks();
+    // Guarded links ship switched off (`core/gate.ts`): these tests are about them, so they switch them on.
+    setGuardedLinksForTests(true);
+});
+afterEach(() => {
+    setGuardedLinksForTests(null);
+    app?.stop();
+    app = null;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.mocked(newSecret).mockReset();
+    vi.mocked(shuffled).mockReset();
+    vi.mocked(encodeLink).mockReset();
+});
+
+const $ = <T extends HTMLElement>(sel: string): T => app!.root.querySelector(sel) as T;
+const all = <T extends HTMLElement>(sel: string): T[] => [...app!.root.querySelectorAll<T>(sel)];
+async function until(fn: () => boolean, ms = 20_000): Promise<void> {
+    const end = Date.now() + ms;
+    while (!fn()) {
+        if (Date.now() > end) throw new Error('timed out');
+        await new Promise(r => setTimeout(r, 10));
+    }
+}
+const mode = (which: 'each' | 'one' | 'guard'): HTMLButtonElement => $<HTMLButtonElement>(`.people-mode [data-mode="${which}"]`);
+const opt = (id: string): HTMLButtonElement => $<HTMLButtonElement>(`.opt-btn[data-opt="${id}"]`);
+const createBtn = (): HTMLButtonElement => $<HTMLButtonElement>('button[type=submit]');
+const submit = (): void => void $<HTMLFormElement>('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+const box = (id: string): HTMLInputElement => $<HTMLInputElement>(`#${id}`);
+const menu = (id: string): HTMLSelectElement => $<HTMLSelectElement>(`#${id}`);
+/** Choose an answer of one of the panel's menus, as a person does: the menu says so with `change`. */
+const pick = (id: string, value: string): void => {
+    const m = menu(id);
+    m.value = value;
+    m.dispatchEvent(new Event('change', { bubbles: true }));
+};
+/** A password wanted, typed twice. */
+const password = (text: string, again = text): void => {
+    pick('f-guard-pw-on', 'yes');
+    type(box('f-guard-pw'), text);
+    type(box('f-guard-pw2'), again);
+};
+const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx', 'gift.guard', 'gift.seat'];
+interface NewBody {
+    lid: string;
+    rule: { v: number; when: { kind: string; t?: number; k?: number; everySec?: number }; windowSec: number; perNet: number; password: boolean; board?: string };
+    gifts: unknown[];
+}
+const news = (): NewBody[] => app!.guard.calls.filter(c => c.op === 'new').map(c => JSON.parse(c.body) as NewBody);
+
+/** The page with an amount typed, "several people" open with `n` rows, and the guarded link chosen with its choices in view. */
+async function guarded(n = 3, amount = '1000'): Promise<void> {
+    app = boot();
+    await flush();
+    type(box('f-amount'), amount);
+    opt('people').click();
+    while (all('.people-row').length < n) $<HTMLButtonElement>('.people-inc').click();
+    mode('guard').click();
+    await until(() => app!.root.querySelector('#f-guard-pernet') !== null);
+}
+/** The read-back and the held press; then waits for `done`. */
+async function press(done: () => boolean): Promise<void> {
+    submit();
+    const hold = buttonByText(app!.root, t('create.confirm.hold'));
+    app!.root.querySelector<HTMLInputElement>('#f-wrote')?.click();
+    hold.click();
+    hold.click();
+    await until(done);
+    await flush();
+}
+const made = (): Promise<void> => press(() => getBatch() !== null);
+const failed = (): Promise<void> => press(() => app!.root.querySelector('.guard-fail') !== null);
+const back = (): void => buttonByText($('.guard-fail'), t('create.confirm.cancel')).click();
+const fundBtns = (): HTMLButtonElement[] => all<HTMLButtonElement>('button').filter(b => b.textContent === t('created.fund.web'));
+const fundAll = (): void => {
+    const b = getBatch()!;
+    // One payment for them all, as the wallet makes it: one transaction, an output for each gift.
+    b.gifts.forEach((g, i) => app!.chain.fund(g.place.address, g.sats, { txid: 'ab'.repeat(32), outIdx: i }));
+};
+
+describe('several people: a link each, one link, or one guarded link', () => {
+    it('is one question of three answers; the guarded one is not remembered and leaves the remembered choice as it was', async () => {
+        await guarded(3);
+        expect($('.people-mode').getAttribute('role')).toBe('radiogroup');
+        expect(['each', 'one', 'guard'].map(m => mode(m as 'each').getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']);
+        expect(mode('guard').textContent).toBe(t('people.guard'));
+        expect(draft.guarded).toBe(true);
+        expect($('.people-guard').hidden).toBe(false);
+        // What the link needs stands in view, the server in bold; what each part does is in a fold, closed.
+        expect($('.guard-note').textContent).toBe(t('guard.note').replace('{server}', t('guard.server')));
+        expect($('.guard-note .strong').textContent).toBe(t('guard.server'));
+        const how = $<HTMLDetailsElement>('details.fold.guard-how');
+        expect(how.open).toBe(false);
+        expect(how.querySelector('summary')!.textContent).toBe(t('guard.how.sum'));
+        expect(how.querySelectorAll('dt').length).toBe(9);
+        expect(how.querySelectorAll('dd').length).toBe(9);
+        // Nothing in the fold is a warning.
+        expect(how.querySelector('.warning')).toBeNull();
+        // From "one link": the guarded answer writes nothing, and what was remembered stays.
+        mode('one').click();
+        expect(draft.guarded).toBe(false);
+        expect(draft.oneLink).toBe(true);
+        expect($('.people-guard').hidden).toBe(true);
+        const one = localStorage.getItem('gift.links');
+        mode('guard').click();
+        expect(localStorage.getItem('gift.links')).toBe(one);
+        // And from "a link each".
+        mode('each').click();
+        expect(localStorage.getItem('gift.links')).toBe('each');
+        mode('guard').click();
+        expect(draft.guarded).toBe(true);
+        expect(localStorage.getItem('gift.links')).toBe('each');
+        expect(stored()).not.toContain('guard');
+        mode('each').click();
+        expect(draft.guarded).toBe(false);
+        expect(draft.oneLink).toBe(false);
+    });
+
+    it('cannot be chosen with a riddle or a lock time, and says why in a line; choosing one of those lets it go', async () => {
+        await guarded(3);
+        const not = $('.people-guard-not');
+        expect(not.hidden).toBe(true);
+        opt('riddle').click();
+        expect(draft.guarded).toBe(false);
+        expect(mode('guard').disabled).toBe(true);
+        expect(not.hidden).toBe(false);
+        expect(not.textContent).toBe(t('guard.not.riddle'));
+        // Not hidden: the answer stays where it was, greyed, with its reason.
+        expect(mode('guard').hidden).toBe(false);
+    });
+
+    it('needs its choices to be whole: a count per network of 1..100, a password of six typed twice when one is wanted', async () => {
+        await guarded(3);
+        expect(createBtn().disabled).toBe(false);
+        for (const bad of ['0', '101', '', 'x']) {
+            type(box('f-guard-pernet'), bad);
+            expect(createBtn().disabled, bad).toBe(true);
+        }
+        type(box('f-guard-pernet'), '3');
+        pick('f-guard-pw-on', 'yes');
+        // Wanted and not typed: not whole.
+        expect(createBtn().disabled).toBe(true);
+        type(box('f-guard-pw'), 'abc');
+        expect(createBtn().disabled).toBe(true);
+        type(box('f-guard-pw'), 'open sesame');
+        expect(createBtn().disabled).toBe(true);
+        type(box('f-guard-pw2'), 'open sesam');
+        expect(createBtn().disabled).toBe(true);
+        expect($('#f-guard-pw-hint').textContent).toBe(t('guard.need.pw.same'));
+        expect($('#f-guard-pw-hint').classList.contains('field-msg--bad')).toBe(true);
+        type(box('f-guard-pw2'), 'open sesame');
+        expect(createBtn().disabled).toBe(false);
+        // Shown as typed: said aloud to a room, a slip would lock every gift.
+        expect(box('f-guard-pw').type).toBe('text');
+        for (const bad of ['0', '11', '']) {
+            pick('f-guard-when', 'drip');
+            type(box('f-guard-k'), bad);
+            expect(createBtn().disabled, bad).toBe(true);
+        }
+        type(box('f-guard-k'), '3');
+        expect(createBtn().disabled).toBe(false);
+        // A time gone by is not a time to open at.
+        type(box('f-guard-at'), '2020-01-01T10:00');
+        expect(createBtn().disabled).toBe(true);
+    });
+});
+
+describe('the panel of a guarded link', () => {
+    const row = (id: string): HTMLElement => box(id).closest('.guard-row') as HTMLElement;
+
+    it('starts at its defaults: now, no draw (shown, off, with its reason), three per network with no warning (for more than three gifts), no password', async () => {
+        await guarded(5);
+        expect(menu('f-guard-when').value).toBe('now');
+        expect([...menu('f-guard-when').options].map(o => o.textContent)).toEqual([t('guard.when.now'), t('guard.when.at'), t('guard.when.drip')]);
+        // Every row is a name and its control in one card; the first has no hint, so its name takes the row's height.
+        expect(all('.guard-card > .guard-row').length).toBe(5);
+        expect(row('f-guard-when').classList.contains('guard-row--bare')).toBe(true);
+        expect(row('f-guard-when').querySelector('.guard-row-more')!.hasAttribute('hidden')).toBe(true);
+        // The draw: in view, off, greyed, and why.
+        expect(menu('f-guard-window').disabled).toBe(true);
+        expect(menu('f-guard-window').value).toBe('0');
+        expect(row('f-guard-window').dataset.off).toBe('yes');
+        expect($('#f-guard-window-hint').textContent).toBe(t('guard.window.now'));
+        expect([...menu('f-guard-window').options].map(o => o.value)).toEqual(['0', '10', '30', '60', '120', '300', '600']);
+        // Three per network: the default does not open with a warning; four does.
+        expect(box('f-guard-pernet').value).toBe('3');
+        expect($('#f-guard-pernet-warn').hidden).toBe(true);
+        // Hidden, it says nothing: the field names it as its description, and that is read even when hidden.
+        expect($('#f-guard-pernet-warn').textContent).toBe('');
+        expect(box('f-guard-pernet').classList.contains('people-count')).toBe(true);
+        expect(row('f-guard-pernet').querySelectorAll('.people-step').length).toBe(2);
+        row('f-guard-pernet').querySelectorAll<HTMLButtonElement>('.people-step')[1]!.click();
+        expect(box('f-guard-pernet').value).toBe('4');
+        expect($('#f-guard-pernet-warn').hidden).toBe(false);
+        expect($('#f-guard-pernet-warn').textContent).toBe(t('guard.pernet.warn', { n: 4 }));
+        row('f-guard-pernet').querySelectorAll<HTMLButtonElement>('.people-step')[0]!.click();
+        expect(box('f-guard-pernet').value).toBe('3');
+        // No password: the menu says no, and its two boxes are not in view.
+        expect(menu('f-guard-pw-on').value).toBe('no');
+        expect(box('f-guard-pw').closest('.guard-row-more')!.hasAttribute('hidden')).toBe(true);
+        expect(createBtn().disabled).toBe(false);
+        app!.guard.force = { refused: 'busy' };
+        await failed();
+        expect(news()[0]!.rule).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+    }, 40_000);
+
+    it('warns whenever one network may have every gift there is, naming no more gifts than the link holds', async () => {
+        for (const [n, loud, says] of [
+            [2, true, 2],
+            [3, true, 3],
+            [4, false, 0],
+        ] as const) {
+            await guarded(n);
+            expect(box('f-guard-pernet').value).toBe('3');
+            expect($('#f-guard-pernet-warn').hidden, String(n)).toBe(!loud);
+            expect($('#f-guard-pernet-warn').textContent, String(n)).toBe(loud ? t('guard.pernet.warn', { n: says }) : '');
+            app!.stop();
+            app = null;
+            resetCreate();
+            document.body.replaceChildren();
+        }
+        // Ten per network with four gifts: loud, and "up to" says four.
+        await guarded(4);
+        type(box('f-guard-pernet'), '10');
+        expect($('#f-guard-pernet-warn').hidden).toBe(false);
+        expect($('#f-guard-pernet-warn').textContent).toBe(t('guard.pernet.warn', { n: 4 }));
+        // A gift more, and the warning follows the count.
+        $<HTMLButtonElement>('.people-inc').click();
+        expect($('#f-guard-pernet-warn').textContent).toBe(t('guard.pernet.warn', { n: 5 }));
+    }, 40_000);
+
+    it('a stepper starts at 1 from nothing, whichever press; − is greyed at 1, + at the most', async () => {
+        await guarded(5);
+        const steps = (): HTMLButtonElement[] => [...row('f-guard-pernet').querySelectorAll<HTMLButtonElement>('.people-step')];
+        for (const which of [0, 1]) {
+            type(box('f-guard-pernet'), '');
+            expect(steps().every(b => !b.disabled)).toBe(true);
+            steps()[which]!.click();
+            expect(box('f-guard-pernet').value, String(which)).toBe('1');
+            expect(steps()[0]!.disabled).toBe(true);
+            expect(steps()[1]!.disabled).toBe(false);
+        }
+        type(box('f-guard-pernet'), 'x');
+        steps()[1]!.click();
+        expect(box('f-guard-pernet').value).toBe('1');
+        type(box('f-guard-pernet'), '99');
+        expect(steps()[1]!.disabled).toBe(false);
+        steps()[1]!.click();
+        expect(box('f-guard-pernet').value).toBe('100');
+        expect(steps()[1]!.disabled).toBe(true);
+        expect(steps()[0]!.disabled).toBe(false);
+        // The round's stepper the same.
+        pick('f-guard-when', 'drip');
+        const kSteps = [...box('f-guard-k').closest('.people-countbar')!.querySelectorAll<HTMLButtonElement>('.people-step')];
+        type(box('f-guard-k'), '1');
+        expect(kSteps[0]!.disabled).toBe(true);
+        expect(kSteps[1]!.disabled).toBe(false);
+        // Only the rows' own controls sit on the right of a row; the round's two are inside the unfolded part.
+        expect(box('f-guard-k').closest('.people-countbar')!.classList.contains('guard-row-ctl')).toBe(false);
+        expect(menu('f-guard-every').parentElement!.classList.contains('guard-row-ctl')).toBe(false);
+        expect(menu('f-guard-when').parentElement!.classList.contains('guard-row-ctl')).toBe(true);
+        expect(box('f-guard-pernet').closest('.people-countbar')!.classList.contains('guard-row-ctl')).toBe(true);
+    }, 40_000);
+
+    it('a keystroke in a password box writes nothing to storage; the other choices are kept as they change', async () => {
+        await guarded(3);
+        const set = vi.spyOn(localStorage, 'setItem');
+        const writes = (): number => set.mock.calls.filter(c => c[0] === 'gift.guard').length;
+        pick('f-guard-pw-on', 'yes');
+        const after = writes();
+        expect(after).toBeGreaterThan(0);
+        type(box('f-guard-pw'), 'Open Sesame');
+        type(box('f-guard-pw2'), 'Open Sesame');
+        expect(writes()).toBe(after);
+        type(box('f-guard-pernet'), '5');
+        expect(writes()).toBe(after + 1);
+        expect(localStorage.getItem('gift.guard')).not.toMatch(/sesame/i);
+        expect($('#f-guard-pw-hint').getAttribute('role')).toBe('status');
+    }, 40_000);
+
+    it('"at a set time": the time field, read back under it; the draw opens; the rule says both', async () => {
+        await guarded(3);
+        pick('f-guard-when', 'at');
+        expect(box('f-guard-at').closest('.guard-row-more')!.hasAttribute('hidden')).toBe(false);
+        // Started a little ahead of now, for the giver to change.
+        expect(box('f-guard-at').value).not.toBe('');
+        expect(box('f-guard-at').classList.contains('timed-when')).toBe(true);
+        expect(box('f-guard-at').getAttribute('aria-label')).toBe(t('guard.at.label'));
+        expect($('#f-guard-at-msg').textContent).not.toBe('');
+        // Not "rounds": their two lines stay out of view.
+        expect($('.guard-drip').hidden).toBe(true);
+        expect(menu('f-guard-window').disabled).toBe(false);
+        expect(row('f-guard-window').dataset.off).toBe('no');
+        expect($('#f-guard-window-hint').textContent).toBe(t('guard.window.why'));
+        const at = Math.floor(Date.now() / 1000 / 60) * 60 + 30 * 86400;
+        type(box('f-guard-at'), whenValue(at));
+        pick('f-guard-window', '30');
+        app!.guard.force = { refused: 'busy' };
+        await failed();
+        expect(news()[0]!.rule).toEqual({ v: 1, when: { kind: 'at', t: at }, windowSec: 30, perNet: 3, password: false });
+        back();
+        // Back to "now": no draw is sent, whatever the menu held.
+        pick('f-guard-when', 'now');
+        expect(menu('f-guard-window').disabled).toBe(true);
+        expect(menu('f-guard-window').value).toBe('0');
+        await failed();
+        expect(news()[1]!.rule).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+    }, 40_000);
+
+    it('"in rounds": a stepper for a round, a menu of fixed gaps, the first round\'s time and how many rounds; a draw as long as a gap is not offered', async () => {
+        await guarded(20);
+        pick('f-guard-when', 'drip');
+        expect($('.guard-drip').hidden).toBe(false);
+        expect(box('f-guard-k').value).toBe('3');
+        expect(menu('f-guard-every').value).toBe('10');
+        expect([...menu('f-guard-every').options].map(o => o.value)).toEqual(['1', '5', '10', '15', '30', '60', '120', '360', '720', '1440']);
+        expect(menu('f-guard-every').options[9]!.textContent).toBe(t('guard.dur.day'));
+        const at = Math.floor(Date.now() / 1000 / 60) * 60 + 30 * 86400;
+        type(box('f-guard-at'), whenValue(at));
+        // Twenty gifts, three a round: seven rounds, the last an hour after the first.
+        expect($('#f-guard-at-msg').textContent).toContain(t('guard.drip.sum', { n: 20, k: 3, rounds: 7, time: '' }).split(':')[0]!);
+        // Every length shorter than the gap is offered; with a gap of one minute, only 10 and 30 seconds.
+        pick('f-guard-every', '1');
+        const open = (): string[] => [...menu('f-guard-window').options].filter(o => !o.disabled).map(o => o.value);
+        expect(open()).toEqual(['0', '10', '30']);
+        pick('f-guard-every', '5');
+        expect(open()).toEqual(['0', '10', '30', '60', '120']);
+        pick('f-guard-window', '120');
+        // A gap made shorter than the draw: the draw gives way to the longest that fits.
+        pick('f-guard-every', '1');
+        expect(menu('f-guard-window').value).toBe('30');
+        row('f-guard-k').querySelectorAll<HTMLButtonElement>('.people-step')[1]!.click();
+        expect(box('f-guard-k').value).toBe('4');
+        app!.guard.force = { refused: 'busy' };
+        await failed();
+        expect(news()[0]!.rule).toEqual({ v: 1, when: { kind: 'drip', t: at, k: 4, everySec: 60 }, windowSec: 30, perNet: 3, password: false });
+    }, 40_000);
+
+    it('"password: yes": two boxes and the rule\'s hint unfold; back to "no" empties both, and no password is sent', async () => {
+        await guarded(3);
+        password('Open Sesame');
+        expect(box('f-guard-pw').closest('.guard-row-more')!.hasAttribute('hidden')).toBe(false);
+        expect($('#f-guard-pw-hint').textContent).toBe(t('guard.pw.hint', { min: 6 }));
+        expect(createBtn().disabled).toBe(false);
+        app!.guard.force = { refused: 'busy' };
+        await failed();
+        expect(news()[0]!.rule.password).toBe(true);
+        back();
+        pick('f-guard-pw-on', 'no');
+        expect(box('f-guard-pw').value).toBe('');
+        expect(box('f-guard-pw2').value).toBe('');
+        expect(draft.guard.password).toBe('');
+        // Yes again: the boxes come back empty, and an empty password is not whole.
+        pick('f-guard-pw-on', 'yes');
+        expect(box('f-guard-pw').value).toBe('');
+        expect(createBtn().disabled).toBe(true);
+        pick('f-guard-pw-on', 'no');
+        expect(createBtn().disabled).toBe(false);
+        await failed();
+        expect(news()[1]!.rule.password).toBe(false);
+    }, 40_000);
+
+    it('the choices are kept for the next gift, never the password nor a time; what is kept wrong is read as the defaults', async () => {
+        await guarded(3);
+        pick('f-guard-when', 'drip');
+        type(box('f-guard-k'), '5');
+        pick('f-guard-every', '30');
+        pick('f-guard-window', '60');
+        type(box('f-guard-pernet'), '7');
+        password('Open Sesame');
+        const raw = localStorage.getItem('gift.guard')!;
+        expect(JSON.parse(raw)).toEqual({ when: 'drip', window: 60, perNet: 7, k: 5, every: 30, pwOn: true });
+        // Never the password, never a time, never anything of a gift.
+        expect(stored()).not.toMatch(/Open Sesame|open sesame/i);
+        expect(raw).not.toMatch(/at"|T\d\d:|20\d\d-/);
+        // A new gift starts from them; the password's boxes are empty, the time a little ahead of now.
+        app!.stop();
+        resetCreate();
+        document.body.replaceChildren();
+        await guarded(3);
+        expect(menu('f-guard-when').value).toBe('drip');
+        expect(box('f-guard-k').value).toBe('5');
+        expect(menu('f-guard-every').value).toBe('30');
+        expect(menu('f-guard-window').value).toBe('60');
+        expect(box('f-guard-pernet').value).toBe('7');
+        expect(menu('f-guard-pw-on').value).toBe('yes');
+        expect(box('f-guard-pw').value).toBe('');
+        const at = new Date(box('f-guard-at').value).getTime() / 1000;
+        expect(at).toBeGreaterThan(Date.now() / 1000);
+        expect(at).toBeLessThan(Date.now() / 1000 + 3600);
+        // Kept wrong, or by a later page with a field this one does not know: each field stands or falls alone.
+        for (const [bad, want] of [
+            ['not json', { when: 'now', window: '0', perNet: '3', k: '3' }],
+            [JSON.stringify({ when: 'soon', window: 45, perNet: 0, k: 99, every: 7, pwOn: 'yes', shown: 'all' }), { when: 'now', window: '0', perNet: '3', k: '3' }],
+            [JSON.stringify({ when: 'at', perNet: 12, shown: 'all' }), { when: 'at', window: '0', perNet: '12', k: '3' }],
+            [JSON.stringify([1, 2]), { when: 'now', window: '0', perNet: '3', k: '3' }],
+        ] as const) {
+            app!.stop();
+            resetCreate();
+            document.body.replaceChildren();
+            localStorage.setItem('gift.guard', bad);
+            await guarded(3);
+            expect([menu('f-guard-when').value, menu('f-guard-window').value, box('f-guard-pernet').value, box('f-guard-k').value], bad).toEqual([want.when, want.window, want.perNet, want.k]);
+            expect(menu('f-guard-pw-on').value, bad).toBe('no');
+        }
+    }, 60_000);
+
+    it('switched off for the page, nothing guarded is offered, fetched or kept', async () => {
+        setGuardedLinksForTests(false);
+        const before = stored();
+        app = boot();
+        await flush();
+        type(box('f-amount'), '1000');
+        opt('people').click();
+        while (all('.people-row').length < 3) $<HTMLButtonElement>('.people-inc').click();
+        // The third answer is not there; a press that reaches it anyway does nothing.
+        expect(mode('guard').hidden).toBe(true);
+        mode('guard').click();
+        expect(draft.guarded).toBe(false);
+        expect($('.people-guard').hidden).toBe(true);
+        expect(app!.root.querySelector('.guard-panel')).toBeNull();
+        expect($('.people-guard-not').hidden).toBe(true);
+        // Nor does the read-back of one plain link offer the way to it.
+        mode('one').click();
+        submit();
+        expect(app!.root.querySelector('.confirm-guard')).toBeNull();
+        expect(app!.guard.calls).toEqual([]);
+        expect(localStorage.getItem('gift.guard')).toBeNull();
+        expect(stored().replace(/"gift\.links":"[^"]*",?/, '')).toBe(before.replace(/"gift\.links":"[^"]*",?/, ''));
+    });
+});
+
+describe('Create with the guard', () => {
+    it('the rule sent is the one chosen, for each way of choosing; every press makes a new secret and a new body', async () => {
+        await guarded(3);
+        // A minute of a day a month ahead: inside the time the guard keeps a link.
+        const at = Math.floor(Date.now() / 1000 / 60) * 60 + 30 * 86400;
+        app!.guard.force = { refused: 'busy' };
+        // Now, three for a network, no password.
+        await failed();
+        back();
+        // At a time, with the draw at 30 seconds, one for a network.
+        pick('f-guard-when', 'at');
+        type(box('f-guard-at'), whenValue(at));
+        pick('f-guard-window', '30');
+        type(box('f-guard-pernet'), '1');
+        await failed();
+        back();
+        // In rounds, the draw of 10 seconds, a password.
+        pick('f-guard-when', 'drip');
+        type(box('f-guard-k'), '4');
+        pick('f-guard-every', '120');
+        pick('f-guard-window', '10');
+        type(box('f-guard-pernet'), '7');
+        password('Open Sesame');
+        await failed();
+        const sent = news();
+        expect(sent.map(b => b.rule)).toEqual([
+            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false },
+            { v: 1, when: { kind: 'at', t: at }, windowSec: 30, perNet: 1, password: false },
+            { v: 1, when: { kind: 'drip', t: at, k: 4, everySec: 7200 }, windowSec: 10, perNet: 7, password: true },
+        ]);
+        expect(sent.every(b => b.gifts.length === 3)).toBe(true);
+        // A fresh secret each press: another link id, another body. Nothing was kept, nothing can be funded.
+        expect(new Set(sent.map(b => b.lid)).size).toBe(3);
+        expect(new Set(app!.guard.calls.filter(c => c.op === 'new').map(c => c.body)).size).toBe(3);
+        // Each link given up was named to the guard, to be forgotten.
+        expect(app!.guard.calls.filter(c => c.op === 'drop').length).toBe(2);
+        expect(getBatch()).toBeNull();
+        expect(stored()).not.toMatch(/Open Sesame|open sesame/);
+    }, 60_000);
+
+    it('a guard that cannot be reached: said, nothing made; trying again sends the very same body and goes on', async () => {
+        await guarded(2);
+        app!.guard.down = true;
+        await failed();
+        expect($('.guard-fail').textContent).toContain(t('guard.fail.unreachable'));
+        // Out of reach may pass: trying again is offered, and first.
+        expect(document.activeElement).toBe($('.guard-retry'));
+        expect(getBatch()).toBeNull();
+        app!.guard.down = false;
+        $<HTMLButtonElement>('.guard-retry').click();
+        await until(() => getBatch() !== null);
+        const calls = app!.guard.calls;
+        expect(calls.map(c => c.op)).toEqual(['new', 'new']);
+        expect(calls[1]!.body).toBe(calls[0]!.body);
+        const b = getBatch()!;
+        expect(b.guarded).toBeDefined();
+        // The posted link carries the secret whose id the guard was given; the root link funds the gifts, the posted one none.
+        const read = decodeFragment(b.guarded!.posted.slice(b.guarded!.posted.indexOf('#')))!;
+        expect(read.guarded).toEqual({ password: false });
+        expect(b64urlEncode(lidOf(read.secret))).toBe(news()[0]!.lid);
+        expect(b.guarded!.lid).toBe(news()[0]!.lid);
+        expect(fundingPlaces(b.link!, b.gifts.map(g => g.key))).not.toBeNull();
+        expect(fundingPlaces(b.guarded!.posted, b.gifts.map(g => g.key))).toBeNull();
+        expect(b.guarded!.posted).not.toContain(b.link!.slice(b.link!.indexOf('#') + 1).split('.')[2]!);
+    }, 40_000);
+
+    it('a guard that refuses: said in the page\'s words; "without the guard" is the very link the plain path makes from the same secret', async () => {
+        const m = new Uint8Array(16).map((_x, i) => i * 7 + 3);
+        const first = async (how: 'one' | 'guard'): Promise<void> => {
+            vi.mocked(newSecret).mockReturnValueOnce(m.slice());
+            vi.mocked(shuffled).mockImplementation(<T>(x: readonly T[]): T[] => [...x]);
+            app = boot();
+            await flush();
+            type(box('f-amount'), '1000');
+            opt('people').click();
+            while (all('.people-row').length < 3) $<HTMLButtonElement>('.people-inc').click();
+            mode(how).click();
+        };
+        // The plain path, with "show the amount first" on: remembered, as the page remembers it.
+        await first('one');
+        if (!box('f-show').checked) box('f-show').click();
+        await made();
+        const plain = getBatch()!;
+        expect(decodeFragment(plain.link!.slice(plain.link!.indexOf('#')))!.showAmount).toBe(true);
+        app!.stop();
+        clearBatch();
+        resetCreate();
+        document.body.replaceChildren();
+        // The guarded path from the same secret, refused, then made without the guard.
+        await first('guard');
+        await until(() => app!.root.querySelector('#f-guard-pernet') !== null);
+        app!.guard.force = { refused: 'exists' };
+        await failed();
+        const said = $('.guard-fail [role=alert]').textContent!;
+        expect(said).toBe(t('guard.fail.refused'));
+        expect(said).not.toContain('exists');
+        // A refusal would come back the same: no "try again", and the plain link is what the keyboard is on.
+        expect(app!.root.querySelector('.guard-retry')).toBeNull();
+        expect(document.activeElement).toBe($('.guard-plain'));
+        $<HTMLButtonElement>('.guard-plain').click();
+        await until(() => getBatch() !== null);
+        const b = getBatch()!;
+        expect(b.guarded).toBeUndefined();
+        expect(b.kind).toBe(plain.kind);
+        expect(b.link).toBe(plain.link);
+        expect(b.gifts.map(g => [...g.key.sk])).toEqual(plain.gifts.map(g => [...g.key.sk]));
+        expect(b.gifts.map(g => g.place.address)).toEqual(plain.gifts.map(g => g.place.address));
+        expect(b.gifts.map(g => g.sats)).toEqual(plain.gifts.map(g => g.sats));
+        expect(app!.root.querySelector('.guard-rescue')).toBeNull();
+        // The request may have arrived: the guard is asked to forget the link that was given up.
+        await until(() => app!.guard.calls.some(c => c.op === 'drop'));
+        expect(app!.guard.calls.map(c => c.op)).toEqual(['new', 'drop']);
+        expect((JSON.parse(app!.guard.calls[1]!.body) as { lid: string }).lid).toBe(news()[0]!.lid);
+    }, 60_000);
+
+    it('going back after a request that got no answer asks the guard to forget the link; an answer it does not know is said apart', async () => {
+        await guarded(2);
+        app!.guard.down = true;
+        await failed();
+        back();
+        await until(() => app!.guard.calls.some(c => c.op === 'drop'));
+        expect(getBatch()).toBeNull();
+        app!.guard.down = false;
+        app!.guard.force = { refused: 'a-word-of-tomorrow' };
+        await failed();
+        expect($('.guard-fail [role=alert]').textContent).toBe(t('guard.fail.strange'));
+        expect($('.guard-fail').textContent).not.toContain('a-word-of-tomorrow');
+        expect(app!.root.querySelector('.guard-retry')).toBeNull();
+        expect(document.activeElement).toBe($('.guard-plain'));
+        // Busy: worth another try in a moment.
+        back();
+        app!.guard.force = { refused: 'busy' };
+        await failed();
+        expect($('.guard-fail [role=alert]').textContent).toBe(t('guard.fail.busy'));
+        expect(document.activeElement).toBe($('.guard-retry'));
+    }, 40_000);
+
+    it('a posted link that does not open the gifts: found by the real check on the written texts, before anything is sent', async () => {
+        await guarded(2);
+        // The link to post comes out with another secret than the one the keys were sealed under.
+        const real = (await vi.importActual<typeof import('../core')>('../core')).encodeLink;
+        vi.mocked(encodeLink).mockImplementation((link, origin) => real(link.guarded !== undefined ? { ...link, secret: new Uint8Array(16).fill(5) } : link, origin));
+        await failed();
+        expect($('.guard-fail').textContent).toContain(t('guard.fail.agree'));
+        // Nothing went to the guard, so there is nothing to try again and nothing left there.
+        expect(app!.guard.calls).toEqual([]);
+        expect(app!.root.querySelector('.guard-retry')).toBeNull();
+        expect(getBatch()).toBeNull();
+        expect(app!.root.querySelector('.screen-created')).toBeNull();
+        back();
+        await flush();
+        expect(app!.guard.calls).toEqual([]);
+    }, 40_000);
+
+    it('the check reads the two texts: true for what was written, false once either is another thing', async () => {
+        await guarded(3);
+        password('Open Sesame');
+        await made();
+        const b = getBatch()!;
+        const body = app!.guard.calls[0]!.body;
+        const m = decodeFragment(b.link!.slice(b.link!.indexOf('#')))!.secret;
+        const posted = b.guarded!.posted;
+        expect(await textsAgree(body, posted, m, 'Open Sesame', 3)).toBe(true);
+        expect(await textsAgree(body, posted, m, 'open  sesame ', 3)).toBe(true);
+        expect(await textsAgree(body, posted, m, 'Open Sesame!', 3)).toBe(false);
+        expect(await textsAgree(body, posted, m, undefined, 3)).toBe(false);
+        expect(await textsAgree(body, b.link!, m, 'Open Sesame', 3)).toBe(false);
+        expect(await textsAgree(body, posted, new Uint8Array(16).fill(1), 'Open Sesame', 3)).toBe(false);
+        const w = JSON.parse(body) as { gifts: unknown[]; rule: { perNet: number } };
+        expect(await textsAgree(JSON.stringify({ ...w, gifts: [w.gifts[1], w.gifts[0], w.gifts[2]] }), posted, m, 'Open Sesame', 3)).toBe(false);
+        expect(await textsAgree(JSON.stringify({ ...w, gifts: w.gifts.slice(0, 2) }), posted, m, 'Open Sesame', 3)).toBe(false);
+        expect(await textsAgree(JSON.stringify({ ...w, rule: { ...w.rule, password: false } }), posted, m, 'Open Sesame', 3)).toBe(false);
+        expect(await textsAgree(JSON.stringify({ ...w, rule: { ...w.rule, perNet: 0 } }), posted, m, 'Open Sesame', 3)).toBe(false);
+        expect(await textsAgree('not json', posted, m, 'Open Sesame', 3)).toBe(false);
+        expect(await textsAgree(body, posted, m, 'Open Sesame', 4)).toBe(false);
+        expect(newFromText(body)!.body.gifts.length).toBe(3);
+    }, 60_000);
+
+    it('a browser that cannot seal: said, with no word of https where the page is served securely; the other answers still work', async () => {
+        vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto), randomUUID: crypto.randomUUID.bind(crypto) });
+        app = boot();
+        await flush();
+        type(box('f-amount'), '1000');
+        opt('people').click();
+        mode('guard').click();
+        await until(() => app!.root.querySelector('.guard-cannot') !== null);
+        await flush();
+        expect($('.guard-cannot').hidden).toBe(false);
+        expect($('.guard-cannot').textContent).toBe(t((globalThis as { isSecureContext?: boolean }).isSecureContext === false ? 'guard.cannot' : 'guard.cannot.old'));
+        expect($('.guard-choices').hidden).toBe(true);
+        expect(createBtn().disabled).toBe(true);
+        // Made anyway, by a caller that did not ask first: refused before anything is sealed or sent.
+        const key = deriveKey(new Uint8Array(16).fill(2), 0);
+        expect(await prepareGuarded({ m: new Uint8Array(16).fill(2), keys: [key, deriveKey(new Uint8Array(16).fill(2), 1)], password: undefined, choice: { when: { kind: 'now' }, windowSec: 0, perNet: 2 }, link: { wrapper: 'w' }, origin: 'https://x.test' })).toEqual({ ok: false, why: 'seal' });
+        mode('one').click();
+        expect(createBtn().disabled).toBe(false);
+    });
+
+    it('more than a hundred gifts, or one alone, is no guarded link: nothing is sealed', async () => {
+        const m = new Uint8Array(16).fill(4);
+        const keys = (n: number) => Array.from({ length: n }, (_x, i) => deriveKey(m, i));
+        const ask = (n: number) => prepareGuarded({ m, keys: keys(n), password: undefined, choice: { when: { kind: 'now' }, windowSec: 0, perNet: 2 }, link: { wrapper: 'plain' }, origin: 'https://x.test' });
+        expect(await ask(101)).toEqual({ ok: false, why: 'seal' });
+        expect(await ask(1)).toEqual({ ok: false, why: 'seal' });
+        expect('send' in (await ask(100))).toBe(true);
+    }, 40_000);
+
+    it('gifts that carry a token can be behind a guarded link', async () => {
+        await guarded(2, '100');
+        opt('token').click();
+        expect(draft.guarded).toBe(true);
+        await made();
+        const b = getBatch()!;
+        expect(b.withToken).toBe(true);
+        expect(b.guarded).toBeDefined();
+        expect(app!.root.querySelector('.guard-rescue')).not.toBeNull();
+        expect(app!.root.textContent).toContain(t('batch.tok.title'));
+    }, 40_000);
+
+    it('a drip must hand out its last round before the guard forgets the link', async () => {
+        await guarded(4);
+        pick('f-guard-when', 'drip');
+        type(box('f-guard-at'), whenValue(Math.floor(Date.now() / 60_000) * 60 + 397 * 86400));
+        type(box('f-guard-k'), '1');
+        pick('f-guard-every', '1440');
+        // Four gifts, one a day: the last on day 400.
+        expect(createBtn().disabled).toBe(true);
+        type(box('f-guard-k'), '4');
+        expect(createBtn().disabled).toBe(false);
+        type(box('f-guard-k'), '2');
+        expect(createBtn().disabled).toBe(false);
+        type(box('f-guard-k'), '1');
+        pick('f-guard-every', '60');
+        expect(createBtn().disabled).toBe(false);
+    });
+
+    it('the read-back of a plain shared link offers the guarded one, and takes the giver back to its choices', async () => {
+        app = boot();
+        await flush();
+        type(box('f-amount'), '1000');
+        opt('people').click();
+        mode('one').click();
+        submit();
+        const to = $<HTMLButtonElement>('.confirm-guard');
+        expect(to.textContent).toBe(t('guard.switch'));
+        to.click();
+        await until(() => app!.root.querySelector('#f-guard-pernet') !== null);
+        expect(draft.guarded).toBe(true);
+        expect($('form').classList.contains('is-confirming')).toBe(false);
+        expect(app!.guard.calls).toEqual([]);
+    });
+});
+
+describe('the screen that funds a guarded batch', () => {
+    it('step 1 is the rescue line, as text with Copy and Download only; paying is locked until it is kept', async () => {
+        const clip = stubClipboard();
+        await guarded(3);
+        await made();
+        const b = getBatch()!;
+        const line = $<HTMLTextAreaElement>('.guard-rescue').value;
+        expect(line).toBe(RESCUE_PREFIX + b.link!.slice(b.link!.indexOf('#') + 1));
+        expect(line).toBe(rescueLine(b.link!));
+        expect($('.guard-rescue-keep').textContent).toBe(t('guard.rescue.keep'));
+        // Never something to tap, scan or share.
+        const screen = $('.screen-created');
+        expect([...screen.querySelectorAll('a')].some(a => (a.getAttribute('href') ?? '').includes(line.slice(RESCUE_PREFIX.length)))).toBe(false);
+        expect(screen.querySelector('.batch-skip:not([hidden])')).toBeNull();
+        expect(screen.textContent).not.toContain(t('link.qr.warn'));
+        expect(b.saved).toBeFalsy();
+        expect(fundBtns().length).toBeGreaterThan(0);
+        expect(fundBtns().every(x => x.disabled)).toBe(true);
+        buttonByText(screen, t('guard.rescue.copy')).click();
+        await flush();
+        expect(clip.written).toEqual([line]);
+        expect(b.saved).toBe(true);
+        expect(fundBtns().every(x => !x.disabled)).toBe(true);
+        // The root link is written nowhere on the screen but in that line.
+        expect(all<HTMLTextAreaElement>('textarea').filter(x => x.value.includes(line.slice(RESCUE_PREFIX.length))).map(x => x.className)).toEqual(['linkbox guard-rescue']);
+        // The file: the line, the rule in words, the gifts, the day the guard forgets; the link to post only once paid.
+        const file = rescueFile(b, ['one', 'two', 'three'], false);
+        expect(file).toContain(line);
+        expect(file).not.toContain(b.guarded!.posted);
+        expect(file).toContain(t('guard.file.later'));
+        expect(file).toContain('two');
+        expect(rescueFile(b, ['one'], true)).toContain(b.guarded!.posted);
+        expect(Math.abs(b.guarded!.forgetAt - (Date.now() / 1000 + KEEP_SEC))).toBeLessThan(120);
+    }, 40_000);
+
+    it('the posted link is not shown before the gifts are funded and the guard was told which payment funded them', async () => {
+        stubClipboard();
+        await guarded(3);
+        await made();
+        const b = getBatch()!;
+        buttonByText($('.screen-created'), t('guard.rescue.copy')).click();
+        await flush();
+        const wrap = (): HTMLElement => $('.guard-posted-wrap');
+        expect(wrap().hidden).toBe(true);
+        // Two of three paid: still not shown, the guard not told.
+        b.gifts.slice(0, 2).forEach((g, i) => app!.chain.fund(g.place.address, g.sats, { txid: 'ab'.repeat(32), outIdx: i }));
+        await flush(20);
+        expect(wrap().hidden).toBe(true);
+        expect(app!.guard.calls.some(c => c.op === 'funded')).toBe(false);
+        app!.chain.fund(b.gifts[2]!.place.address, b.gifts[2]!.sats, { txid: 'ab'.repeat(32), outIdx: 2 });
+        await until(() => !wrap().hidden);
+        const told = app!.guard.calls.filter(c => c.op === 'funded').map(c => JSON.parse(c.body) as { lid: string; txids: string[] });
+        expect(told.at(-1)).toMatchObject({ lid: b.guarded!.lid, txids: ['ab'.repeat(32)] });
+        expect(b.guarded!.told).toBe('ab'.repeat(32));
+        expect($('.guard-untold').hidden).toBe(true);
+        expect($<HTMLTextAreaElement>('.guard-posted').value).toBe(b.guarded!.posted);
+        // Not "the link is the gift": that is the root's truth, not this link's.
+        expect(wrap().textContent).not.toContain(t('link.qr.warn'));
+        expect(wrap().textContent).not.toContain(b.link!.slice(b.link!.indexOf('#') + 1));
+    }, 40_000);
+
+    it('Download saves the file: before the gifts are paid without the link to post, afterwards with it; and it unlocks paying', async () => {
+        const blobs: Blob[] = [];
+        vi.spyOn(URL, 'createObjectURL').mockImplementation(b => (blobs.push(b as Blob), 'blob:x'));
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+        await guarded(2);
+        await made();
+        const b = getBatch()!;
+        const save = (): HTMLButtonElement => buttonByText($('.screen-created'), t('guard.rescue.download'));
+        expect(fundBtns().every(x => x.disabled)).toBe(true);
+        save().click();
+        await flush();
+        expect(b.saved).toBe(true);
+        expect(fundBtns().every(x => !x.disabled)).toBe(true);
+        const before = await blobs[0]!.text();
+        expect(before).toContain(rescueLine(b.link!));
+        expect(before).not.toContain(b.guarded!.posted);
+        expect(before).not.toContain(b.guarded!.posted.slice(b.guarded!.posted.indexOf('#') + 1).split('.')[2]!);
+        expect(before).toContain(t('guard.file.later'));
+        expect(before).toContain(t('guard.forget', { date: '' }).trim().split(' ')[0]!);
+        expect(before).toMatch(/1\. .*XEC/);
+        fundAll();
+        await until(() => !$('.guard-posted-wrap').hidden);
+        save().click();
+        await flush();
+        const after = await blobs[1]!.text();
+        expect(after).toContain(rescueLine(b.link!));
+        expect(after).toContain(b.guarded!.posted);
+        expect(after).not.toContain(t('guard.file.later'));
+    }, 40_000);
+
+    it('token-only gifts whose one coin is their token: the guard is told that coin\'s transaction, and no warning is shown', async () => {
+        stubClipboard();
+        await guarded(2);
+        opt('token').click();
+        buttonByText(app!.root, t('create.tokenonly')).click();
+        await made();
+        const b = getBatch()!;
+        expect(b.tokenOnly).toBe(true);
+        buttonByText($('.screen-created'), t('guard.rescue.copy')).click();
+        await flush();
+        // The test's guard reads plain coins only (its chain is gathered from the pretend chain's coins, `testkit.ts`);
+        // a real node lists a token output with the address it pays, which is all the guard counts by. So the guard
+        // is answered for here, and what is checked is what the page sends.
+        app!.guard.force = { ok: true };
+        const tok = { token: true, tokenInfo: { tokenId: 'a1'.repeat(32), kind: 'alp' as const, atoms: 5n, baton: false } };
+        // One transaction: an output for each gift, its token and its XEC in one coin. Such a gift reads as "taken"
+        // (no plain coin), and is counted as funded.
+        b.gifts.forEach((g, i) => app!.chain.fund(g.place.address, g.sats, { ...tok, txid: 'cd'.repeat(32), outIdx: i }));
+        await until(() => !$('.guard-posted-wrap').hidden);
+        const told = app!.guard.calls.filter(c => c.op === 'funded').map(c => (JSON.parse(c.body) as { txids: string[] }).txids);
+        expect(told.at(-1)).toEqual(['cd'.repeat(32)]);
+        expect(b.guarded!.told).toBe('cd'.repeat(32));
+        expect($('.guard-untold').hidden).toBe(true);
+    }, 40_000);
+
+    describe('telling the guard which payments funded the gifts', () => {
+        const tx = (i: number): string => i.toString(16).padStart(2, '0').repeat(32);
+        /** The step by itself, on a batch the screens made, with a road of the test's own and no waiting between tries. */
+        async function step(answers: unknown[], waits: readonly number[] = [0, 0]) {
+            await guarded(2);
+            await made();
+            const b = getBatch()!;
+            const sent: string[][] = [];
+            const send: GuardSend = async (op, body) => {
+                expect(op).toBe('funded');
+                sent.push((JSON.parse(body) as { txids: string[] }).txids);
+                const a = answers.length > 1 ? answers.shift() : answers[0];
+                if (a === 'throw') throw new Error('down');
+                return a;
+            };
+            const s = b.guarded!.kit.postedStep({ batch: b, gifts: ['one', 'two'], send, waits });
+            const [, untold, link] = s.el as HTMLElement[];
+            return { b, s, sent, untold: untold!, link: link! };
+        }
+        const idle = (): Promise<void> => new Promise(r => setTimeout(r, 30));
+
+        it('busy, then taken: tried again by itself, and the link shows with no warning', async () => {
+            const x = await step([{ refused: 'busy' }, 'throw', { ok: true }]);
+            x.s.sync({ ready: true, txids: [tx(1)], rounds: 0 });
+            await until(() => x.b.guarded!.told !== undefined);
+            await idle();
+            expect(x.sent).toEqual([[tx(1)], [tx(1)], [tx(1)]]);
+            expect(x.s.shown()).toBe(true);
+            expect(x.link.hidden).toBe(false);
+            expect(x.untold.hidden).toBe(true);
+            // The same list again is not told again.
+            x.s.sync({ ready: true, txids: [tx(1)], rounds: 0 });
+            await idle();
+            expect(x.sent.length).toBe(3);
+            x.s.stop();
+        }, 40_000);
+
+        it('several payments are all named; more than the guard reads are cut to its number; another list is told again', async () => {
+            const x = await step([{ ok: true }]);
+            x.s.sync({ ready: false, txids: [tx(1)], rounds: 0 });
+            await idle();
+            expect(x.sent).toEqual([]);
+            expect(x.link.hidden).toBe(true);
+            x.s.sync({ ready: true, txids: [tx(1), tx(2), tx(3)], rounds: 0 });
+            await until(() => x.b.guarded!.told !== undefined);
+            expect(x.sent).toEqual([[tx(1), tx(2), tx(3)]]);
+            const many = Array.from({ length: 14 }, (_v, i) => tx(i + 1));
+            x.s.sync({ ready: true, txids: many, rounds: 0 });
+            await until(() => x.sent.length === 2);
+            await idle();
+            expect(x.sent[1]).toEqual(many.slice(0, TXIDS_MAX));
+            expect(x.b.guarded!.told).toBe(many.slice(0, TXIDS_MAX).join(','));
+            expect(x.s.shown()).toBe(true);
+            x.s.stop();
+        }, 40_000);
+
+        it('out of reach every time: after the tries the giver is told what that costs, with the link and a press to try again; a new list starts afresh', async () => {
+            const x = await step(['throw']);
+            x.s.sync({ ready: true, txids: [tx(1)], rounds: 0 });
+            await until(() => !x.untold.hidden);
+            // The first try and one for each wait.
+            expect(x.sent.length).toBe(3);
+            expect(x.untold.textContent).toContain(t('guard.posted.untold'));
+            expect(x.link.hidden).toBe(false);
+            expect(x.b.guarded!.told).toBeUndefined();
+            await idle();
+            expect(x.sent.length).toBe(3);
+            // A payment more is seen: what failed for the old list says nothing of the new one.
+            x.s.sync({ ready: true, txids: [tx(1), tx(2)], rounds: 0 });
+            expect(x.untold.hidden).toBe(true);
+            await until(() => !x.untold.hidden);
+            expect(x.sent.length).toBe(6);
+            expect(x.sent[5]).toEqual([tx(1), tx(2)]);
+            buttonByText(x.untold, t('common.retry')).click();
+            await until(() => x.sent.length === 9);
+            x.s.stop();
+        }, 40_000);
+
+        it('its live lines get their words as they are shown; the link to post is not in the page before it is shown', async () => {
+            const x = await step(['throw']);
+            const telling = (x.s.el as HTMLElement[])[0]!;
+            const copyShown = (): boolean => [...x.link.querySelectorAll('button')].some(b => b.textContent === t('link.copy'));
+            expect(telling.textContent).toBe('');
+            expect(x.untold.textContent).not.toContain(t('guard.posted.untold'));
+            expect(x.link.querySelector<HTMLTextAreaElement>('.guard-posted')!.value).toBe('');
+            expect(copyShown()).toBe(false);
+            x.s.sync({ ready: true, txids: [tx(1)], rounds: 0 });
+            expect(telling.hidden).toBe(false);
+            expect(telling.textContent).toBe(t('guard.posted.telling'));
+            await until(() => !x.untold.hidden);
+            expect(telling.textContent).toBe('');
+            expect(x.untold.textContent).toContain(t('guard.posted.untold'));
+            expect(x.link.querySelector<HTMLTextAreaElement>('.guard-posted')!.value).toBe(x.b.guarded!.posted);
+            expect(copyShown()).toBe(true);
+            x.s.stop();
+        }, 40_000);
+
+        it('funded with no transaction seen: nothing is said until a whole round of reading has passed, and a transaction that comes then is told', async () => {
+            const x = await step([{ ok: true }]);
+            // Seen funded in round 3: its paints, and the rest of that round, say nothing.
+            x.s.sync({ ready: true, txids: [], rounds: 3 });
+            x.s.sync({ ready: true, txids: [], rounds: 3 });
+            expect(x.untold.hidden).toBe(true);
+            expect(x.link.hidden).toBe(true);
+            x.s.sync({ ready: true, txids: [tx(1)], rounds: 4 });
+            await until(() => x.b.guarded!.told !== undefined);
+            await idle();
+            expect(x.sent).toEqual([[tx(1)]]);
+            expect(x.untold.hidden).toBe(true);
+            expect(x.link.hidden).toBe(false);
+            x.s.stop();
+            // None by the end of the next round: said, with no press to try again (there is nothing to send).
+            const y = await step([{ ok: true }]);
+            y.s.sync({ ready: true, txids: [], rounds: 0 });
+            expect(y.untold.hidden).toBe(true);
+            y.s.sync({ ready: true, txids: [], rounds: 1 });
+            expect(y.untold.hidden).toBe(false);
+            expect(buttonByText(y.untold, t('common.retry')).hidden).toBe(true);
+            expect(y.sent).toEqual([]);
+            y.s.stop();
+        }, 40_000);
+
+        it('a refusal is not tried again by itself; the waits the page ships are a few, further apart each time', async () => {
+            const x = await step([{ refused: 'bad' }]);
+            x.s.sync({ ready: true, txids: [tx(1)], rounds: 0 });
+            await until(() => !x.untold.hidden);
+            await idle();
+            expect(x.sent.length).toBe(1);
+            expect(FUNDED_WAITS_MS.length).toBeGreaterThanOrEqual(3);
+            expect([...FUNDED_WAITS_MS].sort((a, b) => a - b)).toEqual([...FUNDED_WAITS_MS]);
+            x.s.stop();
+        }, 40_000);
+    });
+
+    it('nothing secret reaches storage, the title, the address bar, the console or the clipboard unasked: no secret of either link, no password, no proof', async () => {
+        const clip = stubClipboard();
+        const said = (['log', 'info', 'warn', 'error', 'debug'] as const).map(k => vi.spyOn(console, k).mockImplementation(() => {}));
+        await guarded(3);
+        password('Open Sesame');
+        await made();
+        const b = getBatch()!;
+        buttonByText($('.screen-created'), t('guard.rescue.copy')).click();
+        fundAll();
+        await until(() => !$('.guard-posted-wrap').hidden);
+        const secrets = [b.link!, b.guarded!.posted].map(l => l.slice(l.indexOf('#') + 1).split('.')[2]!);
+        const seen = stored() + document.title + location.href;
+        for (const s of [...secrets, b.guarded!.giverProof, b.guarded!.lid, 'Open Sesame', 'open sesame', RESCUE_PREFIX]) expect(seen, s).not.toContain(s);
+        expect(Object.keys(localStorage).every(k => ALLOWED.includes(k))).toBe(true);
+        expect(sessionStorage.length).toBe(0);
+        // The guard is sent proofs and sealed keys, never a secret of a link nor the password.
+        for (const spy of said) expect(spy).not.toHaveBeenCalled();
+        // The clipboard holds what the giver pressed Copy on, and nothing else: the rescue line, once.
+        expect(clip.written).toEqual([rescueLine(b.link!)]);
+        const wire = app!.guard.calls.map(c => c.body).join('\n');
+        for (const s of [...secrets, 'Open Sesame', 'open sesame']) expect(wire, s).not.toContain(s);
+    }, 60_000);
+});
+
+describe('the steps of a guarded batch, in their words', () => {
+    it('step 1 says what the line is in two sentences and the warning; Copy is the solid button, Download beside it; no rule and no date here', async () => {
+        stubClipboard();
+        await guarded(3);
+        await made();
+        const step = $('.guard-rescue').closest('.step') as HTMLElement;
+        const body = step.querySelector('.guard-rescue')!.parentElement!;
+        expect(body.textContent).toContain(t('guard.rescue.body', { n: 3 }).replace('{line}', t('guard.rescue.name')));
+        expect(body.querySelector('p .strong')!.textContent).toBe(t('guard.rescue.name'));
+        expect($('.guard-rescue-keep').textContent).toBe(t('guard.rescue.keep'));
+        const row = $('.guard-rescue').nextElementSibling as HTMLElement;
+        expect(row.className).toBe('btn-row btn-row--equal');
+        expect([...row.querySelectorAll('button')].map(b => [b.textContent, b.className])).toEqual([
+            [t('guard.rescue.copy'), 'btn btn-primary'],
+            [t('guard.rescue.download'), 'btn btn-secondary'],
+        ]);
+        expect(body.textContent).toContain(t('guard.rescue.file'));
+        expect(body.querySelector('.guard-rule')).toBeNull();
+        expect(body.textContent).not.toContain(t('guard.file.rule'));
+        // The way back to the gifts on this screen says where its way in is: the rescue file, not the link.
+        expect(app!.root.textContent).toContain(t('guard.recover'));
+        expect(app!.root.textContent).not.toContain(t('recover.body'));
+    }, 40_000);
+
+    it('step 3: the link with a solid Copy, the server and the rule in one note, the date; the password reminder only with a password; the file again, now with the link', async () => {
+        const blobs: Blob[] = [];
+        vi.spyOn(URL, 'createObjectURL').mockImplementation(b => (blobs.push(b as Blob), 'blob:x'));
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+        stubClipboard();
+        for (const pw of [false, true]) {
+            await guarded(3);
+            if (pw) password('Open Sesame');
+            await made();
+            const b = getBatch()!;
+            buttonByText($('.screen-created'), t('guard.rescue.copy')).click();
+            fundAll();
+            await until(() => !$('.guard-posted-wrap').hidden);
+            const wrap = $('.guard-posted-wrap');
+            expect(buttonByText(wrap, t('link.copy')).classList.contains('btn-primary')).toBe(true);
+            expect($('.guard-posted').getAttribute('aria-label')).toBe(t('guard.posted.label'));
+            const note = wrap.querySelector('.guard-note')!;
+            expect(note.querySelector('.strong')!.textContent).toBe(t('guard.server'));
+            expect(note.textContent).toContain(pw ? t('guard.short.pw') : t('guard.short.now'));
+            expect(note.textContent).not.toContain(t('guard.short.nopw'));
+            expect(wrap.querySelector('.guard-posted-pw') !== null, String(pw)).toBe(pw);
+            if (pw) expect(wrap.querySelector('.guard-posted-pw')!.textContent).toBe(t('guard.posted.pw'));
+            expect(wrap.textContent).not.toMatch(/Open Sesame/i);
+            expect(app!.root.querySelector('.step--send .batch-next')!.textContent).toBe(t('guard.next'));
+            const n = blobs.length;
+            buttonByText(wrap, t('guard.posted.again')).click();
+            await flush();
+            expect(blobs.length).toBe(n + 1);
+            const file = await blobs[n]!.text();
+            expect(file).toContain(b.guarded!.posted);
+            expect(file).toContain(rescueLine(b.link!));
+            // The sent record keeps the rule and the date, never a link nor the line.
+            const mine = (): ReturnType<typeof loadSent> => loadSent().filter(k => b.gifts.some(g => g.place.address === k.address));
+            await until(() => mine().length === 3);
+            const kept = mine();
+            expect(kept.every(k => k.rule !== undefined && parseRule(k.rule) !== null && k.until === b.guarded!.forgetAt)).toBe(true);
+            expect(parseRule(kept[0]!.rule!)!.password).toBe(pw);
+            app!.stop();
+            app = null;
+            clearBatch();
+            resetCreate();
+            document.body.replaceChildren();
+        }
+    }, 60_000);
+
+    it('every word of these steps and of the panel is said in all thirteen languages', () => {
+        const keys = ['guard.rescue.body', 'guard.rescue.name', 'guard.rescue.keep', 'guard.rescue.copy', 'guard.rescue.download', 'guard.rescue.file', 'guard.posted.body', 'guard.posted.pw', 'guard.posted.again', 'guard.next', 'guard.note', 'guard.server', 'guard.how.sum', 'guard.sent.rule', 'guard.sent.sum', 'guard.sent.body', 'guard.sent.s1', 'guard.sent.s2', 'guard.recover'] as const;
+        const all = tables_forTest();
+        expect(Object.keys(all).length).toBe(13);
+        for (const [lang, table] of Object.entries(all)) for (const k of keys) expect(typeof table[k] === 'string' && table[k].trim() !== '', `${lang} ${k}`).toBe(true);
+        // Copy is the first way to keep the line: the way back speaks of the line first, of the file only as where it may also be.
+        for (const [lang, table] of Object.entries(all)) {
+            const body = table['guard.sent.body']!;
+            expect(body.indexOf('gift-rescue.txt'), lang).toBeGreaterThan(0);
+            expect(table['guard.sent.s2'], lang).not.toContain('gift-rescue.txt');
+        }
+        expect(all.en['guard.posted.again']).not.toMatch(/again/i);
+        // The rescue line's one name, in English and in Vietnamese: no "rescue" of another kind, no "guard" for the server.
+        for (const [lang, table] of [['en', all.en], ['vi', all.vi]] as const) {
+            const text = Object.entries(table).filter(([k]) => k.startsWith('guard.')).map(([, v]) => v).join('\n');
+            if (lang === 'vi') {
+                expect(text).not.toMatch(/cứu hộ|rút thăm|nhà mạng|người tặng|quyết tâm/);
+                // "người gác" only in the answer's own name, quoted, and in the fold's title.
+                const gac = Object.entries(table).filter(([k, v]) => k.startsWith('guard.') && v.includes('người gác')).map(([k]) => k);
+                for (const k of gac) expect(['guard.how.sum', 'guard.switch', 'guard.not.riddle', 'guard.not.timed', 'guard.cannot', 'guard.cannot.old'], k).toContain(k);
+            } else expect(text).not.toMatch(/the guard\b|determined attacker/);
+        }
+    });
+});
+
+describe('the rule in short words', () => {
+    // A whole minute, as a lock time is.
+    const at = Math.floor(Date.now() / 60_000) * 60 + 86400;
+    const drip = (everySec: number, windowSec: number): Rule => readRule({ v: 1, when: { kind: 'drip', t: at, k: 3, everySec }, windowSec, perNet: 3, password: false })!;
+    it('rounds say when the first one is; a gap of one whole unit, or a draw of a minute, is said without "1"', () => {
+        expect(ruleShort(drip(600, 0), ', ', false)).toContain(t('guard.short.drip', { k: 3, every: fmtSpan(600), time: fmtWhen(at) }));
+        for (const [sec, key] of [
+            [60, 'guard.every.m1'],
+            [3600, 'guard.every.h1'],
+            [86400, 'guard.every.day'],
+        ] as const) {
+            const said = ruleShort(drip(sec, 0), ', ', false);
+            expect(said).toContain(t('guard.short.drip.one', { k: 3, every: t(key), time: fmtWhen(at) }));
+            expect(said).not.toMatch(/\b1 (min|h|day)\b/);
+        }
+        expect(ruleShort(drip(600, 60), ', ', false)).toContain(t('guard.short.window', { len: t('guard.dur.s', { n: 60 }) }));
+        expect(ruleWords(drip(600, 60)).join('\n')).not.toMatch(/first 1 min/);
+        expect(fmtDraw(120)).toBe(fmtSpan(120));
+        const all = tables_forTest();
+        for (const [lang, table] of Object.entries(all)) {
+            for (const k of ['guard.short.drip.one', 'guard.every.m1', 'guard.every.h1', 'guard.every.day'] as const) expect(typeof table[k] === 'string' && table[k].trim() !== '', `${lang} ${k}`).toBe(true);
+            expect(table['guard.short.drip'], lang).toContain('{time}');
+            expect(table['guard.short.drip.one'], lang).toContain('{time}');
+        }
+        // The Vietnamese of a failure says "nạp", never "trả tiền".
+        for (const [k, v] of Object.entries(all.vi)) if (k.startsWith('guard.fail.')) expect(v, k).not.toContain('trả tiền');
+    });
+});
+
+describe('the card of a guarded batch on "Gifts sent"', () => {
+    it('says the rule and the date in one line; the way back is folded, closed, in three steps, the recovery file\'s button fetched when it is opened', async () => {
+        const rule = JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+        const forget = Math.floor(Date.now() / 1000) + 400 * 86400;
+        const at = Date.now() - 60_000;
+        const addr = (i: number): string => plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? 91 : i))).address;
+        expect(rememberSentMany([0, 1].map(i => ({ address: addr(i), at: at + i, wrapper: 'lixi', sats: '200000', part: `${i + 1}/2`, rule, until: forget })))).toBe(true);
+        app = boot(undefined, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        await flush();
+        const card = $('.sent-group');
+        const line = card.querySelector('.guard-sent-rule')!;
+        expect(line.textContent).toBe(t('guard.sent.rule', { rule: 'Handed out at once · at most 3 per network · no password', date: fmtDay(forget) }));
+        const fold = card.querySelector<HTMLDetailsElement>('details.fold.guard-sent-fold')!;
+        expect(fold.open).toBe(false);
+        expect(fold.querySelector('summary')!.textContent).toBe(t('guard.sent.sum'));
+        expect([...fold.querySelectorAll('ol.steps > li > p:first-child')].map(p => p.textContent)).toEqual([t('guard.sent.s1'), t('guard.sent.s2'), t('guard.sent.s3')]);
+        // No field to paste into: that is the recovery file's own.
+        expect(fold.querySelector('input, textarea')).toBeNull();
+        expect(fold.querySelector('button')).toBeNull();
+        fold.open = true;
+        fold.dispatchEvent(new Event('toggle'));
+        await until(() => fold.querySelector('button') !== null, 20_000);
+        const get = fold.querySelector<HTMLButtonElement>('ol.steps > li:first-child button')!;
+        expect(get.textContent).toBe(t('recover.get'));
+        expect(get.className).toBe('btn btn-secondary btn-small');
+        // Before the date line and "forget".
+        expect(card.lastElementChild!.previousElementSibling!.previousElementSibling).toBe(fold);
+    }, 40_000);
+
+    it('the way back stays open across a repaint, its button fetched with no toggle; one record left of the batch shows the same part', async () => {
+        const rule = JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+        const forget = Math.floor(Date.now() / 1000) + 400 * 86400;
+        const at = Date.now() - 60_000;
+        const addr = (i: number): string => plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? 71 : i))).address;
+        rememberSentMany([0, 1].map(i => ({ address: addr(i), at: at + i, wrapper: 'lixi', sats: '200000', part: `${i + 1}/2`, rule, until: forget })));
+        app = boot(undefined, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        await flush();
+        const fold = $<HTMLDetailsElement>('.guard-sent-fold');
+        fold.open = true;
+        fold.dispatchEvent(new Event('toggle'));
+        await until(() => fold.querySelector('button') !== null, 20_000);
+        // Another language paints the list again: the fold comes back open, and its button is fetched for it.
+        (app.root.querySelector('.lang-item[data-lang="vi"]') as HTMLButtonElement).click();
+        await flush();
+        const again = $<HTMLDetailsElement>('.guard-sent-fold');
+        expect(again).not.toBe(fold);
+        expect(again.open).toBe(true);
+        await until(() => again.querySelector('ol.steps > li:first-child button') !== null, 20_000);
+        expect(again.querySelector('ol.steps > li:first-child button')!.textContent).toBe(t('recover.get'));
+        app.stop();
+        app = null;
+        document.body.replaceChildren();
+        // One gift of the batch is forgotten: the one left is a card of its own, with the rule and the way back.
+        resetPage('en');
+        rememberSentMany([{ address: addr(1), at: at + 1, wrapper: 'lixi', sats: '200000', part: '2/2', rule, until: forget }]);
+        app = boot(undefined, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        await flush();
+        expect(app.root.querySelector('.sent-group')).toBeNull();
+        const card = $('.guard-sent-rule').closest('.kept-card')!;
+        expect(card.querySelector('.guard-sent-rule')!.textContent).toBe(t('guard.sent.rule', { rule: 'Handed out at once · at most 3 per network · no password', date: fmtDay(forget) }));
+        expect(card.querySelector('details.guard-sent-fold')).not.toBeNull();
+    }, 40_000);
+
+    it('a day the server forgets is kept only where it could be: from the record\'s time to the server\'s keep and a day', () => {
+        const rule = JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+        const at = Date.now() - 60_000;
+        const sec = Math.floor(at / 1000);
+        const addr = (i: number): string => plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? 61 : i))).address;
+        const cases = [
+            [sec + KEEP_SEC, true],
+            [sec + KEEP_SEC + 86400, true],
+            [sec + KEEP_SEC + 2 * 86400, false],
+            [sec - 86400, false],
+            [Number.MAX_SAFE_INTEGER, false],
+            [sec + KEEP_SEC + 0.5, false],
+        ] as const;
+        rememberSentMany(cases.map(([until], i) => ({ address: addr(i), at: at + i, wrapper: 'lixi', sats: '200000', rule, until })));
+        const kept = loadSent();
+        cases.forEach(([until, ok], i) => {
+            const k = kept.find(x => x.address === addr(i))!;
+            expect(k, String(i)).toBeDefined();
+            expect(k.until, String(i)).toBe(ok ? until : undefined);
+            expect(k.rule !== undefined, String(i)).toBe(ok);
+        });
+    });
+
+    it('a plain batch has neither the line nor the fold; a rule kept wrong is dropped with its date', async () => {
+        const at = Date.now() - 60_000;
+        const addr = (i: number): string => plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? 81 : i))).address;
+        rememberSentMany([0, 1].map(i => ({ address: addr(i), at: at + i, wrapper: 'lixi', sats: '200000', part: `${i + 1}/2`, rule: '{"v":2}', until: 5 })));
+        expect(loadSent().every(k => k.rule === undefined && k.until === undefined)).toBe(true);
+        app = boot(undefined, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        await flush();
+        expect(app.root.querySelector('.guard-sent-rule')).toBeNull();
+        expect(app.root.querySelector('.guard-sent-fold')).toBeNull();
+    });
+});
+
+describe('what receivers may see of the gifts (the board)', () => {
+    const row = (): HTMLElement => menu('f-guard-board').closest('.guard-row') as HTMLElement;
+    const hint = (): HTMLElement => $('#f-guard-board-hint');
+
+    it('is a row of the card after the password, built as the other menus, starting at the counts only with no line under it', async () => {
+        await guarded(3);
+        const rows = all('.guard-card > .guard-row');
+        expect(rows.length).toBe(5);
+        expect(rows[4]).toBe(row());
+        expect(rows[3]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
+        expect(row().className).toBe('guard-row guard-row--bare');
+        expect(row().querySelector('label.guard-row-name')!.textContent).toBe(t('guard.board.label'));
+        expect(row().querySelector('label.guard-row-name')!.getAttribute('for')).toBe('f-guard-board');
+        expect(menu('f-guard-board').className).toBe('input guard-pick');
+        expect(menu('f-guard-board').parentElement!.className).toBe('guard-pick-box guard-row-ctl');
+        expect(menu('f-guard-board').getAttribute('aria-describedby')).toBe('f-guard-board-hint');
+        expect([...menu('f-guard-board').options].map(o => [o.value, o.textContent])).toEqual([
+            ['count', t('guard.board.count')],
+            ['given', t('guard.board.given')],
+            ['all', t('guard.board.all')],
+        ]);
+        expect(menu('f-guard-board').value).toBe('count');
+        expect(hint().textContent).toBe('');
+        expect(hint().closest('.guard-row-more')!.hasAttribute('hidden')).toBe(true);
+    }, 40_000);
+
+    it('the line under it changes with the choice, and says more with a password', async () => {
+        await guarded(3);
+        pick('f-guard-board', 'given');
+        expect(hint().textContent).toBe(t('guard.board.given.hint'));
+        expect(hint().closest('.guard-row-more')!.hasAttribute('hidden')).toBe(false);
+        pick('f-guard-board', 'all');
+        expect(hint().textContent).toBe(t('guard.board.all.hint'));
+        pick('f-guard-pw-on', 'yes');
+        expect(hint().textContent).toBe(t('guard.board.all.hint.pw'));
+        pick('f-guard-board', 'given');
+        expect(hint().textContent).toBe(t('guard.board.given.hint.pw'));
+        pick('f-guard-pw-on', 'no');
+        expect(hint().textContent).toBe(t('guard.board.given.hint'));
+        pick('f-guard-board', 'count');
+        expect(hint().textContent).toBe('');
+        expect(hint().closest('.guard-row-more')!.hasAttribute('hidden')).toBe(true);
+        // In Vietnamese, the words chosen for it.
+        const vi = tables_forTest().vi!;
+        expect(vi['guard.board.label']).toBe('Người nhận xem được');
+        expect(vi['guard.board.given.hint.pw']).toBe(`${vi['guard.board.given.hint']} Kể cả người chưa nhập mật khẩu.`);
+        expect(vi['guard.board.all.hint.pw']).toBe(`${vi['guard.board.all.hint']} Kể cả người chưa nhập mật khẩu.`);
+    }, 40_000);
+
+    it('the counts only send no board at all; each other choice reaches the rule sent with "new", and the read-back says it', async () => {
+        await guarded(3);
+        app!.guard.force = { refused: 'busy' };
+        await failed();
+        back();
+        for (const b of ['given', 'all'] as const) {
+            pick('f-guard-board', b);
+            submit();
+            const said = all('.confirm-rule').map(p => p.textContent);
+            expect(said).toContain(t(`guard.rule.board.${b}`));
+            const hold = buttonByText(app!.root, t('create.confirm.hold'));
+            app!.root.querySelector<HTMLInputElement>('#f-wrote')?.click();
+            hold.click();
+            hold.click();
+            await until(() => app!.root.querySelector('.guard-fail') !== null);
+            await flush();
+            back();
+        }
+        const bodies = app!.guard.calls.filter(c => c.op === 'new').map(c => c.body);
+        expect(bodies[0]).not.toContain('board');
+        expect(news().map(n => n.rule)).toEqual([
+            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false },
+            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'given' },
+            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'all' },
+        ]);
+        // The field is the rule's last, as the guard spells it.
+        expect(bodies[2]).toMatch(/"password":false,"board":"all"\}/);
+        expect(ruleOf({ when: { kind: 'now' }, windowSec: 0, perNet: 3 }, undefined)).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+        expect(ruleOf({ when: { kind: 'now' }, windowSec: 0, perNet: 3, board: 'given' }, 'secret words')!.board).toBe('given');
+    }, 60_000);
+
+    it('is kept for the next gift as one of two words, or not at all; what is kept wrong is read as the counts only', async () => {
+        await guarded(3);
+        pick('f-guard-board', 'all');
+        expect(JSON.parse(localStorage.getItem('gift.guard')!).board).toBe('all');
+        pick('f-guard-board', 'count');
+        expect('board' in JSON.parse(localStorage.getItem('gift.guard')!)).toBe(false);
+        pick('f-guard-board', 'given');
+        expect(JSON.parse(localStorage.getItem('gift.guard')!).board).toBe('given');
+        app!.stop();
+        resetCreate();
+        document.body.replaceChildren();
+        await guarded(3);
+        expect(menu('f-guard-board').value).toBe('given');
+        expect(hint().textContent).toBe(t('guard.board.given.hint'));
+        for (const bad of ['count', 'none', 'ALL', 1, null, true, ['all']]) {
+            app!.stop();
+            resetCreate();
+            document.body.replaceChildren();
+            localStorage.setItem('gift.guard', JSON.stringify({ perNet: 5, board: bad }));
+            expect(loadGuardPrefs(), String(bad)).toEqual({ perNet: 5 });
+            await guarded(3);
+            expect(menu('f-guard-board').value, String(bad)).toBe('count');
+            expect(box('f-guard-pernet').value, String(bad)).toBe('5');
+        }
+        // Written only as the reading makes it: a value of another kind never reaches storage.
+        saveGuardPrefs({ pwOn: false, board: 'everything' as 'all' });
+        expect(JSON.parse(localStorage.getItem('gift.guard')!)).toEqual({ pwOn: false });
+        saveGuardPrefs({ board: 'all' });
+        expect(loadGuardPrefs()).toEqual({ board: 'all' });
+    }, 60_000);
+
+    it('the rule in words says the level when it is more than the counts', () => {
+        const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: true };
+        const words = (r: Rule): string => ruleWords(r).join('\n');
+        expect(words(base)).not.toContain(t('guard.rule.board.given'));
+        expect(words(base)).not.toContain(t('guard.rule.board.all'));
+        expect(ruleWords({ ...base, board: 'given' }).at(-1)).toBe(t('guard.rule.board.given'));
+        expect(ruleWords({ ...base, board: 'all' }).at(-1)).toBe(t('guard.rule.board.all'));
+        expect(ruleShort(base, ', ', false)).toBe([t('guard.short.now'), t('guard.short.pernet', { n: 3 }), t('guard.short.pw')].join(', '));
+        expect(ruleShort({ ...base, board: 'given' }, ', ', false)).toBe([t('guard.short.now'), t('guard.short.pernet', { n: 3 }), t('guard.short.pw'), t('guard.short.board.given')].join(', '));
+        expect(ruleShort({ ...base, password: false, board: 'all' }, ' · ', true)).toBe([t('guard.short.now'), t('guard.short.pernet', { n: 3 }), t('guard.short.nopw'), t('guard.short.board.all')].join(' · '));
+        const vi = tables_forTest().vi!;
+        expect([vi['guard.rule.board.given'], vi['guard.rule.board.all'], vi['guard.short.board.given'], vi['guard.short.board.all']]).toEqual([
+            'Người nhận xem được các quà đã phát.',
+            'Người nhận xem được mọi quà.',
+            'xem được quà đã phát',
+            'xem được mọi quà',
+        ]);
+        // Every new word in all thirteen languages.
+        const keys = ['guard.board.label', 'guard.board.count', 'guard.board.given', 'guard.board.all', 'guard.board.given.hint', 'guard.board.given.hint.pw', 'guard.board.all.hint', 'guard.board.all.hint.pw', 'guard.how.board', 'guard.rule.board.given', 'guard.rule.board.all', 'guard.short.board.given', 'guard.short.board.all'] as const;
+        const tables = tables_forTest();
+        expect(Object.keys(tables).length).toBe(13);
+        for (const [lang, table] of Object.entries(tables)) for (const k of keys) expect(typeof table[k] === 'string' && table[k].trim() !== '' && !/\{/.test(table[k]), `${lang} ${k}`).toBe(true);
+    });
+
+    it('the fold has a point for it, which also says the order is each link\'s own', async () => {
+        await guarded(3);
+        const how = $<HTMLDetailsElement>('details.fold.guard-how');
+        const dts = [...how.querySelectorAll('dt')].map(d => d.textContent);
+        const i = dts.indexOf(t('guard.board.label'));
+        expect(i).toBeGreaterThan(dts.indexOf(t('guard.pw.label')));
+        expect(how.querySelectorAll('dd')[i]!.textContent).toBe(t('guard.how.board'));
+        expect(tables_forTest().vi!['guard.how.board']).toContain('Quà được phát theo một thứ tự ngẫu nhiên riêng của mỗi link.');
+    }, 40_000);
+
+    it('a sent record keeps the rule with its board; step 3 and the card on "Gifts sent" say it', async () => {
+        stubClipboard();
+        await guarded(3);
+        pick('f-guard-board', 'all');
+        await made();
+        const b = getBatch()!;
+        expect(b.guarded!.rule.board).toBe('all');
+        buttonByText($('.screen-created'), t('guard.rescue.copy')).click();
+        fundAll();
+        await until(() => !$('.guard-posted-wrap').hidden);
+        expect($('.guard-posted-wrap .guard-note').textContent).toContain(t('guard.short.board.all'));
+        const mine = (): ReturnType<typeof loadSent> => loadSent().filter(k => b.gifts.some(g => g.place.address === k.address));
+        await until(() => mine().length === 3);
+        expect(mine().every(k => parseRule(k.rule!)?.board === 'all')).toBe(true);
+        app!.stop();
+        app = null;
+        clearBatch();
+        resetCreate();
+        document.body.replaceChildren();
+        // A record made elsewhere, with "the gifts handed out": read and said on the card.
+        resetPage('en');
+        const rule = JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'given' });
+        expect(parseRule(rule)!.board).toBe('given');
+        const forget = Math.floor(Date.now() / 1000) + 400 * 86400;
+        const at = Date.now() - 60_000;
+        const addr = (i: number): string => plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? 51 : i))).address;
+        expect(rememberSentMany([0, 1].map(i => ({ address: addr(i), at: at + i, wrapper: 'lixi', sats: '200000', part: `${i + 1}/2`, rule, until: forget })))).toBe(true);
+        expect(loadSent().every(k => k.rule === rule)).toBe(true);
+        app = boot(undefined, { stay: true });
+        await flush();
+        buttonByText(app.root, t('sent.nav')).click();
+        await flush();
+        expect($('.sent-group .guard-sent-rule').textContent).toBe(t('guard.sent.rule', { rule: 'Handed out at once · at most 3 per network · no password · gifts handed out visible', date: fmtDay(forget) }));
+    }, 60_000);
+});
+
+describe('the rescue line', () => {
+    it('pasted where a link goes, opens the root link: the page and the recovery tool read it as the link it is', async () => {
+        stubClipboard();
+        await guarded(2);
+        await made();
+        const b = getBatch()!;
+        const frag = b.link!.slice(b.link!.indexOf('#'));
+        const line = rescueLine(b.link!);
+        expect(fromRescue(line)).toBe(frag);
+        expect(fromRescue('#' + line)).toBe(frag);
+        expect(fromRescue(frag)).toBe(frag);
+        expect(fromRescue(b.guarded!.posted)).toBe(b.guarded!.posted);
+        const viaLine = await findGifts(line);
+        const viaLink = await findGifts(b.link!);
+        expect(viaLine.kind).toBe(viaLink.kind);
+        expect(JSON.stringify(viaLine, (_k, v) => (typeof v === 'bigint' ? String(v) : (v as unknown)))).toBe(JSON.stringify(viaLink, (_k, v) => (typeof v === 'bigint' ? String(v) : (v as unknown))));
+        // The page: the line in the address bar shows what the root link shows.
+        const chain = app!.chain;
+        const shown = async (hash: string): Promise<string> => {
+            app!.stop();
+            document.body.replaceChildren();
+            history.replaceState(null, '', '/' + hash);
+            app = boot(chain, { stay: true });
+            await flush(20);
+            return [...app.root.querySelectorAll('section.screen')].map(s => s.className).join('|') + '\n' + (app.root.querySelector('h1')?.textContent ?? '');
+        };
+        // The posted link dressed as a rescue line is still the posted link: no gift is looked for under it.
+        const posted = b.guarded!.posted;
+        const dressed = RESCUE_PREFIX + posted.slice(posted.indexOf('#') + 1);
+        expect((await findGifts(dressed)).kind).toBe('newer');
+        expect((await findGifts(posted)).kind).toBe('newer');
+        const root = await shown(frag);
+        expect(root).toContain('screen-package');
+        expect(root).not.toContain(t('pkg.newer.title'));
+        expect(await shown('#' + line)).toBe(root);
+        // With guarded links on, the page opens the posted link as its receivers see it (`guardReceiver.ts`): a gift's
+        // screen that asks the guard, and no gift derived from the posted secret.
+        for (const hash of ['#' + dressed, posted.slice(posted.indexOf('#'))]) {
+            const seen = await shown(hash);
+            expect(seen).toContain('screen-package');
+            expect(seen).not.toContain(t('pkg.newer.title'));
+        }
+        // Switched off, it is a link a newer page made, however it is dressed.
+        setGuardedLinksForTests(false);
+        expect(await shown('#' + dressed)).toContain(t('pkg.newer.title'));
+        expect(await shown(posted.slice(posted.indexOf('#')))).toContain(t('pkg.newer.title'));
+        setGuardedLinksForTests(true);
+    }, 40_000);
+});
+
+describe('the guard client', () => {
+    it('folds what comes back into a small answer: taken, refused with its word, busy, not reached, or not understood', async () => {
+        const body = '{}';
+        expect(await guardNew(async () => ({ ok: true }), body)).toMatchObject({ ok: true });
+        expect(await guardNew(async () => ({ refused: 'exists' }), body)).toEqual({ ok: false, why: 'refused', reason: 'exists' });
+        expect(await guardNew(async () => ({ refused: 'busy' }), body)).toMatchObject({ ok: false, why: 'busy' });
+        expect(await guardNew(async () => ({ refused: 'full', until: 1700000000 }), body)).toEqual({ ok: false, why: 'refused', reason: 'full', until: 1700000000 });
+        // Something answered, in words this page does not know: not the same as no answer.
+        expect(await guardNew(async () => ({ refused: 'made-up' }), body)).toEqual({ ok: false, why: 'strange' });
+        expect(await guardNew(async () => 'nonsense', body)).toEqual({ ok: false, why: 'strange' });
+        expect(await guardNew(async () => ({}), body)).toEqual({ ok: false, why: 'strange' });
+        expect(
+            await guardNew(async () => {
+                throw new Error('down');
+            }, body),
+        ).toEqual({ ok: false, why: 'unreachable' });
+        const sent: string[] = [];
+        const road = async (op: string, text: string): Promise<unknown> => (sent.push(op + ' ' + text), { ok: true });
+        await guardFunded(road, { lid: 'L', giverProof: 'P', txids: ['aa'] });
+        await guardDrop(road, { lid: 'L', giverProof: 'P' });
+        expect(sent).toEqual(['funded {"lid":"L","giverProof":"P","txids":["aa"]}', 'drop {"lid":"L","giverProof":"P"}']);
+    });
+
+    it('the numbers the page repeats from the guard are the guard\'s own', () => {
+        expect(GUARD_KEEP_DAYS * 86400).toBe(KEEP_SEC);
+        expect(SERVER_KEEP_SEC).toBe(KEEP_SEC);
+        expect(SERVER_TXIDS_MAX).toBe(TXIDS_MAX);
+    });
+});
+
+describe('what is shipped', () => {
+    /** Every file reached from `entry` by an import, static or dynamic, inside the project. */
+    function graph(entry: string): Set<string> {
+        const seen = new Set<string>();
+        const todo = [entry];
+        while (todo.length > 0) {
+            const f = todo.pop()!;
+            if (seen.has(f)) continue;
+            seen.add(f);
+            const src = readFileSync(f, 'utf8');
+            for (const m of src.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)['"](\.[^'"]+)['"]/g)) {
+                const base = resolve(dirname(f), m[1]!);
+                const hit = [base, base + '.ts', join(base, 'index.ts')].find(p => existsSync(p) && p.endsWith('.ts'));
+                if (hit) todo.push(hit);
+            }
+        }
+        return seen;
+    }
+    const cwd = process.cwd();
+
+    it('the page and the recovery tool reach neither the dev guard nor the guard\'s own code', () => {
+        for (const entry of ['src/main.ts', 'src/recover/main.ts'].map(p => join(cwd, p)).filter(existsSync)) {
+            const g = graph(entry);
+            expect(g.size).toBeGreaterThan(20);
+            for (const f of g) {
+                expect(f.startsWith(join(cwd, 'dev')), f).toBe(false);
+                expect(f.startsWith(join(cwd, 'server')), f).toBe(false);
+                expect(/testkit|\.test\.ts$/.test(f), f).toBe(false);
+            }
+        }
+        expect(graph(join(cwd, 'src/main.ts')).has(join(cwd, 'src/ui/guardGiver.ts'))).toBe(true);
+        // The dev guard answers only while Vite serves: it is not part of a build.
+        const dev = readFileSync(join(cwd, 'dev/guard.ts'), 'utf8');
+        expect(dev).toContain("apply: 'serve'");
+    });
+
+    it('the giver\'s guard code is reached only by imports that wait: never loaded with the page of someone who opens a gift', () => {
+        const files = [...graph(join(cwd, 'src/main.ts'))];
+        for (const f of files) {
+            const src = readFileSync(f, 'utf8').replace(/import\s+type\s[^;]+;/g, '');
+            if (/guardGiver\.ts$|guardPanel\.ts$|guardPrefs\.ts$/.test(f)) continue;
+            expect(/from\s+['"][^'"]*\/guard(Giver|Panel|Prefs)['"]/.test(src), f).toBe(false);
+            if (!/app\.ts$/.test(f)) continue;
+            expect(/from\s+['"]\.\/guardClient['"]/.test(src), f).toBe(false);
+        }
+        // What every page may load of the guard is the asking alone: nothing only a giver sends.
+        const client = readFileSync(join(cwd, 'src/ui/guardClient.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+        expect(/giverProof|guardNew|guardFunded|guardDrop|txids/.test(client)).toBe(false);
+        expect(readFileSync(join(cwd, 'src/ui/guardGiver.ts'), 'utf8')).not.toMatch(/ForTests/);
+    });
+});

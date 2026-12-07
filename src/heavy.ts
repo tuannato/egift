@@ -6,3 +6,5 @@
  */
 export { createChronikChain } from './core/chain/chronik';
 export { mountCreate, mountCreated, mountPackage } from './ui/screens/all';
+// The recovery file's download button, for the card of a guarded batch sent: named in one place only (`timedFund.ts`).
+export { recoveryGet } from './ui/timedFund';

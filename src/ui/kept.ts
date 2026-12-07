@@ -24,6 +24,7 @@
 import { formatAtoms, formatXec } from '../core/money';
 import { formatRecipe, parseRecipe } from '../core/recipe';
 import { GIFTS_MAX, isLockTime } from '../core/limits';
+import { KEEP_SEC, parseRule } from '../core/guard/rule';
 import { localeOf, t } from '../i18n';
 import type { Lang } from '../i18n';
 import { cleanUserText } from './text';
@@ -213,6 +214,13 @@ export interface Sent {
     readonly part?: string;
     /** A timed gift: the time before which nobody can take it, unix seconds. Public: it is in the gift's own script once the gift is taken. */
     readonly opensAt?: number;
+    /**
+     * A gift of a guarded batch: the rule the server hands the gifts out by, in its one spelling (`ruleJson`), and
+     * the day it forgets the link, unix seconds. Neither opens anything: the posted link and the rescue line are
+     * never kept.
+     */
+    readonly rule?: string;
+    readonly until?: number;
 }
 
 /** A name for a gift, fit to keep: short, plain text, and nothing that looks like a link or a key. */
@@ -241,6 +249,13 @@ export function partOf(part: string | undefined): { k: number; n: number } | nul
  */
 export const SENT_MAX = 400;
 
+/**
+ * The day a guarded batch's server forgets it, as a record may hold it: a whole unix second no earlier than the
+ * record was made (`at`, in milliseconds) and no later than the server keeps a link from then, with a day to spare
+ * for the clock. A day further out would be told to the giver as a promise the server never made.
+ */
+const untilFits = (until: unknown, at: number): boolean => typeof until === 'number' && Number.isSafeInteger(until) && until >= Math.floor(at / 1000) && until <= at / 1000 + KEEP_SEC + 86400;
+
 function cleanSent(x: unknown): Sent | null {
     if (typeof x !== 'object' || x === null) return null;
     const r = x as Record<string, unknown>;
@@ -261,6 +276,8 @@ function cleanSent(x: unknown): Sent | null {
         ...(typeof r.part === 'string' && partOf(r.part) !== null ? { part: r.part } : {}),
         // Only a time a link could carry: anything else is dropped.
         ...(isLockTime(r.opensAt) ? { opensAt: r.opensAt } : {}),
+        // Only a rule in its one spelling, and a day with it: anything else is dropped, the two together.
+        ...(typeof r.rule === 'string' && parseRule(r.rule) !== null && untilFits(r.until, r.at) ? { rule: r.rule, until: r.until as number } : {}),
     };
 }
 

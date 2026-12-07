@@ -1,4 +1,5 @@
 import type { Chain, DemoChain } from '../core';
+import type { GuardSend } from './guardClient';
 
 /** Dev-only extras, present only when the page was opened with `?demo` in a development build. */
 export interface DemoCtx {
@@ -10,6 +11,8 @@ export interface DemoCtx {
 
 export interface Ctx {
     readonly chain: Chain;
+    /** The road to the guard of guarded links (`guardClient.ts`): given, like the chain, so that a test can stand in for it. */
+    readonly guard: GuardSend;
     readonly demo?: DemoCtx;
     readonly nav: {
         /** Go to the shop: the shelf of wrappers (clears any fragment from the address bar). */

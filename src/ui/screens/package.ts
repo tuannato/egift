@@ -1,4 +1,4 @@
-import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, tokenOnly, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, deriveKey, encodeLink, entitlement, stampedIn, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
+import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, tokenOnly, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, guardedLinks, deriveKey, encodeLink, entitlement, stampedIn, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
 import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta, TxDetail, WatchNews } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
 import { offerOf, wrapperById, inLang, LOCK_WRAPPER } from '../../wrappers';
@@ -109,6 +109,20 @@ function noteSameLink(link: PackageLink, keys: readonly PackageKey[], places?: r
     for (const a of [...add]) for (const b of sameLink.get(a) ?? []) add.add(b);
     const all = [...add];
     for (const a of all) sameLink.set(a, all);
+}
+/**
+ * The places of a guarded link, as its server named them with the gift it handed out (`guardReceiver.ts`): the page
+ * holds one key of the link and none of the others, so the places come as addresses. Noted as one set, like the
+ * gifts of any shared link: the gift is never sent to another gift of its own link.
+ */
+function notePlaces(addresses: readonly string[], own: string): boolean {
+    // The gift's own place is one of its link's places. A list without it is not this link's list: nothing is noted
+    // from it and the caller shows nothing of the gift, since the list is all that keeps a gift from being sent to
+    // another gift of its own link.
+    if (!addresses.includes(own)) return false;
+    const all = [...new Set(addresses)];
+    for (const a of all) sameLink.set(a, all);
+    return true;
 }
 /** The same link with no time in it: where money sent to the plain address of a gift's key would be. */
 function plainLinkOf(link: PackageLink): PackageLink {
@@ -882,7 +896,7 @@ interface Turn {
 }
 
 /** A gift that is one of a group that may take each other's place (`switch.ts`): which, and what it was handed. */
-interface Member {
+export interface Member {
     readonly grp: Group;
     readonly gi: number;
     readonly carry?: Carry;
@@ -1044,9 +1058,77 @@ export function mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | nu
 function mountPackageInner(root: HTMLElement, ctx: Ctx, link: PackageLink | null | 'newer'): Dispose {
     if (link === 'newer') return invalidPage(root, ctx, true);
     if (!link) return invalidPage(root, ctx);
+    // A guarded link (`core/guard`): its secret is the root of no gift, so none of the screens below may ever be given
+    // it to look for gifts under. Its gifts are asked of the guard, by a piece of the page fetched only for such a
+    // link. With guarded links switched off (`core/gate.ts`) it is said as a link a newer page made, as the router does.
+    if (link.guarded !== undefined) return guardedLinks() ? guardedGate(root, ctx, link) : invalidPage(root, ctx, true);
     // A timed gift while timed gifts are switched off (`core/gate.ts`): refused like a link that cannot be read.
     if (link.opensAt !== undefined && !timedGifts()) return invalidPage(root, ctx);
     return link.opensAt !== undefined ? timedGate(root, ctx, link) : untimed(root, ctx, link);
+}
+
+/** What the guarded link's piece (`guardReceiver.ts`) is handed of this file: the gift's own screen, and what stands around it. */
+export interface GuardKit {
+    /** The screen of one gift, as a gift of any shared link has it: `key` at its plain place, with the link's wrapper, wish and look. */
+    gift(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part: SharedPart, m: Member): Dispose;
+    /** The screen of a link this page cannot read (`newer`: made by a later page). */
+    invalid(root: HTMLElement, ctx: Ctx, newer: boolean): Dispose;
+    /** The wrapper shown before any gift is on screen: the link's own when it is free, else the default one. */
+    cover(link: PackageLink): WrapperDef | undefined;
+    /**
+     * The places of the link, as addresses: never a destination of its gifts (`notePlaces`). `own`: the place of the
+     * gift about to be shown. False: the list does not hold it, and the gift must not be shown.
+     */
+    avoid(addresses: readonly string[], own: string): boolean;
+}
+const guardKit: GuardKit = {
+    gift: (root, ctx, link, key, part, m) => entitledPackage(root, ctx, link, key, part, undefined, m),
+    invalid: (root, ctx, newer) => invalidPage(root, ctx, newer),
+    cover(link) {
+        const wanted = wrapperById(link.wrapper);
+        return wanted && offerOf(wanted).kind === 'free' ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+    },
+    avoid: notePlaces,
+};
+
+/**
+ * A guarded link. Everything that asks its server is in a piece of its own (`guardReceiver.ts`), fetched here and
+ * nowhere else: a visitor who opens any other gift never carries it. While it is on its way the screen says that the
+ * gift is being read, as every gift's does; a fetch that fails can be tried again.
+ */
+function guardedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
+    let gone = false;
+    let inner: Dispose = () => {};
+    const wait = (...body: HTMLElement[]): void => {
+        inner();
+        destroyCapsules();
+        clear(root);
+        const def = guardKit.cover(link);
+        const card = stageCard(def);
+        root.append(h('section', { class: 'screen screen-package' }, layout({ kind: 'package', plate: plate(card, def), body })));
+        inner = () => card.destroy();
+    };
+    const fetchIt = (): void => {
+        wait(h('p', { class: 'loading' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', null, t('pkg.loading'))));
+        void import('../guardReceiver').then(
+            m => {
+                if (gone) return;
+                inner();
+                destroyCapsules();
+                clear(root);
+                inner = m.mountGuarded(root, ctx, link, guardKit);
+            },
+            () => {
+                if (gone) return;
+                wait(h('p', { class: 'warning' }, t('pkg.neterr')), h('div', null, h('button', { type: 'button', class: 'btn btn-secondary', onclick: fetchIt }, t('common.retry'))));
+            },
+        );
+    };
+    fetchIt();
+    return () => {
+        gone = true;
+        inner();
+    };
 }
 
 /**
@@ -1570,7 +1652,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
 }
 
 /** What a gift's screen is handed when the gift is one of several behind a link without a question (`sharedPage`). */
-interface SharedPart {
+export interface SharedPart {
     /** The line that says the link holds several gifts, and the status bar that says how many are left: over a gift still closed. */
     readonly lead: HTMLElement;
     readonly bar: StatusBar;
@@ -1580,12 +1662,19 @@ interface SharedPart {
     none(): boolean;
     /** The person slid to this gift from one that was gone: it opens as a slide on it would open it. True once. */
     opens(): boolean;
-    /** What the network says of the gift on screen, each time it says so. */
-    onState(kind: PackageState['kind']): void;
+    /** What the network says of the gift on screen, each time it says so: its kind, and the whole of what was read. */
+    onState(kind: PackageState['kind'], state: PackageState): void;
     /** The person asked to look again (the gift on screen holds nothing yet): every gift of the link is read. */
     check(): void;
     /** The person began to open the gift on screen (its slide moved, or it opened): it is theirs to keep on screen. */
     hold(): void;
+    /** A guarded link: its own receivers' board (what its server shows), in place of one made from the gifts of this page. */
+    board?(): HTMLButtonElement | null;
+    /**
+     * A guarded link: a line of its own beside the gift. Closed (`open` false): under the slide. Open: with the small
+     * print under the way home. Null: none.
+     */
+    note?(open: boolean): HTMLElement | null;
 }
 
 /**
@@ -2558,7 +2647,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 ...(grp !== undefined ? takeLinks(grp, s) : {}),
                 ...(carry?.notice === true ? { hold: true } : {}),
                 // A link of several gifts: who received them, beside the way to the explorer once this one is taken.
-                ...(link.many === true && grp !== undefined ? { board: () => boardOf(ctx.chain, link, grp).compact() } : {}),
+                ...(link.many === true && grp !== undefined ? { board: () => (part?.board !== undefined ? part.board() : boardOf(ctx.chain, link, grp).compact()) } : {}),
                 onBusy: busy,
                 onDone: (sats, left, tokenLeft, more) => {
                     finished = true;
@@ -2673,7 +2762,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             { class: 'btn-col actions' },
             panel === 'take' ? null : held(btn('take', t('pkg.take'), 'btn-primary', !tokensReady || performance.now() < heldUntil)),
             // While the QR is on show the same button puts it away, and says so.
-            panel === 'qr' ? btn('qr', t('link.qr.hide'), 'btn-quiet btn-back', false) : btn('qr', t('pkg.qr'), 'btn-quiet', false),
+            // A guarded link's gift has no link of its own to show: the address bar holds the posted link, which hands
+            // a gift to whoever opens it, so the QR's warning (whoever photographs it can take the gift) would be untrue.
+            link.guarded !== undefined ? null : panel === 'qr' ? btn('qr', t('link.qr.hide'), 'btn-quiet btn-back', false) : btn('qr', t('pkg.qr'), 'btn-quiet', false),
         );
     }
 
@@ -2773,6 +2864,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 below.append(h('div', { class: 'invite' }, guide('bow', t('pkg.invite')), part ? h('div', { class: 'many-head' }, part.lead, (part.bar.live(false), part.bar.el)) : null, openBtn()));
                 // Moved into a new box: fitted again to the width it has there.
                 part?.bar.fit();
+                const under = part?.note?.(false);
+                if (under) below.append(under);
             } else if (card.handle) below.append(h('div', { class: 'invite' }, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => {
                 // Skipped: the tune is cut, and the reveal's own sound takes over.
                 score.stop();
@@ -2896,7 +2989,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         // One clear way forward needs no caption.
         rest.push(h('div', { class: 'next' }, actions()));
         for (const k of shown) rest.push(panelEl(k));
-        rest.push(h('div', { class: 'fine' }, h('p', { class: 'note' }, t('pkg.temp')), h('p', { class: 'note' }, t('pkg.notpaid'))));
+        rest.push(h('div', { class: 'fine' }, part?.note?.(true) ?? null, h('p', { class: 'note' }, t(link.guarded !== undefined ? 'gd.temp' : 'pkg.temp')), h('p', { class: 'note' }, t('pkg.notpaid'))));
         if (animate) {
             rest.forEach((el, i) => enter(el, 120 + i * 60));
             // The amount block plays its own moment; what follows it fades up.
@@ -3080,7 +3173,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             }
         }
         syncOverlay();
-        part?.onState(s.kind);
+        part?.onState(s.kind, s);
         if (firstApply) {
             firstApply = false;
             if (import.meta.env.DEV && ctx.demo) demoStart(ctx.demo.params);

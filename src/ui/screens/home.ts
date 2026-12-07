@@ -25,6 +25,8 @@ import { applyTheme, themeTokens } from '../theme';
 import { setAmbient } from '../ambient';
 import { setUserText } from '../text';
 import { fold } from '../layout';
+import { parseRule } from '../../core/guard/rule';
+import { capFirst, fmtDay, ruleShort } from '../guardWords';
 import { isFav, loadFavs, toggleFav } from '../fav';
 import { ribbon } from '../ribbon';
 import { cue, score } from '../sound';
@@ -700,6 +702,44 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         const stored = (k: Sent): string => `${formatXec(BigInt(k.sats), lang)} XEC`;
         /** A timed gift's time, from its record: why it is "not taken" until then. */
         const opens = (k: Sent): HTMLElement | null => (k.opensAt === undefined ? null : h('p', { class: 'note sent-opens' }, t('timed.opens', { time: fmtWhen(aroundOf(k.opensAt)) })));
+        /**
+         * A batch behind a guarded link: its rule in one line, and, folded away, the way back to what nobody took
+         * home (rare, and late). The recovery file's button is fetched with the funding screens' piece, the one place
+         * that names the file, when the fold is first opened, or as the card is built when the fold comes back open.
+         * The fold is known by its batch (the public key of its group, never a link), so a repaint keeps it as it was;
+         * a card of one record left of a batch shows the same part under the same name.
+         */
+        const guardPart = (k: Sent): HTMLElement[] => {
+            const rule = k.rule !== undefined ? parseRule(k.rule) : null;
+            if (rule === null || k.until === undefined) return [];
+            const first = h('li', null, h('p', null, t('guard.sent.s1')));
+            const steps = h('ol', { class: 'steps' }, first, h('li', null, h('p', null, t('guard.sent.s2'))), h('li', null, h('p', null, t('guard.sent.s3'))));
+            const back = fold(t('guard.sent.sum'), { id: `home.sent.guard.${batchOf(k) ?? k.address}` }, h('p', { class: 'note' }, t('guard.sent.body')), steps);
+            back.classList.add('guard-sent-fold');
+            let asked = false;
+            const get = (): void => {
+                if (asked) return;
+                asked = true;
+                void import('../../heavy').then(
+                    m => {
+                        if (disposed) return;
+                        const { button, said } = m.recoveryGet();
+                        first.replaceChildren(first.firstChild!, button, said);
+                    },
+                    () => {
+                        asked = false;
+                        if (disposed) return;
+                        first.replaceChildren(first.firstChild!, h('p', { class: 'note' }, t('pkg.neterr')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: get }, t('common.retry')));
+                    },
+                );
+            };
+            back.addEventListener('toggle', () => {
+                if (back.open) get();
+            });
+            // Open since before the repaint: its button is wanted now, with no toggle to come.
+            if (back.open) get();
+            return [h('p', { class: 'note guard-sent-rule' }, t('guard.sent.rule', { rule: capFirst(ruleShort(rule, ' · ', true)), date: fmtDay(k.until) })), back];
+        };
         /** Gifts made together, as one card: how many are still there, and a line for each. */
         const group = (ks: readonly Sent[]): HTMLElement => {
             const sorted = [...ks].sort((a, b) => nth(a) - nth(b));
@@ -935,6 +975,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 readBtn,
                 list,
                 moreBtn,
+                ...guardPart(sorted[0]!),
                 h('p', { class: 'note' }, [keptWhen(sorted[0]!, lang), nameOf(wrapperById(sorted[0]!.wrapper))].filter(x => x !== '').join(' · ')),
                 h(
                     'div',
@@ -1005,6 +1046,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 status,
                 readBtn,
                 // The giver's own name for it and its place in a batch come first: they are what tells nine gifts apart.
+                // One gift left of a guarded batch still has the batch's rule and its way back.
+                ...guardPart(k),
                 h('p', { class: 'note' }, [k.name ?? '', k.part ?? '', keptWhen(k, lang), name, `${t('gift.ref.label')} `].filter(x => x !== '').join(' · '), explorerRef('address', k.address, shortId(k.address))),
                 h(
                     'div',

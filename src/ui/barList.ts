@@ -21,6 +21,10 @@ export interface BarRow {
     readonly st: 'there' | 'taken' | 'unknown';
     /** Sats, only when the link shows its amounts and the figure is known (a gift taken: what it held when last seen). */
     readonly sats: bigint | null;
+    /** A guarded link's gift that its server has handed to somebody: while it is still there, the row says so. */
+    readonly given?: boolean;
+    /** A guarded link's gift whose place was read and never held anything: its row says "not funded", not "not known". */
+    readonly unpaid?: boolean;
 }
 
 /** Rows shown before "show more". */
@@ -191,7 +195,7 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
     const label = (i: number, n: number): string => `${i + 1}/${n}`;
     /** What each row shows now: a row given the same again keeps its nodes, so a tap on it is never lost under it. */
     const drawn = new WeakMap<HTMLLIElement, string>();
-    const keyOf = (r: BarRow, i: number, n: number): string => `${getLang()}|${r.st}|${r.sats ?? ''}|${r.address}|${i}|${n}|${copied === r.address ? (copiedOk ? 'c' : 'f') : ''}`;
+    const keyOf = (r: BarRow, i: number, n: number): string => `${getLang()}|${r.st}|${r.given === true ? 'g' : ''}${r.unpaid === true ? 'u' : ''}|${r.sats ?? ''}|${r.address}|${i}|${n}|${copied === r.address ? (copiedOk ? 'c' : 'f') : ''}`;
 
     function fill(li: HTMLLIElement, r: BarRow, i: number, n: number): void {
         const k = keyOf(r, i, n);
@@ -203,7 +207,8 @@ export function barList(id: string, rows: readonly BarRow[], onShut: () => void)
         const [num, st, line, cp] = li.children as unknown as [HTMLElement, HTMLElement, HTMLElement, HTMLButtonElement];
         const [addr, fig] = line.children as unknown as [HTMLElement, HTMLElement];
         num.textContent = label(i, n);
-        st.replaceChildren(stateGlyph(r.st), t(STATE_KEY[r.st]));
+        // Handed out and still there: somebody has its key and has not taken it home yet. Once taken, the chain says so.
+        st.replaceChildren(stateGlyph(r.st), t(r.st === 'there' && r.given === true ? 'pkg.bar.list.given' : r.st === 'unknown' && r.unpaid === true ? 'sent.row.empty' : STATE_KEY[r.st]));
         fig.hidden = !amt;
         fig.replaceChildren(...(amt ? [`${formatXec(r.sats!, getLang())} `, h('span', { class: 'sbl-unit' }, 'XEC')] : []));
         cp.setAttribute('aria-label', t('pkg.bar.list.copy', { i: i + 1 }));

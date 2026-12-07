@@ -1,4 +1,6 @@
 import type { PackageKey, Place } from '../core';
+import type { Rule } from '../core/guard/rule';
+import type { GuardKit } from './guardGiver';
 
 /**
  * The package this page made, held ONLY in memory. A reload loses it, on
@@ -67,6 +69,27 @@ export interface BatchGift {
 }
 
 /**
+ * What makes an `open` batch a guarded one. Its gifts are the gifts of `MadeBatch.link`, the ROOT link, which is the
+ * giver's rescue and is never posted; what is posted is `posted`, whose secret opens only the sealed keys the guard
+ * keeps. Held in memory like the rest: nothing of it is ever stored.
+ */
+export interface GuardedBatch {
+    /** The link to send or post. */
+    readonly posted: string;
+    /** How the giver chose the gifts to be handed out. */
+    readonly rule: Rule;
+    /** When the guard forgets the link, in unix seconds. */
+    readonly forgetAt: number;
+    /** The link's name at the guard and the giver's proof, as the guard reads them: what `funded` is sent with. */
+    readonly lid: string;
+    readonly giverProof: string;
+    /** The funding transactions the guard was last told of, and acknowledged. */
+    told?: string;
+    /** The giver's piece of the page (`guardGiver.ts`), fetched on the create step: the screen that funds draws with it. */
+    readonly kit: GuardKit;
+}
+
+/**
  * Several gifts made by one press, held ONLY in memory, like `Made`. Three kinds:
  * - `links`: each gift has its own secret and its own link;
  * - `answers`: one secret and ONE link for all, locked with a riddle; each gift's key comes from that secret and
@@ -80,6 +103,8 @@ export interface MadeBatch {
     readonly gifts: readonly BatchGift[];
     /** The one link of an `answers` or `open` batch. */
     readonly link?: string;
+    /** An `open` batch whose gifts are handed out by the guard: then `link` is the root link, kept and never sent. */
+    readonly guarded?: GuardedBatch;
     readonly wrapper: string;
     readonly recipe?: string;
     readonly wish?: string;

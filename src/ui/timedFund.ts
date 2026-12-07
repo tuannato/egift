@@ -74,12 +74,13 @@ export function timedFunding(opensAt: number, o: { funded: () => boolean; onChan
 const RECOVER_FILE = '/egift-recover.html';
 
 /**
- * One quiet fold on the funding step: a file that opens a gift from its link if this site cannot be reached. For
- * later; nothing here is a warning, and nothing on a receiver's screen speaks of it.
+ * The button that hands the recovery file to the browser as a download, and the line that says it was. The one way
+ * any screen offers the file: the funding step's fold below, and the card of a guarded batch sent (home screen),
+ * which fetches it with this piece when its fold is opened.
  */
-export function recoveryFold(): HTMLElement {
+export function recoveryGet(): { readonly button: HTMLButtonElement; readonly said: HTMLElement } {
     const said = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
-    const get = h(
+    const button = h(
         'button',
         {
             type: 'button',
@@ -97,5 +98,15 @@ export function recoveryFold(): HTMLElement {
         },
         t('recover.get'),
     );
-    return h('div', { class: 'fold-box recover-box' }, fold(t('recover.sum'), { id: 'created.recover' }, h('p', { class: 'note' }, t('recover.body')), get, said));
+    return { button, said };
+}
+
+/**
+ * One quiet fold on the funding step: a file that opens a gift from its link if this site cannot be reached. For
+ * later; nothing here is a warning, and nothing on a receiver's screen speaks of it. `guarded`: the batch behind a
+ * guarded link, whose way in is the rescue line (its link is not kept anywhere by the giver), and is said so.
+ */
+export function recoveryFold(o?: { guarded?: boolean }): HTMLElement {
+    const { button, said } = recoveryGet();
+    return h('div', { class: 'fold-box recover-box' }, fold(t('recover.sum'), { id: 'created.recover' }, h('p', { class: 'note' }, t(o?.guarded === true ? 'guard.recover' : 'recover.body')), button, said));
 }

@@ -205,7 +205,7 @@ describe('opening a timed link', () => {
 });
 
 describe('the created screens fund only where the written link says the gift is', () => {
-    const ctx = (chain: DemoChain = createDemoChain()): Ctx => ({ chain, nav: { toHome() {}, toCreate() {}, toCreated() {} } });
+    const ctx = (chain: DemoChain = createDemoChain()): Ctx => ({ chain, guard: async () => ({ refused: 'busy' }), nav: { toHome() {}, toCreate() {}, toCreated() {} } });
     function mount(c: Ctx = ctx()): HTMLElement {
         const root = document.createElement('div');
         document.body.append(root);

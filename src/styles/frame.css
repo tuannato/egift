@@ -618,7 +618,7 @@ html { touch-action: pan-x pan-y; }
 .people[data-open="yes"] .people-sub { display: none; }
 .people-body { display: grid; gap: 12px; padding: 2px 10px 14px; }
 .people-lead, .people-one-open, .people-one-status { margin: 0; }
-/* A link each, or one link for all: a switch of two parts, the chosen one filled. */
+/* How several people are given their gifts: a switch of two or three parts (a link each, one link, and where offered one guarded link), the chosen one filled. */
 .seg { display: flex; gap: 4px; padding: 4px; border-radius: var(--r-field, 14px); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); }
 .seg-part {
     flex: 1 1 0; min-width: 0; min-height: 42px; padding: 6px 8px; border: 0; border-radius: calc(var(--r-field, 14px) - 4px); background: transparent; color: var(--dim);
@@ -627,6 +627,47 @@ html { touch-action: pan-x pan-y; }
 .seg-part[aria-checked="true"] { background: var(--accent); color: var(--on-accent); }
 .seg-part:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .seg-part:disabled { opacity: 0.6; cursor: default; }
+/* A guarded link's choices, under the question's third answer: one card of rows, a name on the left and its control on the right. */
+.people-guard { min-width: 0; }
+.guard-card { display: grid; padding: 2px 14px; border-radius: var(--r-field, 14px); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); }
+.guard-row { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(56%); align-items: center; gap: 2px 12px; padding: 12px 0; }
+.guard-row + .guard-row { border-top: 1px solid var(--line); }
+/* The name and its hint sit together in the middle of the control's height; a name with no hint takes both lines, centred. */
+.guard-row-name { grid-column: 1; grid-row: 1; align-self: end; font: 600 15px / 1.3 var(--text); color: var(--ink); }
+.guard-row--bare > .guard-row-name { grid-row: 1 / span 2; align-self: center; }
+.guard-row-hint { grid-column: 1; grid-row: 2; align-self: start; margin: 0; font-size: 13px; line-height: 1.4; color: var(--dim); }
+.guard-row-ctl { grid-column: 2; grid-row: 1 / span 2; align-self: center; min-width: 0; }
+.guard-row-more { grid-column: 1 / -1; grid-row: 3; display: grid; gap: 8px; padding-top: 8px; }
+.guard-row-more .input { min-height: 48px; font-size: 15px; }
+.guard-row-more .field-msg { margin-top: 0; }
+.guard-row-more .warning { margin: 0; }
+/* The draw while "now" is chosen: its name greys, its reason stays readable. */
+.guard-row[data-off="yes"] .guard-row-name { color: var(--mute); }
+.guard-row .people-countbar { padding-top: 0; }
+/* A line inside a row's extra block: again a name and a control. */
+.guard-sub { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.guard-sub-name { font-size: 14px; line-height: 1.35; color: var(--dim); }
+/* A menu of a few fixed answers: the field's own look, the fold's own mark. */
+.guard-pick-box { position: relative; display: block; min-width: 120px; color: var(--on-well, var(--dim)); }
+.guard-pick-box::after { content: ""; position: absolute; right: 16px; top: 50%; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.guard-pick { width: 100%; min-height: 48px; padding: 0 36px 0 14px; font: 600 15px / 1.2 var(--text); cursor: pointer; text-overflow: ellipsis; appearance: none; -webkit-appearance: none; }
+.guard-pick:disabled { opacity: 0.45; cursor: default; }
+.guard-note .strong { color: var(--ink); }
+/* A narrow phone (360 px and under): the stepper is 160 px wide and cannot shrink, so beside its name it ran past the
+   card's edge. There the control goes under its name and hint, at the left, and nothing is squeezed. */
+.guard-row-more > *, .guard-sub > * { min-width: 0; }
+.guard-row-more .input { width: 100%; min-width: 0; }
+@media (max-width: 379px) {
+    .guard-row { grid-template-columns: minmax(0, 1fr); }
+    .guard-row--bare > .guard-row-name { grid-row: 1; align-self: end; }
+    .guard-row-ctl { grid-column: 1; grid-row: 3; justify-self: start; padding-top: 6px; }
+    .guard-row-more { grid-row: 4; }
+    .guard-sub { grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; }
+}
+/* What a guarded link does, point by point, inside its fold. */
+.guard-how dl { margin: 0; display: grid; gap: 10px; }
+.guard-how dt { font: 600 14px / 1.35 var(--text); color: var(--ink); }
+.guard-how dd { margin: 2px 0 0; font-size: 13.5px; line-height: 1.45; color: var(--dim); }
 /* The total of the rows, and the two ways to share it out over them. */
 .people-total-block { display: grid; gap: 6px; }
 .people-total-block .label { margin: 0; }

@@ -1,0 +1,468 @@
+/*
+ * The create step's panel for a guarded link: how the giver wants the gifts handed out. Only a giver ever needs it,
+ * so it is part of a piece fetched when the guarded answer is chosen (`guardGiver.ts`): a receiver's page does not
+ * carry it.
+ *
+ * One card of rows, a name on the left and its control on the right: when (a menu of three), the draw at the start
+ * (a menu of fixed lengths, only where there is a moment everybody knows beforehand), how many gifts one network may
+ * have (the app's own stepper), a password (a menu of two; the two boxes unfold under it), and what receivers may see
+ * of the gifts (a menu of three; a line under it says who sees the amounts). Under the card, one note on what the link
+ * needs, and a fold that says what a row cannot.
+ *
+ * What is chosen here becomes the rule the server is given (`core/guard/rule.ts`) and, for the password, what the
+ * keys are sealed with. Nothing here makes a key or talks to the server. What is typed lives in `draft.guard`, so
+ * that a change of language does not empty it; the password's repeat is typed again, as a riddle's answer is.
+ */
+import { normaliseAnswer } from '../core';
+import type { GuardChoice } from '../core/guard/gifts';
+import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX, HOLD_SEC, KEEP_SEC, PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, readRule, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
+import { PASSWORD_MIN, canSeal } from '../core/guard/seal';
+import { isLockTime } from '../core/limits';
+import { t } from '../i18n';
+import { h } from './dom';
+import { draft } from './draft';
+import { fmtDraw, fmtSpan, withStrong } from './guardWords';
+import { loadGuardPrefs, saveGuardPrefs } from './guardPrefs';
+import { fold } from './layout';
+import { guardedLinks } from '../core/gate';
+import { fmtWhen } from './timed';
+import { parseWhen, whenValue } from './timedPanel';
+
+export { fmtDay, fmtSpan } from './guardWords';
+
+/** How long the server keeps a link, in days: after that only the rescue line opens what is left. */
+export const GUARD_KEEP_DAYS = KEEP_SEC / 86400;
+/** The lengths of a draw the giver may pick, in seconds; 0 (off) comes before them. */
+export const WINDOW_STEPS = [10, 30, 60, 120, 300, 600] as const;
+/** The gaps between two rounds the giver may pick, in minutes: a few fixed steps of what the rule takes (1 to 1440). */
+export const EVERY_STEPS = [1, 5, 10, 15, 30, 60, 120, 360, 720, 1440] as const;
+/** The gap a round starts with, in minutes. */
+export const EVERY_DEFAULT = 10;
+/**
+ * Above this many gifts for one network, the panel says what that allows. The same as the number the panel starts
+ * from: the choice the page itself offers does not open with a warning, unless the link holds no more gifts than
+ * that (then one network could take them all, and the read-back's promise would not hold).
+ */
+export const PER_NET_QUIET = 3;
+
+/** When the server forgets a link made at `nowMs`, in unix seconds. */
+export const forgetAtOf = (nowMs: number): number => Math.floor(nowMs / 1000) + KEEP_SEC;
+
+/** A rule in words, one sentence to a line: for the read-back and the giver's file. */
+export function ruleWords(rule: Rule): string[] {
+    const w = rule.when;
+    const out = [w.kind === 'now' ? t('guard.rule.now') : w.kind === 'at' ? t('guard.rule.at', { time: fmtWhen(w.t) }) : t('guard.rule.drip', { k: w.k, every: fmtSpan(w.everySec), time: fmtWhen(w.t) })];
+    if (rule.windowSec > 0) out.push(t('guard.rule.window', { len: fmtDraw(rule.windowSec) }));
+    out.push(t('guard.rule.pernet', { n: rule.perNet }));
+    if (rule.password) out.push(t('guard.rule.pw'));
+    if (rule.board !== undefined) out.push(t(rule.board === 'all' ? 'guard.rule.board.all' : 'guard.rule.board.given'));
+    return out;
+}
+
+/** What the giver chose beside the password: the name this screen has always had for the core's choice. */
+export type GuardPick = GuardChoice;
+
+/** The rule a choice and a password make, or null when they make none. */
+export const ruleOf = (choice: GuardPick, password: string | undefined): Rule | null =>
+    readRule({ v: 1, when: choice.when, windowSec: choice.windowSec, perNet: choice.perNet, password: password !== undefined, ...(choice.board !== undefined ? { board: choice.board } : {}) });
+
+/** What the panel gives right now: the choice and the password (undefined: none), or the first thing missing and its field. */
+export type GuardState = { readonly choice: GuardPick; readonly password: string | undefined } | { readonly why: string; readonly field: HTMLElement | null };
+
+export interface GuardPanel {
+    readonly el: HTMLElement;
+    state(): GuardState;
+    sync(o: { working: boolean; gifts: number }): void;
+}
+
+const whole = (text: string, min: number, max: number): number | null => {
+    const s = text.trim();
+    if (!/^[0-9]{1,5}$/.test(s)) return null;
+    const n = Number(s);
+    return n >= min && n <= max ? n : null;
+};
+
+/**
+ * Why this browser cannot seal a key. A page that is not served securely is told so, since that can be mended;
+ * anything else is a browser without the means, and is not blamed on the address.
+ */
+export const cannotWhy = (): string => t((globalThis as { isSecureContext?: boolean }).isSecureContext === false ? 'guard.cannot' : 'guard.cannot.old');
+
+/**
+ * A menu of a few fixed answers, dressed as the app's field, with the fold's own mark beside it. `row`: it is a row's
+ * own control, placed on the right of the row's name; a control inside a row's unfolded part is not.
+ */
+function pick(id: string, options: readonly (readonly [string, string])[], onPick: (value: string) => void, o: { describedBy?: string; row: boolean }): { box: HTMLElement; select: HTMLSelectElement; options: HTMLOptionElement[] } {
+    const opts = options.map(([value, text]) => h('option', { value }, text));
+    // `change`, not `input`: an older Safari tells a menu's choice by that alone.
+    const select = h('select', { id, class: 'input guard-pick', 'aria-describedby': o.describedBy, onchange: () => onPick(select.value) }, ...opts);
+    return { box: h('span', { class: o.row ? 'guard-pick-box guard-row-ctl' : 'guard-pick-box' }, select), select, options: opts };
+}
+
+/**
+ * The app's stepper (`people.ts`): a number typed, or moved by one. `row` as for `pick`. `paint` greys the field and
+ * both presses while the page works, and a press that would go past 1 or `max`, as the count of people does.
+ */
+function stepper(id: string, value: () => string, set: (v: string) => void, max: number, o: { describedBy?: string; row: boolean }): { box: HTMLElement; input: HTMLInputElement; paint: (working: boolean) => void } {
+    const input = h('input', { id, class: 'input mono people-count', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: String(String(max).length), autocomplete: 'off', 'aria-describedby': o.describedBy });
+    input.value = value();
+    input.addEventListener('input', () => set(input.value));
+    const by = (d: number): void => {
+        const n = whole(value(), 1, max);
+        // From nothing, or from what is not a number of the range, either press starts at the least: 1.
+        const to = n === null ? 1 : Math.min(max, Math.max(1, n + d));
+        input.value = String(to);
+        set(input.value);
+    };
+    const step = (d: number): HTMLButtonElement =>
+        h('button', { type: 'button', class: 'btn btn-secondary btn-small people-step', 'aria-label': t(d < 0 ? 'guard.step.dec' : 'guard.step.inc'), 'aria-controls': id, onclick: () => by(d) }, h('span', { 'aria-hidden': 'true' }, d < 0 ? '−' : '+'));
+    const dec = step(-1);
+    const inc = step(1);
+    const paint = (working: boolean): void => {
+        const n = whole(value(), 1, max);
+        input.disabled = working;
+        dec.disabled = working || n === 1;
+        inc.disabled = working || n === max;
+    };
+    return { box: h('div', { class: o.row ? 'people-countbar guard-row-ctl' : 'people-countbar' }, h('div', { class: 'people-count-grp' }, dec, input, inc)), input, paint };
+}
+
+export function guardPanel(o: { onChange: () => void }): GuardPanel {
+    const g = draft.guard;
+    let working = false;
+    /** How many gifts the link will hold: a drip must have handed out its last round before the server forgets. */
+    let gifts = 2;
+    const everyMax = DRIP_EVERY_MAX_SEC / 60;
+    /** A time a little ahead of now, in view, for the giver to change: where a set time starts. */
+    const soon = (): string => whenValue(Math.ceil((Date.now() / 1000 + 600) / 300) * 300);
+    // A gift that starts with nothing chosen starts from what the giver chose last time (never a password, never a
+    // time: a time needed starts a little ahead of now, as if just chosen).
+    if (g.fresh) {
+        g.fresh = false;
+        const kept = loadGuardPrefs();
+        if (kept.when !== undefined) g.when = kept.when;
+        if (kept.window !== undefined) g.window = kept.window;
+        if (kept.perNet !== undefined) g.perNet = String(kept.perNet);
+        if (kept.k !== undefined) g.k = String(kept.k);
+        if (kept.every !== undefined) g.every = String(kept.every);
+        if (kept.pwOn !== undefined) g.pwOn = kept.pwOn;
+        if (kept.board !== undefined) g.board = kept.board;
+        if (g.when !== 'now' && g.at === '') g.at = soon();
+    }
+    /**
+     * Keep the choices for the next gift: each field only as it stands whole (the password's words never). Called by
+     * the handlers of every field but the two password boxes: a keystroke there changes nothing that is kept, and
+     * nothing is written to storage while a password is typed.
+     */
+    const keep = (): void => {
+        if (!guardedLinks()) return;
+        const n = (s: string, max: number): number | undefined => whole(s, 1, max) ?? undefined;
+        saveGuardPrefs({ when: g.when, window: g.window, perNet: n(g.perNet, PER_NET_MAX), k: n(g.k, DRIP_K_MAX), every: n(g.every, everyMax), pwOn: g.pwOn, ...(g.board !== 'count' ? { board: g.board } : {}) });
+    };
+    const changed = (): void => {
+        paint();
+        keep();
+        o.onChange();
+    };
+    /** A keystroke in a password box: painted and told, never kept. */
+    const typed = (): void => {
+        paint();
+        o.onChange();
+    };
+    if (!(EVERY_STEPS as readonly number[]).includes(Number(g.every))) g.every = String(EVERY_DEFAULT);
+    if (g.window !== 0 && !(WINDOW_STEPS as readonly number[]).includes(g.window)) g.window = 0;
+
+    // ---- WHEN: now, at a set time, or in rounds ----
+    const when = pick(
+        'f-guard-when',
+        [
+            ['now', t('guard.when.now')],
+            ['at', t('guard.when.at')],
+            ['drip', t('guard.when.drip')],
+        ],
+        v => {
+            g.when = v === 'at' || v === 'drip' ? v : 'now';
+            // A time is needed from here on: the field starts a little ahead of now, in view, for the giver to change.
+            if (g.when !== 'now' && g.at === '') at.value = g.at = soon();
+            changed();
+        },
+        { row: true },
+    );
+    const at = h('input', { id: 'f-guard-at', class: 'input timed-when', type: 'datetime-local', step: '60', 'aria-describedby': 'f-guard-at-msg' });
+    at.value = g.at;
+    at.addEventListener('input', () => {
+        g.at = at.value;
+        changed();
+    });
+    const atMsg = h('p', { id: 'f-guard-at-msg', class: 'field-msg', role: 'status', 'aria-live': 'polite' });
+    // Said beside the field when it is the first round's: as the row's own name it would stand above the rounds.
+    const atLabel = h('label', { class: 'guard-sub-name', for: 'f-guard-at' }, t('guard.at.drip'));
+    const k = stepper('f-guard-k', () => g.k, v => ((g.k = v), changed()), DRIP_K_MAX, { row: false });
+    const every = pick(
+        'f-guard-every',
+        EVERY_STEPS.map(m => [String(m), fmtSpan(m * 60)] as const),
+        v => {
+            g.every = v;
+            changed();
+        },
+        { row: false },
+    );
+    const drip = h(
+        'div',
+        { class: 'stack guard-drip' },
+        h('div', { class: 'guard-sub' }, h('label', { class: 'guard-sub-name', for: 'f-guard-k' }, t('guard.drip.k')), k.box),
+        h('div', { class: 'guard-sub' }, h('label', { class: 'guard-sub-name', for: 'f-guard-every' }, t('guard.drip.every')), every.box),
+    );
+    const whenMore = h('div', { class: 'guard-row-more' }, drip, atLabel, at, atMsg);
+    const whenRow = h('div', { class: 'guard-row guard-row--bare' }, h('label', { class: 'guard-row-name', for: 'f-guard-when' }, t('guard.when.label')), when.box, whenMore);
+
+    // ---- The draw at the start: only where everybody knows the moment beforehand ----
+    const windowHint = h('p', { id: 'f-guard-window-hint', class: 'guard-row-hint' });
+    const windowPick = pick(
+        'f-guard-window',
+        [['0', t('guard.window.off')], ...WINDOW_STEPS.map(sec => [String(sec), fmtDraw(sec)] as const)],
+        v => {
+            const n = Number(v);
+            g.window = n >= WINDOW_MIN_SEC && n <= WINDOW_MAX_SEC ? n : 0;
+            changed();
+        },
+        { describedBy: 'f-guard-window-hint', row: true },
+    );
+    const windowRow = h('div', { class: 'guard-row' }, h('label', { class: 'guard-row-name', for: 'f-guard-window' }, t('guard.window.label')), windowPick.box, windowHint);
+
+    // ---- WHO: how many gifts one network may have ----
+    const perNet = stepper('f-guard-pernet', () => g.perNet, v => ((g.perNet = v), changed()), PER_NET_MAX, { describedBy: 'f-guard-pernet-hint f-guard-pernet-warn', row: true });
+    const perNetWarn = h('p', { id: 'f-guard-pernet-warn', class: 'warning', role: 'status', hidden: true });
+    const perNetMore = h('div', { class: 'guard-row-more', hidden: true }, perNetWarn);
+    const perNetRow = h(
+        'div',
+        { class: 'guard-row' },
+        h('label', { class: 'guard-row-name', for: 'f-guard-pernet' }, t('guard.pernet.label')),
+        perNet.box,
+        h('p', { id: 'f-guard-pernet-hint', class: 'guard-row-hint' }, t('guard.pernet.hint')),
+        perNetMore,
+    );
+
+    // ---- A password: two boxes under the menu when it is on ----
+    // Shown as it is typed, like a riddle's answer: it is said aloud to a room, and a slip would lock every gift.
+    const pwProps = { class: 'input', type: 'text', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' };
+    const pw = h('input', { id: 'f-guard-pw', ...pwProps, placeholder: t('guard.pw.label'), 'aria-label': t('guard.pw.label'), 'aria-describedby': 'f-guard-pw-hint' });
+    pw.value = g.password;
+    pw.addEventListener('input', () => {
+        g.password = pw.value;
+        typed();
+    });
+    const pw2 = h('input', { id: 'f-guard-pw2', ...pwProps, placeholder: t('guard.pw2.label'), 'aria-label': t('guard.pw2.label'), 'aria-describedby': 'f-guard-pw-hint' });
+    pw2.addEventListener('input', typed);
+    const pwHint = h('p', { id: 'f-guard-pw-hint', class: 'field-msg', role: 'status', 'aria-live': 'polite' });
+    const pwOn = pick(
+        'f-guard-pw-on',
+        [
+            ['no', t('guard.pw.no')],
+            ['yes', t('guard.pw.yes')],
+        ],
+        v => {
+            g.pwOn = v === 'yes';
+            // Back to "no": both boxes are emptied, or the old text would silently make a password later.
+            if (!g.pwOn) {
+                pw.value = g.password = '';
+                pw2.value = '';
+            }
+            changed();
+            if (g.pwOn) pw.focus();
+        },
+        { describedBy: 'f-guard-pw-on-hint', row: true },
+    );
+    const pwMore = h('div', { class: 'guard-row-more' }, pw, pw2, pwHint);
+    const pwRow = h(
+        'div',
+        { class: 'guard-row' },
+        h('label', { class: 'guard-row-name', for: 'f-guard-pw-on' }, t('guard.pw.label')),
+        pwOn.box,
+        h('p', { id: 'f-guard-pw-on-hint', class: 'guard-row-hint' }, t('guard.pw.why')),
+        pwMore,
+    );
+
+    // ---- What anyone with the posted link may see: the counts only, the gifts handed out, or every gift ----
+    // Said under the menu in a whole sentence: the amounts are open to everybody, not only to those who took a gift.
+    const boardSays = h('p', { id: 'f-guard-board-hint', class: 'field-msg', role: 'status', 'aria-live': 'polite' });
+    const boardPick = pick(
+        'f-guard-board',
+        [
+            ['count', t('guard.board.count')],
+            ['given', t('guard.board.given')],
+            ['all', t('guard.board.all')],
+        ],
+        v => {
+            g.board = v === 'given' || v === 'all' ? v : 'count';
+            changed();
+        },
+        { describedBy: 'f-guard-board-hint', row: true },
+    );
+    const boardMore = h('div', { class: 'guard-row-more' }, boardSays);
+    const boardRow = h('div', { class: 'guard-row guard-row--bare' }, h('label', { class: 'guard-row-name', for: 'f-guard-board' }, t('guard.board.label')), boardPick.box, boardMore);
+
+    // What the link needs, said in view while it is chosen; what each part does, in a fold under it.
+    const how = fold(t('guard.how.sum'), null, howList());
+    how.classList.add('guard-how');
+    const choices = h(
+        'div',
+        { class: 'stack guard-choices' },
+        h('div', { class: 'guard-card' }, whenRow, windowRow, perNetRow, pwRow, boardRow),
+        h('p', { class: 'note guard-note' }, ...withStrong(t('guard.note'), 'server', t('guard.server'))),
+        how,
+    );
+    // Its words are put in as it is shown: a live region is read out when its text arrives, not when it is un-hidden.
+    const cannot = h('p', { class: 'warning guard-cannot', role: 'alert', hidden: true });
+    const el = h('div', { class: 'stack guard-panel' }, cannot, choices);
+
+    /** The time in the field as the rule takes it, or why it will not do. */
+    const time = (): number | string => {
+        const x = parseWhen(g.at);
+        if (x === 'gap') return t('create.timed.err.gap');
+        const now = Date.now() / 1000;
+        // In the future by this device's clock, and before the server forgets the link: a time it would never reach.
+        if (x === null || !isLockTime(x) || x <= now || x >= forgetAtOf(Date.now()) - 86400) return t('guard.need.time', { days: GUARD_KEEP_DAYS - 1 });
+        return x;
+    };
+    /** The gap between rounds, in minutes: always one of the fixed steps. */
+    const everyMin = (): number => whole(g.every, 1, everyMax) ?? EVERY_DEFAULT;
+    /** The lengths a draw may have now: with rounds, shorter than the gap between two of them. */
+    const fits = (sec: number): boolean => g.when !== 'drip' || sec < everyMin() * 60;
+    /** The draw as it will be sent: none with "now", and only a length that fits. */
+    const windowNow = (): number => (g.when !== 'now' && g.window > 0 && fits(g.window) ? g.window : 0);
+
+    function state(): GuardState {
+        // Asked first: where the browser cannot seal a key there is nothing to choose.
+        if (!canSeal()) return { why: cannotWhy(), field: null };
+        let rule: RuleWhen = { kind: 'now' };
+        if (g.when !== 'now') {
+            const at0 = time();
+            if (typeof at0 === 'string') return { why: at0, field: at };
+            if (g.when === 'at') rule = { kind: 'at', t: at0 };
+            else {
+                const kk = whole(g.k, 1, DRIP_K_MAX);
+                if (kk === null) return { why: t('guard.need.k', { max: DRIP_K_MAX }), field: k.input };
+                const ee = everyMin();
+                rule = { kind: 'drip', t: at0, k: kk, everySec: ee * 60 };
+                // The last round opens this long after the first: it too must come before the server forgets the link.
+                const last = at0 + (Math.ceil(gifts / kk) - 1) * ee * 60;
+                if (last >= forgetAtOf(Date.now()) - 86400) return { why: t('guard.need.drip.end', { days: GUARD_KEEP_DAYS - 1 }), field: every.select };
+            }
+        }
+        const net = whole(g.perNet, 1, PER_NET_MAX);
+        if (net === null) return { why: t('guard.need.pernet', { max: PER_NET_MAX }), field: perNet.input };
+        // "No": no password, whatever was typed once. "Yes": long enough, and typed the same twice.
+        let password: string | undefined;
+        if (g.pwOn) {
+            const norm = normaliseAnswer(g.password);
+            if ([...norm].length < PASSWORD_MIN) return { why: t('guard.need.pw', { min: PASSWORD_MIN }), field: pw };
+            if (normaliseAnswer(pw2.value) !== norm) return { why: t(pw2.value.trim() === '' ? 'guard.need.pw2' : 'guard.need.pw.same'), field: pw2 };
+            password = g.password;
+        }
+        const choice: GuardPick = { when: rule, windowSec: windowNow(), perNet: net, ...(g.board !== 'count' ? { board: g.board } : {}) };
+        // The server reads the rule with the same function: what it would refuse is never sent.
+        if (ruleOf(choice, password) === null) return { why: t('guard.need.time', { days: GUARD_KEEP_DAYS - 1 }), field: at };
+        return { choice, password };
+    }
+
+    /** The line under the time: when it is, or for rounds, how many there are and when the last one is. */
+    function atSays(at0: number): string {
+        if (g.when !== 'drip') return fmtWhen(at0);
+        const kk = whole(g.k, 1, DRIP_K_MAX);
+        const rounds = kk === null ? 1 : Math.ceil(gifts / kk);
+        if (kk === null || rounds < 2) return fmtWhen(at0);
+        return t('guard.drip.sum', { n: gifts, k: kk, rounds, time: fmtWhen(at0 + (rounds - 1) * everyMin() * 60) });
+    }
+
+    function paint(): void {
+        const can = canSeal();
+        cannot.hidden = can;
+        // Set only when it changes: the same words put in again may be read out again.
+        const cannotSays = can ? '' : cannotWhy();
+        if (cannot.textContent !== cannotSays) cannot.textContent = cannotSays;
+        choices.hidden = !can;
+        when.select.value = g.when;
+        const timed = g.when !== 'now';
+        whenMore.hidden = !timed;
+        drip.hidden = g.when !== 'drip';
+        // As the row's own words with "at a set time"; with rounds, named beside the field as the first round's.
+        atLabel.hidden = g.when !== 'drip';
+        if (g.when === 'drip') at.removeAttribute('aria-label');
+        else at.setAttribute('aria-label', t('guard.at.label'));
+        const at0 = timed ? time() : 0;
+        const bad = typeof at0 === 'string' && g.at !== '';
+        atMsg.textContent = typeof at0 === 'string' ? (bad ? at0 : '') : timed ? atSays(at0) : '';
+        atMsg.classList.toggle('field-msg--bad', bad);
+        every.select.value = String(everyMin());
+        // A length that no longer fits between two rounds gives way to the longest that does.
+        if (g.window > 0 && timed && !fits(g.window)) g.window = [...WINDOW_STEPS].reverse().find(fits) ?? 0;
+        windowPick.select.value = String(windowNow());
+        windowPick.select.disabled = working || !timed;
+        windowRow.dataset.off = timed ? 'no' : 'yes';
+        windowHint.textContent = t(timed ? 'guard.window.why' : 'guard.window.now');
+        for (const x of windowPick.options) x.disabled = Number(x.value) > 0 && !fits(Number(x.value));
+        const net = whole(g.perNet, 1, PER_NET_MAX);
+        // Said above the number the page starts from, and whenever one network may have every gift there is: "up to"
+        // never names more gifts than the link holds.
+        const loud = net !== null && (net > PER_NET_QUIET || net >= gifts);
+        perNetWarn.hidden = !loud;
+        perNetMore.hidden = !loud;
+        // Empty when not said: a field that names it as its description would read it out though it is hidden.
+        perNetWarn.textContent = loud ? t('guard.pernet.warn', { n: Math.min(net, gifts) }) : '';
+        pwOn.select.value = g.pwOn ? 'yes' : 'no';
+        pwMore.hidden = !g.pwOn;
+        // The rule's own hint, until the two boxes differ: then that is what is said, in its place.
+        const differ = pw2.value.trim() !== '' && normaliseAnswer(pw2.value) !== normaliseAnswer(g.password);
+        pwHint.textContent = differ ? t('guard.need.pw.same') : t('guard.pw.hint', { min: PASSWORD_MIN });
+        pwHint.classList.toggle('field-msg--bad', differ);
+        boardPick.select.value = g.board;
+        // Set only when it changes, as the line above the card: the same words put in again may be read out again.
+        const says = boardHint(g.board, g.pwOn);
+        boardMore.hidden = says === '';
+        if (boardSays.textContent !== says) boardSays.textContent = says;
+        for (const f of [when.select, at, every.select, pwOn.select, pw, pw2, boardPick.select]) f.disabled = working;
+        k.paint(working);
+        perNet.paint(working);
+        if (working) windowPick.select.disabled = true;
+    }
+    paint();
+
+    return {
+        el,
+        state,
+        sync(s) {
+            working = s.working;
+            gifts = s.gifts;
+            paint();
+        },
+    };
+}
+
+/**
+ * The line under the menu of what receivers may see: nothing for the counts only. With a password, it says the
+ * amounts are open even to those who never typed it: the board is shown to whoever holds the link.
+ */
+export function boardHint(board: 'count' | Board, pwOn: boolean): string {
+    if (board === 'count') return '';
+    if (board === 'all') return t(pwOn ? 'guard.board.all.hint.pw' : 'guard.board.all.hint');
+    return t(pwOn ? 'guard.board.given.hint.pw' : 'guard.board.given.hint');
+}
+
+/** What a guarded link does, point by point: what a row's hint cannot say. Nothing in it is a warning. */
+function howList(): HTMLElement {
+    const point = (title: string, body: string): HTMLElement[] => [h('dt', null, title), h('dd', null, body)];
+    return h(
+        'dl',
+        null,
+        ...point(t('guard.how.one.t'), t('guard.how.one')),
+        ...point(t('guard.when.label'), t('guard.how.when')),
+        ...point(t('guard.window.label'), t('guard.how.window', { from: fmtDraw(WINDOW_STEPS[0]), to: fmtDraw(WINDOW_STEPS[WINDOW_STEPS.length - 1]!) })),
+        ...point(t('guard.pernet.label'), t('guard.how.pernet')),
+        ...point(t('guard.pw.label'), t('guard.how.pw')),
+        ...point(t('guard.board.label'), t('guard.how.board')),
+        ...point(t('guard.how.hold.t', { min: HOLD_SEC / 60 }), t('guard.how.hold', { min: HOLD_SEC / 60 })),
+        ...point(t('guard.how.rescue.t'), t('guard.how.rescue', { days: GUARD_KEEP_DAYS })),
+        ...point(t('guard.how.server.t'), t('guard.how.server')),
+    );
+}
