@@ -12,13 +12,14 @@ function files(dir: string): string[] {
 describe('source hygiene', () => {
     const root = join(process.cwd(), 'src');
     // Every file under `src` that is shipped: the screens, the money core, the stage and the wrappers alike.
-    // And the guard's own code under `server/`: it is never part of the page, and is held to the same rules.
+    // And the guard's own code under `server/`, with the platform's file that calls it under `functions/`: it is
+    // never part of the page, and is held to the same rules.
     const shipped = (f: string): boolean => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/testkit|fakestage/.test(f);
-    const sources = [...files(root), ...files(join(process.cwd(), 'server'))].filter(shipped);
+    const sources = [...files(root), ...files(join(process.cwd(), 'server')), ...files(join(process.cwd(), 'functions'))].filter(shipped);
 
     it('no-source-file-uses-innerHTML', () => {
         expect(sources.length).toBeGreaterThan(100);
-        for (const part of ['/core/', '/stage/', '/wrappers/', '/ui/', '/i18n/', '/server/guard/']) expect(sources.some(f => f.includes(part)), part).toBe(true);
+        for (const part of ['/core/', '/stage/', '/wrappers/', '/ui/', '/i18n/', '/server/guard/', '/server/guard/host/', '/functions/api/guard/']) expect(sources.some(f => f.includes(part)), part).toBe(true);
         // The count above is the page's own: the server's files are few and must not be what reaches it.
         expect(sources.filter(f => f.startsWith(root)).length).toBeGreaterThan(100);
         const bad = /innerHTML|insertAdjacentHTML|outerHTML|document\.write|eval\(|new Function/;
@@ -122,5 +123,19 @@ describe('source hygiene', () => {
             expect(/cssText|\bstyle:\s*['"`]|setAttribute\(\s*['"]style/.test(s), f).toBe(false);
             expect(/console\./.test(s), f).toBe(false);
         }
+    });
+
+    it('no file under src reaches the hosted guard or the platform\'s functions: they are the server\'s, never the page\'s', () => {
+        const all = files(root).filter(f => f.endsWith('.ts'));
+        expect(all.length).toBeGreaterThan(sources.filter(f => f.startsWith(root)).length);
+        // Any text in quotes that names either folder, whether an import that is read at once or one that waits.
+        const reaches = /['"`][^'"`\n]*(?:server\/guard\/host|functions\/)[^'"`\n]*['"`]/;
+        for (const f of all) {
+            if (f.endsWith('ui/source.test.ts')) continue;
+            expect(reaches.test(readFileSync(f, 'utf8')), f).toBe(false);
+        }
+        // The rule finds what it is for.
+        expect(reaches.test("import { serve } from '../../server/guard/host/serve';")).toBe(true);
+        expect(reaches.test("await import('../../functions/api/guard/[op]')")).toBe(true);
     });
 });

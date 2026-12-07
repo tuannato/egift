@@ -1,0 +1,526 @@
+/*
+ * The guard's store, counts and entries kept in SQL (the SQLite dialect), for the hosted guard: the adapters that
+ * must keep points 1 to 4 of `../ports.ts`. The tables are in `schema.sql`. This file knows no platform: it is
+ * given a `Sql` of two calls, which the platform's file makes from its database in a few lines and the tests
+ * make from the SQLite built into Node.
+ *
+ * How the rules of the ports are kept here:
+ *  - Whether a write happened is read from the rows the statement gives back (`RETURNING`), never from a count
+ *    of changes.
+ *  - What must be one step is one statement, or one `batch`, which the database runs as one transaction: all of
+ *    it or none, with nothing of another call between.
+ *  - A decision is made inside the statement that writes, on what the database holds at that moment: the version
+ *    of a record, the end of a count, the seats of a window, the number of live links and of records kept.
+ *  - The time is always given to a statement as a value, from the one clock the guard reads; the database's own
+ *    clock is never asked.
+ *  - Only text and whole numbers are kept and read.
+ *  - No trigger: the numbers the caps are judged by (`meta`, `windows.n`, `nets.n`) are kept by the batch that
+ *    makes or removes the row they count. Each new row takes the next number of its counter, and a row whose
+ *    number is one above the counter is the row this batch has just made: that is how the statement that counts
+ *    knows, inside the database, that the statement before it wrote.
+ *
+ * No text of an error made here carries a value, a name or a statement.
+ */
+import type { Clock, Entries, Entry, Marks, Store, Stored } from '../ports';
+
+/** A value a statement is given: text or a whole number, nothing else. */
+export type SqlValue = string | number;
+
+/** One statement and its values; `?1`, `?2` … in the text are the values in their order. */
+export interface SqlStatement {
+    readonly sql: string;
+    readonly params: readonly SqlValue[];
+}
+
+/** The rows a statement gives back, each a plain object by column name. */
+export type SqlRows = Record<string, unknown>[];
+
+/**
+ * The database, as far as these adapters use it. `all` runs one statement and gives its rows. `batch` runs the
+ * statements in their order as ONE transaction and gives the rows of each, in the same order.
+ */
+export interface Sql {
+    all(sql: string, params: readonly SqlValue[]): Promise<SqlRows>;
+    batch(list: readonly SqlStatement[]): Promise<SqlRows[]>;
+}
+
+/** The most calls to the database one request makes when the platform's file sets no other number. */
+export const SQL_CALLS_MOST = 40;
+/** The most links that are live at one time when no other number is set. */
+export const LINKS_MOST = 10000;
+/** The most records kept in all, live links and what is left of ended ones together, when no other number is set. */
+export const ROWS_MOST = 200000;
+/** How long after its insert the timed run first names a link to the guard. */
+export const TIDY_FIRST_SEC = 7 * 86400;
+/** How long the entries of a window and the mark that it is closed are kept after the window's moment, at the least. */
+export const WINDOW_KEEP_SEC = 86400;
+
+/** The most calls outward, to the database and to the nodes together, one request makes when no other number is set. */
+export const CALLS_MOST = 48;
+
+/** What one request may still spend, whatever it spends it on: every call outward takes one from it. */
+export interface Budget {
+    /** Takes one, and says whether there was one to take. */
+    take(): boolean;
+    left(): number;
+}
+
+/** A budget of `most` calls. */
+export function callBudget(most: number = CALLS_MOST): Budget {
+    let spent = 0;
+    return {
+        take() {
+            if (spent >= most) return false;
+            spent++;
+            return true;
+        },
+        left: () => Math.max(0, most - spent),
+    };
+}
+
+/** A `Sql` that counts its calls. */
+export interface CountedSql extends Sql {
+    /** How many calls were made through it so far (a batch is one). */
+    calls(): number;
+    /** How many more it will make: by its own most, and by the request's budget when it draws from one. */
+    left(): number;
+}
+
+/**
+ * A `Sql` for one request: it counts the calls made through it and, once `most` were made, throws instead of
+ * making another. The guard answers busy on a throw, so a request ends by its own rule and within what the
+ * platform allows one request. The number is a setting of the platform's file. Given a `budget`, every call
+ * takes one from it as well, and none is made once the budget is spent: the request's calls to the nodes draw
+ * from the same one.
+ */
+export function countedSql(sql: Sql, most: number = SQL_CALLS_MOST, budget?: Budget): CountedSql {
+    let calls = 0;
+    const next = (): void => {
+        if (calls >= most || (budget !== undefined && !budget.take())) throw new Error('This request has made its most calls to the database');
+        calls++;
+    };
+    return {
+        calls: () => calls,
+        left: () => Math.max(0, Math.min(most - calls, budget === undefined ? most : budget.left())),
+        async all(text, params) {
+            next();
+            return sql.all(text, params);
+        },
+        async batch(list) {
+            next();
+            return sql.batch(list);
+        },
+    };
+}
+
+/** A whole number to give to a statement: anything else is refused before the database sees it. */
+function whole(n: number): number {
+    if (typeof n !== 'number' || !Number.isSafeInteger(n)) throw new Error('A value for the database is not a whole number');
+    return n;
+}
+
+/** Text to give to a statement. */
+function text(s: string): string {
+    if (typeof s !== 'string') throw new Error('A value for the database is not text');
+    return s;
+}
+
+/** A whole number read from a row. */
+function numberOf(row: Record<string, unknown>, column: string): number {
+    const v = row[column];
+    if (typeof v !== 'number' || !Number.isSafeInteger(v)) throw new Error('The database gave back what is not a whole number');
+    return v;
+}
+
+/** Text read from a row. */
+function textOf(row: Record<string, unknown>, column: string): string {
+    const v = row[column];
+    if (typeof v !== 'string') throw new Error('The database gave back what is not text');
+    return v;
+}
+
+/** A batch, with the check that every statement was answered. */
+async function batchOf(sql: Sql, list: readonly SqlStatement[]): Promise<SqlRows[]> {
+    const out = await sql.batch(list);
+    if (!Array.isArray(out) || out.length !== list.length || !out.every(Array.isArray)) throw new Error('The database did not answer every statement');
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The store
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface SqlStoreOptions {
+    /** The guard's clock: a record's `made` is read from it. */
+    readonly clock: Clock;
+    /** The time in milliseconds, for a new record's first version (`Date.now` when left out). */
+    readonly millis?: () => number;
+    /** The most links that are live at one time (LINKS_MOST when left out). */
+    readonly mostLinks?: number;
+    /** The most records kept in all (ROWS_MOST when left out). */
+    readonly mostRows?: number;
+}
+
+const LINK_GET = 'SELECT version, data FROM links WHERE lid = ?1';
+
+// The three counts of `meta`: links ever made, links ever ended (by the guard's `end`, or removed while live),
+// and records ever removed. Made less ended is the number of live links; made less removed is the number of
+// records kept.
+const MADE = "(SELECT v FROM meta WHERE k = 'made')";
+const ENDED = "(SELECT v FROM meta WHERE k = 'ended')";
+const GONE = "(SELECT v FROM meta WHERE k = 'gone')";
+
+// A new record, written only while fewer links are live than their most (?6), fewer records are kept than
+// their most (?7), and no record has the name. It takes the next number of the count of links made.
+const LINK_NEW = `INSERT INTO links (lid, version, data, made, tidy, num, live)
+SELECT ?1, ?2, ?3, ?4, ?5, ${MADE} + 1, 1
+ WHERE ${MADE} - ${ENDED} < ?6
+   AND ${MADE} - ${GONE} < ?7
+    ON CONFLICT (lid) DO NOTHING
+RETURNING version`;
+// The count of links made goes up exactly when the statement before it wrote: the new record is the only one
+// whose number is above the count.
+const LINK_NEW_COUNT = `UPDATE meta SET v = v + 1
+ WHERE k = 'made' AND EXISTS (SELECT 1 FROM links WHERE lid = ?1 AND num = meta.v + 1)
+RETURNING v`;
+const LINK_HERE = 'SELECT EXISTS (SELECT 1 FROM links WHERE lid = ?1) AS here';
+
+const LINK_PUT = 'UPDATE links SET version = version + 1, data = ?2 WHERE lid = ?1 AND version = ?3 RETURNING version';
+
+// An end, in the order: what the record is before it, the count of links ended, the write. The first two ask
+// the question the write acts on (is the record there, at this version), and neither changes its answer. The
+// count goes up only for a record that was live, so a link is counted as ended once, whatever comes after.
+const LINK_WAS = 'SELECT live FROM links WHERE lid = ?1 AND version = ?2';
+const LINK_LIVE = 'EXISTS (SELECT 1 FROM links WHERE lid = ?1 AND version = ?2 AND live = 1)';
+const LINK_END_COUNT = `UPDATE meta SET v = v + 1 WHERE k = 'ended' AND ${LINK_LIVE} RETURNING v`;
+const LINK_END = 'UPDATE links SET version = version + 1, data = ?3, live = 0 WHERE lid = ?1 AND version = ?2 RETURNING version';
+
+// A delete, in the order: what the record is before it, the two counts, what hangs on the link, the record
+// itself. Each statement before the last asks the same question the last one acts on (is the record there, at
+// this version), and none of them changes its answer. A record that was still live is counted as ended as well.
+const LINK_THERE = 'EXISTS (SELECT 1 FROM links WHERE lid = ?1 AND version = ?2)';
+const LINK_GONE_COUNT = `UPDATE meta SET v = v + 1 WHERE k = 'gone' AND ${LINK_THERE} RETURNING v`;
+const LINK_GONE_ENTRIES = `DELETE FROM entries WHERE lid = ?1 AND ${LINK_THERE}`;
+const LINK_GONE_NETS = `DELETE FROM nets WHERE lid = ?1 AND ${LINK_THERE}`;
+const LINK_GONE_WINDOWS = `DELETE FROM windows WHERE lid = ?1 AND ${LINK_THERE}`;
+const LINK_GONE = 'DELETE FROM links WHERE lid = ?1 AND version = ?2 RETURNING lid';
+
+/** Whether the record a batch was about was live before it: read from the batch's first statement. */
+function wasLive(rows: SqlRows): boolean {
+    return rows.length === 1 && numberOf(rows[0]!, 'live') === 1;
+}
+
+/**
+ * The store of `../ports.ts` over SQL.
+ *
+ * A new record's version is the time of its insert in milliseconds, and each write after adds one: a name that
+ * is deleted and made again does not start at a version an earlier reader may still hold.
+ *
+ * The number of live links has a most, and so has the number of records kept in all. A `put` of a new record
+ * that finds the store at either THROWS: the guard answers busy once. (`false` means only "a record has that
+ * name".) Records already kept are written, ended and deleted as before.
+ *
+ * `end` writes as `put` does and, in the same step, takes the link out of the count of live links: its place is
+ * free for a new link at once. What it wrote stays a record, counted among the records kept until it is removed.
+ *
+ * `delete` removes, in the same step, the entries of the link's windows and the marks that they are closed.
+ */
+export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
+    const millis = options.millis ?? Date.now;
+    const most = whole(options.mostLinks ?? LINKS_MOST);
+    const mostRows = whole(options.mostRows ?? ROWS_MOST);
+    return {
+        async get(lid: string): Promise<Stored | null> {
+            const rows = await sql.all(LINK_GET, [text(lid)]);
+            const row = rows[0];
+            return row === undefined ? null : { version: numberOf(row, 'version'), data: textOf(row, 'data') };
+        },
+
+        async put(lid: string, data: string, expectVersion: number | null): Promise<boolean> {
+            if (expectVersion !== null) {
+                const rows = await sql.all(LINK_PUT, [text(lid), text(data), whole(expectVersion)]);
+                return rows.length === 1;
+            }
+            const now = whole(options.clock.now());
+            const [made, counted, here] = await batchOf(sql, [
+                { sql: LINK_NEW, params: [text(lid), whole(millis()), text(data), now, now + TIDY_FIRST_SEC, most, mostRows] },
+                { sql: LINK_NEW_COUNT, params: [lid] },
+                { sql: LINK_HERE, params: [lid] },
+            ]);
+            if (made.length !== counted.length) throw new Error('The count of links does not agree with the links');
+            if (made.length === 1) return true;
+            if (here.length === 1 && numberOf(here[0], 'here') === 1) return false;
+            throw new Error('The store keeps as many links as it may');
+        },
+
+        async end(lid: string, data: string, expectVersion: number): Promise<boolean> {
+            const at = [text(lid), whole(expectVersion)];
+            const [was, counted, written] = await batchOf(sql, [
+                { sql: LINK_WAS, params: at },
+                { sql: LINK_END_COUNT, params: at },
+                { sql: LINK_END, params: [...at, text(data)] },
+            ]);
+            if (written.length !== was.length || counted.length !== (wasLive(was) ? 1 : 0)) throw new Error('The count of links does not agree with the links');
+            return written.length === 1;
+        },
+
+        async delete(lid: string, expectVersion: number): Promise<boolean> {
+            const params = [text(lid), whole(expectVersion)];
+            const [was, ended, counted, , , , gone] = await batchOf(sql, [
+                { sql: LINK_WAS, params },
+                { sql: LINK_END_COUNT, params },
+                { sql: LINK_GONE_COUNT, params },
+                { sql: LINK_GONE_ENTRIES, params },
+                { sql: LINK_GONE_NETS, params },
+                { sql: LINK_GONE_WINDOWS, params },
+                { sql: LINK_GONE, params },
+            ]);
+            if (gone.length !== was.length || counted.length !== was.length || ended.length !== (wasLive(was) ? 1 : 0)) throw new Error('The count of links does not agree with the links');
+            return gone.length === 1;
+        },
+    };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The counts
+// ---------------------------------------------------------------------------------------------------------------
+
+// One statement adds and gives the count back (?2 is now, ?3 the span). Every right-hand side reads the row as it
+// was before the statement: a count whose end has come starts again at one with a new end, and a live count
+// keeps the end its first bump gave it.
+const MARK_BUMP = `INSERT INTO marks (key, n, ends) VALUES (?1, 1, ?2 + ?3)
+    ON CONFLICT (key) DO UPDATE SET
+       n    = CASE WHEN ends <= ?2 THEN 1 ELSE n + 1 END,
+       ends = CASE WHEN ends <= ?2 THEN ?2 + ?3 ELSE ends END
+RETURNING n`;
+// A bump of nought only reads, and a count whose end has come is not there.
+const MARK_READ = 'SELECT n FROM marks WHERE key = ?1 AND ends > ?2';
+
+/** The counts of `../ports.ts` over SQL. Whether a count is still live is judged in the statement, by the guard's clock. */
+export function sqlMarks(sql: Sql, clock: Clock): Marks {
+    return {
+        async bump(key: string, spanSec: number, by: 1 | 0 = 1): Promise<number> {
+            const now = whole(clock.now());
+            if (by === 0) {
+                const rows = await sql.all(MARK_READ, [text(key), now]);
+                return rows.length === 0 ? 0 : numberOf(rows[0], 'n');
+            }
+            const rows = await sql.all(MARK_BUMP, [text(key), now, whole(spanSec)]);
+            if (rows.length !== 1) throw new Error('The count could not be written');
+            return numberOf(rows[0], 'n');
+        },
+    };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The entries
+// ---------------------------------------------------------------------------------------------------------------
+
+const WINDOW_N = 'coalesce((SELECT n FROM windows WHERE lid = ?1 AND release = ?2), 0)';
+const NET_N = 'coalesce((SELECT n FROM nets WHERE lid = ?1 AND release = ?2 AND net = ?4), 0)';
+
+// A seat enters only while its link has a record, its window is open, its network holds fewer than its most (?6)
+// and the window fewer than its most (?7). A seat already in keeps its row, and so its first rank. The seat
+// takes the next number of its window.
+const ENTRY_ADD = `INSERT INTO entries (lid, release, seat, net, rank, num)
+SELECT ?1, ?2, ?3, ?4, ?5, ${WINDOW_N} + 1
+ WHERE EXISTS (SELECT 1 FROM links WHERE lid = ?1)
+   AND NOT EXISTS (SELECT 1 FROM windows WHERE lid = ?1 AND release = ?2 AND closed = 1)
+   AND ${NET_N} < ?6
+   AND ${WINDOW_N} < ?7
+    ON CONFLICT (lid, release, seat) DO NOTHING
+RETURNING 1 AS ok`;
+// The two counts go up exactly when the statement before them wrote: the new seat is the only one whose number
+// is above its window's count. The network's count is written first, since the window's count is what both ask.
+const ENTRY_NEW = `EXISTS (SELECT 1 FROM entries WHERE lid = ?1 AND release = ?2 AND seat = ?3 AND num = ${WINDOW_N} + 1)`;
+const ENTRY_COUNT_NET = `INSERT INTO nets (lid, release, net, n)
+SELECT ?1, ?2, ?4, 1 WHERE ${ENTRY_NEW}
+    ON CONFLICT (lid, release, net) DO UPDATE SET n = n + 1
+RETURNING n`;
+const ENTRY_COUNT_WINDOW = `INSERT INTO windows (lid, release, n, closed)
+SELECT ?1, ?2, 1, 0 WHERE ${ENTRY_NEW}
+    ON CONFLICT (lid, release) DO UPDATE SET n = n + 1
+RETURNING n`;
+// What the window holds after it, to say why a seat was not written.
+const ENTRY_WHY = `SELECT coalesce((SELECT closed FROM windows WHERE lid = ?1 AND release = ?2), 0) AS closed,
+       EXISTS (SELECT 1 FROM entries WHERE lid = ?1 AND release = ?2 AND seat = ?3) AS here,
+       ${NET_N} AS ofNet,
+       ${WINDOW_N} AS inAll`;
+
+// Closing comes first and reading after it, in one transaction: a seat written before the close is read, and no
+// seat is written after it.
+const WINDOW_CLOSE = `INSERT INTO windows (lid, release, n, closed) VALUES (?1, ?2, 0, 1)
+    ON CONFLICT (lid, release) DO UPDATE SET closed = 1`;
+// By rank and then by seat, as text in the database's plain order: the rule of the port, read from the index.
+const ENTRY_ALL = 'SELECT seat, net FROM entries WHERE lid = ?1 AND release = ?2 ORDER BY rank, seat';
+const WINDOW_CLEAR = `INSERT INTO windows (lid, release, n, closed) VALUES (?1, ?2, 0, 1)
+    ON CONFLICT (lid, release) DO UPDATE SET closed = 1, n = 0`;
+const ENTRY_CLEAR = 'DELETE FROM entries WHERE lid = ?1 AND release = ?2';
+const NET_CLEAR = 'DELETE FROM nets WHERE lid = ?1 AND release = ?2';
+
+/**
+ * The entries of `../ports.ts` over SQL. `add` is one batch: the seat, the two counts it is judged by, and the
+ * read that says why a seat was not written. When no seat was written and that read explains nothing, `add`
+ * throws: it never says 'in' of a seat it cannot show to be in. A seat is written only under a link that has a
+ * record, since the entries of a window go when their link's record goes: for a name with no record `add` throws.
+ */
+export function sqlEntries(sql: Sql): Entries {
+    return {
+        async add(lid: string, release: number, seat: string, net: string, rank: string, mostOfNet: number, mostInAll: number): Promise<'in' | 'net' | 'full' | 'closed'> {
+            const window = [text(lid), whole(release)];
+            const seatOf = [...window, text(seat)];
+            const netOf = [...seatOf, text(net)];
+            const ofNet = whole(mostOfNet);
+            const inAll = whole(mostInAll);
+            const [added, netCount, windowCount, why] = await batchOf(sql, [
+                { sql: ENTRY_ADD, params: [...netOf, text(rank), ofNet, inAll] },
+                { sql: ENTRY_COUNT_NET, params: netOf },
+                { sql: ENTRY_COUNT_WINDOW, params: seatOf },
+                { sql: ENTRY_WHY, params: netOf },
+            ]);
+            if (added.length !== netCount.length || added.length !== windowCount.length) throw new Error('The counts of a window do not agree with its seats');
+            if (added.length === 1) return 'in';
+            if (why.length !== 1) throw new Error('The database did not answer');
+            const row = why[0];
+            // The order MemoryEntries decides in.
+            if (numberOf(row, 'closed') === 1) return 'closed';
+            if (numberOf(row, 'here') === 1) return 'in';
+            if (numberOf(row, 'ofNet') >= ofNet) return 'net';
+            if (numberOf(row, 'inAll') >= inAll) return 'full';
+            throw new Error('A seat was not written and the window does not say why');
+        },
+
+        async all(lid: string, release: number): Promise<Entry[]> {
+            const window = [text(lid), whole(release)];
+            const out = await batchOf(sql, [
+                { sql: WINDOW_CLOSE, params: window },
+                { sql: ENTRY_ALL, params: window },
+            ]);
+            return out[1].map((row): Entry => [textOf(row, 'seat'), textOf(row, 'net')]);
+        },
+
+        async clear(lid: string, release: number): Promise<void> {
+            const window = [text(lid), whole(release)];
+            await batchOf(sql, [
+                { sql: WINDOW_CLEAR, params: window },
+                { sql: ENTRY_CLEAR, params: window },
+                { sql: NET_CLEAR, params: window },
+            ]);
+        },
+    };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The timed sweep
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface SqlSweepOptions {
+    /** How long a record is kept after its insert: the guard's own KEEP_SEC, given by the platform's file. */
+    readonly keepSec: number;
+    /** The least time between two runs, in seconds (600 when left out). */
+    readonly everySec?: number;
+    /**
+     * The least time between two runs while a link's time to be looked at has come, in seconds: a run that left
+     * such links behind is followed sooner than by the interval. The interval itself when left out.
+     */
+    readonly soonSec?: number;
+    /** The most rows one run removes from each of entries, network counts, windows and counts (500 when left out). */
+    readonly most?: number;
+    /** The most links one run removes for their age (20 when left out). */
+    readonly mostLinks?: number;
+    /** The most links one run names for the guard's `tidy` (5 when left out). */
+    readonly due?: number;
+    /** How long until a link that was named is named again, unless `sqlTidied` writes another time (3600 when left out). */
+    readonly tidyAgainSec?: number;
+}
+
+/** What a sweep did: whether this call was the run of its interval, and the links whose `tidy` time has come. */
+export interface Swept {
+    readonly ran: boolean;
+    readonly due: string[];
+}
+
+// One run per interval: the run that moves the mark forward is the one that sweeps (?1 now, ?2 the interval).
+// While a link waits to be looked at, the shorter time (?3) is the interval.
+const SWEEP_CLAIM = `UPDATE meta SET v = ?1
+ WHERE k = 'swept'
+   AND (v <= ?1 - ?2 OR (v <= ?1 - ?3 AND EXISTS (SELECT 1 FROM links WHERE tidy <= ?1)))
+RETURNING v`;
+
+// Windows whose moment is at least a day ago (?1): their seats, then their network counts, then the window's own
+// row once nothing is left under it. Each statement removes ?2 rows at the most.
+const SWEEP_ENTRIES = `DELETE FROM entries WHERE (lid, release, seat) IN (
+    SELECT e.lid, e.release, e.seat FROM windows w CROSS JOIN entries e
+     WHERE w.release <= ?1 AND e.lid = w.lid AND e.release = w.release LIMIT ?2)`;
+const SWEEP_NETS = `DELETE FROM nets WHERE (lid, release, net) IN (
+    SELECT x.lid, x.release, x.net FROM windows w CROSS JOIN nets x
+     WHERE w.release <= ?1 AND x.lid = w.lid AND x.release = w.release LIMIT ?2)`;
+const SWEEP_WINDOWS = `DELETE FROM windows WHERE (lid, release) IN (
+    SELECT w.lid, w.release FROM windows w
+     WHERE w.release <= ?1
+       AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.lid = w.lid AND e.release = w.release)
+       AND NOT EXISTS (SELECT 1 FROM nets x WHERE x.lid = w.lid AND x.release = w.release) LIMIT ?2)`;
+// Counts whose end has come (?1 now).
+const SWEEP_MARKS = 'DELETE FROM marks WHERE key IN (SELECT key FROM marks WHERE ends <= ?1 LIMIT ?2)';
+// Links made at least the keeping time ago (?1 = now less that time), the oldest ?2 of them, in one fixed order:
+// every statement below names the same links. The two counts first (those still live among them are counted as
+// ended as well), then what hangs on them, then the records.
+const OLD_LINKS = 'SELECT lid FROM links WHERE made <= ?1 ORDER BY made, lid LIMIT ?2';
+const SWEEP_LINKS_ENDED = `UPDATE meta SET v = v + (SELECT count(*) FROM links WHERE live = 1 AND lid IN (${OLD_LINKS})) WHERE k = 'ended'`;
+const SWEEP_LINKS_COUNT = `UPDATE meta SET v = v + (SELECT count(*) FROM (${OLD_LINKS})) WHERE k = 'gone'`;
+const SWEEP_LINKS_ENTRIES = `DELETE FROM entries WHERE lid IN (${OLD_LINKS})`;
+const SWEEP_LINKS_NETS = `DELETE FROM nets WHERE lid IN (${OLD_LINKS})`;
+const SWEEP_LINKS_WINDOWS = `DELETE FROM windows WHERE lid IN (${OLD_LINKS})`;
+const SWEEP_LINKS = `DELETE FROM links WHERE lid IN (${OLD_LINKS})`;
+// The links whose time to be looked at has come (?1 now), the longest waiting first, ?3 at the most. Each is
+// given a later time (?2) as it is named, so that the next run names others even when no answer is written back.
+const SWEEP_DUE = `UPDATE links SET tidy = ?2
+ WHERE lid IN (SELECT lid FROM links WHERE tidy <= ?1 ORDER BY tidy, lid LIMIT ?3)
+RETURNING lid`;
+
+/**
+ * The adapter's timed run, called now and then by the platform's file after an answer was sent; nothing the
+ * guard decides waits for it, since every statement above judges by the dates itself. At most one call per
+ * interval sweeps (two calls to the database); every other call ends after one small statement. The interval
+ * is `everySec`, and `soonSec` while a link's time to be looked at has come: never less than that between two
+ * runs, however many ask.
+ *
+ * A run removes, each bounded: the seats and the closed marks of windows a day past their moment; counts whose
+ * end has come; records `keepSec` after their insert, with all that hangs on them. Nothing is removed sooner
+ * than `../ports.ts` allows. It then names the links whose `tidy` time has come: the platform's file calls the
+ * guard's `tidy` for each and gives the answer to `sqlTidied`.
+ */
+export async function sqlSweep(sql: Sql, now: number, options: SqlSweepOptions): Promise<Swept> {
+    const at = whole(now);
+    const keep = whole(options.keepSec);
+    const most = whole(options.most ?? 500);
+    const mostLinks = whole(options.mostLinks ?? 20);
+    const every = whole(options.everySec ?? 600);
+    const claimed = await sql.all(SWEEP_CLAIM, [at, every, Math.min(every, whole(options.soonSec ?? every))]);
+    if (claimed.length !== 1) return { ran: false, due: [] };
+    const day = [at - WINDOW_KEEP_SEC, most];
+    const old = [at - keep, mostLinks];
+    const out = await batchOf(sql, [
+        { sql: SWEEP_ENTRIES, params: day },
+        { sql: SWEEP_NETS, params: day },
+        { sql: SWEEP_WINDOWS, params: day },
+        { sql: SWEEP_MARKS, params: [at, most] },
+        { sql: SWEEP_LINKS_ENDED, params: old },
+        { sql: SWEEP_LINKS_COUNT, params: old },
+        { sql: SWEEP_LINKS_ENTRIES, params: old },
+        { sql: SWEEP_LINKS_NETS, params: old },
+        { sql: SWEEP_LINKS_WINDOWS, params: old },
+        { sql: SWEEP_LINKS, params: old },
+        { sql: SWEEP_DUE, params: [at, at + whole(options.tidyAgainSec ?? 3600), whole(options.due ?? 5)] },
+    ]);
+    return { ran: true, due: out[out.length - 1]!.map(row => textOf(row, 'lid')) };
+}
+
+/**
+ * Writes back what the guard's `tidy` said of a link the sweep named: the time to name it again. For a link the
+ * guard says is gone there is nothing to write, and for one deleted meanwhile the statement finds no row.
+ */
+export async function sqlTidied(sql: Sql, lid: string, next: number | 'gone'): Promise<void> {
+    if (next === 'gone') return;
+    await sql.all('UPDATE links SET tidy = ?2 WHERE lid = ?1 RETURNING lid', [text(lid), whole(next)]);
+}

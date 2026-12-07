@@ -6,17 +6,10 @@ import type { Chain, ChainTime, Coin, CoinToken, OutPointRef, PackageState, Sett
 import { parseEcashAddress } from '../tx';
 import { PAST_MAX } from '../limits';
 import { takenByOf } from '../takes';
+import { CHRONIK_HOSTS } from './hosts';
 
-/** The chronik hosts this app may talk to. The CSP's `connect-src` lists exactly these. */
-export const CHRONIK_HOSTS: readonly string[] = [
-    // Asked in this order. Gift never touches Agora, so a node without the Agora plugin serves it fully.
-    'https://chronik1.ecashlive.net',
-    'https://chronik.e.cash',
-    'https://chronik-native1.fabien.cash',
-    'https://chronik-native2.fabien.cash',
-    'https://chronik-native3.fabien.cash',
-    'https://chronik.pay2stay.com/xec',
-];
+/** The list of hosts lives in `hosts.ts`, a file with no imports, and is handed on from here. */
+export { CHRONIK_HOSTS };
 
 /**
  * The same hosts, grouped by who runs them: what a second opinion is asked

@@ -1,0 +1,68 @@
+-- The hosted guard's tables (SQLite). Every statement may be run again on a database that already has them.
+-- Only TEXT and INTEGER are kept. Times are whole seconds, except a record's version, which starts at the
+-- insert's time in milliseconds. No trigger is used: every count below is kept by the statements of `sql.ts`.
+
+-- One record per link. `made` is the adapter's clock at the insert and never changes, so a record is never
+-- forgotten sooner than the guard's own rule would. `tidy` is when the timed run should next name this link to
+-- the guard. `num` is the link's number: the count of links ever made, at its insert. `live` is 1 from the insert
+-- until the guard ends the link, and 0 for what is left of an ended link, which only keeps the name taken.
+CREATE TABLE IF NOT EXISTS links (
+    lid     TEXT    PRIMARY KEY,
+    version INTEGER NOT NULL,
+    data    TEXT    NOT NULL,
+    made    INTEGER NOT NULL,
+    tidy    INTEGER NOT NULL,
+    num     INTEGER NOT NULL,
+    live    INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS links_made ON links (made);
+CREATE INDEX IF NOT EXISTS links_tidy ON links (tidy);
+
+-- The counts of `Marks`. A count is live while `ends` is later than now; that is judged in each statement.
+CREATE TABLE IF NOT EXISTS marks (
+    key  TEXT    PRIMARY KEY,
+    n    INTEGER NOT NULL,
+    ends INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS marks_ends ON marks (ends);
+
+-- Those who wait in a window. `num` is the seat's number in its window: the window's count at its insert, plus one.
+CREATE TABLE IF NOT EXISTS entries (
+    lid     TEXT    NOT NULL,
+    release INTEGER NOT NULL,
+    seat    TEXT    NOT NULL,
+    net     TEXT    NOT NULL,
+    rank    TEXT    NOT NULL,
+    num     INTEGER NOT NULL,
+    PRIMARY KEY (lid, release, seat)
+) WITHOUT ROWID;
+-- The order of a draw, read straight from the index, with all that `Entries.all` gives back.
+CREATE INDEX IF NOT EXISTS entries_rank ON entries (lid, release, rank, seat, net);
+
+-- One row per window: how many seats it holds (`n`), and whether it is closed (1) or open (0).
+CREATE TABLE IF NOT EXISTS windows (
+    lid     TEXT    NOT NULL,
+    release INTEGER NOT NULL,
+    n       INTEGER NOT NULL,
+    closed  INTEGER NOT NULL,
+    PRIMARY KEY (lid, release)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS windows_release ON windows (release);
+
+-- How many seats of one network a window holds.
+CREATE TABLE IF NOT EXISTS nets (
+    lid     TEXT    NOT NULL,
+    release INTEGER NOT NULL,
+    net     TEXT    NOT NULL,
+    n       INTEGER NOT NULL,
+    PRIMARY KEY (lid, release, net)
+) WITHOUT ROWID;
+
+-- Single numbers. 'schema': the version of this file. 'made': links ever made. 'ended': links ever ended, by
+-- the guard or by the removal of a live record. 'gone': records ever removed. Made less ended is the number of
+-- live links; made less gone is the number of records kept. 'swept': when the timed sweep last ran.
+CREATE TABLE IF NOT EXISTS meta (
+    k TEXT    PRIMARY KEY,
+    v INTEGER NOT NULL
+) WITHOUT ROWID;
+INSERT INTO meta (k, v) VALUES ('schema', 1), ('made', 0), ('ended', 0), ('gone', 0), ('swept', 0) ON CONFLICT (k) DO NOTHING;
