@@ -508,7 +508,7 @@ describe('rounds', () => {
     const says2 = (): [string, string] => [$('.rounds-say .strong')!.textContent!, $('.rounds-more')!.textContent!];
     /** The parts of the screen, from the top. */
     const order = (): string[] =>
-        [...$('.below')!.children].map(x => (x.querySelector('.sbar') !== null ? 'bar' : (['state-title', 'timed', 'scam'].find(c => x.classList.contains(c)) ?? (x.textContent === t('gd.server') ? 'server' : '?'))));
+        [...$('.below')!.children].map(x => (x.querySelector('.sbar') !== null ? 'bar' : (['state-title', 'timed', 'scam', 'timed-around'].find(c => x.classList.contains(c)) ?? (x.textContent === t('gd.server') ? 'server' : '?'))));
     const drip = (k: number) => ({ kind: 'drip', t: T, k, everySec: 600 }) as const;
 
     it('one round that hands out everything is no "first round", and has no line', async () => {
@@ -520,12 +520,12 @@ describe('rounds', () => {
         expect(bar()).not.toBe('');
     }, 30_000);
 
-    it('before the first: the count, the time with the rounds under it, the warning, then the line about the server', async () => {
+    it('before the first: the count, the time with the rounds under it, the warning, what can wait, and the line about the server', async () => {
         const w = await world({ when: drip(1), at: T - 100, told: true });
         open(w);
         await until(() => line() !== null);
         expect(says2()).toEqual([t('gd.rounds.next', { n: 1, total: 3, time: at(T) }), t('gd.rounds.each.one')]);
-        expect(order()).toEqual(['state-title', 'bar', 'timed', 'scam', 'server']);
+        expect(order()).toEqual(['state-title', 'bar', 'timed', 'scam', 'timed-around', 'server']);
         expect($('.below')!.classList.contains('below--wait')).toBe(true);
         // The drawing is not read out; the sentence is.
         expect($('.rounds-say')!.closest('[aria-hidden]')).toBeNull();
@@ -537,13 +537,13 @@ describe('rounds', () => {
         open(w);
         await until(() => title() !== '');
         expect(line()).toBeNull();
-        expect(order()).toEqual(['state-title', 'timed', 'scam', 'server']);
+        expect(order()).toEqual(['state-title', 'timed', 'scam', 'timed-around', 'server']);
         for (const i of [0, 1, 2]) w.fund(i);
         await w.tell();
         show('hidden');
         show('visible');
         await until(() => line() !== null);
-        expect(order()).toEqual(['state-title', 'bar', 'timed', 'scam', 'server']);
+        expect(order()).toEqual(['state-title', 'bar', 'timed', 'scam', 'timed-around', 'server']);
     }, 30_000);
 
     it('between rounds: the round to come by the rule, though the time counted down to is another; how many each round only where it is known', async () => {
@@ -556,7 +556,7 @@ describe('rounds', () => {
             expect(title()).toBe(t('gd.turn.title'));
             expect(secs($('.timed-count')!.textContent)).toBeLessThanOrEqual(20);
             expect(says2()).toEqual([t('gd.rounds.next', { n: 2, total: 2, time: at(T + 600) }), exact ? t('gd.rounds.each', { k: 2 }) : '']);
-            expect(order()).toEqual(['state-title', 'bar', 'timed', 'scam']);
+            expect(order()).toEqual(['state-title', 'bar', 'timed', 'scam', 'timed-around']);
             app!.stop();
             app = null;
             document.body.replaceChildren();
@@ -578,6 +578,61 @@ describe('rounds', () => {
                 document.body.replaceChildren();
                 forgetGuarded();
             }
+    }, 30_000);
+
+    it('how many each round has is not said of a last round that has fewer', async () => {
+        for (const [now, n, each] of [[T + 100, 2, true], [T + 700, 3, false]] as const) {
+            const w = await world({ n: 5, when: drip(2), at: now });
+            says(w, () => ({ wait: T + 600 * (n - 1) }), { exact: true });
+            open(w);
+            await until(() => line() !== null);
+            expect(says2()).toEqual([t('gd.rounds.next', { n, total: 3, time: at(T + 600 * (n - 1)) }), each ? t('gd.rounds.each', { k: 2 }) : '']);
+            app!.stop();
+            app = null;
+            document.body.replaceChildren();
+            forgetGuarded();
+        }
+    }, 30_000);
+
+    it('gifts that become known as paid for in a draw bring the rounds with their count, not a second later', async () => {
+        const w = await world({ n: 4, when: drip(2), windowSec: 30, at: T + 601 });
+        says(w, () => ({ wait: T + 630, draw: true }), n => ({ exact: n > 1 }));
+        open(w);
+        await until(() => title() === t('gd.draw.title'));
+        expect(line()).toBeNull();
+        show('hidden');
+        show('visible');
+        await until(() => bar() !== '');
+        expect(line()).not.toBeNull();
+    }, 30_000);
+
+    it('a new look does not empty the line that has begun to fill before the first round', async () => {
+        const w = await world({ when: drip(1), at: T - 20, told: true });
+        open(w);
+        const filled = (): number => parseFloat($('.rounds-fill')?.style.getPropertyValue('width') ?? '0');
+        await until(() => filled() > 3);
+        const looks = w.sent('look').length;
+        show('hidden');
+        show('visible');
+        await until(() => w.sent('look').length > looks);
+        await flush(40);
+        expect(line()).not.toBeNull();
+        await until(() => filled() > 6, 3000);
+    }, 30_000);
+
+    it('the closer gaps are a waiting screen\'s alone', async () => {
+        const w = await world({ when: drip(1), at: T - 100, told: true });
+        let gone = false;
+        w.tamper((op, a) => (gone && op === 'ask' ? { none: true } : a));
+        open(w);
+        await until(() => line() !== null);
+        expect($('.below--wait')).not.toBeNull();
+        gone = true;
+        show('hidden');
+        show('visible');
+        await until(() => title() === t('pkg.many.none.short'));
+        expect($('.below--wait')).toBeNull();
+        expect(line()).toBeNull();
     }, 30_000);
 
     it('what a screen that waits watches ends with the screen', async () => {
@@ -972,9 +1027,8 @@ describe('the count of the gifts and the list of them, on the screens that wait 
                     expect(details() !== null, on).toBe(board !== undefined);
                     expect($('.sbar')!.closest('[hidden]') === null, on).toBe(exact || board !== undefined);
                     const block = $('.sbar')!.closest('.guard-wait-foot')!.parentElement!;
-                    expect([...block.parentElement!.children].map(x => (x === block ? 'count' : ['state-title', 'timed', 'scam'].find(c => x.classList.contains(c)))).filter(x => x !== undefined), on).toEqual(['state-title', 'count', 'timed', 'scam']);
-                    // Moved by its place on the screen alone (`guardwait.css`), so that a list that is open stays open.
-                    if (board !== undefined) expect(block.classList.contains('guard-count--alone'), on).toBe(!exact);
+                    const parts = [...block.parentElement!.children].map(x => (x === block ? 'count' : ['state-title', 'timed', 'scam', 'timed-around'].find(c => x.classList.contains(c))));
+                    if (exact || board !== undefined) expect(parts, on).toEqual(['state-title', ...(exact ? ['count', 'timed'] : ['timed', 'count']), 'scam', 'timed-around']);
                     if (board !== undefined) {
                         await openCard();
                         expect(card(), on).toBe(3);
@@ -1003,6 +1057,7 @@ describe('the count of the gifts and the list of them, on the screens that wait 
         show('visible');
         await until(() => bar() === t('pkg.many.left.short', { k: 3, n: 3 }));
         expect(card()).toBe(3);
+        expect($('.sbar')!.compareDocumentPosition($('.timed')!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     }, 30_000);
 
     it('every gift is held: the list\'s button at the end of the numbers, or by itself; nothing where the giver lets nothing be seen', async () => {

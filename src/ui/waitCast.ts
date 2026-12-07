@@ -197,7 +197,7 @@ export const NAMES = Object.keys(CAST) as Name[];
 
 const LOOP = 6000;
 /** Where in its loop a character rests, when that is not where the loop starts: the pose `waitcast.css` draws it in. */
-const REST: Partial<Record<Name, number>> = { miner: 1050, sand: 2160, peek: 3600 };
+export const REST: Partial<Record<Name, number>> = { miner: 1050, sand: 2160, peek: 3600 };
 /** The same as the wrappers' scenes have (`stage.ts`). */
 const IDLE_MS = 25_000;
 /** How long one stays, and how long its fade is (`waitcast.css`). */

@@ -83,7 +83,7 @@ const password = (text: string, again = text): void => {
     type(box('f-guard-pw2'), again);
 };
 const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
-const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx', 'gift.guard', 'gift.seat'];
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx', 'gift.wrap', 'gift.guard', 'gift.seat'];
 interface NewBody {
     lid: string;
     rule: { v: number; when: { kind: string; t?: number; k?: number; everySec?: number }; windowSec: number; perNet: number; password: boolean; board?: string; holdSec?: number };
@@ -588,7 +588,7 @@ describe('Create with the guard', () => {
         back();
         // In rounds, the draw of 10 seconds, a password.
         pick('f-guard-when', 'drip');
-        type(box('f-guard-k'), '4');
+        type(box('f-guard-k'), '2');
         pick('f-guard-every', '120');
         pick('f-guard-window', '10');
         type(box('f-guard-pernet'), '7');
@@ -598,8 +598,7 @@ describe('Create with the guard', () => {
         expect(sent.map(b => b.rule)).toEqual([
             { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false },
             { v: 1, when: { kind: 'at', t: at }, windowSec: 30, perNet: 1, password: false },
-            // Four to a round, of three gifts: three.
-            { v: 1, when: { kind: 'drip', t: at, k: 3, everySec: 7200 }, windowSec: 10, perNet: 7, password: true },
+            { v: 1, when: { kind: 'drip', t: at, k: 2, everySec: 7200 }, windowSec: 10, perNet: 7, password: true },
         ]);
         expect(sent.every(b => b.gifts.length === 3)).toBe(true);
         // A fresh secret each press: another link id, another body. Nothing was kept, nothing can be funded.
@@ -609,6 +608,27 @@ describe('Create with the guard', () => {
         expect(app!.guard.calls.filter(c => c.op === 'drop').length).toBe(2);
         expect(getBatch()).toBeNull();
         expect(stored()).not.toMatch(/Open Sesame|open sesame/);
+    }, 60_000);
+
+    it('one round for every gift is a set time: read back as one, sent as one; what was chosen is kept', async () => {
+        await guarded(3);
+        const at = Math.floor(Date.now() / 1000 / 60) * 60 + 30 * 86400;
+        pick('f-guard-when', 'drip');
+        type(box('f-guard-at'), whenValue(at));
+        app!.guard.force = { refused: 'busy' };
+        for (const k of ['3', '100']) {
+            type(box('f-guard-k'), k);
+            expect($('#f-guard-at-msg').textContent, k).toBe(t('guard.drip.sum.one', { n: 3, time: fmtWhen(at) }));
+            await failed();
+            expect(all('.confirm-rule').map(p => p.textContent), k).toEqual([]);
+            back();
+        }
+        submit();
+        const said = all('.confirm-rule').map(p => p.textContent);
+        expect(said).toContain(t('guard.rule.at', { time: fmtWhen(at) }));
+        expect(said.join()).not.toContain(t('guard.rule.drip', { k: 100, every: fmtSpan(600), time: fmtWhen(at) }));
+        expect(news().map(b => b.rule.when)).toEqual([{ kind: 'at', t: at }, { kind: 'at', t: at }]);
+        expect(JSON.parse(localStorage.getItem('gift.guard')!)).toMatchObject({ when: 'drip', k: 100 });
     }, 60_000);
 
     it('a guard that cannot be reached: said, nothing made; trying again sends the very same body and goes on', async () => {

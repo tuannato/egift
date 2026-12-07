@@ -2,12 +2,9 @@
  * The screens of a guarded link that wait for a moment: fetched with the link's own piece (`ui/guardReceiver.ts`).
  */
 
-/* The title, the count, the time and what may come next are read together, with the warning in view under them. */
+/* The title, the count, the time and its rounds are read together, with the warning in view under them. */
 .below.below--wait { gap: 16px; }
 .below--wait > .many-head > .sbar { margin: 0; }
-/* The count stands under the title. The list's button alone would be read as the title's: it goes under the words. */
-.below--wait > .guard-count--alone { order: 1; }
-.below--wait > .guard-count--alone ~ :is(.scam, .note) { order: 2; }
 
 /* ---------- The rounds: a line with a station for each ---------- */
 .rounds-box { padding: 10px 8px 28px; }
@@ -32,3 +29,16 @@
 .rounds-parts > * { position: relative; padding-left: 14px; }
 .rounds-parts > .strong { color: var(--ink); }
 .rounds-more:not(:empty)::before { content: "·"; content: "·" / ""; position: absolute; left: 5px; }
+
+/* On a phone the longest languages need every gap made smaller for the warning to end above the panel's fade. All but the
+   one over the time, which is the room a character stands in (`ui/waitRoom.ts`). */
+@media (max-width: 959px) {
+    .below.below--wait { gap: 12px; }
+    .below--wait > * + .timed { margin-top: 4px; }
+    .below--wait > .scam { padding-block: 9px; line-height: 1.4; }
+    .rounds-box { padding-bottom: 26px; }
+    .rounds--days .rounds-box { padding-bottom: 40px; }
+    .below--wait .timed-certain { margin-top: 8px; font-size: 15px; line-height: 1.35; }
+    .below--wait .rounds { margin-top: 4px; }
+    .below--wait .rounds-say { margin-top: 4px; }
+}

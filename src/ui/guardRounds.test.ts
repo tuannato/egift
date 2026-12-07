@@ -1,6 +1,6 @@
 /** The rounds of a guarded link, as a line and a sentence (`guardRounds.ts`). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { t } from '../i18n';
+import { ALL_LANGS, setLang, t } from '../i18n';
 import { roundsLine, roundsOf, roundsView } from './guardRounds';
 import type { RoundsIn, RoundsNow } from './guardRounds';
 import { fmtClock } from './timedText';
@@ -110,7 +110,7 @@ describe('the line on the page', () => {
         vi.unstubAllGlobals();
         document.body.replaceChildren();
     });
-    const now = (o: Partial<RoundsNow> & { k?: number } = {}): RoundsNow => ({ ...at(o), say: v => `round ${v.n + 1} of ${v.total}`, more: '3 gifts each round', ...o });
+    const now = (o: Partial<RoundsNow> & { k?: number } = {}): RoundsNow => ({ ...at(o), say: v => `round ${v.n + 1} of ${v.total}`, more: () => '3 gifts each round', ...o });
     const line = (read: () => RoundsNow | null): ReturnType<typeof roundsLine> => {
         const l = roundsLine(read);
         document.body.append(l.el);
@@ -163,6 +163,41 @@ describe('the line on the page', () => {
         expect([...l.el.querySelectorAll('.rounds-lb')].map(x => x.textContent)).toContain(t('gd.rounds.more', { n: 61 }));
         expect(l.el.querySelectorAll('.rounds-st').length).toBe(4);
         l.stop();
+    });
+
+    describe('the days', () => {
+        /** Noon of a day, on this machine's clock; and a first round at noon of the next. */
+        const noon = new Date(2026, 11, 10, 12).getTime() / 1000;
+        const daily = { rule: { kind: 'drip', t: noon + 86400, k: 3, everySec: 86400 } as const, now: noon, until: noon + 86400, seen: noon };
+        const days = (el: HTMLElement): (string | null)[] => [...el.querySelectorAll('.rounds-lb')].map(x => x.querySelector('.rounds-day')?.textContent ?? null);
+        beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: noon * 1000 }));
+        afterEach(() => void vi.useRealTimers());
+
+        it('a time on another day than the one before it says its day; the line that stands past midnight is drawn again', () => {
+            const l = line(() => now(daily));
+            expect(days(l.el)).toEqual(['11/12', '12/12', '13/12', '14/12']);
+            expect(l.el.classList.contains('rounds--days')).toBe(true);
+            vi.setSystemTime((noon + 43_200) * 1000);
+            l.tick();
+            expect(days(l.el)).toEqual([null, '12/12', '13/12', '14/12']);
+            l.stop();
+        });
+
+        it('a day that is only that of the round the sentence names is not said twice', () => {
+            const l = line(() => now({ ...daily, rule: { ...daily.rule, everySec: 600 } }));
+            expect(days(l.el)).toEqual([null, null, null, null]);
+            expect(l.el.classList.contains('rounds--days')).toBe(false);
+            l.stop();
+        });
+
+        it('in every language a day takes no more room than its time does', () => {
+            for (const lang of ALL_LANGS) {
+                setLang(lang);
+                const l = line(() => now(daily));
+                for (const d of days(l.el)) expect(d, lang).toMatch(/^\d\d[./-]\d\d$/);
+                l.stop();
+            }
+        });
     });
 
     it('what watches its width ends with it', () => {

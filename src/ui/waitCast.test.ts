@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLowGraphics } from './calm';
 import { resetPage } from './testkit';
-import { NAMES, attach, resetCastForTests } from './waitCast';
+import { NAMES, REST, attach, resetCastForTests } from './waitCast';
 import { roomFor, waitRoom } from './waitRoom';
 import type { RoomIn } from './waitRoom';
 
@@ -126,6 +126,53 @@ describe('the characters', () => {
         for (const m of css.matchAll(/\.(wc-[a-z]+-[a-z]+)\b/g)) expect(ts, m[1]).toContain(m[1]!);
     });
 
+    it('every part at rest stands as it does in its loop at the moment the character rests at', () => {
+        const css = readFileSync(join(__dirname, '../styles/waitcast.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+        type Pose = Record<'transform' | 'opacity', string>;
+        const read = (decl: string): Partial<Pose> => {
+            const of = (p: string): string | undefined => new RegExp(`(?:^|[;\\s])${p}: ([^;]+)`).exec(decl)?.[1]!.trim();
+            // Written in several ways, the same: no turn, no shift, no change of size.
+            const tr = of('transform')?.replace(/translateX\(0\) ?|rotate\(0\)|scaleY\(1\)|^none$/g, '').trim();
+            return { ...(tr !== undefined ? { transform: tr } : {}), ...(of('opacity') !== undefined ? { opacity: of('opacity')! } : {}) };
+        };
+        const frames = new Map<string, { at: number; pose: Partial<Pose> }[]>();
+        for (const m of css.matchAll(/@keyframes ([\w-]+) \{((?:[^{}]+\{[^}]*\})+)\s*\}/g)) {
+            const list = [...m[2]!.matchAll(/([^{}]+)\{([^}]*)\}/g)].flatMap(f => f[1]!.split(',').map(x => ({ at: x.trim() === 'from' ? 0 : x.trim() === 'to' ? 100 : parseFloat(x), pose: read(f[2]!) })));
+            frames.set(m[1]!, list.sort((a, b) => a.at - b.at));
+        }
+        const rules = css.replace(/@keyframes [\w-]+ \{(?:[^{}]+\{[^}]*\})+\s*\}/g, '');
+        let held = 0;
+        for (const m of rules.matchAll(/([^{}]+)\{([^}]*animation: (wc-[\w-]+) ([\d.]+)s[^}]*)\}/g)) {
+            const part = /\.wc-([a-z]+)-[a-z]+$/.exec(m[1]!.trim())!;
+            const who = part[1] as (typeof NAMES)[number];
+            expect(NAMES).toContain(who);
+            const dur = Number(m[4]) * 1000;
+            const at = (((REST[who] ?? 0) % dur) / dur) * 100;
+            const base = { transform: '', opacity: '1', ...read(m[2]!) };
+            // Of a part that is not seen then, only that it is not seen.
+            for (const p of base.opacity === '0' ? (['opacity'] as const) : (['transform', 'opacity'] as const)) {
+                const list = frames.get(m[3]!)!.filter(f => f.pose[p] !== undefined);
+                if (list.length === 0) continue;
+                const a = list.filter(f => f.at <= at).at(-1)!;
+                const b = list.find(f => f.at >= at) ?? a;
+                let want = a.pose[p]!;
+                if (a.pose[p] !== b.pose[p] && !m[2]!.includes('step-end')) {
+                    // Between two poses: only the sand is, which runs evenly from a full glass to an empty one.
+                    const size = (x: string): number => (x === '' ? 1 : Number(/^scaleY\(([\d.]+)\)$/.exec(x)![1]));
+                    want = `scaleY(${size(a.pose[p]!) + (size(b.pose[p]!) - size(a.pose[p]!)) * ((at - a.at) / (b.at - a.at))})`;
+                }
+                expect(base[p], `${m[1]!.trim()} ${p}`).toBe(want);
+                held++;
+            }
+        }
+        expect(held).toBeGreaterThan(25);
+    });
+
+    it('not moving, or with low graphics, no part of it has a loop', () => {
+        const css = readFileSync(join(__dirname, '../styles/waitcast.css'), 'utf8');
+        expect(css).toContain('.wc:not(.is-on) *, :root[data-gfx="low"] .wc * { animation: none !important; }');
+    });
+
     it('moves while a hand is at the page, and for 25 seconds after; a hand starts it again', () => {
         resetCastForTests(['cat']);
         vi.spyOn(Math, 'random').mockReturnValue(0.99);
@@ -184,6 +231,49 @@ describe('the characters', () => {
             expect(who(), how).toBe('sand');
             off();
         }
+    });
+
+    it('motion that is no longer wanted ends where the character next stands as it rests', () => {
+        resetCastForTests(['cat', 'coin']);
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+        off = attach(slot);
+        wait(2);
+        motion(true);
+        wait(3);
+        expect(moves()).toBe(true);
+        wait(1.1);
+        expect(moves()).toBe(false);
+        hand();
+        wait(200);
+        expect(who()).toBe('cat');
+        expect(moves()).toBe(false);
+    });
+
+    it('it comes to rest at its own resting moment, and at no other', () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+        for (const name of NAMES) {
+            resetCastForTests([name]);
+            off = attach(slot);
+            // The loop began now: 25 seconds with no hand end inside the fifth.
+            const at = 24 + (REST[name] ?? 6000) / 1000;
+            wait(at - 0.1);
+            expect(moves(), name).toBe(true);
+            wait(0.2);
+            expect(moves(), name).toBe(false);
+            off();
+        }
+    });
+
+    it('on a page nobody sees, the one that is there stays; seen again, another comes', () => {
+        resetCastForTests(['cat', 'coin', 'chain']);
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+        const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+        off = attach(slot);
+        wait(500);
+        expect(who()).toBe('cat');
+        hidden.mockReturnValue(false);
+        wait(41);
+        expect(who()).toBe('coin');
     });
 
     it('a new screen takes over the one that is there; what is let go of late takes nothing from it', () => {

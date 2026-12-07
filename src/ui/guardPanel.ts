@@ -427,9 +427,9 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
                 const kk = whole(g.k, 1, DRIP_K_MAX);
                 if (kk === null) return { why: t('guard.need.k', { max: DRIP_K_MAX }), field: k.input };
                 const ee = everyMin();
-                // Never more to a round than there are gifts: the giver is read back what will happen. (What was typed
-                // stays in the field, and is what is kept for next time: more gifts may be added.)
-                rule = { kind: 'drip', t: at0, k: Math.min(kk, gifts), everySec: ee * 60 };
+                // One round for all of them is a set time, and is read back and kept as one. (What was chosen stays in the
+                // fields, and is what is kept for next time: more gifts may be added.)
+                rule = kk >= gifts ? { kind: 'at', t: at0 } : { kind: 'drip', t: at0, k: kk, everySec: ee * 60 };
                 // The last round opens this long after the first: it too must come before the server forgets the link.
                 const last = at0 + (Math.ceil(gifts / kk) - 1) * ee * 60;
                 if (last >= forgetAtOf(Date.now()) - 86400) return { why: t('guard.need.drip.end', { days: GUARD_KEEP_DAYS - 1 }), field: every.select };

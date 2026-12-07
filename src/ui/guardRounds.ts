@@ -111,19 +111,19 @@ const STEP_PX = 50;
 const GAP_PX = 6;
 
 const dayOf = (sec: number): string => new Date(sec * 1000).toDateString();
-/** Day and month in figures, as short as the language has them. */
+/** Day and month in figures, as short as the language has them: with no room between and no dot after them (Korean has both), so that the days of rounds that stand close do not run into one another. */
 function fmtDayShort(sec: number): string {
     try {
-        return new Intl.DateTimeFormat(localeOf(getLang()), { day: 'numeric', month: 'numeric' }).format(new Date(sec * 1000));
+        return new Intl.DateTimeFormat(localeOf(getLang()), { day: 'numeric', month: 'numeric' }).format(new Date(sec * 1000)).replace(/\s+|\.$/g, '');
     } catch {
         return '';
     }
 }
 
-/** What the line asks for at each repaint; null: no line now. `say`: the sentence; `more`: what stands after it, quieter. */
+/** What the line asks for at each repaint; null: no line now. `say`: the sentence; `more`: what stands after it, quieter ('': nothing). */
 export interface RoundsNow extends Omit<RoundsIn, 'fits'> {
     readonly say: (v: RoundsView) => string;
-    readonly more: string;
+    readonly more: (v: RoundsView) => string;
 }
 
 export interface RoundsLine {
@@ -157,14 +157,14 @@ export function roundsLine(read: () => RoundsNow | null): RoundsLine {
         };
         // A time on another day than the one before it says its day too; the first is held against today.
         let day = dayOf(Date.now() / 1000);
-        let days = false;
+        let days = 0;
         for (const s of v.stations) {
             const last = s.j === v.total - 1;
             at(h('span', { class: `rounds-st rounds-st--${s.s}` }, s.s === 'done' ? svg('svg', { viewBox: '0 0 10 10', width: 10, height: 10 }, svg('path', { d: 'M2 5.2 4.2 7.6 8 2.8', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round' })) : null), s.x);
             if (s.s === 'start') continue;
             const other = dayOf(s.t) !== day;
             day = dayOf(s.t);
-            days ||= other;
+            if (other) days += 1;
             at(h('span', { class: `rounds-lb${s.s === 'mark' ? ' rounds-lb--mark' : ''}${last ? ' rounds-lb--last' : ''}` }, fmtClock(s.t), other ? h('span', { class: 'rounds-day' }, fmtDayShort(s.t)) : null), s.x);
         }
         let more: HTMLElement | null = null;
@@ -173,7 +173,9 @@ export function roundsLine(read: () => RoundsNow | null): RoundsLine {
             more = at(h('span', { class: 'rounds-lb' }, t('gd.rounds.more', { n: v.gap.n })), v.gap.x);
         }
         line.replaceChildren(fill, ...nodes);
-        el.classList.toggle('rounds--days', days);
+        // The one day is that of the round the sentence names, which says it: it is not said twice.
+        if (days === 1) line.querySelector('.rounds-lb--mark .rounds-day')?.remove();
+        el.classList.toggle('rounds--days', line.querySelector('.rounds-day') !== null);
         line.classList.toggle('rounds-line--gap', v.gap !== null);
         if (more === null || width === 0) return;
         const r = more.getBoundingClientRect();
@@ -202,7 +204,7 @@ export function roundsLine(read: () => RoundsNow | null): RoundsLine {
         const next = `${Math.round(to * 10) / 10}%`;
         if (next !== filled) fill.style.setProperty('width', (filled = next));
         set(strong, o.say(v));
-        set(quiet, o.more);
+        set(quiet, o.more(v));
     }
 
     // Told of every change of the line's width, and once at the start, before anything is painted.
