@@ -249,6 +249,8 @@ export const id: Record<keyof typeof vi, string> = {
     'pkg.loading': "Membaca hadiah dari jaringan…",
     'pkg.look': "Lihat bungkus lebih besar",
     'pkg.look.back': "Tampilkan lagi rinciannya",
+    'wrap.larger': "Perbesar bungkus",
+    'wrap.smaller': "Perkecil bungkus",
     'pkg.neterr': "Tidak bisa terhubung ke jaringan",
     'pkg.empty': "Belum ada apa-apa di dalam paket ini.",
     'pkg.empty.next': "Menunggu pengirim mengisinya.",

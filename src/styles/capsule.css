@@ -971,13 +971,14 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 /* The sum the wallet will be asked for when a wrapper has a price: read before the buttons. */
 .fund-total { margin: 10px 0 12px; padding: 10px 12px; border-radius: 12px; color: var(--ink); font-weight: 600; background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-strong); }
 
-/* ---------- Wide, with a mouse: the gift stands large and is looked over by moving the pointer ---------- */
-/* The art takes the whole column, so it is taller than the window; the pointer's height while it is over the art
+/* ---------- Wide, with a mouse: the gift made large is looked over by moving the pointer ---------- */
+/* `data-wrap="large"` is the person's own choice, by the button on the wrapper (wrapSize.ts); the small size is below.
+   Large, the art takes the whole column, so it is taller than the window; the pointer's height while it is over the art
    (`--py` from light.ts) slides it, top of the window = top of the art, bottom = bottom, with nothing out of reach.
    A pointer at work in the capsule beside it moves nothing: the art rests where it was left. The slide is unhurried.
    Without a mouse, or where motion is not wanted, the gift keeps the size that shows it whole. */
 @media (min-width: 960px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-    .layout-plate > .plate {
+    :root[data-wrap="large"] .layout-plate > .plate {
         --art-w: 100%;
         --pan: clamp(0, (var(--py, 0.4) - 0.1) / 0.8, 1);
         /* The column's row grows with the art, so the art starts at the top of the window: it is slid up from there. */
@@ -986,10 +987,61 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
         transition: transform 520ms cubic-bezier(0.22, 0.61, 0.36, 1);
         will-change: transform;
     }
-    .layout-plate > .plate .plate-frame {
+    :root[data-wrap="large"] .layout-plate > .plate .plate-frame {
         -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 4%, #000 95%, transparent 100%), linear-gradient(to right, transparent 0, #000 6%, #000 94%, transparent 100%);
         mask-image: linear-gradient(to bottom, transparent 0, #000 4%, #000 95%, transparent 100%), linear-gradient(to right, transparent 0, #000 6%, #000 94%, transparent 100%);
     }
+}
+
+/* ---------- Wide, with a mouse: the gift small (the default), and the button that makes it large ---------- */
+/* Small: the art whole at the window's height, the panel as wide as the rest allows (440 to 640 px, the words as they
+   were), and the two of them centred as a pair. Every screen but the home page, whose doors use the same widths. The
+   create step is always so: its wrapper is whole already, and what stands beside it is a form. */
+.wrap-btn { display: none; }
+@media (min-width: 960px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    :is(:root:not([data-wrap="large"]) [data-screen]:not([data-screen="home"]), [data-screen="create"]) {
+        /* Never so wide that the narrowest panel would stand over it. */
+        --art: min(calc(100svh * var(--ar)), calc(100vw - 440px - 104px));
+        --cap-w: clamp(440px, calc(100vw - var(--art) - 104px), 640px);
+        --cap-right: max(28px, calc((100vw - var(--art) - var(--cap-w) - 48px) / 2));
+    }
+    :is(:root:not([data-wrap="large"]) [data-screen]:not([data-screen="home"]), [data-screen="create"]) .layout-plate { inset: 0 auto 0 var(--cap-right); width: var(--art); }
+    :is(:root:not([data-wrap="large"]) [data-screen]:not([data-screen="home"]), [data-screen="create"]) .layout-plate > .plate { --art-w: 100%; transition: none; }
+    :is(:root:not([data-wrap="large"]) [data-screen]:not([data-screen="home"]), [data-screen="create"]) .layout-plate > .plate .plate-frame {
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 7%, #000 93%, transparent 100%), linear-gradient(to right, transparent 0, #000 7%, #000 93%, transparent 100%);
+        mask-image: linear-gradient(to bottom, transparent 0, #000 7%, #000 93%, transparent 100%), linear-gradient(to right, transparent 0, #000 7%, #000 93%, transparent 100%);
+    }
+    :is(:root:not([data-wrap="large"]) [data-screen]:not([data-screen="home"]), [data-screen="create"]) .topbar { right: calc(var(--cap-w) + var(--cap-right) + 48px); }
+    :is(:root:not([data-wrap="large"]) [data-screen]:not([data-screen="home"]), [data-screen="create"]) .banner-wrap { right: calc(var(--cap-w) + var(--cap-right) + 68px); }
+
+    /* The button: a dark disc at the art's lower right corner, in both sizes. Not where the two sizes are nearly the same
+       (`data-wrap-same`), nor where no wrapper stands on the stage by itself. `--art` is known in the small size only. */
+    :root:not([data-wrap-same]) .shell:has(.layout-plate > .plate):not(:has(.layout--invalid)) > .wrap-btn { display: grid; }
+    .wrap-btn {
+        position: fixed; z-index: 5; right: calc(var(--cap-w) + var(--cap-right) * 2 + 48px);
+        bottom: calc(32px + max(0px, (100svh - var(--art, calc(100vw - var(--cap-w) - var(--cap-right) * 2)) / var(--ar)) / 2));
+        width: 48px; height: 48px; padding: 0; border: 0; border-radius: 999px; cursor: pointer; place-items: center;
+        color: #f4f1ea; background: rgba(8, 9, 12, 0.76); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.3), 0 8px 20px -8px #000;
+        transition: background-color 160ms linear, box-shadow 160ms linear;
+    }
+    :is(:root:not([data-wrap="large"]) [data-screen]:not([data-screen="home"]), [data-screen="create"]) .wrap-btn { right: calc(var(--cap-w) + var(--cap-right) + 96px); }
+    .wrap-btn:hover { background: rgba(8, 9, 12, 0.9); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.6), 0 8px 20px -8px #000; }
+    /* A ring that is seen on a dark wrapper and on a white one. */
+    .wrap-btn:focus-visible { outline: 2px solid #f4f1ea; outline-offset: 2px; box-shadow: 0 0 0 6px rgba(8, 9, 12, 0.76); }
+    /* A press just beside the disc is meant for it: under it the whole picture may be the press that opens the gift. */
+    .wrap-btn::after { content: ""; position: absolute; inset: -12px; border-radius: inherit; }
+    :root[data-wrap-held] .tap { pointer-events: none; }
+    .wrap-btn svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    :root:not([data-wrap="large"]) .wrap-btn .wrap-in, :root[data-wrap="large"] .wrap-btn .wrap-out { display: none; }
+    /* The wrapper's name is in view now: a dark pill of its own, as on a phone, since some wrappers are light to their foot.
+       It shares the button's band, and ends before it. */
+    :is(:root:not([data-wrap="large"]) [data-screen]:not([data-screen="home"]), [data-screen="create"]) .plate-caption { padding: 4px 9px; margin-left: -9px; background: rgba(6, 6, 7, 0.6); text-shadow: none; }
+    .layout-plate > .plate > .plate-caption { max-width: calc(94% - 110px); }
+
+    /* The change of size, and only then (a window being resized must not lag): the art is carried by wrapSize.ts, the
+       rest goes along in the same time. With light graphics nothing moves. */
+    :root[data-wrap-moving="start"] .layout-plate > .plate.plate { transition: none; }
+    :root[data-wrap-moving]:not([data-gfx="low"]) :is(.capsule.layout-body, .topbar, .banner-wrap, .wrap-btn) { transition: right 600ms, width 600ms, bottom 600ms, height 600ms; transition-timing-function: cubic-bezier(0.45, 0, 0.2, 1); }
 }
 
 /* ---------- A fold: a block behind one quiet line, opened by a press ---------- */
@@ -1045,7 +1097,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 :root[data-material="plate"] .btn-secondary:disabled { opacity: 0.45; }
 /* The desktop pan: an art shorter than the window stands in its middle; a taller one starts at the top and slides. */
 @media (min-width: 960px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-    .layout-plate > .plate { margin-top: max(0px, calc((100svh - 100% / var(--ar, 0.8)) / 2)); }
+    :root[data-wrap="large"] .layout-plate > .plate { margin-top: max(0px, calc((100svh - 100% / var(--ar, 0.8)) / 2)); }
 }
 /* Cases with a price line and cases without stand on the same top line. */
 .cases .picks { align-items: flex-start; }

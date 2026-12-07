@@ -10,6 +10,7 @@ const move = (on: Element, x: number, y: number): void => {
 afterEach(() => {
     document.body.replaceChildren();
     document.documentElement.removeAttribute('style');
+    document.documentElement.removeAttribute('data-wrap');
 });
 
 describe('where the hand is', () => {
@@ -25,6 +26,7 @@ describe('where the hand is', () => {
         Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
         Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
         const root = document.documentElement;
+        root.dataset.wrap = 'large';
         startLight();
 
         // At work in the capsule: the light follows, the picture's slide has not been set at all.
@@ -47,6 +49,13 @@ describe('where the hand is', () => {
         // Over the picture again, at its foot: the whole of it is still within reach.
         move(inside, 200, 800);
         await frame();
+        expect(root.style.getPropertyValue('--py')).toBe('1.000');
+
+        // A small picture is seen whole: nothing slides, and nothing is written.
+        delete root.dataset.wrap;
+        move(inside, 200, 400);
+        await frame();
+        expect(root.style.getPropertyValue('--ly')).toBe('0.500');
         expect(root.style.getPropertyValue('--py')).toBe('1.000');
     });
 

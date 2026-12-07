@@ -249,6 +249,8 @@ export const ru: Record<keyof typeof vi, string> = {
     'pkg.loading': "Читаем подарок из сети…",
     'pkg.look': "Показать обёртку крупнее",
     'pkg.look.back': "Снова показать сведения",
+    'wrap.larger': "Увеличить обёртку",
+    'wrap.smaller': "Уменьшить обёртку",
     'pkg.neterr': "Не удалось связаться с сетью",
     'pkg.empty': "В этом пакете пока ничего нет.",
     'pkg.empty.next': "Ждём, когда отправитель его пополнит.",

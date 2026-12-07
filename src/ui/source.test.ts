@@ -87,6 +87,16 @@ describe('source hygiene', () => {
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|address|sats|wrapper|wish/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
     });
 
+    it('the file that keeps the size of the wrapper on a wide screen writes one named key, with one fixed word', () => {
+        const f = sources.find(x => x.endsWith('ui/wrapSize.ts'))!;
+        const s = readFileSync(f, 'utf8');
+        expect(s).toContain("const WRAP_KEY = 'gift.wrap';");
+        expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(WRAP_KEY'))).toBe(true);
+        expect(s.match(/localStorage\.setItem\(/g)?.length).toBe(1);
+        expect(s).toContain("localStorage.setItem(WRAP_KEY, 'large');");
+        expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|address|sats|wish/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
+    });
+
     it('the file that keeps a guarded link\'s choices writes one named key, from its own reading, and never a password or a time', () => {
         const f = sources.find(x => x.endsWith('ui/guardPrefs.ts'))!;
         const s = readFileSync(f, 'utf8');
@@ -117,11 +127,11 @@ describe('source hygiene', () => {
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|password\b|address|sats|wish|lid\b|pkh|Date\b/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
     });
 
-    it('no source file writes to storage except the language, the kept gifts, the favourites, the saved looks, the take-home address, the giver\'s fee choice and the choice of light graphics, and none uses style attributes', () => {
+    it('no source file writes to storage except the language, the kept gifts, the favourites, the saved looks, the take-home address, the giver\'s fee choice, the choice of light graphics and the wrapper\'s size, and none uses style attributes', () => {
         for (const f of sources) {
             const s = readFileSync(f, 'utf8');
             expect(/sessionStorage|indexedDB|document\.cookie/.test(s), f).toBe(false);
-            if (!f.endsWith('i18n/index.ts') && !f.endsWith('ui/kept.ts') && !f.endsWith('ui/fav.ts') && !f.endsWith('ui/looks.ts') && !f.endsWith('ui/dest.ts') && !f.endsWith('ui/prefs.ts') && !f.endsWith('ui/calm.ts') && !f.endsWith('ui/guardPrefs.ts') && !f.endsWith('ui/guardSeat.ts')) expect(/localStorage/.test(s), f).toBe(false);
+            if (!f.endsWith('i18n/index.ts') && !f.endsWith('ui/kept.ts') && !f.endsWith('ui/fav.ts') && !f.endsWith('ui/looks.ts') && !f.endsWith('ui/dest.ts') && !f.endsWith('ui/prefs.ts') && !f.endsWith('ui/calm.ts') && !f.endsWith('ui/guardPrefs.ts') && !f.endsWith('ui/guardSeat.ts') && !f.endsWith('ui/wrapSize.ts')) expect(/localStorage/.test(s), f).toBe(false);
             expect(/cssText|\bstyle:\s*['"`]|setAttribute\(\s*['"]style/.test(s), f).toBe(false);
             expect(/console\./.test(s), f).toBe(false);
         }

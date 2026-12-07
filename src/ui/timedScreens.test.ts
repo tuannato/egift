@@ -35,7 +35,7 @@ const TIMED_FRAG = '#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA';
 /** Three days, four hours and twelve minutes before the gift is said to open. */
 const NOW = X - (3 * 86400 + 4 * 3600 + 12 * 60);
 const clockAt = (tip: number): number[] => Array.from({ length: 11 }, (_, i) => tip - (10 - i) * 600);
-const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx'];
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx', 'gift.wrap'];
 
 let app: Booted | null = null;
 let stop: (() => void) | null = null;

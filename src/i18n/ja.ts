@@ -249,6 +249,8 @@ export const ja: Record<keyof typeof vi, string> = {
     'pkg.loading': "ネットワークからギフトを読み取っています…",
     'pkg.look': "ラッピングを大きく見る",
     'pkg.look.back': "詳細をもう一度表示",
+    'wrap.larger': "ラッピングを大きくする",
+    'wrap.smaller': "ラッピングを小さくする",
     'pkg.neterr': "ネットワークに接続できませんでした",
     'pkg.empty': "このパッケージにはまだ何も入っていません。",
     'pkg.empty.next': "贈り主の入金を待っています。",

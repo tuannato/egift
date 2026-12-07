@@ -249,6 +249,8 @@ export const en: Record<keyof typeof vi, string> = {
     'pkg.loading': 'Reading the gift from the network…',
     'pkg.look': "See the wrapper larger",
     'pkg.look.back': "Show the details again",
+    'wrap.larger': "Make the wrapper larger",
+    'wrap.smaller': "Make the wrapper smaller",
     'pkg.neterr': 'Could not reach the network',
     'pkg.empty': 'There is nothing in this package yet.',
     'pkg.empty.next': 'Waiting for the sender to fund it.',

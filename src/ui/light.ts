@@ -6,9 +6,11 @@
  *
  * A third number, `--py`, is the pointer's height while it is over the wrapper's
  * picture (`.plate`), and stays where it was once the pointer leaves it. The
- * wide layout slides the picture by it: a hand at work in the capsule beside
- * the picture (an address, a button) no longer drags the picture about, and
- * the whole of it is still looked over by moving the pointer across it.
+ * wide layout slides the picture by it when the picture stands large
+ * (wrapSize.ts): a hand at work in the capsule beside the picture (an address, a
+ * button) no longer drags the picture about, and the whole of it is still looked
+ * over by moving the pointer across it. A small picture is seen whole and slides
+ * nowhere, so the number is not written: each writing styles the whole page again.
  */
 import { lowGraphics } from './calm';
 
@@ -63,9 +65,9 @@ export function startLight(): void {
         e => {
             const w = window.innerWidth || 1;
             const hgt = window.innerHeight || 1;
-            // Over the picture: its slide follows. Anywhere else the picture rests where it was left.
+            // Over a picture that stands large: its slide follows. Anywhere else the picture rests where it was left.
             const at = e.target;
-            if (typeof Element !== 'undefined' && at instanceof Element && at.closest('.plate') !== null) py = clamp01(e.clientY / hgt);
+            if (root.dataset.wrap === 'large' && typeof Element !== 'undefined' && at instanceof Element && at.closest('.plate') !== null) py = clamp01(e.clientY / hgt);
             set(e.clientX / w, e.clientY / hgt);
         },
         { passive: true },

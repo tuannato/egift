@@ -247,6 +247,8 @@ export const vi = {
     'pkg.loading': 'Đang đọc gói quà trên mạng lưới…',
     'pkg.look': "Xem vỏ lớn hơn",
     'pkg.look.back': "Hiện lại thông tin",
+    'wrap.larger': "Phóng to vỏ quà",
+    'wrap.smaller': "Thu nhỏ vỏ quà",
     'pkg.neterr': 'Chưa kết nối được mạng',
     'pkg.empty': 'Gói này chưa có gì.',
     'pkg.empty.next': 'Đang chờ người gửi nạp quà vào.',

@@ -22,6 +22,7 @@ import { graphicsAnswered, keepFullGraphics, lowGraphics, onLowGraphicsChange, r
 import { onSlowPace, paceSettle } from './pace';
 import { applyTheme } from './theme';
 import { svg } from './dom';
+import { startWrapSize } from './wrapSize';
 import type { PackageLink } from '../core';
 
 /** `newer`: a gift link that carries something only a later page knows (`readFragment`). */
@@ -411,6 +412,8 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
         return btn;
     }
 
+    const wrapSize = startWrapSize();
+
     let first = true;
     function render(): void {
         // A screen change cross-fades where the browser can, never with reduced motion and never on the first paint.
@@ -443,6 +446,7 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
         // The styles rest the page's own endless motion under this word.
         if (lowGraphics()) document.documentElement.setAttribute('data-gfx', 'low');
         else document.documentElement.removeAttribute('data-gfx');
+        wrapSize.apply();
         dispose();
         dispose = () => {};
         destroyCapsules();
@@ -463,6 +467,7 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
                     brand(),
                     h('div', { class: 'topbar-tools' }, soundToggle(), settings()),
                 ),
+                wrapSize.button(),
                 banner ? h('div', { class: 'banner-wrap' }, banner) : null,
                 main,
                 h(
@@ -570,6 +575,7 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
         offLang();
         offGfx();
         document.documentElement.removeAttribute('data-gfx');
+        wrapSize.stop();
         offBusy();
         offSlow();
         document.removeEventListener('scroll', settle, { capture: true });

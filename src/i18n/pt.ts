@@ -249,6 +249,8 @@ export const pt: Record<keyof typeof vi, string> = {
     'pkg.loading': "Lendo o presente na rede…",
     'pkg.look': "Ver o embrulho maior",
     'pkg.look.back': "Mostrar os detalhes de novo",
+    'wrap.larger': "Aumentar o embrulho",
+    'wrap.smaller': "Diminuir o embrulho",
     'pkg.neterr': "Não foi possível conectar à rede",
     'pkg.empty': "Ainda não há nada neste pacote.",
     'pkg.empty.next': "Esperando o depósito de quem enviou.",

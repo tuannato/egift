@@ -249,6 +249,8 @@ export const th: Record<keyof typeof vi, string> = {
     'pkg.loading': "กำลังอ่านของขวัญจากเครือข่าย…",
     'pkg.look': "ดูลายห่อให้ใหญ่ขึ้น",
     'pkg.look.back': "แสดงรายละเอียดอีกครั้ง",
+    'wrap.larger': "ขยายลายห่อ",
+    'wrap.smaller': "ย่อลายห่อ",
     'pkg.neterr': "เชื่อมต่อเครือข่ายไม่ได้",
     'pkg.empty': "ยังไม่มีอะไรในแพ็กเกจนี้",
     'pkg.empty.next': "กำลังรอผู้ส่งเติมเงิน",
