@@ -427,7 +427,9 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
                 const kk = whole(g.k, 1, DRIP_K_MAX);
                 if (kk === null) return { why: t('guard.need.k', { max: DRIP_K_MAX }), field: k.input };
                 const ee = everyMin();
-                rule = { kind: 'drip', t: at0, k: kk, everySec: ee * 60 };
+                // Never more to a round than there are gifts: the giver is read back what will happen. (What was typed
+                // stays in the field, and is what is kept for next time: more gifts may be added.)
+                rule = { kind: 'drip', t: at0, k: Math.min(kk, gifts), everySec: ee * 60 };
                 // The last round opens this long after the first: it too must come before the server forgets the link.
                 const last = at0 + (Math.ceil(gifts / kk) - 1) * ee * 60;
                 if (last >= forgetAtOf(Date.now()) - 86400) return { why: t('guard.need.drip.end', { days: GUARD_KEEP_DAYS - 1 }), field: every.select };
@@ -453,8 +455,9 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     function atSays(at0: number): string {
         if (g.when !== 'drip') return fmtWhen(at0);
         const kk = whole(g.k, 1, DRIP_K_MAX);
-        const rounds = kk === null ? 1 : Math.ceil(gifts / kk);
-        if (kk === null || rounds < 2) return fmtWhen(at0);
+        if (kk === null) return fmtWhen(at0);
+        const rounds = Math.ceil(gifts / kk);
+        if (rounds < 2) return t('guard.drip.sum.one', { n: gifts, time: fmtWhen(at0) });
         return t('guard.drip.sum', { n: gifts, k: kk, rounds, time: fmtWhen(at0 + (rounds - 1) * everyMin() * 60) });
     }
 

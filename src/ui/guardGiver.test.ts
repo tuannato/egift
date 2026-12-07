@@ -286,7 +286,7 @@ describe('several people: a link each, one link, or one guarded link', () => {
         expect(createBtn().disabled).toBe(false);
         // Shown as typed: said aloud to a room, a slip would lock every gift.
         expect(box('f-guard-pw').type).toBe('text');
-        for (const bad of ['0', '11', '']) {
+        for (const bad of ['0', '101', '']) {
             pick('f-guard-when', 'drip');
             type(box('f-guard-k'), bad);
             expect(createBtn().disabled, bad).toBe(true);
@@ -453,6 +453,12 @@ describe('the panel of a guarded link', () => {
         type(box('f-guard-at'), whenValue(at));
         // Twenty gifts, three a round: seven rounds, the last an hour after the first.
         expect($('#f-guard-at-msg').textContent).toContain(t('guard.drip.sum', { n: 20, k: 3, rounds: 7, time: '' }).split(':')[0]!);
+        // As many to a round as there are gifts, or more: one round, said so.
+        for (const k of ['20', '100']) {
+            type(box('f-guard-k'), k);
+            expect($('#f-guard-at-msg').textContent, k).toContain(t('guard.drip.sum.one', { n: 20, time: fmtWhen(at) }));
+        }
+        type(box('f-guard-k'), '3');
         // Every length shorter than the gap is offered; with a gap of one minute, only 10 and 30 seconds.
         pick('f-guard-every', '1');
         const open = (): string[] => [...menu('f-guard-window').options].filter(o => !o.disabled).map(o => o.value);
@@ -525,7 +531,7 @@ describe('the panel of a guarded link', () => {
         // Kept wrong, or by a later page with a field this one does not know: each field stands or falls alone.
         for (const [bad, want] of [
             ['not json', { when: 'now', window: '0', perNet: '3', k: '3' }],
-            [JSON.stringify({ when: 'soon', window: 45, perNet: 0, k: 99, every: 7, pwOn: 'yes', shown: 'all' }), { when: 'now', window: '0', perNet: '3', k: '3' }],
+            [JSON.stringify({ when: 'soon', window: 45, perNet: 0, k: 101, every: 7, pwOn: 'yes', shown: 'all' }), { when: 'now', window: '0', perNet: '3', k: '3' }],
             [JSON.stringify({ when: 'at', perNet: 12, shown: 'all' }), { when: 'at', window: '0', perNet: '12', k: '3' }],
             [JSON.stringify([1, 2]), { when: 'now', window: '0', perNet: '3', k: '3' }],
         ] as const) {
@@ -592,7 +598,8 @@ describe('Create with the guard', () => {
         expect(sent.map(b => b.rule)).toEqual([
             { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false },
             { v: 1, when: { kind: 'at', t: at }, windowSec: 30, perNet: 1, password: false },
-            { v: 1, when: { kind: 'drip', t: at, k: 4, everySec: 7200 }, windowSec: 10, perNet: 7, password: true },
+            // Four to a round, of three gifts: three.
+            { v: 1, when: { kind: 'drip', t: at, k: 3, everySec: 7200 }, windowSec: 10, perNet: 7, password: true },
         ]);
         expect(sent.every(b => b.gifts.length === 3)).toBe(true);
         // A fresh secret each press: another link id, another body. Nothing was kept, nothing can be funded.

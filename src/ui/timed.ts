@@ -11,6 +11,7 @@ import type { Chain, ChainTime } from '../core';
 import { getLang, localeOf, t } from '../i18n';
 import { h } from './dom';
 import { USUAL_FROM_SECONDS, USUAL_TO_SECONDS, aroundOf, fmtClock, fmtWhen } from './timedText';
+import { waitRoom } from './waitRoom';
 
 export * from './timedText';
 
@@ -165,6 +166,7 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
     // A lock further off than this page ever makes one (92 days at the most): said, and nothing is held back for it.
     const far = h('p', { class: 'warning timed-far', hidden: true }, t('pkg.timed.far', { time: fmtWhen(aroundOf(opensAt)) }));
     const el = h('div', { class: 'stack timed' }, label, figure, need, slow, certain, around, blocks, far, unread, safety);
+    const room = waitRoom(el, label, figure);
 
     let ct: ChainTime | null = lastClock;
     let now: Now | null = null;
@@ -222,6 +224,7 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
         // The figure fills the width whatever its length, as the amount does.
         figure.style.setProperty('--chars', String(Math.max(8, [...(figure.textContent ?? '')].length)));
         figure.classList.toggle('timed-count--soon', left !== null && left <= 0);
+        room.changed();
         tell();
     }
 
@@ -299,6 +302,7 @@ export function timedWatch(chain: Chain, opensAt: number): TimedWatch {
     function stop(): void {
         stopped = true;
         clearInterval(beat);
+        room.stop();
         off();
         document.removeEventListener('visibilitychange', back);
         window.removeEventListener('online', back);

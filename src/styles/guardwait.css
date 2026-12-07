@@ -1,0 +1,34 @@
+/*
+ * The screens of a guarded link that wait for a moment: fetched with the link's own piece (`ui/guardReceiver.ts`).
+ */
+
+/* The title, the count, the time and what may come next are read together, with the warning in view under them. */
+.below.below--wait { gap: 16px; }
+.below--wait > .many-head > .sbar { margin: 0; }
+/* The count stands under the title. The list's button alone would be read as the title's: it goes under the words. */
+.below--wait > .guard-count--alone { order: 1; }
+.below--wait > .guard-count--alone ~ :is(.scam, .note) { order: 2; }
+
+/* ---------- The rounds: a line with a station for each ---------- */
+.rounds-box { padding: 10px 8px 28px; }
+.rounds--days .rounds-box { padding-bottom: 42px; }
+.rounds-line { position: relative; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.rounds-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); }
+.rounds-st { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; box-sizing: border-box; background: var(--th-surface); border: 2.5px solid var(--dim); display: grid; place-items: center; }
+.rounds-st--done { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.rounds-st--mark { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+.rounds-st--start { width: 8px; height: 8px; margin: -4px 0 0 -4px; background: var(--accent); border: 0; }
+.rounds-lb { position: absolute; top: 17px; transform: translateX(-50%); font: 500 12px / 1.2 var(--mono); color: var(--dim); white-space: nowrap; text-align: center; font-variant-numeric: tabular-nums; }
+.rounds-lb--mark { color: var(--ink); font-weight: 700; }
+.rounds-lb--last { transform: translateX(calc(-100% + 8px)); text-align: right; }
+.rounds-day { display: block; font-size: 11px; font-weight: 500; }
+/* Rounds that are not drawn: the line is broken there. */
+.rounds-line--gap { background: linear-gradient(to right, var(--line-strong) 70%, transparent 70% 86%, var(--line-strong) 86%); }
+.rounds-gap { position: absolute; top: 50%; transform: translate(-50%, -50%); color: var(--dim); font: 700 15px / 1 var(--mono); letter-spacing: -2px; white-space: nowrap; }
+.rounds-say { margin: 6px 0 0; overflow: hidden; font-size: 14px; line-height: 1.45; color: var(--dim); }
+/* Its two parts on one line with a dot between them, or one under the other: the dot of a part that starts a line falls
+   outside the sentence's edge and is not seen. */
+.rounds-parts { display: flex; flex-wrap: wrap; margin-left: -14px; }
+.rounds-parts > * { position: relative; padding-left: 14px; }
+.rounds-parts > .strong { color: var(--ink); }
+.rounds-more:not(:empty)::before { content: "·"; content: "·" / ""; position: absolute; left: 5px; }

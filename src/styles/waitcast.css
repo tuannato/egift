@@ -1,0 +1,113 @@
+/*
+ * The characters beside a countdown (`ui/waitCast.ts`): how each stands at rest, and its loop of six seconds.
+ *
+ * The rule of this file: what a part looks like with no loop running is how it looks at the moment of the loop the
+ * character rests at (its start; for the miner 17.5%, the hourglass 36%, the gift that peeks 60%). Without that a character with
+ * no motion would show both its shut and its open eyes, and one that comes to rest would jump.
+ */
+.wc { display: block; width: 100%; height: 100%; overflow: visible; transition: opacity 320ms linear; }
+.wc.is-out { opacity: 0; }
+/* Moving, it has a layer of its own: what moves in it does not paint the panel again. */
+.wc.is-on { will-change: transform; }
+.wc * { transform-box: view-box; }
+.wc:not(.is-on) *, :root[data-gfx="low"] .wc * { animation: none !important; }
+:root[data-gfx="low"] .wc { transition: none; will-change: auto; }
+/* Where in the loop it starts (`--wc-at`, never later than now). */
+.wc.is-on * { animation-delay: var(--wc-at, 0s); }
+.wc.is-on .wc-late { animation-delay: calc(var(--wc-at, 0s) + 0.12s); }
+.wc.is-on .wc-guard-z2 { animation-delay: calc(var(--wc-at, 0s) + 0.7s); }
+.wc.is-on .wc-guard-z3 { animation-delay: calc(var(--wc-at, 0s) + 1.4s); }
+.wc.is-on .wc-guard-leg2 { animation-delay: calc(var(--wc-at, 0s) - 1.5s); }
+@keyframes wc-blink { 0%, 44%, 47%, 69%, 72%, 100% { transform: none; } 45.5%, 70.5% { transform: scaleY(0.12); } }
+
+/* ---------- The sign of eCash, with its watch ---------- */
+.wc-coin-all { transform-origin: 100px 82px; animation: wc-coin-all 6s ease-in-out infinite; }
+@keyframes wc-coin-all { 0%, 20% { transform: none; } 25%, 58% { transform: rotate(5deg); } 64%, 74% { transform: none; } 78% { transform: scale(1.06, 0.92); } 82% { transform: translateY(-4px) scale(0.97, 1.04); } 86% { transform: scale(1.05, 0.94); } 90%, 100% { transform: none; } }
+.wc-coin-arm { transform-origin: 128px 52px; transform: rotate(62deg); animation: wc-coin-arm 6s ease-in-out infinite; }
+@keyframes wc-coin-arm { 0%, 20% { transform: rotate(62deg); } 27%, 58% { transform: rotate(-6deg); } 66%, 100% { transform: rotate(62deg); } }
+.wc-coin-look { transform: translateX(-3px); animation: wc-coin-look 6s ease-in-out infinite; }
+@keyframes wc-coin-look { 0%, 8% { transform: translateX(-3px); } 14%, 19% { transform: none; } 26%, 58% { transform: translate(3.4px, 2.6px); } 66%, 74% { transform: translateY(-3px); } 90%, 100% { transform: translateX(-3px); } }
+.wc-coin-tap { transform-origin: 109px 92px; animation: wc-coin-tap 1s ease-in-out infinite; }
+@keyframes wc-coin-tap { 0%, 55%, 100% { transform: none; } 30% { transform: rotate(-16deg); } 78% { transform: rotate(-16deg); } }
+.wc-coin-eyes { transform-origin: 100px 17px; animation: wc-blink 6s linear infinite; }
+
+/* ---------- The chain ---------- */
+.wc-chain-new { transform-origin: 160px 95px; transform: translateY(-66px); opacity: 0; animation: wc-chain-new 6s infinite; }
+@keyframes wc-chain-new { 0%, 6% { transform: translateY(-66px); opacity: 0; animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5); } 9% { opacity: 1; } 20% { transform: scale(1.2, 0.78); opacity: 1; } 24% { transform: translateY(-8px); opacity: 1; } 28%, 100% { transform: none; opacity: 1; } }
+.wc-chain-hop { animation: wc-chain-hop 6s ease-out infinite; }
+@keyframes wc-chain-hop { 0%, 20% { transform: none; } 24% { transform: translateY(-9px); } 29%, 100% { transform: none; } }
+.wc-chain-link { transform-origin: 131px 80px; transform: scaleX(0); opacity: 0; animation: wc-chain-link 6s ease-out infinite; }
+@keyframes wc-chain-link { 0%, 36% { transform: scaleX(0); opacity: 0; } 42%, 100% { transform: none; opacity: 1; } }
+.wc-chain-slide { animation: wc-chain-slide 6s ease-in-out infinite; }
+@keyframes wc-chain-slide { 0%, 78% { transform: none; } 94%, 100% { transform: translateX(-40px); } }
+.wc-chain-out { animation: wc-chain-out 6s linear infinite; }
+@keyframes wc-chain-out { 0%, 78% { opacity: 1; } 90%, 100% { opacity: 0; } }
+.wc-chain-up { animation: wc-chain-up 6s step-end infinite; }
+@keyframes wc-chain-up { 0% { opacity: 1; } 60% { opacity: 0; } }
+.wc-chain-down { opacity: 0; animation: wc-chain-down 6s step-end infinite; }
+@keyframes wc-chain-down { 0% { opacity: 0; } 60% { opacity: 1; } }
+
+/* ---------- The miner: at rest at 17.5%, after a stroke, his pick clear of his face ---------- */
+.wc-miner-pick { transform-origin: 84px 74px; transform: rotate(0); animation: wc-miner-pick 6s infinite; }
+@keyframes wc-miner-pick { 0% { transform: rotate(-48deg); } 8% { transform: rotate(-56deg); animation-timing-function: ease-in; } 13% { transform: rotate(8deg); } 16%, 18% { transform: rotate(0); } 24% { transform: rotate(-56deg); animation-timing-function: ease-in; } 29% { transform: rotate(8deg); } 32% { transform: rotate(0); } 40% { transform: rotate(-56deg); animation-timing-function: ease-in; } 45% { transform: rotate(8deg); } 48%, 62% { transform: rotate(0); } 72%, 100% { transform: rotate(-48deg); } }
+.wc-miner-sparks { opacity: 0; animation: wc-miner-sparks 6s step-end infinite; }
+@keyframes wc-miner-sparks { 0% { opacity: 0; } 13% { opacity: 1; } 17% { opacity: 0; } 29% { opacity: 1; } 33% { opacity: 0; } 45% { opacity: 1; } 50% { opacity: 0; } }
+.wc-miner-gem { transform-origin: 142px 72px; transform: scale(0); opacity: 0; animation: wc-miner-gem 6s ease-out infinite; }
+@keyframes wc-miner-gem { 0%, 45% { transform: scale(0); opacity: 0; } 47% { opacity: 1; } 55% { transform: translateY(-44px) scale(1.05); opacity: 1; } 62% { transform: translateY(-39px); opacity: 1; } 82% { transform: translateY(-42px); opacity: 1; } 90%, 100% { transform: translateY(-58px) scale(0.7); opacity: 0; } }
+.wc-miner-all { transform-origin: 70px 92px; animation: wc-miner-all 6s ease-in-out infinite; }
+@keyframes wc-miner-all { 0%, 48% { transform: none; } 56% { transform: translateY(-8px); } 62% { transform: none; } 68% { transform: translateY(-5px); } 73%, 100% { transform: none; } }
+
+/* ---------- The hourglass: at rest at 36%, with half its sand run ---------- */
+.wc-sand-turn { transform-origin: 100px 58.5px; animation: wc-sand-turn 6s ease-in-out infinite; }
+@keyframes wc-sand-turn { 0%, 76% { transform: none; } 92%, 100% { transform: rotate(180deg); } }
+.wc-sand-hop { animation: wc-sand-hop 6s ease-in-out infinite; }
+@keyframes wc-sand-hop { 0%, 74% { transform: none; } 84% { transform: translateY(-12px); } 93%, 100% { transform: none; } }
+.wc-sand-up { transform-origin: 100px 59px; transform: scaleY(0.5); animation: wc-sand-up 6s linear infinite; }
+@keyframes wc-sand-up { 0% { transform: none; } 72%, 100% { transform: scaleY(0); } }
+.wc-sand-down { transform-origin: 100px 88px; transform: scaleY(0.5); animation: wc-sand-down 6s linear infinite; }
+@keyframes wc-sand-down { 0% { transform: scaleY(0); } 72%, 100% { transform: scaleY(1); } }
+.wc-sand-run { animation: wc-sand-run 6s step-end infinite; }
+@keyframes wc-sand-run { 0% { opacity: 1; } 72% { opacity: 0; } }
+.wc-sand-look { transform: translateY(3px); animation: wc-sand-look 6s ease-in-out infinite; }
+@keyframes wc-sand-look { 0% { transform: none; } 20%, 60% { transform: translateY(3px); } 70% { transform: translateY(3px); } 78%, 92% { transform: translateY(-3px); } 100% { transform: none; } }
+.wc-sand-eyes { transform-origin: 100px 42px; animation: wc-sand-eyes 6s linear infinite; }
+@keyframes wc-sand-eyes { 0%, 30%, 33%, 62% { transform: none; } 31.5% { transform: scaleY(0.12); } 68%, 74% { transform: scaleY(0.45); } 78%, 90% { transform: scaleY(0.12); } 93%, 100% { transform: none; } }
+
+/* ---------- The cat ---------- */
+.wc-cat-tail { transform-origin: 52px 88px; transform: rotate(-7deg); animation: wc-cat-tail 1.5s ease-in-out infinite alternate; }
+@keyframes wc-cat-tail { from { transform: rotate(-7deg); } to { transform: rotate(9deg); } }
+.wc-cat-paw { transform-origin: 90px 72px; transform: rotate(26deg); animation: wc-cat-paw 6s ease-in-out infinite; }
+@keyframes wc-cat-paw { 0%, 14% { transform: rotate(26deg); } 18% { transform: rotate(-34deg); } 22% { transform: rotate(6deg); } 27% { transform: rotate(-34deg); } 31% { transform: rotate(6deg); } 36% { transform: rotate(-34deg); } 42%, 66% { transform: rotate(26deg); } 72% { transform: rotate(-34deg); } 77%, 100% { transform: rotate(26deg); } }
+.wc-cat-bow { transform-origin: 121px 46px; animation: wc-cat-bow 6s ease-in-out infinite; }
+@keyframes wc-cat-bow { 0%, 18% { transform: none; } 21% { transform: rotate(-30deg); } 25% { transform: rotate(14deg); } 29% { transform: rotate(-30deg); } 34% { transform: rotate(14deg); } 38% { transform: rotate(-30deg); } 44% { transform: rotate(16deg); } 50% { transform: rotate(-9deg); } 56%, 71% { transform: none; } 74% { transform: rotate(-30deg); } 81% { transform: rotate(14deg); } 88%, 100% { transform: none; } }
+.wc-cat-head { transform-origin: 78px 58px; animation: wc-cat-head 6s ease-in-out infinite; }
+@keyframes wc-cat-head { 0%, 10% { transform: none; } 18%, 38% { transform: rotate(7deg); } 48%, 64% { transform: rotate(-5deg); } 72% { transform: rotate(7deg); } 84%, 100% { transform: none; } }
+.wc-cat-eyes { transform-origin: 80px 41px; animation: wc-blink 6s linear infinite; }
+
+/* ---------- The guard who dozes off ---------- */
+.wc-guard-head { transform-origin: 97px 33px; animation: wc-guard-head 6s ease-in-out infinite; }
+@keyframes wc-guard-head { 0%, 8% { transform: none; } 48% { transform: rotate(20deg) translate(3px, 3px); } 60% { transform: rotate(24deg) translate(4px, 4px); } 64% { transform: rotate(-9deg); } 70%, 100% { transform: none; } }
+/* Kept low enough to rise and fade inside the drawing's own field: what is above it is the page's. */
+.wc-guard-z { font: 700 13px var(--display); fill: var(--dim); opacity: 0; animation: wc-guard-z 6s linear infinite; }
+.wc-guard-z2 { font-size: 16px; }
+.wc-guard-z3 { font-size: 20px; }
+@keyframes wc-guard-z { 0%, 14% { opacity: 0; transform: translate(0, 6px); } 24% { opacity: 1; } 52% { opacity: 0.7; transform: translate(10px, -9px); } 60%, 100% { opacity: 0; transform: translate(12px, -12px); } }
+.wc-guard-shut { animation: wc-guard-shut 6s step-end infinite; }
+@keyframes wc-guard-shut { 0% { opacity: 1; } 62% { opacity: 0; } 92% { opacity: 1; } }
+.wc-guard-open { opacity: 0; animation: wc-guard-open 6s step-end infinite; }
+@keyframes wc-guard-open { 0% { opacity: 0; } 62% { opacity: 1; } 92% { opacity: 0; } }
+.wc-guard-leg { transform-origin: 90px 58px; transform: rotate(9deg); animation: wc-guard-leg 3s ease-in-out infinite alternate; }
+.wc-guard-leg2 { transform-origin: 104px 58px; transform: none; }
+@keyframes wc-guard-leg { from { transform: rotate(9deg); } to { transform: rotate(-9deg); } }
+
+/* ---------- The gift that peeks: at rest at 60%, its lid up ---------- */
+.wc-peek-lid { transform-origin: 56px 52px; transform: rotate(-19deg); animation: wc-peek-lid 6s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+@keyframes wc-peek-lid { 0%, 12% { transform: none; } 16% { transform: rotate(-2deg); } 19% { transform: none; } 22% { transform: rotate(-2deg); } 25% { transform: none; } 33%, 66% { transform: rotate(-19deg); } 69%, 100% { transform: none; } }
+.wc-peek-eyes { animation: wc-peek-eyes 6s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+@keyframes wc-peek-eyes { 0%, 28% { transform: translateY(26px); } 38%, 64% { transform: none; } 68%, 100% { transform: translateY(26px); } }
+.wc-peek-look { transform: translateY(-2px); animation: wc-peek-look 6s ease-in-out infinite; }
+@keyframes wc-peek-look { 0%, 40% { transform: translateX(-3.4px); } 46%, 53% { transform: translateX(3.4px); } 58%, 62% { transform: translateX(0) translateY(-2px); } 100% { transform: translateX(-3.4px); } }
+.wc-peek-all { transform-origin: 100px 94px; animation: wc-peek-all 6s ease-in-out infinite; }
+@keyframes wc-peek-all { 0%, 72% { transform: none; } 76% { transform: scale(1.06, 0.9); } 81% { transform: translateY(-13px) scale(0.97, 1.05); } 86% { transform: scale(1.05, 0.93); } 91%, 100% { transform: none; } }
+.wc .wc-peek-blink { transform-box: fill-box; transform-origin: center; animation: wc-peek-blink 6s linear infinite; }
+@keyframes wc-peek-blink { 0%, 48% { transform: none; } 49.5% { transform: scaleY(0.1); } 51%, 100% { transform: none; } }

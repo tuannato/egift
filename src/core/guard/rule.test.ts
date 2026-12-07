@@ -15,7 +15,7 @@ describe('the rule of a guarded link', () => {
     });
 
     it('every kind of rule is read, and written in one spelling whatever order its fields came in', () => {
-        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: 1, everySec: 60 }, { kind: 'drip', t: LOCK_MIN_TIME + 40, k: 10, everySec: 86400 }];
+        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: 1, everySec: 60 }, { kind: 'drip', t: LOCK_MIN_TIME + 40, k: GIFTS_MAX, everySec: 86400 }];
         let n = 0;
         for (const when of whens) {
             for (const windowSec of [0, 10, 30, 59, 600]) {
@@ -90,7 +90,7 @@ describe('the rule of a guarded link', () => {
             { ...base, when: { kind: 'at' } }, { ...base, when: { kind: 'at', t: T_2027, k: 1 } },
             { ...base, when: { kind: 'at', t: T_2027 + 1 } }, { ...base, when: { kind: 'at', t: T_2027 + 0.5 } }, { ...base, when: { kind: 'at', t: String(T_2027) } },
             { ...base, when: { kind: 'at', t: LOCK_MIN_TIME - 20 } }, { ...base, when: { kind: 'at', t: LOCK_MAX_TIME } }, { ...base, when: { kind: 'at', t: 2_147_483_700 } },
-            { ...base, when: { ...drip, k: 0 } }, { ...base, when: { ...drip, k: 11 } }, { ...base, when: { ...drip, k: 1.5 } },
+            { ...base, when: { ...drip, k: 0 } }, { ...base, when: { ...drip, k: GIFTS_MAX + 1 } }, { ...base, when: { ...drip, k: 1.5 } },
             { ...base, when: { ...drip, everySec: 59 } }, { ...base, when: { ...drip, everySec: 86401 } }, { ...base, when: { ...drip, everySec: 60.5 } },
             { ...base, when: { ...drip, t: T_2027 + 30 } }, { ...base, when: { ...drip, more: 1 } },
             { ...base, when: { kind: 'drip', t: T_2027, k: 2 } },
@@ -116,7 +116,7 @@ describe('the rule of a guarded link', () => {
     });
 
     it('a board is one of two kinds, written last; a rule without one is spelled as it always was', () => {
-        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: 10, everySec: 86400 }];
+        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: GIFTS_MAX, everySec: 86400 }];
         for (const when of whens) {
             for (const password of [false, true]) {
                 const plain: Rule = { v: 1, when, windowSec: 0, perNet: 100, password };
@@ -140,7 +140,7 @@ describe('the rule of a guarded link', () => {
         expect(ruleJson({ ...base, board: 'given' })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"board":"given"}');
         expect(ruleJson({ ...base, board: 'all' })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"board":"all"}');
         // The longest rule there is still fits what `parseRule` reads.
-        const longest = ruleJson({ v: 1, when: { kind: 'drip', t: LOCK_MAX_TIME - 7, k: 10, everySec: 86400 }, windowSec: 600, perNet: 100, password: false, board: 'given' });
+        const longest = ruleJson({ v: 1, when: { kind: 'drip', t: LOCK_MAX_TIME - 7, k: GIFTS_MAX, everySec: 86400 }, windowSec: 600, perNet: 100, password: false, board: 'given' });
         expect(longest.length).toBeLessThanOrEqual(200);
         expect(parseRule(longest)).not.toBeNull();
     });
@@ -185,7 +185,7 @@ describe('the rule of a guarded link', () => {
     it('a hold is one of the listed lengths, written after the board; the usual one is no field', () => {
         expect([...HOLD_STEPS]).toEqual([60, 180, 1800]);
         expect((HOLD_STEPS as readonly number[]).includes(HOLD_SEC)).toBe(false);
-        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: 10, everySec: 86400 }];
+        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: GIFTS_MAX, everySec: 86400 }];
         for (const when of whens) {
             for (const board of [undefined, 'given', 'all'] as const) {
                 const plain: Rule = { v: 1, when, windowSec: when.kind === 'now' ? 0 : 30, perNet: 3, password: true, ...(board !== undefined ? { board } : {}) };
@@ -208,7 +208,7 @@ describe('the rule of a guarded link', () => {
         expect(ruleJson({ ...base, holdSec: 60 })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"holdSec":60}');
         expect(ruleJson({ ...base, board: 'all', holdSec: 1800 })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"board":"all","holdSec":1800}');
         // The longest rule there is still fits what `parseRule` reads.
-        const longest = ruleJson({ v: 1, when: { kind: 'drip', t: LOCK_MAX_TIME - 7, k: 10, everySec: 86400 }, windowSec: 600, perNet: 100, password: false, board: 'given', holdSec: 1800 });
+        const longest = ruleJson({ v: 1, when: { kind: 'drip', t: LOCK_MAX_TIME - 7, k: GIFTS_MAX, everySec: 86400 }, windowSec: 600, perNet: 100, password: false, board: 'given', holdSec: 1800 });
         expect(longest.length).toBeLessThanOrEqual(200);
         expect(parseRule(longest)).not.toBeNull();
     });

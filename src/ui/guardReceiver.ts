@@ -37,6 +37,8 @@ import { clear, h } from './dom';
 import type { Dispose } from './dom';
 import { guardCall } from './guardClient';
 import type { GuardFail } from './guardClient';
+import { roundsLine, roundsOf } from './guardRounds';
+import type { RoundsLine } from './guardRounds';
 import { seatRoot } from './guardSeat';
 import { fmtDraw, fmtSpan } from './guardWords';
 import { layout } from './layout';
@@ -51,6 +53,7 @@ import { statusBar } from './statusBar';
 import type { BarState } from './statusBar';
 import { fmtLeft } from './timed';
 import { fmtClock } from './timedText';
+import { waitRoom } from './waitRoom';
 
 /** What `look` answers with, read and checked (`server/guard/guard.ts`, `Look`). */
 interface Look {
@@ -171,6 +174,8 @@ interface Memory {
     keys?: GuardKeys;
     /** The guard's last look, when it came by the page's own timer (`at`), and by the device's clock (`wall`). */
     look?: { readonly look: Look; readonly at: number; readonly wall: number };
+    /** The guard's clock at the first look. */
+    seen?: number;
     gift?: Held;
     /** The gifts this tab already told the guard were gone: asked once each. */
     readonly lostAsked: Set<number>;
@@ -271,6 +276,19 @@ function pump(b: Board, chain: Chain): void {
     }
 }
 
+/**
+ * The screens that count down to a moment of the link, with the link's gifts above the time: before its time, in a draw
+ * or at one that is full, and between two turns.
+ */
+type Waits = 'before' | 'draw' | 'turn' | 'full';
+const waits = (s: Scene['s']): s is Waits => s === 'before' || s === 'draw' || s === 'turn' || s === 'full';
+/**
+ * Whether a screen that waits says a figure of the gifts (their count, and the rounds, which are counted from it).
+ * Until every gift is known to be paid for, a count is of keys; only between two turns is it said even so, as "about":
+ * there gifts have been handed out.
+ */
+const counts = (s: Waits, l: Look): boolean => s === 'turn' || l.exact;
+
 type Timed = 'draw' | 'turn' | 'full' | 'kept';
 type Scene =
     | { readonly s: 'load'; readonly text: 'gd.load' | 'gd.busy' | 'gd.draw.reading' }
@@ -316,7 +334,14 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     /** The bar that says how many are left is on the screen. */
     let barOn = false;
     /** What else on the screen shows a count of the last look: painted again when there is a new one. */
-    let counted: (() => void) | null = null;
+    let counted: (() => void)[] = [];
+    /** What a screen started that must end with it. */
+    let ends: Dispose[] = [];
+    const endScreen = (): void => {
+        for (const end of ends) end();
+        ends = [];
+        counted = [];
+    };
     /** When the guard last said there is none: a look from before may count gifts that were gone by then. */
     let noneAt = 0;
 
@@ -344,17 +369,17 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             bar.setTab(entry?.tab ?? null);
             bar.fit();
         }
-        counted?.();
+        for (const paint of counted) paint();
     }
     /**
      * The count, with the button of the list; or that button alone, where the screen has the count in words of its own
      * (`kept`, and `none` while a gift is still with its holders: "two left" under "no gift left" would be no answer;
-     * or where it has no list to open, and would only say its title again), and in a draw whose gifts are not known to be paid for (the reason is at the screen before the time).
+     * or where it has no list to open, and would only say its title again), and in a draw whose gifts are not known to be paid for (`counts`).
      */
     function barState(l: Look): BarState {
         const list = rows();
         const s = scene?.s;
-        if (s === 'kept' || (s === 'none' && (l.left > 0 || list === null)) || ((s === 'draw' || s === 'full') && !l.exact)) return { g: 'list', list };
+        if (s === 'kept' || (s === 'none' && (l.left > 0 || list === null)) || ((s === 'draw' || s === 'full') && !counts(s, l))) return { g: 'list', list };
         return l.left > 0 ? { g: 'left', k: l.left, n: l.count, about: !l.exact, list } : { g: 'none', list };
     }
     const enqueue = (i: number): void => {
@@ -408,6 +433,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
 
     // --- The screens before a gift.
     function leaveAll(): void {
+        endScreen();
         clearInterval(ticker);
         clearInterval(leadTimer);
         if (grp !== null) grp.view = null;
@@ -485,16 +511,44 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         }, 1000);
     }
 
-    /** A block that counts down to `to` (`ticking`). Only its figure changes as the seconds pass. */
-    function countdown(to: number, label: string, certain: string, around: string): HTMLElement {
+    /** The rounds of a link handed out in rounds, on a screen that waits: the one to come, or in a draw the one it is of. */
+    function rounds(sc: { readonly s: Waits; readonly t: number }): RoundsLine {
+        const drawing = sc.s === 'draw' || sc.s === 'full';
+        return roundsLine(() => {
+            const l = m.look?.look;
+            if (l === undefined || l.when.kind !== 'drip' || !counts(sc.s, l)) return null;
+            const { k } = l.when;
+            return {
+                rule: l.when,
+                count: l.count,
+                now: serverNow(),
+                until: sc.t,
+                show: drawing ? 'now' : 'next',
+                seen: m.seen ?? l.now,
+                say: v => (drawing ? t('gd.rounds.now', { n: v.n + 1, total: v.total }) : t('gd.rounds.next', { n: v.n + 1, total: v.total, time: fmtAt(v.t) })),
+                more: !l.exact ? '' : k === 1 ? t('gd.rounds.each.one') : t('gd.rounds.each', { k }),
+            };
+        });
+    }
+
+    /** The block of a screen that waits: it counts down to the screen's moment (`ticking`), with the rounds under the figure. As the seconds pass only the figure and the line of the rounds change. */
+    function countdown(sc: { readonly s: Waits; readonly t: number }, label: string, certain: string, around: string): HTMLElement {
         const figure = h('p', { class: 'timed-count', role: 'timer', 'aria-live': 'off' });
-        ticking(to, (_, text) => {
+        const name = h('p', { class: 'label timed-label' }, label);
+        const line = rounds(sc);
+        const block = h('div', { class: 'stack timed' }, name, figure, line.el, h('p', { class: 'strong timed-certain' }, certain), h('p', { class: 'note timed-around' }, around));
+        const room = waitRoom(block, name, figure);
+        counted.push(line.tick);
+        ends.push(line.stop, room.stop);
+        ticking(sc.t, (_, text) => {
+            line.tick();
             if (figure.textContent === text) return;
             figure.textContent = text;
             // On one line whatever its length, as the figure of a timed gift is.
             figure.style.setProperty('--chars', String(Math.max(8, [...text].length)));
+            room.changed();
         });
-        return h('div', { class: 'stack timed' }, h('p', { class: 'label timed-label' }, label), figure, h('p', { class: 'strong timed-certain' }, certain), h('p', { class: 'note timed-around' }, around));
+        return block;
     }
 
     function passwordForm(look: Look, wrong: boolean): HTMLElement[] {
@@ -573,9 +627,12 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const el = h('div', null, line);
         let shown = '';
         let drawn: HTMLElement[] = [];
-        counted = () => {
+        counted.push(() => {
             const g = figures();
             el.hidden = g === null && bar.el.hidden;
+            // On a screen that waits the block stands under the title, where the button by itself would be read as the
+            // title's. It is then drawn under the words (`guardwait.css`): moved by its place alone, as its list may be open.
+            el.classList.toggle('guard-count--alone', bar.el.dataset.alone === 'yes');
             shows(g !== null);
             const now = g === null ? '' : `${g.taken} ${g.held}`;
             if (now === shown) return;
@@ -587,7 +644,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             line.before(strip);
             line.prepend(said);
             drawn = [strip, said];
-        };
+        });
         return el;
     }
     /**
@@ -634,16 +691,19 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         if (same) return paintBar();
         const p = ensurePlain();
         clearInterval(ticker);
-        counted = null;
+        endScreen();
         const look = m.look?.look;
         const dim = sc.s === 'lock' || sc.s === 'network' || sc.s === 'none' || sc.s === 'unfunded' || sc.s === 'unknown' || sc.s === 'cannot';
         p.plateEl.classList.toggle('plate--dim', dim);
+        p.below.classList.toggle('below--wait', waits(sc.s));
         // The bar's button goes on into the new screen: a keyboard that stood on it stays on it (drawing the screen already moves it).
         const at = document.activeElement;
         const had = at instanceof HTMLElement && p.below.contains(at) ? at : null;
         barOn = false;
         let nodes: HTMLElement[];
         const keep = t('gd.wait.auto');
+        // A screen that waits: the title, how many gifts there are, the time, the words, and the warning, which on a phone
+        // is to be in view with them; the line about the server comes last.
         switch (sc.s) {
             case 'load':
                 nodes = [h('p', { class: 'loading' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', null, t(sc.text)))];
@@ -662,25 +722,27 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 // is said of gifts that may not be paid for.
                 barOn = sc.bar;
                 const len = look?.windowSec ?? 0;
+                // One round is no "first round".
+                const inRounds = look?.when.kind === 'drip' && roundsOf(look.when, look.count) > 1;
                 nodes = [
-                    title(look?.when.kind === 'drip' ? 'gd.wait.title.drip' : 'gd.wait.title', { time: fmtAt(sc.t) }),
-                    countdown(sc.t, t('gd.left.label'), len > 0 ? t('gd.wait.draw', { len: fmtDraw(len) }) : t('gd.wait.first'), keep),
+                    title(inRounds ? 'gd.wait.title.drip' : 'gd.wait.title', { time: fmtAt(sc.t) }),
                     ...(sc.bar ? [barBlock()] : []),
-                    serverLine(),
+                    countdown(sc, t('gd.left.label'), len > 0 ? t('gd.wait.draw', { len: fmtDraw(len) }) : t('gd.wait.first'), keep),
                     scam(),
+                    serverLine(),
                 ];
                 break;
             }
             case 'draw':
                 barOn = true;
-                nodes = [title('gd.draw.title'), countdown(sc.t, t('gd.draw.label'), t('gd.draw.in'), t('gd.draw.same', { len: fmtDraw(look?.windowSec ?? 0) })), giftsBlock(() => null), scam()];
+                nodes = [title('gd.draw.title'), giftsBlock(() => null), countdown({ s: 'draw', t: sc.t }, t('gd.draw.label'), t('gd.draw.in'), t('gd.draw.same', { len: fmtDraw(look?.windowSec ?? 0) })), scam()];
                 break;
             case 'turn':
                 barOn = true;
                 nodes = [
                     title('gd.turn.title'),
-                    countdown(sc.t, t('gd.turn.label'), t('gd.turn.taken'), turnNext(look)),
                     barBlock(),
+                    countdown({ s: 'turn', t: sc.t }, t('gd.turn.label'), t('gd.turn.taken'), turnNext(look)),
                     scam(),
                 ];
                 break;
@@ -690,7 +752,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 break;
             case 'full':
                 barOn = true;
-                nodes = [title('gd.turn.title'), countdown(sc.t, t('gd.turn.label'), t('gd.full.taken'), t('gd.full.next')), giftsBlock(() => null), scam()];
+                nodes = [title('gd.turn.title'), giftsBlock(() => null), countdown({ s: 'full', t: sc.t }, t('gd.turn.label'), t('gd.full.taken'), t('gd.full.next')), scam()];
                 break;
             case 'network':
                 barOn = true;
@@ -857,6 +919,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             // A link that says it has a password and a guard that asks none (or the other way round): not this link's guard.
             if (!fits(r.value)) return invalid();
             m.look = { look: r.value, at: performance.now(), wall: Date.now() };
+            m.seen ??= r.value.now;
             noteBoard();
         }
         const look = m.look!.look;

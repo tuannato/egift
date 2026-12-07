@@ -1180,7 +1180,13 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
    one certain line, the usual range, the block figures in the mono face, and the safety sentence. */
 .timed > * + * { margin-top: 10px; }
 .timed-label { margin: 0; color: var(--accent); }
-.timed { container-type: inline-size; }
+.timed { container-type: inline-size; position: relative; }
+/* A character beside the figure, or at the end of the label's row (`ui/waitRoom.ts`): out of the flow, and nothing of it
+   is ever painted outside its own box. */
+.timed > .wait-slot { position: absolute; right: 0; margin: 0; width: 150px; height: 75px; contain: strict; pointer-events: none; }
+.timed > .wait-slot[data-spot="l"] { width: 200px; height: 100px; }
+.timed > .wait-slot[data-spot="s"] { width: 116px; height: 58px; }
+.timed > .wait-slot[data-spot="xs"] { width: 96px; height: 48px; }
 /* On one line whatever its length (`--chars`, set with the text), as the amount is: never larger than the amount's own small size. */
 .timed .timed-count {
     margin: 2px 0 6px; font-family: var(--display); font-weight: var(--fig-weight); letter-spacing: var(--fig-track); line-height: 1.08;
@@ -1222,6 +1228,11 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 .timed-panel > * + * { margin-top: 12px; }
 .timed-chips { display: flex; flex-wrap: wrap; }
 .timed-when { font-family: var(--mono); min-height: 52px; }
+/* iOS draws the time at the top of a field that is taller than it: there it is put in the middle, and at its left. */
+@supports (-webkit-touch-callout: none) {
+    .timed-when { display: flex; align-items: center; }
+    .timed-when::-webkit-date-and-time-value { margin: 0; text-align: left; }
+}
 .timed-summary > * + * { margin-top: 6px; }
 .timed-summary .strong { font-size: 16px; line-height: 1.4; }
 .timed-riddle > * + * { margin-top: 8px; }

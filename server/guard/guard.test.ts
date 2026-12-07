@@ -116,7 +116,7 @@ describe('new', () => {
             ['a rule of another version', { ...l.body, rule: { ...RULE, v: 2 } }],
             ['a rule as its text', { ...l.body, rule: JSON.stringify(RULE) }],
             ['a time off the minute', { ...l.body, rule: { ...RULE, when: { kind: 'at', t: T0 + 1 } } }],
-            ['a drip of eleven', { ...l.body, rule: { ...RULE, when: { kind: 'drip', t: T0, k: 11, everySec: 60 } } }],
+            ['a drip of more than a link can hold', { ...l.body, rule: { ...RULE, when: { kind: 'drip', t: T0, k: 101, everySec: 60 } } }],
             ['a rule of the first shape', { ...l.body, rule: { v: 1, when: { kind: 'now' }, window: false, perNet: 2, password: false } }],
             ['a window on gifts handed out now', { ...l.body, rule: { ...RULE, windowSec: 30 } }],
             ['a window of five seconds', { ...l.body, rule: { ...RULE, when: { kind: 'at', t: T0 }, windowSec: 5 } }],

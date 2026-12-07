@@ -56,8 +56,8 @@ export const KEEP_SEC = 400 * 86400;
 /** The most transactions a giver names as the ones that paid for the gifts: the page sends no more, the guard reads no more. */
 export const TXIDS_MAX = 12;
 
-/** The limits of a drip. */
-export const DRIP_K_MAX = 10;
+/** The limits of a drip. A round may hand out every gift of the largest link: it is the giver's own number that says how many. */
+export const DRIP_K_MAX = GIFTS_MAX;
 export const DRIP_EVERY_MIN_SEC = 60;
 export const DRIP_EVERY_MAX_SEC = 86400;
 /** The most one network may be set to be handed: every gift of the largest link. */
