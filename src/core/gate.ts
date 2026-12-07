@@ -27,11 +27,11 @@ export function setTimedGiftsForTests(value: boolean | null): void {
 /*
  * The switch for guarded links (`core/guard`), beside the one above and made the same way. Off, the create step does
  * not offer the third answer ("one guarded link"), its read-back does not offer the way to it, and the giver's piece
- * of the page (`ui/guardGiver.ts`) is never fetched. Off until the guard runs where the page is served.
+ * of the page (`ui/guardGiver.ts`) is never fetched. On since the guard runs where the page is served.
  */
 
 /** True: the create step offers a guarded link. False: it does not, and nothing of the giver's guarded code loads. */
-export const GUARDED_LINKS = false;
+export const GUARDED_LINKS = true;
 
 let guardOn: boolean = GUARDED_LINKS;
 

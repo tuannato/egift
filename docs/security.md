@@ -30,8 +30,7 @@ eGift is beta software: use small amounts.
   both sentences: its posted link takes gifts only through the guard, and what
   must not be lost is the giver's rescue line (see "Guarded links").
 - The site is static, with one exception: a guarded link is handed out by a
-  small server on the page's own domain (see "Guarded links"; switched off
-  today). The fragment never reaches a server. No key exists
+  small server on the page's own domain (see "Guarded links"). The fragment never reaches a server. No key exists
   before "Create" is pressed, and no key, link or secret is written to
   storage, a request, a title or a log; a wallet address is never put in a
   title or a log. Browser storage holds the chosen
@@ -185,12 +184,11 @@ None of this gives access to a gift.
 
 ## Guarded links
 
-A guarded link is built and switched off: `GUARDED_LINKS = false` in
-`src/core/gate.ts`, so the create step does not offer one. It was written in
-December 2026, after the review described above. The part that runs it on
-the site's host is written: a function under `/api/guard/` and a database
-there, with a switch of its own that is off. Nothing here has run on a real
-host yet.
+A guarded link is offered by the create step since December 2026
+(`GUARDED_LINKS` in `src/core/gate.ts`). It was written after the review
+described above and was not part of it. The guard runs on the site's host: a
+function under `/api/guard/` and a database there, with a switch of its own
+by which the operator can stop it.
 
 What it is:
 
