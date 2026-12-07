@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { HOLD_SEC, type Rule } from '../../src/core/guard/rule';
 import { ENTRANTS_MAX, FRESH_SEC } from './guard';
+import { MemoryEntries } from './ports';
 import { RULE, T0, ask, funded, giftOf, link, record, seat, turns, world, type TestLink, type World } from './testkit';
 import { hex, mac, unb64 } from './wire';
 
@@ -387,5 +388,100 @@ describe('window', () => {
         w.clock.t = T + WIN;
         expect(giftOf(await ask(w, l, 9, 'n9'))).toBe(go(0));
         expect(record(w, l).wins[0].s).toEqual([[seat(1), tag]]);
+    });
+});
+
+describe('the order of a draw', () => {
+    it('ranks each seat when it enters, under the chance of the window it enters, and draws in that order', async () => {
+        const w = world();
+        const l = await funded(w, 3, AT_WINDOW);
+        const seats = [1, 2, 3, 4, 5, 6, 7, 8];
+        w.clock.t = T + 1;
+        for (const s of seats) expect(await ask(w, l, s, `n${s}`)).toEqual(END);
+        const key = unb64(record(w, l).rel.seed, 16)!;
+        for (const s of seats) expect(w.entries.rankOf(l.lid, T, seat(s)), String(s)).toBe(hex(mac(key, unb64(seat(s), 16)!)));
+        // Asking again adds nothing and ranks nothing anew.
+        for (const s of seats) expect(await ask(w, l, s, `n${s}`)).toEqual(END);
+        expect(w.entries.adds).toBe(8);
+        const order = drawn(w, l, seats);
+        const all = w.entries.all.bind(w.entries);
+        let given: string[] = [];
+        w.entries.all = async (lid, t) => {
+            const list = await all(lid, t);
+            given = list.map(e => e[0]);
+            return list;
+        };
+        w.clock.t = T + WIN;
+        expect(await ask(w, l, 99, 'late')).toEqual({ wait: T + WIN + HOLD_SEC });
+        expect(given).toEqual(order.map(seat));
+        expect(record(w, l).wins[0].s.map((e: string[]) => e[0])).toEqual(order.slice(0, 3).map(seat));
+    });
+
+    it('takes those who waited in the order the entries give them', async () => {
+        const w = world();
+        const l = await funded(w, 2, AT_WINDOW);
+        const seats = [1, 2, 3, 4, 5];
+        w.clock.t = T + 1;
+        for (const s of seats) expect(await ask(w, l, s, `n${s}`)).toEqual(END);
+        const order = drawn(w, l, seats);
+        const all = w.entries.all.bind(w.entries);
+        w.entries.all = async (lid, t) => (await all(lid, t)).reverse();
+        w.clock.t = T + WIN;
+        expect(await ask(w, l, 99, 'late')).toEqual({ wait: T + WIN + HOLD_SEC });
+        expect(record(w, l).wins[0].s.map((e: string[]) => e[0])).toEqual([...order].reverse().slice(0, 2).map(seat));
+    });
+
+    it('the entries in memory keep a seat\'s first rank, and give them by rank and then by seat', async () => {
+        const e = new MemoryEntries();
+        const rank = (c: string): string => c.repeat(64);
+        expect(await e.add('l', 1, 'seat-c', 'n1', rank('b'), 9, 9)).toBe('in');
+        expect(await e.add('l', 1, 'seat-b', 'n2', rank('b'), 9, 9)).toBe('in');
+        expect(await e.add('l', 1, 'seat-a', 'n3', rank('f'), 9, 9)).toBe('in');
+        expect(await e.add('l', 1, 'seat-d', 'n4', rank('0'), 9, 9)).toBe('in');
+        // The same seat again, with another rank: it is in, and stays where it was.
+        expect(await e.add('l', 1, 'seat-a', 'n3', rank('1'), 9, 9)).toBe('in');
+        expect(e.rankOf('l', 1, 'seat-a')).toBe(rank('f'));
+        expect(e.peek('l', 1).map(x => x[0])).toEqual(['seat-c', 'seat-b', 'seat-a', 'seat-d']);
+        expect(await e.all('l', 1)).toEqual([
+            ['seat-d', 'n4'],
+            ['seat-b', 'n2'],
+            ['seat-c', 'n1'],
+            ['seat-a', 'n3'],
+        ]);
+        expect(await e.add('l', 1, 'seat-e', 'n5', rank('2'), 9, 9)).toBe('closed');
+    });
+
+    it('opens a window once: a request with an older reading of the clock is told to ask again, and the chance stays', async () => {
+        const w = world();
+        const l = await funded(w, 5, { ...RULE, when: { kind: 'drip', t: T, k: 1, everySec: 60 }, windowSec: WIN });
+        w.clock.t = T + 1;
+        expect(await ask(w, l, 1, 'n1')).toEqual(END);
+        const first = record(w, l).rel.seed;
+        // The second round: the first window is drawn, and the second opens with a chance of its own.
+        w.clock.t = T + 61;
+        expect(await ask(w, l, 2, 'n2')).toEqual({ wait: T + 60 + WIN, draw: true });
+        const rel = record(w, l).rel;
+        expect(rel.t).toBe(T + 60);
+        expect(rel.seed).not.toBe(first);
+        const key = unb64(rel.seed, 16)!;
+        // A request that read the clock in the first window comes to the record only now.
+        const puts = w.store.puts;
+        w.clock.t = T + 5;
+        expect(await ask(w, l, 3, 'n3')).toEqual({ refused: 'busy' });
+        expect(record(w, l).rel).toEqual(rel);
+        expect(w.store.puts).toBe(puts);
+        expect(w.entries.peek(l.lid, T + 60)).toHaveLength(1);
+        w.clock.t = T + 62;
+        expect(await ask(w, l, 3, 'n3')).toEqual({ wait: T + 60 + WIN, draw: true });
+        for (const s of [2, 3]) expect(w.entries.rankOf(l.lid, T + 60, seat(s))).toBe(hex(mac(key, unb64(seat(s), 16)!)));
+        // The second window is drawn; a request that read the clock inside it does not open it again.
+        w.clock.t = T + 60 + WIN;
+        expect(await ask(w, l, 9, 'n9')).toEqual({ wait: T + 120 });
+        expect(record(w, l).rel).toBeUndefined();
+        const after = w.store.puts;
+        w.clock.t = T + 70;
+        expect(await ask(w, l, 4, 'n4')).toEqual({ refused: 'busy' });
+        expect(record(w, l).rel).toBeUndefined();
+        expect(w.store.puts).toBe(after);
     });
 });

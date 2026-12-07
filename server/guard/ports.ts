@@ -2,27 +2,35 @@
  * What the guard's logic needs from the world around it. The logic (`guard.ts`) knows no platform: the Cloudflare
  * file gives it these things and stays thin, and the tests give it the ones in memory below.
  *
- * The adapter is meant to run one guard per link in one place (a Durable Object), where the store, the counts and
- * the entries are local and quick and only the chain is far away. Nothing here depends on that: every write is a
- * compare-and-swap or an atomic count, so two guards on one link would still be right, only slower.
+ * Nothing here depends on how many guards there are. The hosted adapter (`host/`) makes a guard for every request,
+ * over one SQL database that all of them share, so many guards work on one link at once and none of them knows
+ * of another: every write is a compare-and-swap or an atomic count, and a write that finds the record changed
+ * reads it again after a short wait. A single guard that serves every request, as the tests in memory run it,
+ * lets the requests on one link take turns instead, and is right by the same rules.
  *
  * What the hosted adapter must keep. The guard's judgement rests on what it is given here, and the tests give it
  * stores in memory that keep every one of these by being one process. Each is a requirement, not advice: the
  * promises the page makes hold only with all of them.
  *
- *  1. The store. `put` and `delete` are a true compare-and-swap, done by the store as one step; `put` with `null`
- *     writes only if no record is there; a `get` reads what the last write wrote, everywhere and at once. Never a
- *     key-value store that is consistent only after a while: every decision is made on the record as it is.
+ *  1. The store. `put`, `end` and `delete` are a true compare-and-swap, done by the store as one step; `put` with
+ *     `null` writes only if no record is there; a `get` reads what the last write wrote, everywhere and at once.
+ *     Never a key-value store that is consistent only after a while: every decision is made on the record as it is.
  *  2. The counts (`Marks`). A bump is one statement that adds and gives the count back, with nothing between. A
  *     count ends exactly `spanSec` after its FIRST bump; a later bump never moves that end.
  *  3. The entries. `add` is one step together with all it judges by: the seats of that network already in the
  *     window, the seats in all, and whether the window is closed. `all` closes the window in the same step as it
- *     reads it. The mark that a window is closed is kept a day.
+ *     reads it. The mark that a window is closed is kept a day. Each seat is kept with the rank it was first
+ *     added with, and `all` gives the seats by that rank, smallest first (two of one rank by their seats): the
+ *     order of a draw is the order of this list, and the guard takes it as it comes.
  *  4. Forgetting. Records, counts and entries are swept by their dates (the list further down says when), by the
- *     adapter's own alarm or timed run. That includes links nobody paid for and nobody asks about: the guard
- *     forgets only what a request comes by. Before a record that might hold paid gifts is deleted early, the
- *     chain is read; and the number of links kept in all has a cap, with an alarm to the operator when it is
- *     near, so that the store's size is always known.
+ *     adapter's own timed run: the hosted adapter runs it after an answer was sent, at most once in an interval.
+ *     That includes links nobody paid for and nobody asks about: the guard forgets only what a request comes by,
+ *     or what the adapter's timed run names to it (`Guard.tidy`, which applies the guard's own rules to one link
+ *     and says when to come again). Before a record that might hold paid gifts is deleted early, the chain is
+ *     read. The number of links that are live has a cap, and so has the number of records kept in all; a link
+ *     the guard has ended (`Store.end`) leaves the first count at once and stays in the second until its record
+ *     goes. Both numbers are kept in the store itself, where the operator reads them, so that the store's size
+ *     is always known.
  *  5. Chance. `Random.bytes` is `crypto.getRandomValues`, nothing else: it orders the gifts and the draws.
  *  6. The salt. A secret of at least 16 bytes, set in the platform's secrets: not in the repository, and not in
  *     the store it protects. A network's name comes from it, so it stays the same for as long as any link made
@@ -41,10 +49,16 @@
  *     refused before the guard is asked.
  * 13. One rate rule of the platform per address on `/api/`, answered with 429, before any of this runs.
  * 14. The chain. One `Chain` per host of the page's list, joined by `failover`, in the list's order. Any error,
- *     and a transaction a node does not have, is 'unknown' and never empty.
+ *     and a transaction a node does not have, is 'unknown' and never empty. One kind of answer is asked of two
+ *     nodes: a place's answer (`Chain.at`) that the guard would judge as holding no gift. It is given to the
+ *     guard only when a second node's answer about the same place is judged the same; when the second differs
+ *     or does not come, the place is 'unknown'. A place's answer that shows a gift, and every answer about a
+ *     transaction (`Chain.spentOf`), is taken from the one node that gave it.
  * 15. What one request may cost. The most a single request does (its calls outward, and its time on the
  *     processor; the figures are the constants at the head of `guard.ts`) is checked against what the platform's
- *     plan allows one request before the adapter goes live.
+ *     plan allows one request before the adapter goes live. The hosted adapter counts the calls to the database
+ *     and the questions to the nodes that one request makes, the timed run after its answer included, and ends
+ *     with "try again" (for the chain: 'unknown') rather than make one more than its settings allow.
  * 16. Every call the adapter makes outward (the store, the counts, the entries, each node) has a timeout of its own.
  */
 
@@ -58,10 +72,16 @@ export interface Stored {
  * One record per link, under the link's name. `put` writes only if the record still has the version the caller
  * read (`null`: only if there is no record), `delete` likewise, and each says whether it did. Two asks that read
  * the same record can therefore never both hand out the same gift, and nothing is deleted that changed meanwhile.
+ *
+ * `end` is a `put` over a record that is there, by which the guard also says that the link is over: what it
+ * writes is all that stays of the link (its name, kept taken until the link would have ended). It is compared and
+ * written exactly as a `put` is. A store that counts its live links stops counting this one in the same step;
+ * the guard says so here, in words, so that no store has to read it out of a record's text.
  */
 export interface Store {
     get(lid: string): Promise<Stored | null>;
     put(lid: string, data: string, expectVersion: number | null): Promise<boolean>;
+    end(lid: string, data: string, expectVersion: number): Promise<boolean>;
     delete(lid: string, expectVersion: number): Promise<boolean>;
 }
 
@@ -77,7 +97,7 @@ export interface Marks {
     bump(key: string, spanSec: number, by?: 1 | 0): Promise<number>;
 }
 
-/** One who waits in a window: the seat, and the network it is counted against. */
+/** One who waits in a window: the seat, and the network it is counted against. Its rank stays with the entries. */
 export type Entry = readonly [seat: string, net: string];
 
 /**
@@ -87,10 +107,18 @@ export type Entry = readonly [seat: string, net: string];
  * `add` is one step: 'in' when the seat is in the window (now, or already), 'net' when its network already has
  * `mostOfNet` other seats there, 'full' when the window holds `mostInAll`, and 'closed' once `all` or `clear` was
  * called for that window: its draw is being made or was made, and a seat added now would believe it had entered
- * and never be drawn. `all` gives them in the order they came, and closes the window in the same step.
+ * and never be drawn.
+ *
+ * `rank` is the seat's place in the window's draw: 64 lower-case hexadecimal characters, made by the guard from
+ * the window's own chance when the seat enters, so that the work of ordering a crowd is done a seat at a time by
+ * the requests that bring them and not all at once by the one that closes the window. It is kept with the seat. A
+ * seat that is already in keeps the rank it was first added with: a later `add` of the same seat changes nothing.
+ * `all` gives the entries ordered by rank ascending, as text, and those of one rank by seat ascending, and closes
+ * the window in the same step. The ranks themselves are not given back: the order of the list is all the guard
+ * reads of them, so an adapter must order by exactly this rule and by nothing else (not by arrival, not by row).
  */
 export interface Entries {
-    add(lid: string, release: number, seat: string, net: string, mostOfNet: number, mostInAll: number): Promise<'in' | 'net' | 'full' | 'closed'>;
+    add(lid: string, release: number, seat: string, net: string, rank: string, mostOfNet: number, mostInAll: number): Promise<'in' | 'net' | 'full' | 'closed'>;
     all(lid: string, release: number): Promise<Entry[]>;
     clear(lid: string, release: number): Promise<void>;
 }
@@ -124,7 +152,9 @@ export interface Chain {
 
 /**
  * What the adapter must forget, and when. The logic forgets lazily, on a request that happens by; a link nobody
- * asks about again is never looked at, so the adapter must end these itself (an alarm, or a sweep by date):
+ * asks about again is never looked at, so the adapter must end these itself (a sweep by date). For a
+ * link's record its timed run may call `Guard.tidy`, which applies the guard's own, earlier ends as well (a link
+ * never paid for, a link whose gifts are all gone) and says when to call again; the dates here hold either way:
  *  - a record: 400 days after its `made` (KEEP_SEC), whatever it holds; a tombstone (`dead`) the same, never
  *    sooner, since the name must stay taken as long as the link would have lived;
  *  - a count of `Marks`: `spanSec` after its first bump, exactly: a network waits as long as it was told, no
@@ -175,10 +205,12 @@ const turn = (): Promise<void> => new Promise(done => setTimeout(done, 0));
 /**
  * A store in memory, for the tests. `beforePut` runs just before a write is compared: a test writes to the store
  * from inside it to be the other request that got there first, or returns true to make this write lose outright.
- * `lag` makes every call take a turn, so that requests made at once truly read the same record.
+ * `lag` makes every call take a turn, so that requests made at once truly read the same record. `ended` holds the
+ * names of the links the guard has ended whose records are still kept.
  */
 export class MemoryStore implements Store {
     readonly rows = new Map<string, Stored>();
+    readonly ended = new Set<string>();
     beforePut: ((lid: string, data: string) => boolean | void | Promise<boolean | void>) | null = null;
     lag = false;
     gets = 0;
@@ -200,11 +232,24 @@ export class MemoryStore implements Store {
         return true;
     }
 
+    /** A `put` in every way; when it wrote, the link is no longer among the live ones. */
+    async end(lid: string, data: string, expectVersion: number): Promise<boolean> {
+        if (!(await this.put(lid, data, expectVersion))) return false;
+        this.ended.add(lid);
+        return true;
+    }
+
     async delete(lid: string, expectVersion: number): Promise<boolean> {
         if (this.lag) await turn();
         if (this.rows.get(lid)?.version !== expectVersion) return false;
         this.rows.delete(lid);
+        this.ended.delete(lid);
         return true;
+    }
+
+    /** How many links are live: kept, and not ended. For a test. */
+    live(): number {
+        return this.rows.size - this.ended.size;
     }
 }
 
@@ -245,14 +290,18 @@ export class MemoryMarks implements Marks {
     }
 }
 
-/** Entries in memory. `lag` puts a turn before each call. */
+/** By rank, then by seat: the order `Entries.all` promises. Plain comparison of the text, as an SQL `ORDER BY` in binary collation does. */
+const byRank = (x: readonly [string, string, string], y: readonly [string, string, string]): number =>
+    x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0;
+
+/** Entries in memory, each kept with its rank. `lag` puts a turn before each call. */
 export class MemoryEntries implements Entries {
-    private readonly rows = new Map<string, Entry[]>();
+    private readonly rows = new Map<string, [seat: string, net: string, rank: string][]>();
     private readonly closed = new Set<string>();
     lag = false;
     adds = 0;
 
-    async add(lid: string, release: number, seat: string, net: string, mostOfNet: number, mostInAll: number): Promise<'in' | 'net' | 'full' | 'closed'> {
+    async add(lid: string, release: number, seat: string, net: string, rank: string, mostOfNet: number, mostInAll: number): Promise<'in' | 'net' | 'full' | 'closed'> {
         if (this.lag) await turn();
         const key = `${lid}:${release}`;
         if (this.closed.has(key)) return 'closed';
@@ -260,7 +309,7 @@ export class MemoryEntries implements Entries {
         if (list.some(e => e[0] === seat)) return 'in';
         if (list.filter(e => e[1] === net).length >= mostOfNet) return 'net';
         if (list.length >= mostInAll) return 'full';
-        list.push([seat, net]);
+        list.push([seat, net, rank]);
         this.rows.set(key, list);
         this.adds++;
         return 'in';
@@ -269,7 +318,7 @@ export class MemoryEntries implements Entries {
     async all(lid: string, release: number): Promise<Entry[]> {
         if (this.lag) await turn();
         this.closed.add(`${lid}:${release}`);
-        return [...(this.rows.get(`${lid}:${release}`) ?? [])];
+        return [...(this.rows.get(`${lid}:${release}`) ?? [])].sort(byRank).map(e => [e[0], e[1]] as const);
     }
 
     async clear(lid: string, release: number): Promise<void> {
@@ -277,9 +326,14 @@ export class MemoryEntries implements Entries {
         this.rows.delete(`${lid}:${release}`);
     }
 
-    /** Those who wait in a window, for a test: unlike `all`, looking does not close it. */
+    /** Those who wait in a window, in the order they came, for a test: unlike `all`, looking does not close it. */
     peek(lid: string, release: number): Entry[] {
-        return [...(this.rows.get(`${lid}:${release}`) ?? [])];
+        return (this.rows.get(`${lid}:${release}`) ?? []).map(e => [e[0], e[1]] as const);
+    }
+
+    /** The rank a seat was first added with, for a test; undefined when it is not in the window. */
+    rankOf(lid: string, release: number, seat: string): string | undefined {
+        return this.rows.get(`${lid}:${release}`)?.find(e => e[0] === seat)?.[2];
     }
 
     /** How many lists are held, and how long all of them are together, for a test. */

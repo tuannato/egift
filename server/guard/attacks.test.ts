@@ -339,9 +339,9 @@ describe('under pressure: the chain, the windows, the counts', () => {
         const add = w.entries.add.bind(w.entries);
         let open: () => void = () => {};
         const gate = new Promise<void>(done => (open = done));
-        w.entries.add = async (lid, t, s, net, a, b) => {
+        w.entries.add = async (lid, t, s, net, rank, a, b) => {
             if (s === seat(1)) await gate;
-            return add(lid, t, s, net, a, b);
+            return add(lid, t, s, net, rank, a, b);
         };
         w.clock.t = T + 5;
         for (const s of [2, 3]) expect(await ask(w, l, s, `n${s}`)).toEqual({ wait: T + 30, draw: true });

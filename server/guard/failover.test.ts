@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CHRONIK_HOSTS } from '../../src/core/chain/chronik';
-import { HOME_MS, failover } from './failover';
+import { HOME_MS, failover, failoverMemory } from './failover';
 import type { Chain, Place } from './ports';
 
 /*
@@ -126,5 +126,130 @@ describe('the guard asks the page\'s list of nodes and moves on from one that is
         expect(src).toContain('failover(');
         // No host is named apart from the list.
         expect(src).not.toMatch(/https?:\/\/[a-z0-9.-]*chronik/i);
+    });
+});
+
+describe('an answer the adapter names is believed only on a second node\'s word', () => {
+    const NONE: Place = { sats: 0n, token: false };
+    const doubt = (p: Place): boolean => !p.token && BigInt(p.sats) < 546n;
+    /** A node that says what it is given of a place, or behaves as `kind` says. */
+    function placed(place: Place, kind: Kind = 'ok'): Chain & { asked: number; kind: Kind; place: Place } {
+        const n = Object.assign(node(kind), { place });
+        n.at = () => {
+            n.asked++;
+            if (n.kind === 'ok') return Promise.resolve(n.place);
+            if (n.kind === 'unknown') return Promise.resolve('unknown' as const);
+            if (n.kind === 'throws') return Promise.reject(new Error('down'));
+            return new Promise<Place>(() => undefined);
+        };
+        return n;
+    }
+
+    it('gives an answer that is not named on one node\'s word, as before', async () => {
+        const nodes = [placed(HELD), placed(NONE)];
+        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
+        expect(await chain.at(PKH)).toEqual(HELD);
+        expect(nodes.map(n => n.asked)).toEqual([1, 0]);
+    });
+
+    it('gives a named answer when the next node says the same', async () => {
+        const nodes = [placed(NONE), placed({ sats: 100n, token: false }), placed(HELD)];
+        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
+        // The first node's own answer is the one given.
+        expect(await chain.at(PKH)).toEqual(NONE);
+        expect(nodes.map(n => n.asked)).toEqual([1, 1, 0]);
+        // The node asked first stays the one that answered first.
+        expect(await chain.at(PKH)).toEqual(NONE);
+        expect(nodes.map(n => n.asked)).toEqual([2, 2, 0]);
+    });
+
+    it('says unknown when the two differ, for as long as they do, and goes on asking the same node first', async () => {
+        const nodes = [placed(NONE), placed(HELD), placed(HELD)];
+        const memory = failoverMemory();
+        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt, memory });
+        expect(await chain.at(PKH)).toBe('unknown');
+        expect(nodes.map(n => n.asked)).toEqual([1, 1, 0]);
+        expect(memory).toEqual(failoverMemory());
+        expect(await chain.at(PKH)).toBe('unknown');
+        expect(nodes.map(n => n.asked)).toEqual([2, 2, 0]);
+        // Once they agree, the answer is given.
+        nodes[0]!.place = HELD;
+        expect(await chain.at(PKH)).toEqual(HELD);
+        expect(nodes.map(n => n.asked)).toEqual([3, 2, 0]);
+    });
+
+    it('asks on past a node that does not answer for the second word, and thinks no worse of the first', async () => {
+        for (const kind of ['unknown', 'throws', 'hangs'] as const) {
+            const nodes = [placed(NONE), placed(NONE, kind), placed(NONE)];
+            const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
+            expect(await chain.at(PKH)).toEqual(NONE);
+            expect(nodes.map(n => n.asked)).toEqual([1, 1, 1]);
+            // The first node answered and is still asked first.
+            nodes[0]!.place = HELD;
+            expect(await chain.at(PKH)).toEqual(HELD);
+            expect(nodes.map(n => n.asked)).toEqual([2, 1, 1]);
+        }
+    });
+
+    it('says unknown, never the named answer, when no second node answers', async () => {
+        const nodes = [placed(NONE), placed(NONE, 'throws'), placed(NONE, 'unknown')];
+        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
+        expect(await chain.at(PKH)).toBe('unknown');
+        expect(nodes.map(n => n.asked)).toEqual([1, 1, 1]);
+        // With one node alone there is never a second word.
+        expect(await failover([placed(NONE)], { eachMs: 20, totalMs: 200, doubt }).at(PKH)).toBe('unknown');
+        expect(await failover([placed(HELD)], { eachMs: 20, totalMs: 200, doubt }).at(PKH)).toEqual(HELD);
+        // And with one node alone left answering.
+        const lone = [placed(NONE, 'throws'), placed(NONE), placed(NONE, 'hangs')];
+        expect(await failover(lone, { eachMs: 20, totalMs: 200, doubt }).at(PKH)).toBe('unknown');
+    });
+
+    it('fits both words into the time of one call', async () => {
+        // The second word would come from a node that never answers: the call ends when its time does.
+        const nodes = [placed(NONE), placed(NONE, 'hangs'), placed(NONE, 'hangs'), placed(NONE)];
+        const chain = failover(nodes, { eachMs: 30, totalMs: 50, doubt });
+        const t = Date.now();
+        expect(await chain.at(PKH)).toBe('unknown');
+        expect(Date.now() - t).toBeLessThan(200);
+        expect(nodes[3]!.asked).toBe(0);
+        // A first node that is down takes its wait, and the two that answer still fit.
+        const slow = [placed(NONE, 'hangs'), placed(NONE), placed(NONE)];
+        expect(await failover(slow, { eachMs: 30, totalMs: 100, doubt }).at(PKH)).toEqual(NONE);
+    });
+
+    it('asks no second word about a transaction', async () => {
+        const nodes = [placed(NONE), placed(NONE)];
+        const chain = failover(nodes, { eachMs: 20, totalMs: 200, doubt });
+        expect(await chain.spentOf('00')).toEqual([{ pkh: PKH, spent: false }]);
+        expect(nodes.map(n => n.asked)).toEqual([1, 0]);
+    });
+});
+
+describe('what the adapter gives the fail-over', () => {
+    it('keeps the node asked first where the adapter says, so that a new join starts where the last one stood', async () => {
+        const memory = failoverMemory();
+        const a = node('throws');
+        const b = node('ok');
+        expect(await failover([a, b], { eachMs: 20, totalMs: 200, memory }).at(PKH)).toEqual(HELD);
+        expect(memory.first).toBe(1);
+        expect(await failover([a, b], { eachMs: 20, totalMs: 200, memory }).at(PKH)).toEqual(HELD);
+        expect([a.asked, b.asked]).toEqual([1, 2]);
+    });
+
+    it('asks no node once the adapter says no more may be asked, and thinks no worse of any', async () => {
+        const memory = failoverMemory();
+        const a = node('ok');
+        const b = node('ok');
+        let open = true;
+        const chain = failover([a, b], { eachMs: 20, totalMs: 200, memory, open: () => open });
+        expect(await chain.at(PKH)).toEqual(HELD);
+        open = false;
+        expect(await chain.at(PKH)).toBe('unknown');
+        expect(await chain.spentOf('00')).toBe('unknown');
+        expect([a.asked, b.asked]).toEqual([1, 0]);
+        expect(memory.first).toBe(0);
+        open = true;
+        expect(await chain.at(PKH)).toEqual(HELD);
+        expect([a.asked, b.asked]).toEqual([2, 0]);
     });
 });

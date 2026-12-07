@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { HOLD_SEC } from '../../src/core/guard/rule';
-import { CHAIN_TRIES, EMPTY_SEC, FRESH_SEC, LOOP_MAX, PW_LONG, PW_LONG_SEC, PW_SHORT, PW_SHORT_SEC, WRONG_PER_MIN, makeGuard } from './guard';
+import { AGAIN_MOST_MS, CHAIN_TRIES, EMPTY_SEC, FRESH_SEC, LOOP_MAX, PW_LONG, PW_LONG_SEC, PW_SHORT, PW_SHORT_SEC, WRONG_PER_MIN, makeGuard } from './guard';
 import { RULE, T0, ask, funded, giftOf, link, record, seat, turns, world } from './testkit';
 
 const UNKNOWN = { refused: 'unknown' };
@@ -627,7 +627,20 @@ describe('ask: many at once', () => {
     });
 
     it('writes lost over and over cost the caller nothing until the limit, and then it is told busy', async () => {
-        const w = world();
+        // The guard's short wait after a lost write is over at once here: a wait of that length runs its end at
+        // once, and every longer one (the ends the guard gives its calls) keeps real time.
+        const w = world({
+            timer: {
+                after(ms, fn) {
+                    if (ms <= AGAIN_MOST_MS) {
+                        fn();
+                        return () => undefined;
+                    }
+                    const id = setTimeout(fn, ms);
+                    return () => clearTimeout(id);
+                },
+            },
+        });
         const l = await funded(w, 3);
         const go = turns(w, l);
         let lose = LOOP_MAX - 1;
