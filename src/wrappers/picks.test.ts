@@ -41,6 +41,19 @@ describe('a picture of its own for each gift', () => {
         for (const odd of [-1, 0.5, NaN, Infinity]) expect(picked(def, odd)).toBe(def);
     });
 
+    it('two places that share a picture in one list are told apart by the other', () => {
+        const words = ANIMALS.map((_, i) => `word-${i % 3}.svg`);
+        for (const pair of [[ANIMALS, words], [words, ANIMALS]]) {
+            const d: WrapperDef = { ...fixture, layers: [...fixture.layers, ...pair.map((picks, k) => ({ ...layer, id: `p${k}`, art: picks[0]!, picks }))] };
+            expect(wrapperProblems(d)).toEqual([]);
+            for (let n = 0; n < 12; n++) {
+                expect(pickOf(picked(d, n))).toBe(n);
+                expect(picked(d, n).layers.at(-2)!.art).toBe(pair[0]![n]);
+                expect(picked(d, n).layers.at(-1)!.art).toBe(pair[1]![n]);
+            }
+        }
+    });
+
     it('a gift wears the same one each time; the first twelve of a link are all different', () => {
         for (let k = 0; k < 40; k++) {
             const at = address();
@@ -74,7 +87,7 @@ describe('a picture of its own for each gift', () => {
 
     it('on the shelf, the picture a gift wears is not seen before it opens, and is seen once it has', () => {
         const some = WRAPPERS.filter(w => picksOf(w) > 0);
-        expect(some.map(w => w.id)).toEqual(['claw', 'plushies']);
+        expect(some.map(w => w.id)).toEqual(['claw', 'plushies', 'echan']);
         for (const w of some) {
             const own = w.layers.filter(l => l.picks);
             // A closed wrapper is shown on many screens before it is known which gift it is.

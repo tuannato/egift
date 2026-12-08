@@ -25,7 +25,7 @@ export function versions(root = ROOT) {
         if (!statSync(join(dir, id)).isDirectory()) continue;
         const hash = createHash('sha256');
         // Pictures only: a file the system leaves in a folder is no part of the art.
-        for (const f of readdirSync(join(dir, id)).filter(n => n.endsWith('.svg')).sort()) {
+        for (const f of readdirSync(join(dir, id)).filter(n => /\.(?:svg|webp)$/.test(n)).sort()) {
             hash.update(f).update('\0').update(readFileSync(join(dir, id, f))).update('\0');
         }
         for (const still of [`thumbs/${id}.webp`, `thumbs/door/${id}.webp`, `og/${id}.jpg`]) {

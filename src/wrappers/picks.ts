@@ -33,8 +33,9 @@ export function picked(def: WrapperDef, n: number): WrapperDef {
 
 /** Which picture a wrapper wears; undefined for one that has none to choose from. */
 export function pickOf(def: WrapperDef | undefined): number | undefined {
-    const l = def?.layers.find(x => x.picks !== undefined);
-    return l ? l.picks!.indexOf(l.art) : undefined;
+    const ls = def?.layers.filter(x => x.picks !== undefined) ?? [];
+    // Two places in a layer's list may hold the same picture: the layers together say which place it is.
+    return ls.length === 0 ? undefined : ls[0]!.picks!.findIndex((_, i) => ls.every(l => l.picks![i] === l.art));
 }
 
 /** A gift's number: gift `i` of the link whose first address this is (a gift on its own: its address, and 0). */

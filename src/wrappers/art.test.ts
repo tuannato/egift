@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { WRAPPERS as SHELF, LOCK_WRAPPER } from './index';
 
@@ -14,6 +14,7 @@ import { colourwaysOf, dressed } from './looks';
 import { formatRecipe } from '../core/recipe';
 
 const PUBLIC = join(process.cwd(), 'public', 'wrappers');
+const webpFiles = (): string[] => readdirSync(PUBLIC, { withFileTypes: true }).flatMap(d => (d.isDirectory() ? readdirSync(join(PUBLIC, d.name)).filter(f => f.endsWith('.webp')).map(f => join(PUBLIC, d.name, f)) : []));
 
 describe('wrapper art', () => {
     it('every-svg-is-re-serialised-through-the-allow-list', () => {
@@ -27,7 +28,7 @@ describe('wrapper art', () => {
         }
     });
 
-    it('every wrapper is valid, names files that exist, and no SVG goes unnamed', () => {
+    it('every wrapper is valid, names files that exist, and no picture goes unnamed', () => {
         const named = new Set<string>();
         for (const w of WRAPPERS) {
             expect(wrapperProblems(w), w.id).toEqual([]);
@@ -43,7 +44,23 @@ describe('wrapper art', () => {
                 for (const l of dressed(w, formatRecipe({ art })).layers) named.add(join(PUBLIC, w.id, l.art));
             });
         }
-        for (const f of svgFiles(PUBLIC) as string[]) expect(named.has(f), `${f} is not named by any wrapper`).toBe(true);
+        for (const f of [...(svgFiles(PUBLIC) as string[]), ...webpFiles()]) expect(named.has(f), `${f} is not named by any wrapper`).toBe(true);
+    });
+
+    // A drawing is an SVG. A picture that cannot be drawn (eChan's) is a WebP, and nothing but its pixels: no metadata,
+    // nothing that moves.
+    it('a WebP is a small still picture and nothing else, and only one wrapper has any', () => {
+        const files = webpFiles();
+        expect(new Set(files.map(f => f.split('/').at(-2)))).toEqual(new Set(['echan']));
+        for (const f of files) {
+            const b = readFileSync(f);
+            expect(b.length, f).toBeLessThan(20 * 1024);
+            expect(b.toString('latin1', 0, 4) + b.toString('latin1', 8, 12), f).toBe('RIFFWEBP');
+            expect(b.readUInt32LE(4) + 8, f).toBe(b.length);
+            const parts: string[] = [];
+            for (let at = 12; at + 8 <= b.length; at += 8 + b.readUInt32LE(at + 4) + (b.readUInt32LE(at + 4) % 2)) parts.push(b.toString('latin1', at, at + 4));
+            for (const p of parts) expect(['VP8X', 'VP8 ', 'VP8L', 'ALPH'], `${f} ${p}`).toContain(p);
+        }
     });
 
     it('each SVG is under 60 kB', () => {

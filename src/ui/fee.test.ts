@@ -14,7 +14,7 @@ import { isKept, keep, keepableWish, keepsakePage, keptId, loadKept, loadSent, r
 import type { Kept } from './kept';
 import { holdButton } from './hold';
 import { keepsakeLook } from './keepsakeArt';
-import { wrapperById } from '../wrappers';
+import { picked, wrapperById } from '../wrappers';
 import { boot, buttonByText, createGift, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
 import { plainGift } from '../core/testkit';
 
@@ -567,6 +567,21 @@ describe('the wrapper as a still picture for the keepsake file', () => {
         // Each under its fixed name, with the version the stage asks for it with: one entry in the browser's cache.
         expect(asked.every(u => /^\/wrappers\/lixi\/[a-z0-9-]+\.svg\?v=[a-f0-9]{8}$/.test(u))).toBe(true);
         for (const c of Object.values(look.colours)) expect(c).toMatch(/^#[0-9a-f]{6}$/i);
+    });
+
+    it('a wrapper with a photograph in it carries the one the gift wore, as what it is', async () => {
+        const asked: string[] = [];
+        (globalThis as { fetch?: unknown }).fetch = async (url: string) => {
+            asked.push(String(url));
+            return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+        };
+        const def = picked(wrapperById('echan')!, 2);
+        const look = (await keepsakeLook(def))!;
+        const photos = look.layers.filter(l => l.src.startsWith('data:image/webp;base64,'));
+        expect(photos).toHaveLength(1);
+        expect(look.layers.every(l => /^data:image\/(?:webp|svg\+xml);base64,/.test(l.src))).toBe(true);
+        expect(asked.filter(u => u.includes('photo-')).every(u => u.startsWith('/wrappers/echan/photo-shy-3.webp?v='))).toBe(true);
+        expect(asked.filter(u => u.includes('mood-')).every(u => u.startsWith('/wrappers/echan/mood-shy.svg?v='))).toBe(true);
     });
 
     it('a look that could not be had is asked for again, not remembered as missing', async () => {

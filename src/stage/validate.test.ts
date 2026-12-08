@@ -61,7 +61,7 @@ describe('validator', () => {
             expect(bad(d => (d.idle[0].field = e)).length, `idle field ${e}`).toBeGreaterThan(0);
         }
         // bad art names
-        for (const art of ['../x.svg', 'x.svg?y', 'http://x.com/a.svg', '//evil/a.svg', '/a.svg', 'a/b.svg', 'a.svg#f', 'A.svg', 'a.png', '', 'a.svg\n', 'x%2e.svg']) {
+        for (const art of ['../x.svg', 'x.svg?y', 'http://x.com/a.svg', '//evil/a.svg', '/a.svg', 'a/b.svg', 'a.svg#f', 'A.svg', 'a.png', 'a.webp?v=1', 'a/b.webp', 'a.svg.gif', 'a.webpx', '', 'a.svg\n', 'x%2e.svg']) {
             expect(bad(d => (d.layers[0].art = art)).length, `art ${JSON.stringify(art)}`).toBeGreaterThan(0);
         }
     });

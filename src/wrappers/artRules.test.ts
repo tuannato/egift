@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { WRAPPERS, LOCK_WRAPPER } from './index';
 
@@ -49,7 +49,8 @@ function cost(id: string) {
     return {
         filtered: texts.filter(t => /<filter\b/.test(t)).length,
         blended: texts.filter(t => /mix-blend-mode/.test(t)).length + def.layers.filter(l => l.blend !== undefined).length,
-        kB: texts.reduce((s, t) => s + Buffer.byteLength(t), 0) / 1024,
+        // All of it, though of a layer's `picks` a person is sent one.
+        kB: (texts.reduce((s, t) => s + Buffer.byteLength(t), 0) + readdirSync(dir).filter(f => f.endsWith('.webp')).reduce((s, f) => s + statSync(`${dir}/${f}`).size, 0)) / 1024,
         colours: new Set(texts.flatMap(t => (t.match(/#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b/g) ?? []).map(c => c.toUpperCase()))).size,
         // Every layer is its own picture in memory while a wrapper opens: their areas add up.
         area: def.layers.reduce((s, l) => s + l.box[2] * l.box[3], 0) / (def.size[0] * def.size[1]),

@@ -15,7 +15,7 @@ import { themeTokens } from './theme';
 import { stageCard } from './stageCard';
 
 export interface ArtLayer {
-    /** The layer's picture, as a `data:image/svg+xml;base64,…` URI. */
+    /** The layer's picture, as a `data:` URI: an SVG or a WebP. */
     readonly src: string;
     /** left, top, width, height, transform, transform-origin, opacity, mix-blend-mode: as the stage set them. */
     readonly css: string;
@@ -97,11 +97,11 @@ async function draw(def: WrapperDef): Promise<Omit<KeepsakeLook, 'colours' | 'ba
             p = (async () => {
                 // The page's own files only: the same origin, under the wrappers' folder.
                 const u = new URL(url, location.origin);
-                if (u.origin !== location.origin || !u.pathname.startsWith('/wrappers/') || !u.pathname.endsWith('.svg') || !/^(\?v=[a-z0-9]{1,16})?$/.test(u.search)) throw new Error('Not a wrapper picture');
+                if (u.origin !== location.origin || !u.pathname.startsWith('/wrappers/') || !/\.(?:svg|webp)$/.test(u.pathname) || !/^(\?v=[a-z0-9]{1,16})?$/.test(u.search)) throw new Error('Not a wrapper picture');
                 // With its version, as the stage asked for it: the same entry in the browser's cache.
                 const res = await fetch(u.pathname + u.search);
                 if (!res.ok) throw new Error('No picture');
-                return 'data:image/svg+xml;base64,' + toBase64(new Uint8Array(await res.arrayBuffer()));
+                return `data:image/${u.pathname.endsWith('.webp') ? 'webp' : 'svg+xml'};base64,` + toBase64(new Uint8Array(await res.arrayBuffer()));
             })();
             pictures.set(url, p);
         }

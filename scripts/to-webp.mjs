@@ -4,7 +4,8 @@
  *
  *   node scripts/to-webp.mjs <in.png> <out.webp> <width> <height> [quality 0..1]
  *
- * From another script, `toWebp` also takes the part of the picture's width to keep: [start, width] as fractions.
+ * From another script, `toWebp` also takes the part of the picture's width to keep, [start, width] as fractions, and
+ * how much lighter to make it, { gamma, gain }.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export function toWebp(src, out, width, height, quality = 0.82, crop = null) {
+export function toWebp(src, out, width, height, quality = 0.82, crop = null, light = null) {
     const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
     const dir = mkdtempSync(join(tmpdir(), 'gift-webp-'));
     try {
@@ -32,6 +33,13 @@ img.onload = () => {
     // The crop is the part of the picture's width that is kept: where it starts and how wide, as fractions.
     if (crop) g.drawImage(img, img.naturalWidth * crop[0], 0, img.naturalWidth * crop[1], img.naturalHeight, 0, 0, c.width, c.height);
     else g.drawImage(img, 0, 0, c.width, c.height);
+    const light = ${JSON.stringify(light)};
+    // Lighter in its middle tones (gamma under 1), then all of it (gain): black stays black.
+    if (light) {
+        const px = g.getImageData(0, 0, c.width, c.height);
+        for (let i = 0; i < px.data.length; i++) if (i % 4 < 3) px.data[i] = Math.min(255, 255 * light.gain * Math.pow(px.data[i] / 255, light.gamma));
+        g.putImageData(px, 0, 0);
+    }
     document.getElementById('out').textContent = c.toDataURL('image/webp', ${Number(quality)});
 };
 img.src = ${JSON.stringify(png)};

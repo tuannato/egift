@@ -32,6 +32,7 @@ export const ART_VERSION: Readonly<Record<string, string>> = {
     domino: '6a4c87a9',
     dopaper: '8255f7a5',
     drone: '64b3a694',
+    echan: '432cb23a',
     fanous: '8e1bcdbb',
     fir: '52887812',
     firecrackers: '4a4dc7f0',

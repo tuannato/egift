@@ -30,7 +30,7 @@ const SHIPPED = [
     'fanous', 'diya',
     'wish', 'balloons', 'rings', 'aisle',
     'wafer', 'bauhaus',
-    'claw', 'plushies',
+    'claw', 'plushies', 'echan',
 ] as const;
 
 describe('links are forever', () => {
@@ -165,13 +165,23 @@ describe('links are forever', () => {
     });
 
     // Which toy a gift gives goes by its number and by where a toy stands in the list: neither ever changes.
-    it('a gift of a claw wrapper gives the same toy for ever', () => {
+    it('a gift of a wrapper that has several pictures gives the same one for ever', () => {
         const toys = ['bear', 'rabbit', 'capy', 'fox', 'panda', 'cat', 'octopus', 'penguin', 'frog', 'elephant', 'owl', 'whale'].map(k => `toy-${k}.svg`);
         for (const id of ['claw', 'plushies']) {
             const lists = wrapperById(id)!.layers.flatMap(l => (l.picks ? [l.picks] : []));
             expect(lists.length, id).toBeGreaterThan(0);
             for (const l of lists) expect(l, id).toEqual(toys);
         }
+        const list = (id: string): readonly string[] => wrapperById('echan')!.layers.find(l => l.id === id)!.picks!;
+        const photos = list('photo');
+        expect(photos).toEqual(['celebrate-2', 'happy', 'shy-3', 'celebrate-3', 'happy-2', 'studying', 'shy-2', 'observing', 'neutral-2', 'celebrate', 'alert-2', 'studying-2'].map(k => `photo-${k}.webp`));
+        // The word under each picture is the mood in its name, and so is its firework.
+        const mood = photos.map(p => /^photo-([a-z]+)/.exec(p)![1]);
+        expect(list('mood')).toEqual(mood.map(m => `mood-${m}.svg`));
+        expect(list('rays')).toEqual(mood.map(m => `rays-${m}.svg`));
+        expect(list('fly-a')).toEqual(mood.map(m => `bit-${m}-a.svg`));
+        expect(list('fly-b')).toEqual(mood.map(m => `bit-${m}-b.svg`));
+        expect(list('fall').map((b, i) => [b, list('rise')[i]].filter(x => x !== 'bit-none.svg'))).toEqual(mood.map(m => [`bit-${m}-c.svg`]));
         expect(giftNumber('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e')).toBe(524803029);
         expect(pickOf(picked(wrapperById('claw')!, giftNumber('ecash:qqw8yh5y4zsyl8wlfg7uaysqq88c3zc2vcdtn9ym4e', 3)))).toBe((524803029 + 3) % 12);
     });

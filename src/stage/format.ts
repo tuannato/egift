@@ -172,7 +172,7 @@ export const THEME_CONTRAST = { inkOnSurface: 7, accentOnSurface: 3, onAccent: 4
 export interface LayerDef {
     /** `[a-z0-9-]{1,24}`, unique in the wrapper. */
     readonly id: string;
-    /** File name of an SVG in the wrapper's folder: `[a-z0-9-]+\.svg`. */
+    /** File name of a picture in the wrapper's folder: an SVG, or a WebP where a drawing will not do (`artPattern`). */
     readonly art: string;
     /**
      * The pictures this layer may wear, `art` the first of them: a gift wears one, always the same one
@@ -266,7 +266,7 @@ export const WRAPPER_LIMITS = {
     maxScatterCount: 40,
     maxPicks: 24,
     idPattern: /^[a-z0-9-]{1,24}$/,
-    artPattern: /^[a-z0-9-]+\.svg$/,
+    artPattern: /^[a-z0-9-]+\.(?:svg|webp)$/,
     colorPattern: /^#[0-9a-fA-F]{6}$/,
 } as const;
 

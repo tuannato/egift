@@ -180,7 +180,8 @@ The fonts are served as WOFF2 subsets of the original font files. Versions and c
 ## Other
 
 - QR Code is a registered trademark of DENSO WAVE INCORPORATED.
-- No third-party icon set, image library or logo is included.
+- eChan is a mascot of the eCash community. The pictures of eChan (public/wrappers/echan/photo-*.webp) are not this project's work, and its licence does not cover them; the eCash logo seen in two of them belongs to the eCash project.
+- No other third-party icon set, image library or logo is included.
 
 ## Licence texts
 
