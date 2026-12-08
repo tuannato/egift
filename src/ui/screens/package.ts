@@ -1669,8 +1669,10 @@ export interface SharedPart {
     /** The line that says the link holds several gifts, and the status bar that says how many are left: over a gift still closed. */
     readonly lead: HTMLElement;
     readonly bar: StatusBar;
-    /** The way on to another gift, a slide: beside a gift that is gone, while one is left. Hidden otherwise. */
+    /** The way on to another gift, a slide (a guarded link: a box): beside a gift that is gone, while one is left. Hidden otherwise. */
     readonly more: HTMLElement;
+    /** The link may hand this person another gift after this one: it stays in the address bar. Left out: it does not. */
+    keeps?(): boolean;
     /** Every gift was gone when the link was opened: the heading says that of all of them. */
     none(): boolean;
     /** The person slid to this gift from one that was gone: it opens as a slide on it would open it. True once. */
@@ -2706,8 +2708,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                     frozen = true;
                     // The fragment (the secret) leaves the address bar once the gift is home, and nothing is left behind.
                     // While a token is still at the package the link is still its only key: it stays.
+                    // So it does where the link may hand this person another gift: the page loaded again is still that link's.
                     // Only this gift's own link, and only while this screen is the one on the page.
-                    if (left === 0 && !tokenLeft && !disposed && location.hash === mountedHash) history.replaceState(null, '', location.pathname + location.search);
+                    if (left === 0 && !tokenLeft && !disposed && part?.keeps?.() !== true && location.hash === mountedHash) history.replaceState(null, '', location.pathname + location.search);
                     renderBelow();
                 },
             });
@@ -2898,6 +2901,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         if (finished) {
             below.append(guide('check', t('pkg.guide.done')));
             if (panel === 'take') below.append(panelEl('take'));
+            // A guarded link that hands this person another, now or later: said under what they took home.
+            if (part && link.guarded !== undefined && mem.whole === true) below.append(part.more);
             // The gift is home, but what came with it is still here to read: the sender's words and which package it was.
             below.append(...keepsake());
             const kb = keepBox();

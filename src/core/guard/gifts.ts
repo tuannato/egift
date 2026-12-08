@@ -147,7 +147,14 @@ export interface GuardChoice {
     readonly board?: Board | undefined;
     /** How long a handed gift is kept for its receiver; left out for the usual length (`HOLD_SEC`). */
     readonly holdSec?: HoldStep | undefined;
+    /** With rounds: the numbers are for each round; left out for the whole link. */
+    readonly each?: 'round' | undefined;
+    /** With rounds: what is left after them is free for all; left out for the limits to stay. */
+    readonly after?: 'free' | undefined;
 }
+
+/** The fields of a rule that a choice may leave out: each there only when it was chosen. */
+export const chosen = (c: GuardChoice): object => ({ ...(c?.board !== undefined ? { board: c.board } : {}), ...(c?.holdSec !== undefined ? { holdSec: c.holdSec } : {}), ...(c?.each !== undefined ? { each: c.each } : {}), ...(c?.after !== undefined ? { after: c.after } : {}) });
 
 /** Everything a guarded link is made of, from one password: no part can say another thing than the others. */
 export interface Guarded {
@@ -167,7 +174,7 @@ export interface Guarded {
  */
 export async function makeGuarded(k: Uint8Array, m: Uint8Array, password: string | undefined, keys: readonly PackageKey[], choice: GuardChoice): Promise<Guarded> {
     const asked = password !== undefined;
-    const rule = readRule({ v: 1, when: choice?.when, windowSec: choice?.windowSec, perNet: choice?.perNet, password: asked, ...(choice?.board !== undefined ? { board: choice.board } : {}), ...(choice?.holdSec !== undefined ? { holdSec: choice.holdSec } : {}) });
+    const rule = readRule({ v: 1, when: choice?.when, windowSec: choice?.windowSec, perNet: choice?.perNet, password: asked, ...chosen(choice) });
     if (rule === null) throw new Error('Invalid rule');
     const body = await sealGifts(k, password, m, keys);
     return { body, rule, guarded: { password: asked } };

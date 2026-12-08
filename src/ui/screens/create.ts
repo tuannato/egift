@@ -1451,7 +1451,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const soon = people.guardSoon();
         const guardLines: HTMLElement[] =
             rule !== null && kit !== null
-                ? [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...kit.ruleWords(rule).map(x => h('p', { class: 'note confirm-rule' }, x)), ...(soon !== null ? [soon] : []), h('p', { class: 'warning' }, t('guard.honest', { date: kit.fmtDay(kit.forgetAtOf(Date.now())) }))]
+                ? [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...kit.ruleWords(rule).map(x => h('p', { class: 'note confirm-rule' }, x)), ...(soon !== null ? [soon] : []), h('p', { class: 'warning' }, kit.honestWords(rule, kit.fmtDay(kit.forgetAtOf(Date.now()))))]
                 : [];
         const hold = holdButton({
             label: t('create.confirm.hold'),

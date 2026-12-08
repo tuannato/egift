@@ -22,7 +22,7 @@ import { placeOfHash } from '../core';
 import type { Chain, PackageKey, PackageLink, PackageState } from '../core';
 import { guardKeys, openGiftWith } from '../core/guard/gifts';
 import type { GuardKeys } from '../core/guard/gifts';
-import { HOLD_SEC } from '../core/guard/rule';
+import { HOLD_SEC, freeFrom } from '../core/guard/rule';
 import type { RuleWhen } from '../core/guard/rule';
 import { PKH_BYTES, canSeal, giftFromWire, lidOf, seatOf } from '../core/guard/seal';
 import type { SealedGift } from '../core/guard/seal';
@@ -72,11 +72,14 @@ interface Look {
     readonly board?: readonly { readonly pkh: Uint8Array; readonly given: boolean }[];
     /** How long a handed gift is kept for its receiver, and a draw's winner has to come, in seconds. */
     readonly holdSec: number;
+    /** With rounds: a share is counted for each round; and what is left after them is free for all. */
+    readonly each: boolean;
+    readonly after: boolean;
 }
 
 /** What `ask` answers with when it does not refuse. */
 type Asked =
-    | { readonly kind: 'gift'; readonly gift: SealedGift; readonly places: readonly string[]; readonly held: number | null; readonly second: boolean }
+    | { readonly kind: 'gift'; readonly gift: SealedGift; readonly places: readonly string[]; readonly held: number | null; readonly second: boolean; readonly gone: boolean; readonly more: number | null }
     | { readonly kind: 'wait'; readonly t: number; readonly draw: boolean; readonly kept: boolean }
     | { readonly kind: 'none' }
     | { readonly kind: 'lost' };
@@ -118,7 +121,7 @@ function readLook(a: Record<string, unknown>): Look | undefined {
     // Said only when the giver chose another length than the usual one. Words on a screen hang on it and nothing else,
     // so one that cannot be right is passed over: it is no reason to refuse the link.
     const holdSec = isCount(l.holdSec) && l.holdSec >= 60 && l.holdSec <= HOLD_MOST_SEC ? l.holdSec : HOLD_SEC;
-    return { when, windowSec: l.windowSec, perNet: l.perNet, password: l.password, count: l.count, left: l.left, exact: l.exact, now: l.now, holdSec, ...(isCount(l.free) ? { free: l.free } : {}), ...(board !== undefined ? { board } : {}) };
+    return { when, windowSec: l.windowSec, perNet: l.perNet, password: l.password, count: l.count, left: l.left, exact: l.exact, now: l.now, holdSec, each: l.each === 'round', after: l.after === 'free', ...(isCount(l.free) ? { free: l.free } : {}), ...(board !== undefined ? { board } : {}) };
 }
 
 function readAsk(a: Record<string, unknown>): Asked | undefined {
@@ -138,7 +141,7 @@ function readAsk(a: Record<string, unknown>): Asked | undefined {
     }
     // The one a gift was first handed to is always told until when it was kept for them, unless the gift is gone. Told
     // neither, this person was handed a gift somebody else had been handed before.
-    return { kind: 'gift', gift, places, held: isCount(a.held) ? a.held : null, second: a.held === undefined && a.gone !== true };
+    return { kind: 'gift', gift, places, held: isCount(a.held) ? a.held : null, second: a.held === undefined && a.gone !== true, gone: a.gone === true, more: a.gone === true && isCount(a.more) ? a.more : null };
 }
 
 /** The gift this tab was handed: its key, opened and held against its place. */
@@ -154,6 +157,10 @@ interface Held {
     readonly first: boolean;
     /** Handed in the stead of a gift that went to somebody else: a line under its slide says why another gift is there. */
     readonly again: boolean;
+    /** The guard said from when this seat may be handed another (its clock); null: it did not, or never. */
+    readonly more: number | null;
+    /** When it was handed over, as far as this page knows (the guard's clock). */
+    readonly at: number;
 }
 
 /** The gifts the giver lets everyone see, in the order the guard first named them, and what this page read at their places. */
@@ -177,6 +184,10 @@ interface Memory {
     /** The guard's clock at the first look. */
     seen?: number;
     gift?: Held;
+    /** The gift this person had before, read as taken by the page itself, while they wait for another. */
+    had?: Held;
+    /** They went back to look at it: the page leaves it on screen until they press to go on. */
+    stay?: boolean;
     /** The gifts this tab already told the guard were gone: asked once each. */
     readonly lostAsked: Set<number>;
     /** The gifts this tab itself read as there, on the chain: only such a gift can be said lost from here (`lostToAnother`). */
@@ -203,6 +214,12 @@ let keptGapMs = KEPT_GAP_MS;
 const LOOK_OLD_MS = 10 * 60_000;
 /** A moment further off than this is waited for in steps, with a look at each: a timer of days is not kept to the second. */
 const FAR_MS = 6 * 3600_000;
+/** A guard that still reads a gift as there which the page read as taken is asked again this often, after this long and twice as long each time. */
+const STILL_TRIES = 4;
+const STILL_MS = 3000;
+let stillMs = STILL_MS;
+/** A moment this near has come, for one who may have another gift. */
+const COME_SEC = 2;
 /** Places of the board read at once. */
 const READS_AT_ONCE = 3;
 /** The device's clock and the page's own timer a second apart by more than this: the device slept, and the countdown is behind. */
@@ -227,11 +244,13 @@ export function forgetGuarded(): void {
     jitterMs = JITTER_MS;
     keptJitterMs = KEPT_JITTER_MS;
     keptGapMs = KEPT_GAP_MS;
+    stillMs = STILL_MS;
 }
-/** For tests: the longest wait by chance before any ask, and the least time between two asks for a gift kept for another, in milliseconds. */
+/** For tests: the longest wait by chance before any ask (and the first before an ask made again), and the least time between two asks for a gift kept for another, in milliseconds. */
 export function setGuardJitterForTests(ms: number, gap: number = KEPT_GAP_MS): void {
     jitterMs = keptJitterMs = ms;
     keptGapMs = gap;
+    stillMs = ms;
 }
 
 /** A moment as the hour and minute, with its day when that is not today. */
@@ -280,16 +299,16 @@ function pump(b: Board, chain: Chain): void {
  * The screens that count down to a moment of the link, with the link's gifts above the time: before its time, in a draw
  * or at one that is full, and between two turns.
  */
-type Waits = 'before' | 'draw' | 'turn' | 'full';
-const waits = (s: Scene['s']): s is Waits => s === 'before' || s === 'draw' || s === 'turn' || s === 'full';
+type Waits = 'before' | 'draw' | 'turn' | 'full' | 'had';
+const waits = (s: Scene['s']): s is Waits => s === 'before' || s === 'draw' || s === 'turn' || s === 'full' || s === 'had';
 /**
  * Whether a screen that waits says a figure of the gifts (their count, and the rounds, which are counted from it).
  * Until every gift is known to be paid for, a count is of keys; only between two turns is it said even so, as "about":
- * there gifts have been handed out.
+ * there, and for one who had a gift, gifts have been handed out.
  */
-const counts = (s: Waits, l: Look): boolean => s === 'turn' || l.exact;
+const counts = (s: Waits, l: Look): boolean => s === 'turn' || s === 'had' || l.exact;
 
-type Timed = 'draw' | 'turn' | 'full' | 'kept';
+type Timed = 'draw' | 'turn' | 'full' | 'kept' | 'had';
 type Scene =
     | { readonly s: 'load'; readonly text: 'gd.load' | 'gd.busy' | 'gd.draw.reading' }
     | { readonly s: 'pw'; readonly wrong: boolean }
@@ -297,7 +316,9 @@ type Scene =
     /** `bar`: the gifts are known to be paid for, so their count is said. */
     | { readonly s: 'before'; readonly t: number; readonly bar: boolean }
     | { readonly s: Timed; readonly t: number }
-    | { readonly s: 'network' | 'none' | 'unfunded' | 'unknown' | 'down' | 'cannot' };
+    /** `t`: when this network may have more, where the guard says so. */
+    | { readonly s: 'network'; readonly t?: number }
+    | { readonly s: 'none' | 'unfunded' | 'unknown' | 'down' | 'cannot' };
 
 export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit: GuardKit): Dispose {
     const K = link.secret;
@@ -323,6 +344,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     let leadTimer: ReturnType<typeof setInterval> | undefined;
     /** Asks in a row that the guard was too busy for. */
     let busyTries = 0;
+    /** Asks in a row answered with a gift that the page itself read as taken. */
+    let stillTries = 0;
     /** What was typed as the password, while the form is on screen: put back after a wrong try, and nowhere else. */
     let typed = '';
 
@@ -517,6 +540,9 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         return roundsLine(() => {
             const l = m.look?.look;
             if (l === undefined || l.when.kind !== 'drip' || !counts(sc.s, l)) return null;
+            // A wait for the time after the rounds: no round brings what is waited for.
+            const free = freeTime();
+            if (free !== null && sc.t >= free) return null;
             const { k } = l.when;
             const { count, exact } = l;
             return {
@@ -713,7 +739,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const look = m.look?.look;
         const dim = sc.s === 'lock' || sc.s === 'network' || sc.s === 'none' || sc.s === 'unfunded' || sc.s === 'unknown' || sc.s === 'cannot';
         p.plateEl.classList.toggle('plate--dim', dim);
-        p.below.classList.toggle('below--wait', waits(sc.s));
+        p.below.classList.toggle('below--wait', waits(sc.s) || (sc.s === 'network' && sc.t !== undefined));
         // The bar's button goes on into the new screen: a keyboard that stood on it stays on it (drawing the screen already moves it).
         const at = document.activeElement;
         const had = at instanceof HTMLElement && p.below.contains(at) ? at : null;
@@ -761,6 +787,17 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                     ...countdown({ s: 'turn', t: sc.t }, t('gd.turn.label'), t('gd.turn.taken'), turnNext(look)),
                 ];
                 break;
+            case 'had': {
+                barOn = true;
+                // Counted for each round, it is the round's share they had; else their share of the link.
+                const free = freeTime();
+                nodes = [
+                    title(look?.each === true ? 'gd.had.title' : 'gd.had.title.link'),
+                    barBlock(),
+                    ...countdown({ s: 'had', t: sc.t }, t(free !== null && sc.t >= free ? 'gd.more.free.label' : 'gd.had.label'), t('gd.had.auto'), t('gd.had.note')),
+                ];
+                break;
+            }
             case 'kept':
                 barOn = true;
                 nodes = keptScreen(sc.t);
@@ -769,10 +806,14 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 barOn = true;
                 nodes = [title('gd.turn.title'), ...countThen(countdown({ s: 'full', t: sc.t }, t('gd.turn.label'), t('gd.full.taken'), t('gd.full.next')))];
                 break;
-            case 'network':
+            case 'network': {
                 barOn = true;
-                nodes = [title('gd.net.title'), next('gd.net.body', { n: look?.perNet ?? 1 }), barBlock(), h('p', { class: 'note' }, t('gd.net.try')), button('common.retry', fresh), scam()];
+                const netBody = look?.each === true ? 'gd.net.body.round' : 'gd.net.body';
+                if (sc.t === undefined) nodes = [title('gd.net.title'), next(netBody, { n: look?.perNet ?? 1 }), barBlock(), h('p', { class: 'note' }, t('gd.net.try')), button('common.retry', fresh), scam()];
+                // With a time to wait for, the time and the warning come before the words that can wait.
+                else nodes = [title('gd.net.title'), barBlock(), ...countdown({ s: 'turn', t: sc.t }, t('gd.turn.label'), t('gd.net.then'), t(netBody, { n: look?.perNet ?? 1 })), h('p', { class: 'note' }, t('gd.net.try')), button('common.retry', fresh)];
                 break;
+            }
             case 'none':
                 barOn = true;
                 // A gift may still be where it was, with as many holders as it may have. How many is said only from a
@@ -793,11 +834,109 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 nodes = [title('gd.cannot.title'), next('gd.cannot.body'), scam()];
                 break;
         }
+        if (m.had !== undefined && sc.s !== 'load') nodes.push(h('div', null, h('button', { type: 'button', class: 'btn btn-quiet btn-small', onclick: back }, t('gd.had.back'))));
         if (!barOn) bar.hide();
         p.below.replaceChildren(...nodes);
         paintBar();
         if (had !== null && had !== document.activeElement && p.below.contains(had)) had.focus({ preventScroll: true });
         if (sc.s === 'pw') p.below.querySelector<HTMLInputElement>('#gd-pw')?.focus({ preventScroll: true });
+    }
+
+    // --- Another gift for one who has had one.
+    /** The rounds of a link whose rule makes a choice about them; null for any other. */
+    const chosenRounds = (): { w: Extract<RuleWhen, { kind: 'drip' }>; l: Look } | null => {
+        const l = m.look?.look;
+        return l !== undefined && l.when.kind === 'drip' && (l.each || l.after) ? { w: l.when, l } : null;
+    };
+    /** Whether a moment the guard named for another gift has come. It names whole seconds, and this page's clock is a little behind it. */
+    const come = (at: number): boolean => at <= serverNow() + COME_SEC;
+    /** From when what is left is free for all, on the guard's clock. */
+    const freeTime = (): number | null => {
+        const r = chosenRounds();
+        return r !== null && r.l.after ? freeFrom(r.w, r.l.count) : null;
+    };
+    /**
+     * Go on from a gift that is gone to the next: wait for `t`, or ask now. Asked now, it is for another gift at once:
+     * the guard reads the one they had afresh then, and a guard whose look tells the rule's choice knows the question.
+     */
+    function goOn(g: Held, t?: number): void {
+        if (gone) return;
+        m.had = t === undefined && g.more === null && chosenRounds() !== null ? { ...g, more: serverNow() } : g;
+        m.stay = false;
+        delete m.gift;
+        stillTries = 0;
+        if (t === undefined) return void round({});
+        put({ s: 'had', t });
+        schedule(t, () => void round({ quiet: true }));
+    }
+    /** Back to the gift this person had. */
+    function back(): void {
+        if (gone || m.had === undefined) return;
+        m.gift = m.had;
+        delete m.had;
+        m.stay = true;
+        showGift();
+    }
+    /**
+     * The box under a gift that is gone, where this person may have another: the time to the next round or to the time
+     * when what is left is free for all, and a press that goes there; or, when that has come, the press alone.
+     */
+    function moreBox(g: Held): { el: HTMLElement; paint(): void } {
+        const name = h('span');
+        const figure = h('span', { class: 'guard-held-count', role: 'timer', 'aria-live': 'off' });
+        const line = h('div', { class: 'guard-more-line' }, name, figure);
+        const note = h('p', { class: 'note' });
+        let to: number | undefined;
+        const go = h('button', { type: 'button', class: 'btn', onclick: () => goOn(g, to) });
+        const el = h('div', { class: 'guard-more', hidden: true }, line, note, go);
+        const set = (x: HTMLElement, text: string): void => {
+            if (x.textContent !== text) x.textContent = text;
+        };
+        /** When this box first stood on the screen: how many are left is asked afresh then, and nothing is said before the answer. */
+        let asked: number | undefined;
+        return {
+            el,
+            paint() {
+                const r = chosenRounds();
+                // Only gifts nobody was handed are for one who has had one.
+                const n = r?.l.free ?? 0;
+                el.hidden = true;
+                if (r === null) return;
+                if (asked === undefined && el.isConnected) {
+                    asked = performance.now();
+                    void refresh();
+                }
+                if (asked === undefined || m.look!.at < asked || n === 0) return;
+                const { w, l } = r;
+                const total = roundsOf(w, l.count);
+                const now = serverNow();
+                const at = (s: number): number => Math.min(total - 1, Math.floor((s - w.t) / w.everySec));
+                const free = freeTime();
+                const j = at(now);
+                let says: [string, string, string];
+                to = undefined;
+                if (free !== null && now >= free) says = [t(n === 1 ? 'gd.more.left.one' : 'gd.more.left', { n }), t('gd.more.now'), t('gd.more.next')];
+                else if ((g.more !== null && g.more <= now) || (l.each && at(g.at) < j)) says = [t('gd.more.on', { n: j + 1, total }), '', t('gd.more.next')];
+                else if (l.each && j < total - 1) {
+                    to = w.t + (j + 1) * w.everySec;
+                    says = [t('gd.more.round', { n: j + 2, total }), t('gd.more.round.note'), t('gd.more.round.go')];
+                } else if (free !== null) {
+                    to = free;
+                    says = [t('gd.more.free.label'), t('gd.more.free.note'), t('gd.more.free.go')];
+                } else return;
+                el.hidden = false;
+                const left = to === undefined ? null : Math.max(0, Math.ceil(to - now));
+                set(name, says[0]);
+                name.classList.toggle('strong', left === null);
+                set(figure, left === null ? '' : left < 3600 ? fmtRun(left) : fmtLeft(left));
+                set(note, says[1]);
+                note.hidden = says[1] === '';
+                set(go, says[2]);
+                // A press that asks now is the thing to do; one that only waits is not.
+                go.classList.toggle('btn-primary', left === null);
+                go.classList.toggle('btn-secondary', left !== null);
+            },
+        };
     }
 
     // --- Asking the guard.
@@ -864,8 +1003,12 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 }
                 delete m.keys;
                 return put({ s: 'pw', wrong: true });
-            case 'network':
-                return put({ s: 'network' });
+            case 'network': {
+                const until = r.until;
+                if (until === undefined) return put({ s: 'network' });
+                put({ s: 'network', t: until });
+                return schedule(until, () => void round({ quiet: true }));
+            }
             case 'unfunded':
                 return put({ s: 'unfunded' });
             case 'unknown':
@@ -888,8 +1031,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         /** The ask follows the end of a draw: said as reading its result. */
         readonly draw?: boolean;
     }
-    const askBody = (keys: GuardKeys, password: boolean, lost?: number): string =>
-        JSON.stringify({ lid: lidText, kProof: b64urlEncode(keys.kProof), seat: b64urlEncode(seatOf(seatRoot(), lid)), ...(password ? { pwProof: b64urlEncode(keys.pwProof) } : {}), ...(lost !== undefined ? { lost } : {}) });
+    const askBody = (keys: GuardKeys, password: boolean, about: { readonly lost?: number; readonly more?: number } = {}): string =>
+        JSON.stringify({ lid: lidText, kProof: b64urlEncode(keys.kProof), seat: b64urlEncode(seatOf(seatRoot(), lid)), ...(password ? { pwProof: b64urlEncode(keys.pwProof) } : {}), ...about });
 
     /** One round: a look when one is due, then one ask, and the screen its answer calls for. Never two at once. */
     async function round(o: Opts): Promise<void> {
@@ -918,7 +1061,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         // A hold ends a while after the gift was handed out. A moment far beyond the longest is not one this guard
         // names: the gift is shown as kept for nobody, rather than a promise put on screen that no guard made.
         const held = a.held !== null && a.held <= serverNow() + HELD_MOST_SEC ? a.held : null;
-        return { gift: a.gift, key, places: a.places, held, second: a.second, first: !again && !m.serverSaid, again };
+        const at = held === null ? serverNow() : held - (m.look?.look.holdSec ?? HOLD_SEC);
+        return { gift: a.gift, key, places: a.places, held, second: a.second, first: !again && !m.serverSaid, again, more: a.more, at };
     }
     async function run(o: Opts): Promise<void> {
         if (o.quiet !== true || scene === null) put({ s: 'load', text: o.draw === true ? 'gd.draw.reading' : 'gd.load' });
@@ -930,6 +1074,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             waited = false;
             const r = await guardCall(ctx.guard, 'look', JSON.stringify({ lid: lidText }), readLook);
             if (gone) return;
+            // Back at the gift they had, while the guard was looked at: nothing more is asked.
+            if (m.gift !== undefined) return;
             if (!r.ok) return failed(r, o);
             // A link that says it has a password and a guard that asks none (or the other way round): not this link's guard.
             if (!fits(r.value)) return invalid();
@@ -941,15 +1087,38 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         if (look.password && m.keys === undefined) return put({ s: 'pw', wrong: false });
         if (m.keys === undefined) {
             m.keys = await guardKeys(K);
-            if (gone) return;
+            if (gone || m.gift !== undefined) return;
         }
         const keys = m.keys;
         const askedAt = performance.now();
-        const r = await guardCall(ctx.guard, 'ask', askBody(keys, look.password), readAsk);
+        // Another gift is asked for, naming the one this person had, only where the guard itself offered it (or its look
+        // says that the time for it has come: `goOn`), and only once the page has read that gift as taken.
+        const had = m.had;
+        const more = had !== undefined && had.more !== null && come(had.more) ? had.gift.i : undefined;
+        const r = await guardCall(ctx.guard, 'ask', askBody(keys, look.password, more === undefined ? {} : { more }), readAsk);
         if (gone) return;
+        // Back at the gift they had, while the guard was asked.
+        if (had !== undefined && m.had !== had) return;
         if (!r.ok) return failed(r, o);
         busyTries = 0;
         const a = r.value;
+        if (had !== undefined && (a.kind === 'lost' || (a.kind === 'gift' && a.gift.i === had.gift.i))) {
+            if (a.kind === 'gift' && a.gone) {
+                // The gift they had, and from when they may have another: never, later, or now.
+                if (a.more === null) return back();
+                m.had = { ...had, more: a.more };
+                if (!come(a.more)) {
+                    put({ s: 'had', t: a.more });
+                    return schedule(a.more, () => void round({ quiet: true }));
+                }
+                if (more === undefined) return run({ ...o, fresh: false });
+            } else if (a.kind === 'lost') m.had = { ...had, more: null };
+            // The guard still reads it as there, or speaks of another gift by now: asked again a few times, quietly.
+            if (stillTries >= STILL_TRIES) return back();
+            clearTimeout(timer);
+            timer = setTimeout(() => void round({ quiet: true }), stillMs * 2 ** stillTries++ + Math.random() * jitterMs);
+            return;
+        }
         if (a.kind === 'none') {
             noneAt = performance.now();
             put({ s: 'none' });
@@ -959,6 +1128,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         }
         if (a.kind === 'lost') return invalid();
         if (a.kind === 'wait') {
+            // Asked for a moment before the time had come (`come`): the screen stays as it is until it has.
+            if (more !== undefined && !a.kept && a.draw !== true && come(a.t)) return schedule(a.t, () => void round({ quiet: true }));
             // For a gift kept for somebody else, not before KEPT_GAP_MS have passed since this ask: the countdown is to
             // the moment the page will ask.
             const at = a.kept ? Math.max(a.t, serverNow() + (askedAt + keptGapMs - performance.now()) / 1000) : a.t;
@@ -975,6 +1146,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         // made, not as a connection to check.
         if (held === null) return invalid();
         typed = '';
+        delete m.had;
+        m.stay = false;
         m.gift = held;
         showGift();
     }
@@ -1052,10 +1225,20 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 if (left() === 0) clearInterval(leadTimer);
             }, 1000);
         }
+        const more = moreBox(g);
+        if (chosenRounds() !== null) {
+            counted.push(more.paint);
+            const slept = sleeps();
+            ticker = setInterval(() => {
+                if (slept()) void refresh();
+                more.paint();
+            }, 1000);
+        }
         const part: SharedPart = {
             lead: h('div', { class: 'guard-held' }, box.el, lead),
             bar,
-            more: h('div', { hidden: true }),
+            more: more.el,
+            keeps: () => chosenRounds() !== null,
             none: () => false,
             opens: () => false,
             onState(kind, state) {
@@ -1064,6 +1247,12 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 if (kind !== 'taken') {
                     barOn = false;
                     return bar.hide();
+                }
+                // Opened again by one whose gift is gone, and the guard offers another, now or later: on to that. (A gift
+                // this tab saw there went from under the reader's eyes: that is said, with the box under it.)
+                if (g.more !== null && m.stay !== true && !m.funded.has(g.gift.i)) {
+                    const to = come(g.more) ? undefined : g.more;
+                    return void Promise.resolve().then(() => m.gift === g && goOn(g, to));
                 }
                 // Gone: how many are left stands beside it, and the guard is told, once, in case it has another for
                 // this seat; but only of a gift that went to somebody else.
@@ -1117,7 +1306,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const look = m.look?.look;
         if (gone || m.gift !== g || m.keys === undefined || look === undefined) return;
         const keys = m.keys;
-        const r = await guardCall(ctx.guard, 'ask', askBody(keys, look.password, g.gift.i), readAsk);
+        const r = await guardCall(ctx.guard, 'ask', askBody(keys, look.password, { lost: g.gift.i }), readAsk);
         if (gone || m.gift !== g) return;
         const later = (ms: number): void => {
             clearTimeout(timer);
@@ -1150,7 +1339,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             return;
         }
         if (s === 'down') return void round({ fresh: true });
-        if (s === 'before' || s === 'draw' || s === 'turn' || s === 'full' || s === 'kept' || s === 'unfunded' || (s === 'load' && scene.text === 'gd.busy')) void round({ fresh: true, quiet: true });
+        if (s === 'before' || s === 'draw' || s === 'turn' || s === 'full' || s === 'kept' || s === 'had' || (s === 'network' && scene.t !== undefined) || s === 'unfunded' || (s === 'load' && scene.text === 'gd.busy')) void round({ fresh: true, quiet: true });
     };
     document.addEventListener('visibilitychange', onVisible);
 

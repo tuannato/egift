@@ -25,9 +25,14 @@ import { GIFTS_MAX, isLockTime } from '../limits';
  * draw's winner has as long to come for the gift it won. The giver picks one of a few lengths (`HOLD_STEPS`); the
  * usual one (`HOLD_SEC`) is no field at all, and is refused when written out, so that a rule has one spelling and a
  * rule made before there was a choice is spelled as it always was.
+ * WITH ROUNDS ONLY (`drip`), two choices more, each left out for what a link did before there was one:
+ * - `each`, 'round': one gift for a browser and `perNet` for a network in EACH round, counted anew when the next one
+ *   begins (the last round goes on being the last). Left out: one and `perNet` for the whole link.
+ * - `after`, 'free': from one gap after the last round began (`freeFrom`), whoever took a gift home may be handed
+ *   another that nobody had, one at a time, and `perNet` is not asked. Left out: the limits stay.
  *
  * The cap per network is what shares the gifts out among those who come: it is a number for each network, the
- * giver's own choice, and the create screen says what a high one allows.
+ * giver's own choice.
  */
 
 /**
@@ -79,7 +84,15 @@ export interface Rule {
     readonly board?: Board;
     /** How long a handed gift is kept for its receiver, and a draw's winner has to come; left out: HOLD_SEC. */
     readonly holdSec?: HoldStep;
+    /** With rounds: `perNet`, and one gift for a browser, are for each round; left out: for the whole link. */
+    readonly each?: 'round';
+    /** With rounds: what is left once they are over is free for all, one at a time; left out: the limits stay. */
+    readonly after?: 'free';
 }
+
+/** With rounds: how many there are, and when one gap after the last one began is. */
+export const roundsOf = (w: { readonly k: number }, count: number): number => Math.ceil(count / w.k);
+export const freeFrom = (w: { readonly t: number; readonly k: number; readonly everySec: number }, count: number): number => w.t + roundsOf(w, count) * w.everySec;
 
 export type Board = 'given' | 'all';
 
@@ -129,12 +142,13 @@ function readWhen(w: unknown): RuleWhen | null {
  * The rule in a value that came from outside (a JSON body, a screen's state): a fresh object with its fields in the
  * one order, or null for anything that is not exactly a rule: an unknown field, another `v`, a value out of its
  * limits, a window without a set time or as long as a drip's round, a board of a kind this file does not know, a
- * hold that is not one of the listed lengths (the usual one written out is not: it is said by no field).
+ * hold that is not one of the listed lengths (the usual one written out is not: it is said by no field), a choice
+ * about rounds without rounds or of a kind this file does not know.
  * Never throws.
  */
 export function readRule(x: unknown): Rule | null {
     try {
-        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board', 'holdSec'])) return null;
+        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board', 'holdSec', 'each', 'after'])) return null;
         if (x.v !== 1 || typeof x.password !== 'boolean') return null;
         const when = readWhen(x.when);
         if (when === null) return null;
@@ -152,13 +166,19 @@ export function readRule(x: unknown): Rule | null {
         const board = Object.prototype.hasOwnProperty.call(x, 'board') ? x.board : undefined;
         // A kind from a newer page is refused, never read as "none": the giver would believe it shown and it is not.
         if (board !== undefined && board !== 'given' && board !== 'all') return null;
-        const rule: Rule = board === undefined ? base : { ...base, board };
+        const boarded: Rule = board === undefined ? base : { ...base, board };
         // The same for the hold: the usual length is no field (a screen's state may hold it with no value), and it
         // comes after the board, so that every rule written before there was a choice keeps its text. A length that
         // is not listed is refused, the usual one written out too: one rule would otherwise have two spellings.
         const holdSec = Object.prototype.hasOwnProperty.call(x, 'holdSec') ? x.holdSec : undefined;
-        if (holdSec === undefined) return rule;
-        return isHoldStep(holdSec) ? { ...rule, holdSec } : null;
+        if (holdSec !== undefined && !isHoldStep(holdSec)) return null;
+        const rule: Rule = holdSec === undefined ? boarded : { ...boarded, holdSec };
+        // And the same for the two choices about rounds, which come last.
+        const each = Object.prototype.hasOwnProperty.call(x, 'each') ? x.each : undefined;
+        const after = Object.prototype.hasOwnProperty.call(x, 'after') ? x.after : undefined;
+        if (each === undefined && after === undefined) return rule;
+        if (when.kind !== 'drip' || (each !== undefined && each !== 'round') || (after !== undefined && after !== 'free')) return null;
+        return { ...rule, ...(each !== undefined ? { each } : {}), ...(after !== undefined ? { after } : {}) };
     } catch {
         return null;
     }

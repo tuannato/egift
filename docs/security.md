@@ -251,7 +251,8 @@ What the guard sees and keeps:
   guard cannot tie two links to one browser by it.
 - In a link's record, beside what is listed above: for each gift, when it was
   first handed out and to which seat (two at most); for each seat that was
-  handed a gift, the hash of its network; gifts promised by a draw, with seat
+  handed a gift, the hash of its network, and where each round is counted for
+  itself, the round of its last gift; gifts promised by a draw, with seat
   and network hash, until the promise ends; the transactions the giver's
   page named as the ones that paid for the gifts; and the secret order the
   gifts go out in. A seat that was handed nothing is not in the record. Those
@@ -311,6 +312,12 @@ password itself.
   mobile carrier) share its limit, and some of them may be turned away. It
   does not stop someone who uses many networks. Where each person must get
   exactly one gift, a link for each person does that.
+- With rounds, two choices more. The number for one network, and the one gift
+  for a browser, hold for the whole link, or are counted anew in each round.
+  And what is left one gap after the last round began either stays under
+  those limits, or may be had by whoever comes, one gift at a time and with
+  no number for a network. Links made without these choices keep the limits
+  for the whole link.
 - How long a gift is kept for the person it was handed to: 1, 3, 15 or 30
   minutes, 15 unless the giver chooses another. A draw's winner has the same
   time to come for the gift.
@@ -338,6 +345,9 @@ Fairness:
   out and one is still kept is told when to ask again; that promises nothing.
 - A holder whose gift went to the other holder may be given another, once,
   where a gift nobody holds is left.
+- Where the giver chose that a round, or the time after the rounds, brings a
+  seat another gift: the seat is handed one only once the gift it had is read
+  on the chain as gone, and only one that nobody was ever handed.
 
 What the browser keeps:
 
@@ -349,7 +359,8 @@ What the browser keeps:
 - A giver's browser: `gift.guard`, the choices last made, so that the next
   link starts the same way: the kind of "when", the draw's length, the number
   for one network, a round's size and gap, whether a password is wanted, and
-  what receivers may see. Never the password, never a time. The record of a
+  what receivers may see. Never the two choices about rounds, the password or
+  a time. The record of a
   gift made (see "What others can see") also holds the rule, with its set
   time and whether a password is asked, and the day the guard forgets the
   link.

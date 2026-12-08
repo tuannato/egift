@@ -9,6 +9,7 @@
  *
  * Part of the guarded link's own piece (`guardReceiver.ts`), and fetched with it.
  */
+import { roundsOf } from '../core/guard/rule';
 import type { RuleWhen } from '../core/guard/rule';
 import { getLang, localeOf, t } from '../i18n';
 import { h, svg } from './dom';
@@ -18,8 +19,7 @@ import '../styles/guardwait.css';
 
 export type Drip = Extract<RuleWhen, { kind: 'drip' }>;
 
-/** How many rounds hand out all `count` gifts of a link. */
-export const roundsOf = (w: Pick<Drip, 'k'>, count: number): number => Math.ceil(count / w.k);
+export { roundsOf };
 
 export interface RoundsIn {
     readonly rule: Drip;

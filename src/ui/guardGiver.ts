@@ -14,7 +14,7 @@
 import { decodeFragment, encodeLink, newSecret } from '../core';
 import type { PackageKey } from '../core';
 import { guardedAgrees, makeGuarded, type Guarded } from '../core/guard/gifts';
-import { TXIDS_MAX, readRule, type Rule } from '../core/guard/rule';
+import { TXIDS_MAX, freeFrom, readRule, type Rule } from '../core/guard/rule';
 import { LID_BYTES, canSeal, giftFromWire, giverProofOf, newToWire, type GuardNew } from '../core/guard/seal';
 import { b64urlDecode, b64urlEncode } from '../core/link';
 import { rescueLine } from '../core/rescue';
@@ -29,7 +29,7 @@ import { copyText, linkButtons } from './linkBox';
 import { qrPanel } from './screens/qr';
 import type { GuardedBatch, MadeBatch } from './session';
 
-export { guardPanel, ruleOf, ruleWords, fmtDay, forgetAtOf, cannotWhy, GUARD_KEEP_DAYS, WINDOW_STEPS, EVERY_STEPS, PER_NET_QUIET } from './guardPanel';
+export { guardPanel, ruleOf, ruleWords, honestWords, fmtDay, forgetAtOf, cannotWhy, GUARD_KEEP_DAYS, WINDOW_STEPS, EVERY_STEPS } from './guardPanel';
 export type { GuardPanel, GuardPick, GuardState } from './guardPanel';
 
 /** A proof's hash is a SHA-256: this many bytes. */
@@ -288,12 +288,12 @@ export interface PostedStep {
  * What to say beside the link to post once the time the giver set is past, at `nowMs`; nothing before it, or with no
  * time. It says what the server then does (`server/guard`). At a set time: a gift to each who comes; but while the draw
  * lasts nothing is handed out, and who comes is put in it. In rounds: every round due and not yet handed out goes as one,
- * whether a draw is on or not.
+ * whether a draw is on or not; and once what is left is free for all (`gifts`: how many the link has), that it is.
  */
-export function lateSays(rule: Rule, nowMs: number): string {
+export function lateSays(rule: Rule, nowMs: number, gifts: number): string {
     const w = rule.when;
     if (w.kind === 'now' || nowMs < w.t * 1000) return '';
-    if (w.kind === 'drip') return t('guard.posted.drip');
+    if (w.kind === 'drip') return t(rule.after !== undefined && nowMs >= freeFrom(w, gifts) * 1000 ? 'guard.posted.free' : 'guard.posted.drip');
     if (rule.windowSec === 0) return t('guard.posted.at');
     return t(nowMs < (w.t + rule.windowSec) * 1000 ? 'guard.posted.draw' : 'guard.posted.drawn');
 }
@@ -351,13 +351,13 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
         if (turn !== null) clearTimeout(turn);
         turn = null;
         const now = Date.now();
-        const says = shown() ? lateSays(g.rule, now) : '';
+        const says = shown() ? lateSays(g.rule, now, o.batch.gifts.length) : '';
         late.hidden = says === '';
         say(late, says);
         const w = g.rule.when;
         if (gone || !shown() || w.kind === 'now') return;
-        // The next moment at which what is said changes: the time itself, then the end of the draw.
-        const next = [w.t, w.t + g.rule.windowSec].find(x => x * 1000 > now);
+        // The next moment at which what is said changes: the time itself, then the end of the draw, or the end of the rounds.
+        const next = [w.t, w.t + g.rule.windowSec, ...(w.kind === 'drip' && g.rule.after !== undefined ? [freeFrom(w, o.batch.gifts.length)] : [])].find(x => x * 1000 > now);
         if (next !== undefined) turn = setTimeout(paintLate, Math.min(next * 1000 - now, LOOK_AGAIN_MS));
     };
     const qrHost = h('div', { class: 'qr-host' });
@@ -393,7 +393,7 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
         late,
         // People who open the link stop at the password: the giver is reminded to tell it (never shown here).
         g.rule.password ? h('p', { class: 'warning guard-posted-pw' }, t('guard.posted.pw')) : null,
-        h('p', { class: 'note guard-note' }, ...withStrong(t('guard.posted.body', { rule: ruleShort(g.rule, ', ', false), date: fmtDay(g.forgetAt) }), 'server', t('guard.server'))),
+        h('p', { class: 'note guard-note' }, ...withStrong(t(g.rule.each !== undefined || g.rule.after !== undefined ? 'guard.posted.body.rounds' : 'guard.posted.body', { rule: ruleShort(g.rule, ', ', false), date: fmtDay(g.forgetAt) }), 'server', t('guard.server'))),
         again,
         againSaid,
         qr,

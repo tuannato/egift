@@ -86,6 +86,7 @@ export const SAFETY_KEYS: readonly Key[] = [
     'pkg.timed.safety',
     'create.timed.warn',
     'guard.honest',
+    'guard.honest.rounds',
     'guard.rescue.keep',
 ];
 

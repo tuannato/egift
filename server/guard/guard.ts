@@ -1,4 +1,4 @@
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, TXIDS_MAX, holdOf, readRule, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, TXIDS_MAX, freeFrom, holdOf, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
 import { FLOOR_SATS } from '../../src/core/limits';
 import type { GuardDeps, Place, Timer, TxOutput } from './ports';
 import { BODY_MAX, HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, b64, fields, hex, isB64, isTxid, mac, proofHash, unb64, utf8 } from './wire';
@@ -29,8 +29,8 @@ import { BODY_MAX, HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, 
  * The board. A giver may let whoever looks see the places of the link's gifts (`rule.board`): those handed out, or
  * all of them. A place is the hash of a public key and opens nothing; the page reads amounts and takers from the
  * chain by it. The board is a list of gifts by their number, with no seat, no network and no time in it, so it
- * never says who was handed which. No request names the gift it wants (`lost` is about the seat's own gift only),
- * and the share of a network is the same with or without a board.
+ * never says who was handed which. No request names the gift it wants (`lost` and `more` are about the seat's own
+ * gift only), and the share of a network is the same with or without a board.
  */
 
 const DAY = 86400;
@@ -125,7 +125,7 @@ export interface Look {
     /** Gifts that are still there. `exact`: read from the transactions that paid for them; else as far as the guard has learned. */
     readonly left: number;
     readonly exact: boolean;
-    /** Gifts nobody was handed yet (and that are not known gone). */
+    /** Gifts nobody was handed yet (and that are not known gone); with `each` or `after`, less those a draw promised. */
     readonly free: number;
     /** The next moment something happens (the set time, the next round, the end of a window), or null. */
     readonly next: number | null;
@@ -142,6 +142,9 @@ export interface Look {
      * receiver, and a draw's winner has to come. A length of the rule and no moment: it says nothing of any gift.
      */
     readonly holdSec?: number;
+    /** The rule's two choices about rounds, each only when the rule has it. */
+    readonly each?: 'round';
+    readonly after?: 'free';
 }
 
 /**
@@ -159,13 +162,14 @@ export interface BoardGift {
  * Every answer of the guard. `refused`: 'bad' a body that is not one; 'unknown' no such link, or a wrong proof (one
  * answer for both, and for a link that was forgotten or dropped); 'exists' another body for a link's name that is
  * or was taken; 'password' a wrong password, or a network that has to wait after too many (`until`); 'network' this
- * network has had its share; 'busy' try again in a moment; 'unfunded' the gifts are not there (not paid for yet);
+ * network has had its share (`until`, only on a link whose rule has `each` or `after`: when it may have more); 'busy' try again in a moment; 'unfunded' the gifts are not there (not paid for yet);
  * 'full' the window that is open holds as many as it can, and this seat is not in its draw (`until`: its end).
  * `gift` comes with every place of the link (the page must never send a gift to another gift of the same link),
  * and with `gone` when the guard reads that this seat's gift is no longer there. `held`: until when the gift is
  * kept for this seat alone (the moment it was first handed out and the link's hold, `holdOf`), told only to the
  * seat it was first handed to and only while the gift is not read as gone; a second holder, who was never promised
- * it, is told none. The moment may be past: the hold is then over.
+ * it, is told none. The moment may be past: the hold is then over. `more`, only on a link whose rule has `each` or
+ * `after` and only with `gone`: from when this seat may be handed another (now: at once); left out, never.
  * `wait`: ask again at that moment; with `draw` when the seat was entered in the draw of the window that ends then;
  * with `kept` when every gift is handed out and the moment is the first at which one of them, still there, is no
  * longer kept for its receiver alone (always a moment after this answer; it promises nothing: the receiver may take
@@ -178,7 +182,7 @@ export type Answer =
     | { readonly ok: true }
     | { readonly refused: Refused; readonly until?: number }
     | { readonly look: Look }
-    | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number }
+    | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number; readonly more?: number }
     | { readonly wait: number; readonly draw?: true; readonly kept?: true }
     | { readonly none: true }
     | { readonly lost: 'taken' | 'there' | 'unheld' };
@@ -214,7 +218,8 @@ export interface Guard {
  * another in its stead.
  * A seat: its name, its network (a number into `nets`: the one it was first handed a gift on, the only one it is
  * ever counted against), the gift it holds now, how many gifts count against its network, and a mark once it was
- * given a gift in the stead of one it lost.
+ * given a gift in the stead of one it lost. Where the rule counts each round for itself (`each`), also the round of
+ * the last gift it was handed (a draw's winner: the round of the draw); no other row has that field.
  */
 interface GiftState {
     a?: number;
@@ -228,7 +233,7 @@ interface GiftState {
     u?: 1;
     r?: 1;
 }
-type SeatRow = [id: string, net: number, gift: number, counted: number, replaced?: 1];
+type SeatRow = [id: string, net: number, gift: number, counted: number, replaced?: 0 | 1, round?: number];
 type Slot = [seat: string, net: string];
 /** What a draw promised: gifts kept for `s` until `u`, and counted against their networks until `d`. */
 interface Win {
@@ -302,6 +307,8 @@ interface Query {
     readonly seat: string;
     readonly tag: string;
     readonly lost: number | null;
+    /** The gift this seat had and is done with: it asks for another. */
+    readonly more: number | null;
     /** This call has itself read the giver's transactions, just now, and the record holds what they said. */
     readonly txNow: boolean;
     /** What this call has read on the chain, by gift. */
@@ -319,7 +326,7 @@ interface Query {
 
 /** What a decision comes to: an answer, or what it must know first. */
 type Step =
-    | { readonly answer: Answer; readonly enter?: { readonly t: number; readonly end: number; readonly most: number; readonly rank: string } }
+    | { readonly answer: Answer; readonly enter?: { readonly t: number; readonly end: number; readonly most: number; readonly rank: string; readonly net: string } }
     | { readonly read: number[]; readonly real?: true }
     | { readonly draw: number };
 
@@ -409,13 +416,71 @@ function boardOf(rec: Rec): BoardGift[] | undefined {
     return out;
 }
 
-/** How many gifts a network has been handed, and has been promised by a draw (a promise let lapse counts a while longer). */
-function netCount(rec: Rec, tag: string): number {
+/** The rule's rounds, where it makes one of the two choices about them (`each`, `after`); null on every other link. */
+function chosenRounds(rec: Rec): Extract<RuleWhen, { kind: 'drip' }> | null {
+    const { when, each, after } = rec.rule;
+    return when.kind === 'drip' && (each !== undefined || after !== undefined) ? when : null;
+}
+
+/** The round of a moment, from 0, on a link that counts each round for itself; the last one goes on. Null on any other. */
+function roundAt(rec: Rec, s: number): number | null {
+    const w = chosenRounds(rec);
+    return w === null || rec.rule.each === undefined ? null : Math.min(roundsOf(w, rec.sealed.length) - 1, Math.floor((s - w.t) / w.everySec));
+}
+
+/** From when what is left is free for all, or null when the rule says no such thing. */
+function freeAt(rec: Rec): number | null {
+    const w = chosenRounds(rec);
+    return w === null || rec.rule.after === undefined ? null : freeFrom(w, rec.sealed.length);
+}
+const isFree = (rec: Rec, now: number): boolean => {
+    const at = freeAt(rec);
+    return at !== null && now >= at;
+};
+
+/** The next moment at which somebody who has had their share may have more: the next round, or the free time; null when none is to come. */
+function nextShare(rec: Rec, now: number): number | null {
+    const w = chosenRounds(rec);
+    if (w === null) return null;
+    const round = rec.rule.each !== undefined ? nextRound(w, rec.sealed.length, now) : null;
+    const free = freeAt(rec);
+    return round ?? (free !== null && free > now ? free : null);
+}
+
+/**
+ * From when a seat whose gift is gone may be handed another (`now`: at once), or null for never. It is only ever
+ * handed a gift nobody was handed: with none of those left there is nothing to come for.
+ */
+function moreAt(rec: Rec, row: SeatRow, now: number): number | null {
+    if (chosenRounds(rec) === null || freeOf(rec).length === 0) return null;
+    const round = roundAt(rec, now);
+    return isFree(rec, now) || (round !== null && row[5] !== round) ? now : nextShare(rec, now);
+}
+
+/** The moment of the draw a promise came from. */
+const drawOf = (rec: Rec, w: Win): number => w.u - rec.rule.windowSec - holdOf(rec.rule);
+
+/**
+ * How many gifts a network has been handed, and has been promised by a draw (a promise let lapse counts a while
+ * longer). Where each round is counted for itself, those of the round of the moment `s`: a seat has one gift in a
+ * round, and a promise not called for counts in the round of its draw and in one more.
+ */
+function netCount(rec: Rec, tag: string, s: number): number {
     const at = rec.nets.indexOf(tag);
+    const round = roundAt(rec, s);
     let n = 0;
-    if (at >= 0) for (const s of rec.seats) if (s[1] === at) n += s[3];
-    for (const w of rec.wins ?? []) for (const e of w.s) if (e[1] === tag) n++;
+    if (at >= 0) for (const x of rec.seats) if (x[1] === at) n += round === null ? x[3] : x[5] === round ? 1 : 0;
+    for (const w of rec.wins ?? []) {
+        if (round !== null && round - roundAt(rec, drawOf(rec, w))! > 1) continue;
+        for (const e of w.s) if (e[1] === tag) n++;
+    }
     return n;
+}
+
+/** Refused as a network that has had its share, with when it may have more where that is to come. */
+function fullNet(rec: Rec, now: number): Answer {
+    const until = nextShare(rec, now);
+    return until === null ? NETWORK : { refused: 'network', until };
 }
 
 /** How many gifts a drip has let out by now. */
@@ -694,9 +759,10 @@ function giftAnswer(rec: Rec, i: number, gone: boolean, seat: string): Answer {
 
 /**
  * Hand gift i to a seat: a seat the record does not hold yet is written with the network it is counted against.
- * `counted` is false for the one gift given in the stead of a gift the guard itself offered to two.
+ * `counted` is false for the one gift given in the stead of a gift the guard itself offered to two. `round`: the round
+ * a counted gift is of, where each is counted for itself.
  */
-function give(c: Ctx, i: number, seat: string, tag: string, counted: boolean): Answer {
+function give(c: Ctx, i: number, seat: string, tag: string, counted: boolean, round: number | null): Answer {
     const { rec, now } = c;
     let at = rec.seats.findIndex(s => s[0] === seat);
     if (at < 0) {
@@ -706,7 +772,13 @@ function give(c: Ctx, i: number, seat: string, tag: string, counted: boolean): A
     }
     const row = rec.seats[at]!;
     row[2] = i;
-    if (counted) row[3]++;
+    if (counted) {
+        row[3]++;
+        if (round !== null) {
+            row[4] ??= 0;
+            row[5] = round;
+        }
+    }
     const st = rec.st[i]!;
     if (st.h) st.h.push(at);
     else {
@@ -751,7 +823,7 @@ function settle(c: Ctx, list: readonly (readonly [string, string])[]): void {
     for (const e of line) {
         if (won.length >= most) break;
         const n = more.get(e[1]) ?? 0;
-        if (netCount(rec, e[1]) + n >= rec.rule.perNet) continue;
+        if (netCount(rec, e[1], rel.t) + n >= rec.rule.perNet) continue;
         more.set(e[1], n + 1);
         won.push(e);
     }
@@ -761,6 +833,8 @@ function settle(c: Ctx, list: readonly (readonly [string, string])[]): void {
     if (w.kind === 'drip') {
         const j = Math.floor((until - w.t) / w.everySec) + 1;
         if (j * w.k < rec.sealed.length) debt = w.t + j * w.everySec + rec.rule.windowSec;
+        // Each round counted for itself: to the end of the round after the draw's.
+        if (rec.rule.each !== undefined) debt = Math.max(until, rel.t + 2 * w.everySec);
     }
     (rec.wins ??= []).push({ u: until, d: debt, s: won });
 }
@@ -768,17 +842,22 @@ function settle(c: Ctx, list: readonly (readonly [string, string])[]): void {
 const word = (r: { read: number[]; real?: true } | { kept: number } | 'none' | 'busy' | 'unfunded'): Step =>
     typeof r === 'string' ? { answer: r === 'none' ? NONE : { refused: r } } : 'kept' in r ? { answer: { wait: r.kept, kept: true } } : r;
 
+/** A draw's promise to this seat that still stands. */
+const winOf = (rec: Rec, seat: string, now: number): Win | undefined => rec.wins?.find(x => x.u > now && x.s.some(e => e[0] === seat));
+
 /**
  * A seat that wants a gift it does not have: by the rule's time, its window, its network's share, and what is
  * free. `instead` is the gift this seat lost in a race the guard made: the gift it is given then is not counted
  * against its network, is the only one given for that lost gift and the only one this seat is ever given so, and
- * comes from the free gifts alone: what another seat holds stays that seat's.
+ * comes from the free gifts alone: what another seat holds stays that seat's. `again`: this seat has had a gift, which
+ * is gone, and may have another (`moreAt`): it too comes only from those nobody was handed, by a draw's promise as well,
+ * so that nobody who has had one is ever a second holder. A promise that cannot be kept so is over.
  */
-function grant(c: Ctx, q: Query, tag: string, instead: number | null): Step {
+function grant(c: Ctx, q: Query, tag: string, instead: number | null, again = false): Step {
     const { rec, now } = c;
     const w = rec.rule.when;
-    const handed = (i: number, net: string): Step => {
-        const answer = give(c, i, q.seat, net, instead === null);
+    const handed = (i: number, net: string, at: number): Step => {
+        const answer = give(c, i, q.seat, net, instead === null, roundAt(rec, at));
         if (instead !== null) {
             rec.st[instead]!.r = 1;
             rec.seats.find(s => s[0] === q.seat)![4] = 1;
@@ -787,15 +866,18 @@ function grant(c: Ctx, q: Query, tag: string, instead: number | null): Step {
     };
 
     // A draw's winner is past every other question: its place was counted when it won.
-    const win = instead === null ? rec.wins?.find(x => x.u > now && x.s.some(e => e[0] === q.seat)) : undefined;
+    const win = instead === null ? winOf(rec, q.seat, now) : undefined;
     if (win) {
-        const r = seek(c, q, 0, true);
-        if (typeof r !== 'number') return word(r);
+        const r = seek(c, q, 0, !again);
+        const over = again && r === 'none';
+        if (typeof r !== 'number' && !over) return word(r);
         const entry = win.s.find(e => e[0] === q.seat)!;
         win.s = win.s.filter(e => e !== entry);
         rec.wins = rec.wins!.filter(x => x.s.length > 0);
         if (rec.wins.length === 0) delete rec.wins;
-        return handed(r, entry[1]);
+        if (typeof r === 'number') return handed(r, entry[1], drawOf(rec, win));
+        c.dirty = true;
+        return { answer: NONE };
     }
 
     if (w.kind !== 'now' && now < w.t) return { answer: { wait: w.t } };
@@ -804,8 +886,8 @@ function grant(c: Ctx, q: Query, tag: string, instead: number | null): Step {
         // Nothing is handed out while a window is open; one who lost a gift waits for its end like everyone.
         if (instead !== null) return { answer: { wait: open.end } };
         // A network is let into a window only as often as it could still be handed a gift.
-        const most = rec.rule.perNet - netCount(rec, tag);
-        if (most <= 0) return { answer: NETWORK };
+        const most = rec.rule.perNet - netCount(rec, tag, now);
+        if (most <= 0) return { answer: fullNet(rec, now) };
         if (rec.rel?.t !== open.t) {
             // A window is opened once, and never one that is not newer than every window opened before: its
             // chance is made here and stays its only one, so all its seats are ranked under the same chance. A
@@ -823,10 +905,10 @@ function grant(c: Ctx, q: Query, tag: string, instead: number | null): Step {
         // `draw`: this seat is in the draw of this window (the answer is given only once it is entered). Every other
         // wait (the set time, the next round, a promise that lapses) is without it, and a page says "you are in
         // this draw" on this word alone: it cannot tell the kinds of wait apart by their moments.
-        return { answer: { wait: open.end, draw: true }, enter: { t: open.t, end: open.end, most, rank } };
+        return { answer: { wait: open.end, draw: true }, enter: { t: open.t, end: open.end, most, rank, net: tag } };
     }
 
-    if (instead === null && netCount(rec, tag) >= rec.rule.perNet) return { answer: NETWORK };
+    if (instead === null && !isFree(rec, now) && netCount(rec, tag, now) >= rec.rule.perNet) return { answer: fullNet(rec, now) };
     if (freeOf(rec).length > 0 && room(rec, now) <= 0) {
         // Gifts are there, and not for this seat yet: the next round brings more, or a promise lapses.
         const lapse = (rec.wins ?? []).reduce<number | null>((t, x) => (x.u > now && (t === null || x.u < t) ? x.u : t), null);
@@ -834,8 +916,8 @@ function grant(c: Ctx, q: Query, tag: string, instead: number | null): Step {
         const next = lapse === null ? round : round === null ? lapse : Math.min(lapse, round);
         return { answer: next !== null ? { wait: next } : NONE };
     }
-    const r = seek(c, q, reserved(rec, now), instead === null);
-    return typeof r === 'number' ? handed(r, tag) : word(r);
+    const r = seek(c, q, reserved(rec, now), instead === null && !again);
+    return typeof r === 'number' ? handed(r, tag, now) : word(r);
 }
 
 /** What an ask with good proofs comes to, on one reading of the record. */
@@ -870,11 +952,33 @@ function decide(c: Ctx, q: Query): Step {
         if ((st.h?.length ?? 0) < 2 || st.r || row[4]) return { answer: { lost: 'taken' } };
         return grant(c, q, rec.nets[row[1]]!, q.lost);
     }
+    // The network of a seat that has a row is the one in that row.
+    const net = row ? rec.nets[row[1]]! : q.tag;
+    if (q.more !== null) {
+        if (!row || row[2] !== q.more) return { answer: { lost: 'unheld' } };
+        // As for "lost": a seat's gift is let go of only on what the chain says of it in this call.
+        const f = factNow(c, q, q.more);
+        if (f === undefined) return { read: [q.more], real: true };
+        if (f === 'unknown') return { answer: BUSY };
+        if (f === 'funded') return { answer: giftAnswer(rec, q.more, false, q.seat) };
+        const at = winOf(rec, q.seat, now) ? now : moreAt(rec, row, now);
+        return at === null ? { answer: NONE } : at > now ? { answer: { wait: at } } : grant(c, q, net, null, true);
+    }
     if (row) {
+        // A seat that won a draw after its gift was gone is handed what it won, before anything else is said.
+        if (chosenRounds(rec) !== null && winOf(rec, q.seat, now)) {
+            const f = factNow(c, q, row[2]);
+            if (f === undefined) return { read: [row[2]], real: true };
+            const step = f === 'empty' ? grant(c, q, net, null, true) : null;
+            if (step !== null && (!('answer' in step) || 'gift' in step.answer || ('refused' in step.answer && step.answer.refused === 'busy'))) return step;
+        }
         // The same seat is given the same gift, and told when the guard reads that it is gone.
         const f = fact(c, q, row[2]);
         if (f === undefined) return { read: [row[2]] };
-        return { answer: giftAnswer(rec, row[2], f === 'unknown' ? rec.st[row[2]]!.x === 1 : f === 'empty', q.seat) };
+        const gone = f === 'unknown' ? rec.st[row[2]]!.x === 1 : f === 'empty';
+        const answer = giftAnswer(rec, row[2], gone, q.seat);
+        const at = gone ? moreAt(rec, row, now) : null;
+        return { answer: at === null ? answer : { ...answer, more: at } as Answer };
     }
     return grant(c, q, q.tag, null);
 }
@@ -1327,12 +1431,14 @@ export function makeGuard(deps: GuardDeps): Guard {
                 // A gift nobody was handed and whose paying output is spent is taken for gone until its place says otherwise.
                 left: rec.st.filter(s => !s.x && !s.t).length,
                 exact: rec.rt !== undefined && rec.st.every(s => s.c),
-                free: freeOf(rec).filter(i => !rec.st[i]!.t).length,
+                free: Math.max(0, freeOf(rec).filter(i => !rec.st[i]!.t).length - (chosenRounds(rec) !== null ? reserved(rec, now) : 0)),
                 next: windowEnd ?? (w.kind !== 'now' && now < w.t ? w.t : nextRound(w, rec.sealed.length, now)),
                 now,
                 ...(board !== undefined ? { board } : {}),
                 // Left out for the usual length, as the rule leaves it out: such a look is what it always was.
                 ...(hold !== HOLD_SEC ? { holdSec: hold } : {}),
+                ...(rec.rule.each !== undefined ? { each: rec.rule.each } : {}),
+                ...(rec.rule.after !== undefined ? { after: rec.rule.after } : {}),
             },
         };
     }
@@ -1367,17 +1473,22 @@ export function makeGuard(deps: GuardDeps): Guard {
     }
 
     async function opAsk(body: unknown, net: string): Promise<Answer> {
-        const f = fields(body, ['lid', 'kProof', 'seat'], ['pwProof', 'lost']);
+        const f = fields(body, ['lid', 'kProof', 'seat'], ['pwProof', 'lost', 'more']);
         if (!f) return BAD;
         const kProof = unb64(f.kProof, PROOF_BYTES);
         if (!isB64(f.lid, LID_BYTES) || !kProof || !isB64(f.seat, SEAT_BYTES)) return BAD;
         const pwProof = own(f, 'pwProof') ? unb64(f.pwProof, PROOF_BYTES) : null;
         if (own(f, 'pwProof') && !pwProof) return BAD;
-        let lost: number | null = null;
-        if (own(f, 'lost')) {
-            if (typeof f.lost !== 'number' || !Number.isInteger(f.lost) || f.lost < 0 || f.lost >= GUARD_GIFTS_MAX) return BAD;
-            lost = f.lost;
+        /** The gift the seat speaks of: one it lost, or one it is done with; never both. */
+        let about: number | null = null;
+        if (own(f, 'lost') && own(f, 'more')) return BAD;
+        if (own(f, 'lost') || own(f, 'more')) {
+            const i = own(f, 'lost') ? f.lost : f.more;
+            if (typeof i !== 'number' || !Number.isInteger(i) || i < 0 || i >= GUARD_GIFTS_MAX) return BAD;
+            about = i;
         }
+        const lost = own(f, 'lost') ? about : null;
+        const more = own(f, 'more') ? about : null;
         const lid = f.lid;
         const seat = f.seat;
         const now = deps.clock.now();
@@ -1387,6 +1498,8 @@ export function makeGuard(deps: GuardDeps): Guard {
         // The record holds the hash of each proof: what is compared is two hashes, which tell nothing by how long it takes.
         if (held === null || held === 'dead' || held.rec.k !== b64(proofHash(kProof))) return wrong(tagOf(net));
         const first = held.rec;
+        // A link whose rule makes neither choice about rounds knows no such question.
+        if (more !== null && chosenRounds(first) === null) return BAD;
         if (!first.rule.password) {
             if (pwProof) return BAD;
         } else {
@@ -1400,19 +1513,19 @@ export function makeGuard(deps: GuardDeps): Guard {
         const order = orderOf(first);
         if (order === 'broken') return BUSY;
 
-        // "Lost" from a seat that holds no such gift is answered from the record in hand, before the chain is asked
+        // "Lost" (or "more") from a seat that holds no such gift is answered from the record in hand, before the chain is asked
         // anything and with nothing written: the chain is asked only about a gift the seat holds.
-        if (lost !== null) {
+        if (about !== null) {
             const row = first.seats.find(s => s[0] === seat);
-            if (!row || row[2] !== lost) return { lost: 'unheld' };
+            if (!row || row[2] !== about) return { lost: 'unheld' };
         }
 
         // What can be learned of the chain before deciding is learned first.
-        // One who says a gift is lost is answered from what the chain says now, not twenty seconds ago: the
+        // One who says a gift is lost, or asks for more, is answered from what the chain says now, not twenty seconds ago: the
         // transactions are read again unless they were read for this link a moment ago (LOST_FRESH_SEC), and then
         // the gift's own place is asked instead (`factNow`).
-        const read = await refresh(lid, first, now, lost === null ? FRESH_SEC : LOST_FRESH_SEC);
-        const txNow = lost !== null && read !== null;
+        const read = await refresh(lid, first, now, about === null ? FRESH_SEC : LOST_FRESH_SEC);
+        const txNow = about !== null && read !== null;
         const known = await sweep(lid, first, now);
         let draw: Query['draw'] = null;
         /** The window whose draw this call has seen written into the record: by itself, or by another before it. */
@@ -1425,7 +1538,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 // One gift is asked about; when another ask took it meanwhile, twice as many the next time, so
                 // that a crowd is served in a few steps. Past a gift read as not there, never beyond the limit.
                 const batch = spent === 0 ? Math.min(BATCH_MAX, 2 ** reads) : Math.max(1, Math.min(2 ** reads, CHAIN_TRIES - spent));
-                const q: Query = { seat, tag, lost, txNow, known, draw, batch, spent, seed: () => b64(deps.random.bytes(16)), order };
+                const q: Query = { seat, tag, lost, more, txNow, known, draw, batch, spent, seed: () => b64(deps.random.bytes(16)), order };
                 // Said anew by every decision, so that it speaks of the one whose record was written (or read
                 // unchanged): the window this call fetched is no longer waiting for its draw there.
                 let made = false;
@@ -1440,9 +1553,9 @@ export function makeGuard(deps: GuardDeps): Guard {
                 const step = done.out;
                 if ('answer' in step) {
                     if (!step.enter) return step.answer;
-                    const entered = await entries.add(lid, step.enter.t, seat, tag, step.enter.rank, step.enter.most);
+                    const entered = await entries.add(lid, step.enter.t, seat, step.enter.net, step.enter.rank, step.enter.most);
                     if (entered === 'in') return step.answer;
-                    if (entered === 'net') return NETWORK;
+                    if (entered === 'net') return fullNet(first, now);
                     // Not in the draw: a window that holds all it can says so, and one whose draw was made
                     // meanwhile says to ask again, which then finds the window over.
                     return entered === 'full' ? { refused: 'full', until: step.enter.end } : BUSY;

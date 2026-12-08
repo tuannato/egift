@@ -316,17 +316,12 @@ describe('the panel of a guarded link', () => {
         expect(row('f-guard-window').dataset.off).toBe('yes');
         expect($('#f-guard-window-hint').textContent).toBe(t('guard.window.now'));
         expect([...menu('f-guard-window').options].map(o => o.value)).toEqual(['0', '10', '30', '60', '120', '300', '600']);
-        // Three per network: the default does not open with a warning; four does.
+        // Three per network, and a press for each more.
         expect(box('f-guard-pernet').value).toBe('3');
-        expect($('#f-guard-pernet-warn').hidden).toBe(true);
-        // Hidden, it says nothing: the field names it as its description, and that is read even when hidden.
-        expect($('#f-guard-pernet-warn').textContent).toBe('');
         expect(box('f-guard-pernet').classList.contains('people-count')).toBe(true);
         expect(row('f-guard-pernet').querySelectorAll('.people-step').length).toBe(2);
         row('f-guard-pernet').querySelectorAll<HTMLButtonElement>('.people-step')[1]!.click();
         expect(box('f-guard-pernet').value).toBe('4');
-        expect($('#f-guard-pernet-warn').hidden).toBe(false);
-        expect($('#f-guard-pernet-warn').textContent).toBe(t('guard.pernet.warn', { n: 4 }));
         row('f-guard-pernet').querySelectorAll<HTMLButtonElement>('.people-step')[0]!.click();
         expect(box('f-guard-pernet').value).toBe('3');
         // No password: the menu says no, and its two boxes are not in view.
@@ -338,29 +333,31 @@ describe('the panel of a guarded link', () => {
         expect(news()[0]!.rule).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
     }, 40_000);
 
-    it('warns whenever one network may have every gift there is, naming no more gifts than the link holds', async () => {
-        for (const [n, loud, says] of [
-            [2, true, 2],
-            [3, true, 3],
-            [4, false, 0],
+    it('warns of the number for one network only where that is every gift of the link', async () => {
+        const warn = (): string | null => ($('#f-guard-pernet-warn').hidden ? null : $('#f-guard-pernet-warn').textContent);
+        for (const [n, loud] of [
+            [2, true],
+            [3, true],
+            [4, false],
         ] as const) {
             await guarded(n);
             expect(box('f-guard-pernet').value).toBe('3');
-            expect($('#f-guard-pernet-warn').hidden, String(n)).toBe(!loud);
-            expect($('#f-guard-pernet-warn').textContent, String(n)).toBe(loud ? t('guard.pernet.warn', { n: says }) : '');
+            expect(warn(), String(n)).toBe(loud ? t('guard.pernet.warn', { n }) : null);
+            // Hidden, it says nothing: the field names it as its description, and that is read even when hidden.
+            if (!loud) expect($('#f-guard-pernet-warn').textContent).toBe('');
             app!.stop();
             app = null;
             resetCreate();
             document.body.replaceChildren();
         }
-        // Ten per network with four gifts: loud, and "up to" says four.
-        await guarded(4);
+        await guarded(5);
+        type(box('f-guard-pernet'), '4');
+        expect(warn()).toBe(null);
         type(box('f-guard-pernet'), '10');
-        expect($('#f-guard-pernet-warn').hidden).toBe(false);
-        expect($('#f-guard-pernet-warn').textContent).toBe(t('guard.pernet.warn', { n: 4 }));
+        expect(warn()).toBe(t('guard.pernet.warn', { n: 5 }));
         // A gift more, and the warning follows the count.
         $<HTMLButtonElement>('.people-inc').click();
-        expect($('#f-guard-pernet-warn').textContent).toBe(t('guard.pernet.warn', { n: 5 }));
+        expect(warn()).toBe(t('guard.pernet.warn', { n: 6 }));
     }, 40_000);
 
     it('a stepper starts at 1 from nothing, whichever press; − is greyed at 1, + at the most', async () => {

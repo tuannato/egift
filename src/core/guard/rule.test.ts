@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIFTS_MAX, LOCK_MAX_TIME, LOCK_MIN_TIME } from '../limits';
 import { T_2027 } from '../testkit';
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, PER_NET_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, holdOf, isRule, parseRule, readRule, ruleJson, type Rule } from './rule';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, PER_NET_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isRule, parseRule, readRule, roundsOf, ruleJson, type Rule } from './rule';
 
 const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false };
 
@@ -253,6 +253,38 @@ describe('the rule of a guarded link', () => {
         expect(holdOf(null)).toBe(900);
         expect(holdOf(undefined)).toBe(900);
         expect(holdOf(Object.create({ holdSec: 60 }) as never)).toBe(900);
+    });
+
+    it('the two choices about rounds go with rounds only, written last, each left out for what a link always did', () => {
+        const drip: Rule = { ...base, when: { kind: 'drip', t: T_2027, k: 5, everySec: 600 } };
+        const plain = ruleJson(drip);
+        expect(ruleJson({ ...drip, each: 'round' })).toBe(plain.slice(0, -1) + ',"each":"round"}');
+        expect(ruleJson({ ...drip, after: 'free' })).toBe(plain.slice(0, -1) + ',"after":"free"}');
+        const full = ruleJson({ ...drip, after: 'free', each: 'round', holdSec: 180, board: 'all' });
+        expect(full).toBe(plain.slice(0, -1) + ',"board":"all","holdSec":180,"each":"round","after":"free"}');
+        expect(parseRule(full)).toEqual({ ...drip, board: 'all', holdSec: 180, each: 'round', after: 'free' });
+        // A field with no value is a choice not made: the plain rule and its plain text.
+        expect(ruleJson({ ...drip, each: undefined, after: undefined } as unknown as Rule)).toBe(plain);
+        // One spelling.
+        expect(parseRule(plain.slice(0, -1) + ',"after":"free","each":"round"}')).toBeNull();
+        // Any other value, and any other "when", is not a rule.
+        for (const each of ['link', '', null, true, 1, 'ROUND']) expect(readRule({ ...drip, each }), String(each)).toBeNull();
+        for (const after of ['stay', '', null, true, 1, 'round']) expect(readRule({ ...drip, after }), String(after)).toBeNull();
+        for (const when of [{ kind: 'now' }, { kind: 'at', t: T_2027 }]) {
+            expect(readRule({ ...base, when, each: 'round' })).toBeNull();
+            expect(readRule({ ...base, when, after: 'free' })).toBeNull();
+        }
+        // The longest rule there is still reads back.
+        const most: Rule = { v: 1, when: { kind: 'drip', t: T_2027, k: GIFTS_MAX, everySec: 86400 }, windowSec: 600, perNet: 100, password: false, board: 'given', holdSec: 1800, each: 'round', after: 'free' };
+        expect(parseRule(ruleJson(most))).toEqual(most);
+    });
+
+    it('how many rounds there are, and when the time after them begins', () => {
+        const w = { kind: 'drip', t: T_2027, k: 5, everySec: 600 } as const;
+        expect([1, 5, 6, 30, 31].map(n => roundsOf(w, n))).toEqual([1, 1, 2, 6, 7]);
+        // One gap after the last round began.
+        expect(freeFrom(w, 30)).toBe(T_2027 + 6 * 600);
+        expect(freeFrom(w, 31)).toBe(T_2027 + 7 * 600);
     });
 
     it('what is read is a fresh object, not the one given', () => {

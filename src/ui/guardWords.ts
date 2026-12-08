@@ -55,7 +55,8 @@ export function ruleShort(rule: Rule, sep: string, noPassword: boolean): string 
     };
     const parts = [w.kind === 'now' ? t('guard.short.now') : w.kind === 'at' ? t('guard.short.at', { time: fmtWhen(w.t) }) : drip(w.k, w.everySec, w.t)];
     if (rule.windowSec > 0) parts.push(t('guard.short.window', { len: fmtDraw(rule.windowSec) }));
-    parts.push(t('guard.short.pernet', { n: rule.perNet }));
+    parts.push(t(rule.each !== undefined ? 'guard.short.pernet.each' : 'guard.short.pernet', { n: rule.perNet }));
+    if (rule.after !== undefined) parts.push(t('guard.short.free'));
     // Only a length the giver chose: the usual one goes without saying.
     if (holdOf(rule) !== HOLD_SEC) parts.push(t('guard.short.hold', { len: fmtSpan(holdOf(rule)) }));
     if (rule.password) parts.push(t('guard.short.pw'));
