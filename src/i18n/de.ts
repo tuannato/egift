@@ -652,6 +652,7 @@ export const de: Record<keyof typeof vi, string> = {
     'gd.lock.body': "Ab {time} kannst du es wieder versuchen. Falsche Versuche werden für Geräte im selben WLAN oder mit derselben IP-Adresse gemeinsam gezählt.",
     'gd.down.title': "Der Geschenk-Server konnte nicht gefragt werden",
     'gd.down.body': "Prüfe deine Verbindung und versuch es noch einmal. Wenn es weiter nicht geht, sag dem Absender Bescheid.",
+    'gd.down.again': "Diese Seite versucht es von selbst weiter. Wenn es lange dauert, prüfe deine Verbindung oder sag dem Absender Bescheid.",
     'gd.none.body': "Es sind keine Geschenke mehr auszugeben.",
     'gd.cannot.title': "Dieser Browser kann das Geschenk nicht öffnen",
     'gd.cannot.body': "Öffne den Link in einem anderen Browser oder aktualisiere diesen Browser.",

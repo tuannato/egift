@@ -17,6 +17,9 @@
  * Time: every moment the guard names is a moment of the guard's clock. The page counts down by that clock (told in
  * each `look`), never by the device's, which may be minutes off. A page in the background is not woken on time by a
  * phone, so the page asks again whenever it comes back to the screen, and says to keep it on the screen.
+ *
+ * A guard that is busy or cannot be reached is asked again by the page itself (`tryAgain`), and the ask at a moment the
+ * page counts down to is made whatever happened before it.
  */
 import { placeOfHash } from '../core';
 import type { Chain, PackageKey, PackageLink, PackageState } from '../core';
@@ -35,7 +38,7 @@ import { destroyCapsules } from './capsule';
 import type { Ctx } from './ctx';
 import { clear, h } from './dom';
 import type { Dispose } from './dom';
-import { guardCall } from './guardClient';
+import { GUARD_WAIT_MS, guardCall } from './guardClient';
 import type { GuardFail } from './guardClient';
 import { roundsLine, roundsOf } from './guardRounds';
 import type { RoundsLine } from './guardRounds';
@@ -179,6 +182,10 @@ interface Board {
 /** What this tab remembers of one guarded link, under the link as the router holds it. No part of it is ever stored. */
 interface Memory {
     keys?: GuardKeys;
+    /** The keys whose password the guard has accepted: only such keys does the page send again by itself. */
+    proved?: GuardKeys;
+    /** The screen that counts down to the moment the page will ask at, until it has asked then or was told something else. */
+    due?: TimedScene;
     /** The guard's last look, when it came by the page's own timer (`at`), and by the device's clock (`wall`). */
     look?: { readonly look: Look; readonly at: number; readonly wall: number };
     /** The guard's clock at the first look. */
@@ -210,6 +217,18 @@ const KEPT_JITTER_MS = 5000;
 let keptJitterMs = KEPT_JITTER_MS;
 const KEPT_GAP_MS = 10_000;
 let keptGapMs = KEPT_GAP_MS;
+/** A guard that gave no answer is asked again after 2, 4, 8, 16 and then every 30 seconds, so often; then once a minute, so often; then no more. */
+const QUICK_TRIES = 20;
+const MINUTE_TRIES = 60;
+/** The same with a password the guard has not accepted yet, and only while it says that it is busy. */
+const PASSWORD_TRIES = 5;
+/** Back on line, the page does not ask sooner than this after it last began to: where it counts down, and where it is trying already. */
+const ONLINE_GAP_MS = 10_000;
+const ONLINE_TRYING_MS = 2000;
+/** "Asking the server" stands this long with no answer, and no longer. */
+const ASKING_MS = 10_000;
+/** At its moment a countdown stands this long while the guard is asked: most answers come sooner, and the screen changes once. */
+const AT_NOUGHT_MS = 2000;
 /** A look older than this is made again before the next ask: the clock and the counts are fresh on the screen that follows. */
 const LOOK_OLD_MS = 10 * 60_000;
 /** A moment further off than this is waited for in steps, with a look at each: a timer of days is not kept to the second. */
@@ -318,7 +337,12 @@ type Scene =
     | { readonly s: Timed; readonly t: number }
     /** `t`: when this network may have more, where the guard says so. */
     | { readonly s: 'network'; readonly t?: number }
-    | { readonly s: 'none' | 'unfunded' | 'unknown' | 'down' | 'cannot' };
+    /** `again`: the page goes on asking by itself. */
+    | { readonly s: 'down'; readonly again: boolean }
+    | { readonly s: 'none' | 'unfunded' | 'unknown' | 'cannot' };
+/** A screen that counts down to a moment at which the page asks. */
+type TimedScene = Scene & { readonly t: number };
+const timed = (sc: Scene | null): sc is TimedScene => sc !== null && 't' in sc && sc.t !== undefined;
 
 export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit: GuardKit): Dispose {
     const K = link.secret;
@@ -340,10 +364,14 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     let gone = false;
     let running = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** Set while the page is about to ask because the device is back on line: beside `timer`, which holds the ask at the moment. */
+    let soon: ReturnType<typeof setTimeout> | undefined;
     let ticker: ReturnType<typeof setInterval> | undefined;
     let leadTimer: ReturnType<typeof setInterval> | undefined;
-    /** Asks in a row that the guard was too busy for. */
-    let busyTries = 0;
+    /** When the ask under way began, by the page's own timer. */
+    let started = 0;
+    /** Asks in a row that brought no answer: the guard was busy, or not reached. */
+    let tries = 0;
     /** Asks in a row answered with a gift that the page itself read as taken. */
     let stillTries = 0;
     /** What was typed as the password, while the form is on screen: put back after a wrong try, and nowhere else. */
@@ -372,8 +400,16 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     bar.hide();
     let entry: BoardEntry | null = null;
 
-    /** The guard's clock now, as far as this page knows it: what the last look said, and the time gone by here since. */
-    const serverNow = (): number => (m.look === undefined ? Date.now() / 1000 : m.look.look.now + (performance.now() - m.look.at) / 1000);
+    /**
+     * The guard's clock now, as far as this page knows it: what the last look said, and the time gone by here since. That
+     * is told by the page's own timer, or, where that stood still while the device slept, by the device's clock.
+     */
+    function serverNow(): number {
+        if (m.look === undefined) return Date.now() / 1000;
+        const own = performance.now() - m.look.at;
+        const wall = Date.now() - m.look.wall;
+        return m.look.look.now + (wall - own > SLEPT_MS ? wall : own) / 1000;
+    }
 
     // --- The bar and the board: what a look says of the link's gifts.
     const rows = (): BarRow[] | null =>
@@ -455,8 +491,13 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     }
 
     // --- The screens before a gift.
+    function stopSoon(): void {
+        clearTimeout(soon);
+        soon = undefined;
+    }
     function leaveAll(): void {
         endScreen();
+        stopSoon();
         clearInterval(ticker);
         clearInterval(leadTimer);
         if (grp !== null) grp.view = null;
@@ -481,10 +522,15 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         plain = { card, plateEl, below };
         return plain;
     }
-    function invalid(): void {
+    function stopTimer(): void {
         clearTimeout(timer);
+        timer = undefined;
+    }
+    function invalid(): void {
+        stopTimer();
         leaveAll();
         scene = null;
+        delete m.due;
         otherOff = kit.invalid(root, ctx, true);
     }
 
@@ -495,7 +541,12 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     const button = (key: Key, press: () => void): HTMLElement => h('div', null, h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: press }, t(key)));
     const serverLine = (): HTMLElement => h('p', { class: 'note' }, t('gd.server'));
     const barBlock = (): HTMLElement => h('div', { class: 'many-head' }, bar.el);
-    const fresh = (): void => void round({ fresh: true });
+    /** A press that asks now; while the page is asking already, that ask's answer is the one waited for. */
+    const fresh = (): void => {
+        tries = 0;
+        if (running) put({ s: 'load', text: 'gd.load' });
+        else void round({ fresh: true });
+    };
     /** The look says of a password what the link itself says: one that does not is no answer about this link. */
     const fits = (l: Look): boolean => l.password === (link.guarded?.password === true);
 
@@ -524,12 +575,13 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         };
         paint();
         clearInterval(ticker);
-        // The guard's clock is counted on from the last look by the page's own timer (`serverNow`), which stands
-        // still while a device sleeps: the figure would then be behind by the length of the sleep, and the moment
-        // missed: the guard is looked at afresh, which sets the count right, and asked.
+        // The page's own timer stands still while a device sleeps, and with it the one set for the moment, which would
+        // be missed: the guard is looked at afresh and asked, and whatever comes of that sets the timer anew.
         const slept = sleeps();
         ticker = setInterval(() => {
             if (slept()) void round({ fresh: true, quiet: true });
+            // The moment has come and the guard takes its time: said, rather than a figure that stands at nought.
+            if (running && serverNow() >= to && performance.now() - started > AT_NOUGHT_MS) return put({ s: 'load', text: 'gd.load' });
             paint();
         }, 1000);
     }
@@ -732,6 +784,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         if (gone) return;
         const same = plain !== null && scene !== null && sc.s !== 'load' && sc.s !== 'pw' && JSON.stringify(scene) === JSON.stringify(sc);
         scene = sc;
+        if (timed(sc)) m.due = sc;
+        else if (sc.s !== 'load' && sc.s !== 'down') delete m.due;
         if (same) return paintBar();
         const p = ensurePlain();
         clearInterval(ticker);
@@ -750,6 +804,14 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         switch (sc.s) {
             case 'load':
                 nodes = [h('p', { class: 'loading' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', null, t(sc.text)))];
+                if (sc.text !== 'gd.busy') {
+                    // Still no answer: said so. (An ask made again for another reason, begun only now, is given its time.)
+                    const since = performance.now();
+                    const slow = setInterval(() => {
+                        if (performance.now() - since >= ASKING_MS && (tries > 0 || (running && performance.now() - started > ASKING_MS / 2))) put(counting() ?? { s: 'down', again: !unproved() });
+                    }, 1000);
+                    ends.push(() => clearInterval(slow));
+                }
                 break;
             case 'pw':
                 m.serverSaid = true;
@@ -827,7 +889,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 nodes = [title('gd.unknown.title'), next('gd.unknown.body'), scam()];
                 break;
             case 'down':
-                nodes = [title('gd.down.title'), next('gd.down.body'), button('common.retry', fresh), scam()];
+                nodes = [title('gd.down.title'), next(sc.again ? 'gd.down.again' : 'gd.down.body'), button('common.retry', fresh), scam()];
                 break;
             case 'cannot':
                 // Nothing to press: asking again from this browser cannot end otherwise.
@@ -867,7 +929,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         stillTries = 0;
         if (t === undefined) return void round({});
         put({ s: 'had', t });
-        schedule(t, () => void round({ quiet: true }));
+        askAt(t);
     }
     /** Back to the gift this person had. */
     function back(): void {
@@ -957,14 +1019,21 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
 
     /** Ask again at `at` on the guard's clock, a moment later by chance (`chance` at the most, in milliseconds). */
     function schedule(at: number, then: () => void, chance: number = jitterMs): void {
-        clearTimeout(timer);
+        stopTimer();
         const ms = (at - serverNow()) * 1000;
         if (ms > FAR_MS) {
-            timer = setTimeout(() => void refresh().then(() => !gone && schedule(at, then, chance)), FAR_MS);
+            const mine = setTimeout(() => void refresh().then(() => timer === mine && schedule(at, then, chance)), FAR_MS);
+            timer = mine;
             return;
         }
         // A moment that is already past (the guard named it a moment ago): not asked again in the same instant.
         timer = setTimeout(then, (ms > 0 ? ms : 2000) + Math.random() * chance);
+    }
+
+    /** Ask for a gift at the moment the screen counts down to. */
+    function askAt(at: number): void {
+        const draw = scene?.s === 'draw';
+        schedule(at, () => void round({ quiet: !draw, draw }), scene?.s === 'kept' ? keptJitterMs : jitterMs);
     }
 
     /** A look alone: the clock, the counts and the board. What cannot be asked now is left as it was. */
@@ -978,23 +1047,60 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         paintBar();
     }
 
-    function failed(r: GuardFail, o: Opts): void {
-        if (r.why === 'unreachable') return put({ s: 'down' });
-        if (r.why === 'strange') return invalid();
-        if (r.why === 'busy') {
-            if (o.quiet !== true || scene === null) put({ s: 'load', text: 'gd.busy' });
-            const wait = Math.min(30_000, 2000 * 2 ** busyTries++) + Math.random() * jitterMs;
-            clearTimeout(timer);
-            timer = setTimeout(() => void round({ ...o, fresh: false }), wait);
-            return;
+    /** A password was typed that the guard has not accepted yet: every try of it is one a person made. */
+    const unproved = (): boolean => link.guarded?.password === true && m.keys !== undefined && m.keys !== m.proved;
+    /** The screen whose moment is still to come. */
+    const counting = (): TimedScene | undefined => (m.due !== undefined && m.due.t > serverNow() ? m.due : undefined);
+
+    /**
+     * The guard gave no answer (it is busy, or was not reached): what stands on the screen, and when the page asks again.
+     *
+     * A countdown stays as it is until its moment, and then the page asks, whatever came of the tries before. Once the
+     * moment has come (or where there is none) the page is asking, and after a second try in vain says that it could not
+     * and goes on trying; that screen stays until there is an answer, or the tries are over.
+     */
+    function tryAgain(busy: boolean, o: Opts): void {
+        const wait = counting();
+        if (wait === undefined && m.due !== undefined) {
+            // The moment has come since: however many tries there were before it, this is the first of a new row.
+            delete m.due;
+            tries = 0;
         }
-        if (r.why !== 'refused') return;
+        tries++;
+        const over = tries > (unproved() ? (busy ? PASSWORD_TRIES : 0) : QUICK_TRIES + MINUTE_TRIES);
+        const step = tries > QUICK_TRIES ? 60_000 : Math.min(30_000, 1000 * 2 ** tries);
+        // By chance up to half as long again: pages that were refused together do not all come back together.
+        const ms = step + Math.random() * (jitterMs && Math.max(jitterMs, step / 2));
+        if (wait !== undefined) {
+            put(wait);
+            // Nor is a try begun that could still be on its way when the moment comes.
+            if (over || ms > (wait.t - serverNow()) * 1000 - GUARD_WAIT_MS) return askAt(wait.t);
+        } else if (over) return put({ s: 'down', again: false });
+        else if (scene?.s === 'down' || (!busy && tries > 1)) put({ s: 'down', again: true });
+        else if (busy) {
+            if (scene?.s !== 'unfunded' && !(scene?.s === 'load' && scene.text === 'gd.busy')) put({ s: 'load', text: 'gd.busy' });
+        } else if (timed(scene) || scene?.s === 'lock') put({ s: 'load', text: 'gd.load' });
+        stopTimer();
+        timer = setTimeout(() => void round({ ...o, quiet: true }), ms);
+    }
+
+    function failed(r: GuardFail, o: Opts): void {
+        if (r.why === 'unreachable' || r.why === 'busy') return tryAgain(r.why === 'busy', o);
+        tries = 0;
+        if (r.why !== 'refused') return invalid();
         switch (r.reason) {
             case 'password':
                 // A link whose guard asks no password never refuses for one: an answer this page does not know.
                 if (m.look?.look.password !== true) return invalid();
                 if (r.until !== undefined) {
                     const until = r.until;
+                    if (m.keys !== undefined && !unproved()) {
+                        // Others on this network tried too often; the password of this page is known to be right. What
+                        // it waits for stands, and it asks then; with nothing to wait for, when it may be asked again.
+                        const wait = counting();
+                        put(wait ?? { s: 'lock', until });
+                        return askAt(wait?.t ?? until);
+                    }
                     // The wait over, the form comes back with what was typed in it, and the person sends it: the page
                     // does not ask by itself, so that every try of a password is one a person made.
                     delete m.keys;
@@ -1007,7 +1113,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 const until = r.until;
                 if (until === undefined) return put({ s: 'network' });
                 put({ s: 'network', t: until });
-                return schedule(until, () => void round({ quiet: true }));
+                return askAt(until);
             }
             case 'unfunded':
                 return put({ s: 'unfunded' });
@@ -1016,7 +1122,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             case 'full': {
                 if (r.until === undefined) return invalid();
                 put({ s: 'full', t: r.until });
-                return schedule(r.until, () => void round({ quiet: true }));
+                return askAt(r.until);
             }
             default:
                 return invalid();
@@ -1038,13 +1144,20 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     async function round(o: Opts): Promise<void> {
         if (gone || running || m.gift !== undefined) return;
         running = true;
-        clearTimeout(timer);
+        started = performance.now();
+        stopTimer();
+        stopSoon();
         try {
             await run(o);
         } catch {
             // Whatever went wrong on the way, "asking the server" must not stand for good: said as not asked, with a
-            // way to try again.
-            if (!gone && m.gift === undefined) put({ s: 'down' });
+            // way to try again; or, while a countdown runs, left to its moment.
+            if (gone || m.gift !== undefined) return;
+            const wait = counting();
+            // Drawn anew, whatever is there of it.
+            scene = null;
+            put(wait ?? { s: 'down', again: false });
+            if (wait !== undefined) askAt(wait.t);
         } finally {
             running = false;
         }
@@ -1084,7 +1197,10 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             noteBoard();
         }
         const look = m.look!.look;
-        if (look.password && m.keys === undefined) return put({ s: 'pw', wrong: false });
+        if (look.password && m.keys === undefined) {
+            tries = 0;
+            return put({ s: 'pw', wrong: false });
+        }
         if (m.keys === undefined) {
             m.keys = await guardKeys(K);
             if (gone || m.gift !== undefined) return;
@@ -1097,10 +1213,13 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const more = had !== undefined && had.more !== null && come(had.more) ? had.gift.i : undefined;
         const r = await guardCall(ctx.guard, 'ask', askBody(keys, look.password, more === undefined ? {} : { more }), readAsk);
         if (gone) return;
+        // A refusal for another reason than the password is an answer to one who gave the right one.
+        if (r.ok || (r.why === 'refused' && (r.reason === 'network' || r.reason === 'full' || r.reason === 'unfunded'))) m.proved = keys;
         // Back at the gift they had, while the guard was asked.
         if (had !== undefined && m.had !== had) return;
-        if (!r.ok) return failed(r, o);
-        busyTries = 0;
+        // The look is not made again for it: it was answered.
+        if (!r.ok) return failed(r, { ...o, fresh: false });
+        tries = 0;
         const a = r.value;
         if (had !== undefined && (a.kind === 'lost' || (a.kind === 'gift' && a.gift.i === had.gift.i))) {
             if (a.kind === 'gift' && a.gone) {
@@ -1109,13 +1228,13 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 m.had = { ...had, more: a.more };
                 if (!come(a.more)) {
                     put({ s: 'had', t: a.more });
-                    return schedule(a.more, () => void round({ quiet: true }));
+                    return askAt(a.more);
                 }
                 if (more === undefined) return run({ ...o, fresh: false });
             } else if (a.kind === 'lost') m.had = { ...had, more: null };
             // The guard still reads it as there, or speaks of another gift by now: asked again a few times, quietly.
             if (stillTries >= STILL_TRIES) return back();
-            clearTimeout(timer);
+            stopTimer();
             timer = setTimeout(() => void round({ quiet: true }), stillMs * 2 ** stillTries++ + Math.random() * jitterMs);
             return;
         }
@@ -1129,13 +1248,12 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         if (a.kind === 'lost') return invalid();
         if (a.kind === 'wait') {
             // Asked for a moment before the time had come (`come`): the screen stays as it is until it has.
-            if (more !== undefined && !a.kept && a.draw !== true && come(a.t)) return schedule(a.t, () => void round({ quiet: true }));
+            if (more !== undefined && !a.kept && a.draw !== true && come(a.t)) return askAt(a.t);
             // For a gift kept for somebody else, not before KEPT_GAP_MS have passed since this ask: the countdown is to
             // the moment the page will ask.
             const at = a.kept ? Math.max(a.t, serverNow() + (askedAt + keptGapMs - performance.now()) / 1000) : a.t;
-            const sc = waitScene(look, { ...a, t: at });
-            put(sc);
-            schedule(at, () => void round({ quiet: sc.s !== 'draw', draw: sc.s === 'draw' }), a.kept ? keptJitterMs : jitterMs);
+            put(waitScene(look, { ...a, t: at }));
+            askAt(at);
             // Told to wait once more: gifts were taken home meanwhile, and the screen says how many.
             if (a.kept && waited) void refresh();
             return;
@@ -1180,9 +1298,10 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     function showGift(): void {
         const g = m.gift;
         if (gone || g === undefined) return;
-        clearTimeout(timer);
+        stopTimer();
         leaveAll();
         scene = null;
+        delete m.due;
         barOn = false;
         bar.hide();
         const own = placeOfHash({}, g.gift.pkh).address;
@@ -1218,9 +1337,15 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         paintHold();
         if (left() > 0) {
             const slept = sleeps();
+            let looks = 0;
             leadTimer = setInterval(() => {
-                // After a sleep the guard is looked at afresh: the time left is counted by its clock (`serverNow`).
-                if (slept()) void refresh();
+                // After a sleep the guard is looked at afresh: the time left is counted by its clock (`serverNow`), and
+                // nothing is said of it until that look is over ("over" is said for good).
+                if (slept()) {
+                    looks++;
+                    void refresh().finally(() => looks--);
+                }
+                if (looks > 0) return;
                 paintHold();
                 if (left() === 0) clearInterval(leadTimer);
             }, 1000);
@@ -1309,7 +1434,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const r = await guardCall(ctx.guard, 'ask', askBody(keys, look.password, { lost: g.gift.i }), readAsk);
         if (gone || m.gift !== g) return;
         const later = (ms: number): void => {
-            clearTimeout(timer);
+            stopTimer();
             timer = setTimeout(() => void askLost(g, tries + 1), ms + Math.random() * jitterMs);
         };
         if (!r.ok) {
@@ -1325,23 +1450,45 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         showGift();
     }
 
-    // A phone does not wake a page in the background on time: back on the screen, the page asks at once.
-    const onVisible = (): void => {
-        if (gone || document.visibilityState !== 'visible' || m.gift !== undefined || scene === null) return;
+    // A phone does not wake a page in the background on time: back on the screen, the page asks at once; so too when the
+    // device is back on line. To come back counts as a press. The tries start anew with either.
+    const onWake = (e: Event): void => {
+        const online = e.type === 'online';
+        if (gone || m.gift !== undefined || scene === null || (!online && document.visibilityState !== 'visible')) return;
         const s = scene.s;
         if (s === 'lock') {
             const until = scene.until;
             void refresh().then(() => {
                 if (gone || scene?.s !== 'lock' || serverNow() < until) return;
-                clearTimeout(timer);
+                // Keys are left only where their password is known to be right.
+                if (m.keys !== undefined) return void round({ quiet: true });
+                stopTimer();
                 put({ s: 'pw', wrong: false });
             });
             return;
         }
-        if (s === 'down') return void round({ fresh: true });
-        if (s === 'before' || s === 'draw' || s === 'turn' || s === 'full' || s === 'kept' || s === 'had' || (s === 'network' && scene.t !== undefined) || s === 'unfunded' || (s === 'load' && scene.text === 'gd.busy')) void round({ fresh: true, quiet: true });
+        if (s === 'down' && !online) return fresh();
+        if (s !== 'down' && s !== 'unfunded' && !timed(scene) && !(s === 'load' && tries > 0)) return;
+        const ask = (): void => {
+            tries = 0;
+            void round({ fresh: true, quiet: true });
+        };
+        if (!online) return ask();
+        if (unproved()) return;
+        // An ask under way is the first of a new row of tries: it may have been sent before the device was on line.
+        if (running) tries = 0;
+        else if (timed(scene)) {
+            // Whoever was cut off together is back together: a little later by chance. Not where it could still be on its
+            // way when the moment comes: the ask at the moment is set already, as it is (or a try) whenever this is passed
+            // over.
+            const ms = Math.random() * keptJitterMs;
+            if (soon !== undefined || performance.now() - started < ONLINE_GAP_MS || ms >= (scene.t - serverNow()) * 1000 - GUARD_WAIT_MS) return;
+            soon = setTimeout(ask, ms);
+        } else if (timer === undefined || performance.now() - started >= ONLINE_TRYING_MS) ask();
+        else soon ??= setTimeout(ask, ONLINE_TRYING_MS);
     };
-    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('online', onWake);
 
     if (m.gift !== undefined) {
         // A screen drawn again: the gift this tab was handed, with no new ask.
@@ -1352,12 +1499,18 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         // so none is asked for (an ask would hand this seat a gift it cannot open and keep it from others for the
         // hold), and it is said as what it is, not as a connection to check.
         put({ s: 'cannot' });
-    } else void round({ fresh: true });
+    } else {
+        // Drawn again while it counts down: the countdown is put back at once, and stands whatever the guard answers now.
+        const wait = counting();
+        if (wait !== undefined) put(wait);
+        void round({ fresh: true, quiet: wait !== undefined });
+    }
 
     return () => {
         gone = true;
-        clearTimeout(timer);
-        document.removeEventListener('visibilitychange', onVisible);
+        stopTimer();
+        document.removeEventListener('visibilitychange', onWake);
+        window.removeEventListener('online', onWake);
         closeBoardFor(b);
         b.changed = () => {};
         leaveAll();

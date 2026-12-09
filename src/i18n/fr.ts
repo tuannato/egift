@@ -652,6 +652,7 @@ export const fr: Record<keyof typeof vi, string> = {
     'gd.lock.body': "Vous pourrez réessayer après {time}. Les essais erronés sont comptés ensemble pour les appareils sur un même wifi, ou partageant une même adresse IP.",
     'gd.down.title': "Le serveur des cadeaux n'a pas pu être interrogé",
     'gd.down.body': "Vérifiez votre connexion puis réessayez. Si cela ne marche toujours pas, prévenez l'expéditeur.",
+    'gd.down.again': "Cette page réessaie d'elle-même. Si cela dure, vérifiez votre connexion ou prévenez l'expéditeur.",
     'gd.none.body': "Il ne reste aucun cadeau à distribuer.",
     'gd.cannot.title': "Ce navigateur ne peut pas ouvrir le cadeau",
     'gd.cannot.body': "Ouvrez le lien dans un autre navigateur, ou mettez ce navigateur à jour.",

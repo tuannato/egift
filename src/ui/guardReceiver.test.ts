@@ -764,7 +764,7 @@ describe('what cannot be handed out', () => {
         w.guard.down = true;
         open(w);
         await until(() => title() === t('gd.down.title'));
-        expect($('.state-next')!.textContent).toBe(t('gd.down.body'));
+        expect($('.state-next')!.textContent).toBe(t('gd.down.again'));
         expect(dim()).toBe(false);
         expect(text()).toContain(t('pkg.empty.scam'));
         w.guard.down = false;

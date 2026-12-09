@@ -257,7 +257,8 @@ What the guard sees and keeps:
   page named as the ones that paid for the gifts; and the secret order the
   gifts go out in. A seat that was handed nothing is not in the record. Those
   who wait in a draw are listed, seat and network hash, until the draw is
-  made.
+  made. While many ask at once, those who wait for their turn are listed the
+  same way; that list is erased by the next sweeps.
 - Short counts, each under a network's hash: wrong proofs of a link, new
   links, and wrong passwords. A count is no longer counted when its time is
   over, and is erased by the next sweep.

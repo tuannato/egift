@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import schema from './schema.sql?raw';
-import { MemoryEntries, MemoryMarks, MemoryStore, type Entries, type Marks, type Store } from '../ports';
-import { CALLS_MOST, LINKS_MOST, ROWS_MOST, SQL_CALLS_MOST, TIDY_FIRST_SEC, callBudget, countedSql, sqlEntries, sqlMarks, sqlStore, sqlSweep, sqlTidied, type Sql, type SqlRows, type SqlValue } from './sql';
+import { MemoryEntries, MemoryLine, MemoryMarks, MemoryStore, type Entries, type Line, type Marks, type Store } from '../ports';
+import { CALLS_MOST, LINKS_MOST, ROWS_MOST, SQL_CALLS_MOST, TIDY_FIRST_SEC, callBudget, countedSql, sqlEntries, sqlLine, sqlMarks, sqlStore, sqlSweep, sqlTidied, type Sql, type SqlRows, type SqlValue } from './sql';
 
 /*
  * The SQL adapters, run on the SQLite built into Node. One suite of the ports' rules is run against the adapters
@@ -101,6 +101,7 @@ interface World {
     readonly store: Store;
     readonly marks: Marks;
     readonly entries: Entries;
+    readonly line: Line;
     /** The clock both the test and the adapters read. */
     readonly time: { now: number };
 }
@@ -112,7 +113,8 @@ interface SqlWorld extends World {
 
 function memoryWorld(): World {
     const time = { now: 1_000_000 };
-    return { store: new MemoryStore(), marks: new MemoryMarks({ now: () => time.now }), entries: new MemoryEntries(), time };
+    const store = new MemoryStore();
+    return { store, marks: new MemoryMarks({ now: () => time.now }), entries: new MemoryEntries(), line: new MemoryLine(store), time };
 }
 
 function sqlWorld(options: { mostLinks?: number; mostRows?: number; turns?: () => number; links?: readonly string[] } = {}): SqlWorld {
@@ -129,6 +131,7 @@ function sqlWorld(options: { mostLinks?: number; mostRows?: number; turns?: () =
         store: sqlStore(sql, { clock, millis: () => (ms += 2), mostLinks: options.mostLinks, mostRows: options.mostRows }),
         marks: sqlMarks(sql, clock),
         entries: sqlEntries(sql),
+        line: sqlLine(sql),
     };
 }
 
@@ -372,6 +375,217 @@ describe.each(WORLDS)('the ports %s', (_name, make) => {
                 ['c', 'n2'],
             ]);
         });
+    });
+});
+
+describe.each(WORLDS)('the line %s', (_name, make) => {
+    /** A world with a record under the name `x`, and its version. */
+    async function made(): Promise<World & { version: number }> {
+        const w = make();
+        await w.store.put('x', 'one', null);
+        return { ...w, version: (await w.store.get('x'))!.version };
+    }
+
+    it('reads the record as the store does, with nobody in the line at first', async () => {
+        const { line, store } = await made();
+        expect(await line.get('x', 0, 25)).toEqual({ record: await store.get('x'), line: [] });
+        expect(await line.get('none', 0, 25)).toEqual({ record: null, line: [] });
+    });
+
+    it('gives those in it by the second they joined, those of one second by their networks and then by their seats, and never more than asked for', async () => {
+        const { line, store } = await made();
+        await line.join('x', 'late', 'n1', 1002, 990, 25);
+        // The seat that comes first by its name is not the first of its second: its network's name comes after.
+        await line.join('x', 'cc', 'n3', 1001, 990, 25);
+        await line.join('x', 'aa', 'n3', 1001, 990, 25);
+        await line.join('x', 'bb', 'n2', 1001, 990, 25);
+        const out = await line.join('x', 'first', 'n4', 999, 990, 25);
+        const all = [['first', 'n4'], ['bb', 'n2'], ['aa', 'n3'], ['cc', 'n3'], ['late', 'n1']];
+        expect(out).toEqual({ record: await store.get('x'), line: all });
+        expect((await line.get('x', 990, 25)).line).toEqual(all);
+        expect((await line.get('x', 990, 2)).line).toEqual(all.slice(0, 2));
+        // Other links' lines are their own.
+        await store.put('y', 'one', null);
+        expect((await line.join('y', 'first', 'n9', 1000, 990, 25)).line).toEqual([['first', 'n9']]);
+        expect((await line.get('x', 990, 25)).line).toEqual(all);
+    });
+
+    it('counts only those who joined at its moment or after it', async () => {
+        const { line } = await made();
+        await line.join('x', 'a', 'n1', 1000, 980, 25);
+        await line.join('x', 'b', 'n2', 1001, 981, 25);
+        expect((await line.get('x', 1000, 25)).line).toEqual([['a', 'n1'], ['b', 'n2']]);
+        expect((await line.get('x', 1001, 25)).line).toEqual([['b', 'n2']]);
+        expect((await line.get('x', 1002, 25)).line).toEqual([]);
+        // The same whatever the network's name is: the greatest of a second is before the next one.
+        const { line: other } = await made();
+        for (const [i, net] of ['+', '0', '9', 'z', '~', '0000000000001005'].entries()) await other.join('x', `s${i}`, net, 1000, 980, 25);
+        expect((await other.get('x', 1000, 25)).line).toHaveLength(6);
+        expect((await other.get('x', 1001, 25)).line).toEqual([]);
+        for (let i = 0; i < 6; i++) await other.join('x', `s${i}`, 'n', 1020, 1000, 25);
+        expect((await other.get('x', 1001, 25)).line).toEqual([]);
+        for (let i = 0; i < 6; i++) await other.join('x', `s${i}`, 'n', 1021, 1001, 25);
+        expect((await other.get('x', 1021, 25)).line).toHaveLength(6);
+    });
+
+    it('a seat that joins again keeps its place while it still counts, and is given a new one once it does not', async () => {
+        const { line } = await made();
+        await line.join('x', 'a', 'n1', 1000, 980, 25);
+        await line.join('x', 'b', 'n2', 1001, 981, 25);
+        // At the very second it still counts by, as if its network's name were the least or the greatest there is.
+        for (const [seat, net] of [['a', 'n3'], ['a', '+'], ['a', 'zz']] as const) expect((await line.join('x', seat, net, 1020, 1000, 25)).line).toEqual([['a', 'n1'], ['b', 'n2']]);
+        expect((await line.join('x', 'a', 'n3', 1021, 1001, 25)).line).toEqual([['b', 'n2'], ['a', 'n3']]);
+        expect((await line.get('x', 1021, 25)).line).toEqual([['a', 'n3']]);
+    });
+
+    it('joins nobody under a name that has no record', async () => {
+        const { line, store } = make();
+        expect(await line.join('x', 'a', 'n1', 1000, 980, 25)).toEqual({ record: null, line: [] });
+        await store.put('x', 'one', null);
+        expect((await line.get('x', 980, 25)).line).toEqual([]);
+    });
+
+    it('takes seats out with a write that is written, and nobody with one that lost', async () => {
+        const { line, store, version } = await made();
+        for (const [i, name] of ['a', 'b', 'c'].entries()) await line.join('x', name, `n${i}`, 1000 + i, 980, 25);
+        expect(await line.put('x', 'two', version + 7, ['a', 'b'])).toBe(false);
+        expect((await store.get('x'))?.data).toBe('one');
+        expect((await line.get('x', 980, 25)).line).toHaveLength(3);
+
+        // One of the two stands in no line: that is nothing.
+        expect(await line.put('x', 'two', version, ['b', 'nobody'])).toBe(true);
+        expect((await store.get('x'))?.data).toBe('two');
+        expect((await line.get('x', 980, 25)).line).toEqual([['a', 'n0'], ['c', 'n2']]);
+
+        // The same version again has lost, and takes nobody out.
+        expect(await line.put('x', 'three', version, ['a'])).toBe(false);
+        const now = (await store.get('x'))!;
+        expect(now.data).toBe('two');
+        expect(now.version).toBeGreaterThan(version);
+        expect((await line.get('x', 980, 25)).line).toEqual([['a', 'n0'], ['c', 'n2']]);
+        // With nobody to take out it is a write like any other.
+        expect(await line.put('x', 'three', version, [])).toBe(false);
+        expect(await line.put('x', 'three', now.version, [])).toBe(true);
+        expect(await line.put('none', 'one', 1, ['a'])).toBe(false);
+        expect(await store.get('none')).toBeNull();
+        // Whoever left may join again.
+        expect((await line.join('x', 'b', 'n7', 1003, 983, 25)).line.at(-1)).toEqual(['b', 'n7']);
+    });
+
+    it('one of many writers of one version wins, and only those it names are taken out', async () => {
+        const { line, version } = await made();
+        for (let i = 0; i < 20; i++) await line.join('x', `s${String(i).padStart(2, '0')}`, 'n', 1000, 980, 25);
+        const won = await Promise.all(Array.from({ length: 20 }, (_, i) => line.put('x', `by ${i}`, version, [`s${String(i).padStart(2, '0')}`])));
+        const winner = won.indexOf(true);
+        expect(won.filter(Boolean)).toHaveLength(1);
+        const left = await line.get('x', 980, 25);
+        expect(left.record?.data).toBe(`by ${winner}`);
+        expect(left.line).toHaveLength(19);
+        expect(left.line.some(e => e[0] === `s${String(winner).padStart(2, '0')}`)).toBe(false);
+    });
+});
+
+describe('the line in SQL', () => {
+    const DAY = 86400;
+    const lineRows = (db: DatabaseSync, lid = 'x'): [seats: number, marks: number] => [
+        count(db, 'SELECT count(*) FROM entries WHERE lid = ? AND release = 0', lid),
+        count(db, 'SELECT count(*) FROM windows WHERE lid = ? AND release = 0', lid),
+    ];
+
+    it('stands beside a draw and changes nothing of it, nor the draw anything of the line', async () => {
+        const { line, entries, db } = sqlWorld({ links: ['x'] });
+        await entries.add('x', 5000, 'a', 'n1', rank(2), 1, 2);
+        await line.join('x', 'a', 'n1', 1000, 980, 25);
+        await line.join('x', 'b', 'n1', 1001, 981, 25);
+        // The draw's two limits count its own seats only, and it still takes one.
+        expect(await entries.add('x', 5000, 'b', 'n1', rank(1), 1, 2)).toBe('net');
+        expect(await entries.add('x', 5000, 'b', 'n2', rank(1), 1, 2)).toBe('in');
+        expect(await entries.add('x', 5000, 'c', 'n3', rank(3), 1, 2)).toBe('full');
+        expect(await entries.all('x', 5000)).toEqual([['b', 'n2'], ['a', 'n1']]);
+        expect((await line.get('x', 980, 25)).line).toEqual([['a', 'n1'], ['b', 'n1']]);
+        await entries.clear('x', 5000);
+        expect((await line.get('x', 980, 25)).line).toEqual([['a', 'n1'], ['b', 'n1']]);
+        // No seat is counted for a line, and nothing can be added to it as to a draw.
+        expect(db.prepare('SELECT n, closed FROM windows WHERE release = 0').all()).toEqual([{ n: 0, closed: 1 }]);
+        expect(count(db, 'SELECT count(*) FROM nets WHERE release = 0')).toBe(0);
+        expect(await entries.add('x', 0, 'z', 'n1', rank(1), 9, 9)).toBe('closed');
+    });
+
+    it('goes with the next sweep, which leaves a live draw of the same link, and is made anew by the next to join', async () => {
+        const { sql, line, entries, db } = sqlWorld({ links: ['x'] });
+        const now = 1_000_000;
+        await entries.add('x', now, 'a', 'n1', rank(1), 9, 9);
+        for (const name of ['a', 'b', 'c']) await line.join('x', name, 'n1', now, now - 20, 25);
+        await sqlSweep(sql, now, { keepSec: 400 * DAY, due: 0, most: 2 });
+        // A run removes a bounded number: what is left keeps its mark, and still counts.
+        expect(lineRows(db)).toEqual([1, 1]);
+        expect((await line.get('x', now - 20, 25)).line).toHaveLength(1);
+        await sqlSweep(sql, now + 600, { keepSec: 400 * DAY, due: 0 });
+        expect(lineRows(db)).toEqual([0, 0]);
+        expect(count(db, 'SELECT count(*) FROM entries')).toBe(1);
+        expect(count(db, 'SELECT n FROM windows')).toBe(1);
+
+        expect((await line.join('x', 'a', 'n1', now + 601, now + 581, 25)).line).toEqual([['a', 'n1']]);
+        expect(lineRows(db)).toEqual([1, 1]);
+        await sqlSweep(sql, now + 1200, { keepSec: 400 * DAY, due: 0 });
+        expect(lineRows(db)).toEqual([0, 0]);
+        expect(await entries.all('x', now)).toEqual([['a', 'n1']]);
+    });
+
+    it('goes with the link\'s record, deleted or swept for its age, and with no other\'s', async () => {
+        const { sql, line, store, db, time } = sqlWorld();
+        for (const lid of ['x', 'old', 'y']) {
+            time.now += 10;
+            await store.put(lid, 'one', null);
+            await line.join(lid, 'a', 'n1', 1000, 980, 25);
+        }
+        expect(await store.delete('x', (await store.get('x'))!.version)).toBe(true);
+        expect([lineRows(db, 'x'), lineRows(db, 'old'), lineRows(db, 'y')]).toEqual([[0, 0], [1, 1], [1, 1]]);
+        // A seat that joins too late finds no record and leaves nothing behind; a name made again starts with nobody.
+        expect(await line.join('x', 'b', 'n2', 1001, 981, 25)).toEqual({ record: null, line: [] });
+        expect(lineRows(db, 'x')).toEqual([0, 0]);
+        await store.put('x', 'again', null);
+        expect((await line.get('x', 0, 25)).line).toEqual([]);
+        // The run that removes a record for its age removes its line by the same rule.
+        await sqlSweep(sql, time.now - 10 + 1000, { keepSec: 1000, due: 0, most: 0 });
+        expect([lineRows(db, 'old'), lineRows(db, 'y')]).toEqual([[0, 0], [1, 1]]);
+    });
+
+    it('makes one call for each operation, and reads the line from its index alone', async () => {
+        const { sql: inner, db } = sqlWorld({ links: ['x'] });
+        const sql = countedSql(inner, 100);
+        const asked: string[][] = [];
+        const line = sqlLine({
+            all: (text, params) => (asked.push([text]), sql.all(text, params)),
+            batch: list => (asked.push(list.map(x => x.sql)), sql.batch(list)),
+        });
+        await line.get('x', 980, 25);
+        expect(sql.calls()).toBe(1);
+        await line.join('x', 'a', 'n1', 1000, 980, 25);
+        expect(sql.calls()).toBe(2);
+        expect(await line.put('x', 'two', 1, [])).toBe(true);
+        expect(sql.calls()).toBe(3);
+        // Nobody to take out: the store's own one statement. Otherwise both in one transaction.
+        expect(asked.map(x => x.length)).toEqual([1, 3, 1]);
+        expect(await line.put('x', 'three', 2, ['a'])).toBe(true);
+        expect(sql.calls()).toBe(4);
+        expect(asked.at(-1)).toHaveLength(2);
+        expect(lineRows(db)).toEqual([0, 1]);
+
+        const plan = (db.prepare(`EXPLAIN QUERY PLAN ${asked[0]![0]}`).all('x', '0', 25) as { detail: string }[]).map(r => r.detail);
+        expect(plan.filter(d => d.includes('entries'))).toEqual([expect.stringContaining('COVERING INDEX entries_rank')]);
+        expect(plan.some(d => d.startsWith('SCAN links') || d.startsWith('SCAN entries'))).toBe(false);
+    });
+
+    it('takes no value that is not a whole number or not text', async () => {
+        const { line } = sqlWorld({ links: ['x'] });
+        await expect(line.get('x', 1.5, 25)).rejects.toThrow();
+        await expect(line.get('x', 1, Number.NaN)).rejects.toThrow();
+        await expect(line.join('x', 7 as unknown as string, 'n', 1000, 980, 25)).rejects.toThrow();
+        await expect(line.put('x', 'two', 1, [7 as unknown as string])).rejects.toThrow();
+        // A moment before the beginning of time counts everybody.
+        await line.join('x', 'a', 'n1', 0, -20, 25);
+        expect((await line.get('x', -20, 25)).line).toEqual([['a', 'n1']]);
     });
 });
 

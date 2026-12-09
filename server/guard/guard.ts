@@ -1,6 +1,6 @@
 import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, TXIDS_MAX, freeFrom, holdOf, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
 import { FLOOR_SATS } from '../../src/core/limits';
-import type { GuardDeps, Place, Timer, TxOutput } from './ports';
+import type { Entry, GuardDeps, Place, Stored, Timer, TxOutput } from './ports';
 import { BODY_MAX, HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, b64, fields, hex, isB64, isTxid, mac, proofHash, unb64, utf8 } from './wire';
 
 /*
@@ -20,6 +20,11 @@ import { BODY_MAX, HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, 
  * What it never does: keep a network as it came (only a keyed hash of it), answer with anything secret, log a
  * body, or throw at the caller. Only seats that were handed a gift are kept in the record, so the record stays
  * small, and those who wait in a window are counted against their network before they are let in.
+ *
+ * The line. When many ask in the same moment only one write of them wins. One who lost the write that would have
+ * handed it a gift is listed in the link's line for a short while (`Line`), and whoever next writes the record for a
+ * gift of its own hands one, in that same write, to those who stand there, each by the same decision an ask of its own
+ * would have met (`serveLine`). They read the record again, as whoever lost a write does, and find their gift.
  *
  * The order gifts go in. Every link hands its gifts out in an order of its own, made by chance when the link is
  * made and never shown (`Rec.o`, `orderOf`), not in the order of their numbers: which gift comes next is the
@@ -84,6 +89,12 @@ export const STORE_MS = 5000;
 export const AGAIN_MS = 20;
 export const AGAIN_MOST_MS = 150;
 export const AGAIN_ALL_MS = 2000;
+/**
+ * The line of a link: how long one who joined stands in it, in seconds, and the most one write reads of it and so
+ * hands a gift to. Both keep the work of one write small, whoever asks.
+ */
+export const LINE_SEC = 20;
+export const LINE_SERVE = 25;
 /** The most requests that wait their turn at one link; one more is told 'busy'. */
 export const QUEUE_MAX = 500;
 /** How long a reading of the giver's transactions that failed is not tried again. */
@@ -322,6 +333,10 @@ interface Query {
     readonly seed: () => string;
     /** Where each gift stands in the order they are handed out in. Null (an old record only): by their numbers. */
     readonly order: readonly number[] | null;
+    /** The same the other way about: the gifts, in that order. */
+    readonly turns: readonly number[] | null;
+    /** For one who stands in the line: only a gift nobody was handed, never one that has a holder. */
+    readonly freeOnly?: true;
 }
 
 /** What a decision comes to: an answer, or what it must know first. */
@@ -339,7 +354,9 @@ const OK: Answer = { ok: true };
 
 const own = (o: object, f: string): boolean => Object.prototype.hasOwnProperty.call(o, f);
 
-const freeOf = (rec: Rec): number[] => rec.st.flatMap((s, i) => (!s.x && !s.h ? [i] : []));
+/** A gift nobody was handed, and not known gone; and how many of them a link has. */
+const unhanded = (s: GiftState): boolean => !s.x && !s.h;
+const freeCount = (rec: Rec): number => rec.st.reduce((n, s) => n + (unhanded(s) ? 1 : 0), 0);
 const handedEver = (rec: Rec): number => rec.st.reduce((n, s) => n + (s.a !== undefined ? 1 : 0), 0);
 /** Gifts a draw promised and that are still kept for their winners. */
 const reserved = (rec: Rec, now: number): number => (rec.wins ?? []).reduce((n, w) => n + (w.u > now ? w.s.length : 0), 0);
@@ -452,7 +469,7 @@ function nextShare(rec: Rec, now: number): number | null {
  * handed a gift nobody was handed: with none of those left there is nothing to come for.
  */
 function moreAt(rec: Rec, row: SeatRow, now: number): number | null {
-    if (chosenRounds(rec) === null || freeOf(rec).length === 0) return null;
+    if (chosenRounds(rec) === null || freeCount(rec) === 0) return null;
     const round = roundAt(rec, now);
     return isFree(rec, now) || (round !== null && row[5] !== round) ? now : nextShare(rec, now);
 }
@@ -517,7 +534,7 @@ function openWindow(rec: Rec, now: number): { t: number; end: number } | null {
 
 /** How many gifts may newly leave the free ones now: what is free, within what a drip has let out, less what a draw promised. */
 function room(rec: Rec, now: number): number {
-    const free = freeOf(rec).length;
+    const free = freeCount(rec);
     const w = rec.rule.when;
     const budget = w.kind === 'drip' ? released(w, rec.sealed.length, now) - handedEver(rec) : free;
     return Math.min(free, budget) - reserved(rec, now);
@@ -596,15 +613,22 @@ function absorb(c: Ctx, known: ReadonlyMap<number, Seen>): void {
 
 const within = (now: number, at: number | undefined, span: number): boolean => at !== undefined && now >= at && now - at < span;
 
+/**
+ * A reading kept in the record, made less than FRESH_SEC before this request's moment or after it. Requests of one
+ * crowd read their clocks a second or so apart and finish in any order, so one may find what another, begun a little
+ * later, has just read: that stands for it too. Bounded both ways, so that a reading dated far ahead never counts.
+ */
+const fresh = (now: number, at: number | undefined): boolean => at !== undefined && Math.abs(now - at) < FRESH_SEC;
+
 /** What is known of gift i right now without asking the chain, or undefined when it must be asked. */
 function fact(c: Ctx, q: Query, i: number): Fact | undefined {
     const known = q.known.get(i);
     if (known) return known.fact;
     const st = c.rec.st[i]!;
-    if (within(c.now, st.s, FRESH_SEC)) return 'funded';
+    if (fresh(c.now, st.s)) return 'funded';
     if (st.a === undefined && within(c.now, st.m, EMPTY_SEC)) return 'empty';
     // A gift the giver's transactions pay, whose output was read as spent a moment ago, is gone without another look.
-    if (st.c && st.x && within(c.now, c.rec.rt, FRESH_SEC)) return 'empty';
+    if (st.c && st.x && fresh(c.now, c.rec.rt)) return 'empty';
     return undefined;
 }
 
@@ -645,15 +669,17 @@ function factNow(c: Ctx, q: Query, i: number): Fact | undefined {
 function seek(c: Ctx, q: Query, keep: number, held: boolean): number | { read: number[]; real?: true } | { kept: number } | 'none' | 'busy' | 'unfunded' {
     const { rec, now } = c;
     const n = rec.st.length;
-    const free = freeOf(rec);
+    const free = freeCount(rec);
     const need: number[] = [];
     const at = (i: number): number => (q.order ? q.order[i]! : i);
-    if (free.length > 0) {
-        if (free.length - keep <= 0) return 'none';
-        const line = q.order ? [...free].sort((x, y) => at(x) - at(y)) : free;
-        const from = line.findIndex(i => at(i) >= rec.q);
-        const order = from < 0 ? line : [...line.slice(from), ...line.slice(0, from)];
-        for (const i of order) {
+    if (free > 0) {
+        if (free - keep <= 0) return 'none';
+        // Once round the link's order, from where the search stands.
+        const from = rec.q > 0 && rec.q < n ? rec.q : 0;
+        for (let k = 0; k < n; k++) {
+            const turn = (from + k) % n;
+            const i = q.turns ? q.turns[turn]! : turn;
+            if (!unhanded(rec.st[i]!)) continue;
             const f = fact(c, q, i);
             if (f === undefined) {
                 need.push(i);
@@ -664,9 +690,9 @@ function seek(c: Ctx, q: Query, keep: number, held: boolean): number | { read: n
                 return i;
             } else if (f === 'unknown') {
                 return 'busy';
-            } else if (rec.q !== (at(i) + 1) % n) {
+            } else if (rec.q !== (turn + 1) % n) {
                 // Read as not there, and never handed out: not paid for yet, or taken back. The search moves on.
-                rec.q = (at(i) + 1) % n;
+                rec.q = (turn + 1) % n;
                 c.dirty = true;
             }
         }
@@ -674,7 +700,7 @@ function seek(c: Ctx, q: Query, keep: number, held: boolean): number | { read: n
         // Every free gift was read as not there.
         if (rec.f === 0) return 'unfunded';
     }
-    if (!held) return 'none';
+    if (!held || q.freeOnly) return 'none';
     const hold = holdOf(rec.rule);
     const old = rec.st
         // A gift called gone by an old reading of its place stands in the line too: it is read again, and is
@@ -909,7 +935,7 @@ function grant(c: Ctx, q: Query, tag: string, instead: number | null, again = fa
     }
 
     if (instead === null && !isFree(rec, now) && netCount(rec, tag, now) >= rec.rule.perNet) return { answer: fullNet(rec, now) };
-    if (freeOf(rec).length > 0 && room(rec, now) <= 0) {
+    if (freeCount(rec) > 0 && room(rec, now) <= 0) {
         // Gifts are there, and not for this seat yet: the next round brings more, or a promise lapses.
         const lapse = (rec.wins ?? []).reduce<number | null>((t, x) => (x.u > now && (t === null || x.u < t) ? x.u : t), null);
         const round = nextRound(w, rec.sealed.length, now);
@@ -981,6 +1007,34 @@ function decide(c: Ctx, q: Query): Step {
         return { answer: at === null ? answer : { ...answer, more: at } as Answer };
     }
     return grant(c, q, q.tag, null);
+}
+
+/**
+ * Hand a gift to those who stand in the link's line, the oldest first, within the write of a request that is handed
+ * one itself. Each is decided on as an ask of its own would be, on the record as it stands after those before it, so
+ * its network's share, the round and the gifts left are judged anew each time; and it is only ever handed a gift nobody
+ * has. The decision keeps the time the request came at (`c.now`), but the hold of a gift handed here starts now (`at`),
+ * since the one it is for has waited in between. One whose network has had its share is passed over; anything else that
+ * is no gift (nothing left, not yet, the chain must be asked first) is the same for all behind, and ends it.
+ *
+ * Gives back the seats that leave the line with this write: those handed a gift, those passed over, and those the
+ * record holds already. A request that began in an earlier round than now's serves nobody: what it hands out is
+ * counted in that round.
+ */
+function serveLine(c: Ctx, q: Query, line: readonly Entry[], at: number): string[] {
+    const { rec, now } = c;
+    const leave: string[] = [];
+    if (roundAt(rec, at) !== roundAt(rec, now)) return leave;
+    for (const [seat, tag] of line) {
+        if (isB64(seat, SEAT_BYTES) && !rec.seats.some(s => s[0] === seat)) {
+            const step = decide(c, { ...q, seat, tag, lost: null, more: null, txNow: false, draw: null, freeOnly: true });
+            if (!('answer' in step)) break;
+            if ('gift' in step.answer) rec.st[step.answer.gift.i]!.a = at;
+            else if (!('refused' in step.answer && step.answer.refused === 'network')) break;
+        }
+        leave.push(seat);
+    }
+    return leave;
 }
 
 /**
@@ -1146,6 +1200,17 @@ export function makeGuard(deps: GuardDeps): Guard {
         all: (lid: string, t: number) => within(storeMs, () => deps.entries.all(lid, t)),
         clear: (lid: string, t: number) => within(storeMs, () => deps.entries.clear(lid, t)),
     };
+    /** The line, where the adapter has one; without it every request is on its own. */
+    const port = deps.line;
+    const line = port && {
+        get: (lid: string) => within(storeMs, () => port.get(lid, deps.clock.now() - LINE_SEC, LINE_SERVE)),
+        join: (lid: string, seat: string, tag: string) =>
+            within(storeMs, () => {
+                const at = deps.clock.now();
+                return port.join(lid, seat, tag, at, at - LINE_SEC, LINE_SERVE);
+            }),
+        put: (lid: string, data: string, expect: number, leave: readonly string[]) => within(storeMs, () => port.put(lid, data, expect, leave)),
+    };
 
     /**
      * One at a time under a name. Requests of this guard on one link take turns at the record, so that none of
@@ -1251,10 +1316,10 @@ export function makeGuard(deps: GuardDeps): Guard {
      * A link's record; `dead` (with when it was made) for a link that was dropped or forgotten (it is forgotten
      * here when its time has come); null when the name is free. `sure` is false when a write that should have
      * ended it found the record changed meanwhile: the record stays, and is answered as dead this once. Nothing is
-     * asked of the chain.
+     * asked of the chain. `cur` is what the store holds, for whoever has just read it.
      */
-    async function read(lid: string, now: number): Promise<{ rec: Rec; version: number } | { dead: number; sure: boolean } | null> {
-        const cur = await store.get(lid);
+    async function read(lid: string, now: number, cur?: Stored | null): Promise<{ rec: Rec; version: number } | { dead: number; sure: boolean } | null> {
+        if (cur === undefined) cur = await store.get(lid);
         if (!cur) return null;
         const rec = JSON.parse(cur.data) as Rec | Dead;
         if (now >= endsAt(rec)) {
@@ -1269,8 +1334,8 @@ export function makeGuard(deps: GuardDeps): Guard {
     }
 
     /** The same as every operation of the wire reads it: a record, 'dead', or null. */
-    async function load(lid: string, now: number): Promise<{ rec: Rec; version: number } | 'dead' | null> {
-        const held = await read(lid, now);
+    async function load(lid: string, now: number, cur?: Stored | null): Promise<{ rec: Rec; version: number } | 'dead' | null> {
+        const held = await read(lid, now, cur);
         return held !== null && 'dead' in held ? 'dead' : held;
     }
 
@@ -1282,14 +1347,32 @@ export function makeGuard(deps: GuardDeps): Guard {
     }
     const pause = (ms: number): Promise<void> => new Promise(done => timer.after(ms, done));
 
+    /** What an ask's decisions have to do with the link's line. */
+    interface Queue<T> {
+        readonly seat: string;
+        readonly tag: string;
+        /** This request stands in the line: it joins once. */
+        joined: boolean;
+        /** Whether a decision whose write lost is one to join the line for. */
+        joins(out: T): boolean;
+        /** The seats that leave the line with a decision's write. */
+        leave(out: T): readonly string[];
+    }
+
     /**
      * Decide on a link's record as it is now and write the outcome back, as one step: nothing is awaited between
      * the reading and the writing but the store itself, and a write that finds the record changed reads it again,
      * after a short wait (`again`). 'none' when there is no such link.
+     *
+     * With `queue`, the link's line is read in one step with the record and given to the decision; after a lost write
+     * the request joins it, if the decision that lost says so, as it reads again; and those the decision says have
+     * left it are taken out in one step with the write. Every try is a new decision on a new reading: nothing of one
+     * whose write lost is kept, but that the request stands in the line.
      */
-    function commit<T>(lid: string, now: number, fn: (c: Ctx) => T): Promise<{ out: T } | 'none' | 'busy'> {
+    function commit<T>(lid: string, now: number, fn: (c: Ctx, inLine: readonly Entry[]) => T, queue?: Queue<T>): Promise<{ out: T } | 'none' | 'busy'> {
         return inTurn<{ out: T } | 'none' | 'busy'>(lid, async () => {
             let waited = 0;
+            let join = false;
             for (let n = 0; n < LOOP_MAX; n++) {
                 // The write before this one lost: the others who lost with it are given the time to go first or after.
                 if (n > 0 && waited < AGAIN_ALL_MS) {
@@ -1297,14 +1380,20 @@ export function makeGuard(deps: GuardDeps): Guard {
                     waited += ms;
                     await pause(ms);
                 }
-                const cur = await load(lid, now);
+                if (join) queue!.joined = true;
+                const seen = line && queue ? await (join ? line.join(lid, queue.seat, queue.tag) : line.get(lid)) : undefined;
+                const cur = await load(lid, now, seen?.record);
                 if (cur === null || cur === 'dead') return 'none';
                 const c: Ctx = { rec: cur.rec, now, dirty: false, kill: false };
-                const out = fn(c);
+                const out = fn(c, seen?.line ?? []);
                 if (c.kill) {
                     if (await bury(lid, c.rec, cur.version)) return { out };
-                } else if (!c.dirty || (await store.put(lid, JSON.stringify(c.rec), cur.version))) {
-                    return { out };
+                } else {
+                    if (!c.dirty) return { out };
+                    const leave = queue?.leave(out) ?? [];
+                    const data = JSON.stringify(c.rec);
+                    if (await (line && leave.length > 0 ? line.put(lid, data, cur.version, leave) : store.put(lid, data, cur.version))) return { out };
+                    join = queue !== undefined && !queue.joined && queue.joins(out);
                 }
             }
             return 'busy';
@@ -1313,10 +1402,12 @@ export function makeGuard(deps: GuardDeps): Guard {
 
     /**
      * Read the giver's transactions again when the last reading is older than `age`, and write what they say. A
-     * chain that does not answer changes nothing, and is not asked again for this link for TX_FAIL_SEC. The
-     * record after it, when it was written.
+     * chain that does not answer changes nothing, and is not asked again for this link for TX_FAIL_SEC. A reading of
+     * this very second or a little later, written by another request meanwhile, is left as it is: a crowd that reads
+     * the same transactions writes what they say once. One dated further ahead than a reading stands is written over.
+     * The record after it, and whether it holds this call's own reading (`own`); null when nothing was read.
      */
-    async function refresh(lid: string, rec: Rec, now: number, age: number): Promise<Rec | null> {
+    async function refresh(lid: string, rec: Rec, now: number, age: number): Promise<{ rec: Rec; own: boolean } | null> {
         const tx = rec.tx;
         if (!tx || (rec.rt !== undefined && now >= rec.rt && now - rec.rt < age)) return null;
         const failed = txFailed.get(lid);
@@ -1329,8 +1420,10 @@ export function makeGuard(deps: GuardDeps): Guard {
         }
         txFailed.delete(lid);
         const done = await commit(lid, now, c => {
+            const same = c.rec.tx?.join() === tx.join();
+            if (same && c.rec.rt !== undefined && c.rec.rt >= now && c.rec.rt - now < FRESH_SEC) return { rec: c.rec, own: false };
             applyReading(c, tx, outs as { pkh: string | null; spent: boolean }[][]);
-            return c.rec;
+            return { rec: c.rec, own: same };
         });
         return typeof done === 'object' ? done.out : null;
     }
@@ -1412,7 +1505,7 @@ export function makeGuard(deps: GuardDeps): Guard {
         const held = await load(f.lid, now);
         if (held === null || held === 'dead') return UNKNOWN;
         // A look asks the chain only about the giver's transactions, and only when what it knows of them is old.
-        const rec = (await refresh(f.lid, held.rec, now, LOOK_FRESH_SEC)) ?? held.rec;
+        const rec = (await refresh(f.lid, held.rec, now, LOOK_FRESH_SEC))?.rec ?? held.rec;
         const w = rec.rule.when;
         const windowEnd = openWindow(rec, now)?.end ?? null;
         // The board, where the rule has one, is read off the record already in hand: no store, no chain. It is
@@ -1431,7 +1524,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 // A gift nobody was handed and whose paying output is spent is taken for gone until its place says otherwise.
                 left: rec.st.filter(s => !s.x && !s.t).length,
                 exact: rec.rt !== undefined && rec.st.every(s => s.c),
-                free: Math.max(0, freeOf(rec).filter(i => !rec.st[i]!.t).length - (chosenRounds(rec) !== null ? reserved(rec, now) : 0)),
+                free: Math.max(0, rec.st.filter(s => unhanded(s) && !s.t).length - (chosenRounds(rec) !== null ? reserved(rec, now) : 0)),
                 next: windowEnd ?? (w.kind !== 'now' && now < w.t ? w.t : nextRound(w, rec.sealed.length, now)),
                 now,
                 ...(board !== undefined ? { board } : {}),
@@ -1512,6 +1605,7 @@ export function makeGuard(deps: GuardDeps): Guard {
         // whose order cannot be read is not handed out by its numbers instead: nothing is decided on it.
         const order = orderOf(first);
         if (order === 'broken') return BUSY;
+        const turns = order && order.map((_, i) => i).sort((x, y) => order[x]! - order[y]!);
 
         // "Lost" (or "more") from a seat that holds no such gift is answered from the record in hand, before the chain is asked
         // anything and with nothing written: the chain is asked only about a gift the seat holds.
@@ -1525,12 +1619,21 @@ export function makeGuard(deps: GuardDeps): Guard {
         // transactions are read again unless they were read for this link a moment ago (LOST_FRESH_SEC), and then
         // the gift's own place is asked instead (`factNow`).
         const read = await refresh(lid, first, now, about === null ? FRESH_SEC : LOST_FRESH_SEC);
-        const txNow = about !== null && read !== null;
+        const txNow = about !== null && read?.own === true;
         const known = await sweep(lid, first, now);
         let draw: Query['draw'] = null;
         /** The window whose draw this call has seen written into the record: by itself, or by another before it. */
         let settled: number | null = null;
         let reads = 0;
+        // The link's line, on a link without draws. Only for a seat that has no gift yet and would be handed one that
+        // nobody had: such an ask joins when its write lost to another's.
+        interface Decided {
+            readonly step: Step;
+            readonly joins: boolean;
+            readonly leave: readonly string[];
+        }
+        const queue: Queue<Decided> | undefined =
+            line && first.rule.windowSec === 0 ? { seat, tag, joined: false, joins: d => d.joins, leave: d => d.leave } : undefined;
         try {
             for (let round = 0; round < LOOP_MAX; round++) {
                 let spent = 0;
@@ -1538,19 +1641,30 @@ export function makeGuard(deps: GuardDeps): Guard {
                 // One gift is asked about; when another ask took it meanwhile, twice as many the next time, so
                 // that a crowd is served in a few steps. Past a gift read as not there, never beyond the limit.
                 const batch = spent === 0 ? Math.min(BATCH_MAX, 2 ** reads) : Math.max(1, Math.min(2 ** reads, CHAIN_TRIES - spent));
-                const q: Query = { seat, tag, lost, more, txNow, known, draw, batch, spent, seed: () => b64(deps.random.bytes(16)), order };
+                const q: Query = { seat, tag, lost, more, txNow, known, draw, batch, spent, seed: () => b64(deps.random.bytes(16)), order, turns };
                 // Said anew by every decision, so that it speaks of the one whose record was written (or read
                 // unchanged): the window this call fetched is no longer waiting for its draw there.
                 let made = false;
-                const done = await commit(lid, now, c => {
-                    const step = decide(c, q);
-                    made = q.draw !== null && c.rec.rel?.t !== q.draw.t;
-                    return step;
-                });
+                const done = await commit<Decided>(
+                    lid,
+                    now,
+                    (c, inLine) => {
+                        const had = c.rec.seats.some(s => s[0] === seat);
+                        const step = decide(c, q);
+                        made = q.draw !== null && c.rec.rel?.t !== q.draw.t;
+                        if (!c.dirty || !('answer' in step) || !('gift' in step.answer)) return { step, joins: false, leave: [] };
+                        const joins = !had && c.rec.st[step.answer.gift.i]!.h?.length === 1;
+                        const leave = queue ? serveLine(c, q, inLine, deps.clock.now()) : [];
+                        // Its own place in the line is given up with the write, wherever in the line it stood.
+                        if (queue?.joined && !leave.includes(seat)) leave.push(seat);
+                        return { step, joins, leave };
+                    },
+                    queue,
+                );
                 if (done === 'none') return UNKNOWN;
                 if (done === 'busy') return BUSY;
                 if (made) settled = draw!.t;
-                const step = done.out;
+                const { step } = done.out;
                 if ('answer' in step) {
                     if (!step.enter) return step.answer;
                     const entered = await entries.add(lid, step.enter.t, seat, step.enter.net, step.enter.rank, step.enter.most);

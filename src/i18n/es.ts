@@ -652,6 +652,7 @@ export const es: Record<keyof typeof vi, string> = {
     'gd.lock.body': "Podrás volver a intentarlo después de las {time}. Los intentos fallidos se cuentan juntos para los dispositivos en la misma wifi, o con la misma dirección IP.",
     'gd.down.title': "No se pudo preguntar al servidor de regalos",
     'gd.down.body': "Revisa tu conexión e inténtalo de nuevo. Si sigue sin funcionar, avisa al remitente.",
+    'gd.down.again': "Esta página lo sigue intentando sola. Si tarda mucho, revisa tu conexión o avisa al remitente.",
     'gd.none.body': "No quedan regalos por repartir.",
     'gd.cannot.title': "Este navegador no puede abrir el regalo",
     'gd.cannot.body': "Abre el enlace en otro navegador, o actualiza este navegador.",

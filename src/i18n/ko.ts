@@ -652,6 +652,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'gd.lock.body': "{time} 이후에 다시 시도할 수 있어요. 틀린 횟수는 같은 와이파이, 또는 같은 IP 주소를 쓰는 기기를 합쳐서 세요.",
     'gd.down.title': "선물 서버에 물어보지 못했어요",
     'gd.down.body': "연결을 확인하고 다시 시도해 보세요. 그래도 안 되면 보낸 사람에게 알려 주세요.",
+    'gd.down.again': "이 페이지가 알아서 다시 시도하고 있어요. 오래 걸리면 연결을 확인하거나 보낸 사람에게 알려 주세요.",
     'gd.none.body': "나눠 줄 선물이 더 이상 없어요.",
     'gd.cannot.title': "이 브라우저에서는 선물을 열 수 없어요",
     'gd.cannot.body': "다른 브라우저로 링크를 열거나, 이 브라우저를 업데이트해 주세요.",

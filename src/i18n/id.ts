@@ -652,6 +652,7 @@ export const id: Record<keyof typeof vi, string> = {
     'gd.lock.body': "Bisa dicoba lagi setelah {time}. Percobaan yang salah dihitung bersama untuk perangkat di wifi yang sama, atau dengan alamat IP yang sama.",
     'gd.down.title': "Belum bisa bertanya ke server hadiah",
     'gd.down.body': "Periksa koneksi Anda lalu coba lagi. Jika masih tidak bisa, beri tahu pengirim.",
+    'gd.down.again': "Halaman ini sedang mencoba lagi sendiri. Jika lama belum berhasil, periksa koneksi Anda atau beri tahu pengirim.",
     'gd.none.body': "Tidak ada lagi hadiah untuk dibagikan.",
     'gd.cannot.title': "Browser ini tidak dapat membuka hadiah",
     'gd.cannot.body': "Buka tautan dengan browser lain, atau perbarui browser ini.",

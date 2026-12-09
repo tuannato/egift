@@ -313,6 +313,64 @@ describe('a crowd', () => {
     });
 });
 
+describe('the line where many ask at once', () => {
+    /** Thirty at once, until everybody has a gift; how often a seat stood in a line. */
+    async function thirty(env: Partial<HostEnv>): Promise<number> {
+        const w = world(env);
+        const l = await held(w, 30);
+        // Every seat that joins a line is written down, whether or not it leaves it again.
+        w.db.sqlite.exec('CREATE TEMP TABLE joined (seat TEXT)');
+        w.db.sqlite.exec('CREATE TEMP TRIGGER joining AFTER INSERT ON main.entries WHEN new.release = 0 BEGIN INSERT INTO joined VALUES (new.seat); END');
+        let left = Array.from({ length: 30 }, (_, i) => i + 1);
+        const got = new Map<number, number>();
+        for (let wave = 0; wave < 30 && left.length > 0; wave++) {
+            const answers = await Promise.all(left.map(s => w.say('ask', askBody(l, s), address(s))));
+            answers.forEach((a, at) => {
+                if ('gift' in a) got.set(left[at]!, a.gift.i);
+                else expect(a).toEqual(BUSY);
+            });
+            left = left.filter(s => !got.has(s));
+        }
+        expect(new Set(got.values()).size).toBe(30);
+        const record = JSON.parse((w.db.sqlite.prepare('SELECT data FROM links').get() as { data: string }).data);
+        for (const [s, i] of got) expect(record.seats.find((x: unknown[]) => x[0] === seat(s))?.[2]).toBe(i);
+        expect(record.st.every((x: { h: number[] }) => x.h.length === 1)).toBe(true);
+        return numberIn(w.db, 'SELECT count(*) FROM joined')!;
+    }
+
+    it('is there unless the setting says off, and everybody is handed a gift of their own either way', async () => {
+        expect(await thirty({})).toBeGreaterThan(0);
+        expect(await thirty({ GUARD_LINE: 'on' })).toBeGreaterThan(0);
+        expect(await thirty({ GUARD_LINE: 'off' })).toBe(0);
+    });
+
+    it('costs one who asks alone no call to the database', async () => {
+        const calls: number[] = [];
+        for (const GUARD_LINE of ['on', 'off']) {
+            const w = world({ GUARD_LINE });
+            const l = await held(w, 3);
+            const before = w.db.calls;
+            expect(giftOf(await w.say('ask', askBody(l, 1)))).toBeGreaterThanOrEqual(0);
+            expect(numberIn(w.db, 'SELECT count(*) FROM entries')).toBe(0);
+            expect(numberIn(w.db, 'SELECT count(*) FROM windows')).toBe(0);
+            calls.push(w.db.calls - before);
+        }
+        expect(calls[0]).toBe(calls[1]);
+    });
+
+    it('goes with the timed sweep after an answer', async () => {
+        const w = world();
+        const l = await held(w, 3);
+        w.db.sqlite.prepare("INSERT INTO entries (lid, release, seat, net, rank, num) VALUES (?, 0, 'a', 'n', '1', 0)").run(l.lid);
+        w.db.sqlite.prepare('INSERT INTO windows (lid, release, n, closed) VALUES (?, 0, 0, 1)').run(l.lid);
+        w.sweeps = () => true;
+        await w.say('look', { lid: l.lid });
+        await Promise.all(w.waited);
+        expect(numberIn(w.db, 'SELECT count(*) FROM entries')).toBe(0);
+        expect(numberIn(w.db, 'SELECT count(*) FROM windows')).toBe(0);
+    });
+});
+
 describe('the switch, the salt and the hosts', () => {
     const lid = { lid: seat(1) };
 
@@ -916,6 +974,11 @@ describe('the settings', () => {
         for (const mode of ['off', 'On', 'true', '1', 'no_new']) expect(settingsOf({ ...base, GUARD_MODE: mode }), mode).toBeNull();
         for (const salt of ['', 'AAAA', Buffer.alloc(15).toString('base64'), Buffer.alloc(32).toString('base64url').replace(/A/, '-'), 'a'.repeat(2000)]) expect(settingsOf({ ...base, GUARD_SALT: salt }), salt).toBeNull();
         expect(settingsOf({ ...base, GUARD_MODE: 7 as unknown as string })).toBeNull();
+    });
+
+    it('reads off, and nothing else, as no line where many ask at once', () => {
+        for (const off of ['off', ' off ', 'OFF']) expect(settingsOf({ ...base, GUARD_LINE: off })!.line, off).toBe(false);
+        for (const on of [undefined, '', 'on', 'no', '0', 'offf', 7 as unknown as string]) expect(settingsOf({ ...base, GUARD_LINE: on })!.line, String(on)).toBe(true);
     });
 
     it('takes the two numbers when they are whole and above nought, and its own otherwise', () => {

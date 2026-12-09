@@ -26,7 +26,7 @@ import { CHAIN_TRIES, KEEP_SEC, makeGuard, type Guard } from '../guard';
 import type { Chain, Clock, Random } from '../ports';
 import { nodeChain } from './chain';
 import { handle, type HostDeps } from './http';
-import { CALLS_MOST, LINKS_MOST, ROWS_MOST, SQL_CALLS_MOST, callBudget, countedSql, sqlEntries, sqlMarks, sqlStore, sqlSweep, sqlTidied, type Budget, type CountedSql, type Sql, type SqlRows, type SqlValue } from './sql';
+import { CALLS_MOST, LINKS_MOST, ROWS_MOST, SQL_CALLS_MOST, callBudget, countedSql, sqlEntries, sqlLine, sqlMarks, sqlStore, sqlSweep, sqlTidied, type Budget, type CountedSql, type Sql, type SqlRows, type SqlValue } from './sql';
 
 /* ---- The platform's shapes, as far as they are used ---- */
 
@@ -70,6 +70,8 @@ export interface HostEnv {
     readonly GUARD_CALLS_MOST?: string;
     /** The least time between two timed sweeps, in seconds: a whole number, SWEEP_EVERY_LEAST at the least. */
     readonly GUARD_SWEEP_EVERY?: string;
+    /** `off`: no line where many ask at once (`Line`), and every request is on its own. Left out, or anything else: there is one. */
+    readonly GUARD_LINE?: string;
 }
 
 /** What outlives the answer is handed to the platform here. */
@@ -104,6 +106,7 @@ export interface Settings {
     readonly tidyMost: number;
     readonly callsMost: number;
     readonly sweepEvery: number;
+    readonly line: boolean;
 }
 
 /** The fewest bytes a salt has. */
@@ -195,6 +198,7 @@ export function settingsOf(env: HostEnv | null | undefined): Settings | null {
             tidyMost: countOf(env.GUARD_TIDY_MOST, TIDY_MOST),
             callsMost: countOf(env.GUARD_CALLS_MOST, CALLS_MOST),
             sweepEvery: countOf(env.GUARD_SWEEP_EVERY, SWEEP_EVERY, SWEEP_EVERY_LEAST),
+            line: !(typeof env.GUARD_LINE === 'string' && env.GUARD_LINE.trim().toLowerCase() === 'off'),
         };
     } catch {
         return null;
@@ -344,6 +348,7 @@ function guardOver(means: Means, set: Settings, clock: Clock): Guard {
         store: sqlStore(means.sql, { clock, mostLinks: set.linksMost, mostRows: set.rowsMost }),
         marks: sqlMarks(means.sql, clock),
         entries: sqlEntries(means.sql),
+        ...(set.line ? { line: sqlLine(means.sql) } : {}),
         chain: means.chain,
         clock,
         random: RANDOM,

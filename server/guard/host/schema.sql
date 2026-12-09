@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS marks (
 CREATE INDEX IF NOT EXISTS marks_ends ON marks (ends);
 
 -- Those who wait in a window. `num` is the seat's number in its window: the window's count at its insert, plus one.
+-- Those who stand in a link's line as well, as a window of the moment 0, which no draw has: their `rank` is the second
+-- they joined and then their `net`, their `num` is 0, and the line's row in `windows` is closed and counts none.
 CREATE TABLE IF NOT EXISTS entries (
     lid     TEXT    NOT NULL,
     release INTEGER NOT NULL,

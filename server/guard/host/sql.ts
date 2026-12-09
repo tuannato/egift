@@ -1,6 +1,6 @@
 /*
- * The guard's store, counts and entries kept in SQL (the SQLite dialect), for the hosted guard: the adapters that
- * must keep points 1 to 4 of `../ports.ts`. The tables are in `schema.sql`. This file knows no platform: it is
+ * The guard's store, counts, entries and line kept in SQL (the SQLite dialect), for the hosted guard: the adapters that
+ * must keep points 1 to 4 and 17 of `../ports.ts`. The tables are in `schema.sql`. This file knows no platform: it is
  * given a `Sql` of two calls, which the platform's file makes from its database in a few lines and the tests
  * make from the SQLite built into Node.
  *
@@ -21,7 +21,7 @@
  *
  * No text of an error made here carries a value, a name or a statement.
  */
-import type { Clock, Entries, Entry, Marks, Store, Stored } from '../ports';
+import type { Clock, Entries, Entry, Line, Marks, RecordAndLine, Store, Stored } from '../ports';
 
 /** A value a statement is given: text or a whole number, nothing else. */
 export type SqlValue = string | number;
@@ -411,6 +411,67 @@ export function sqlEntries(sql: Sql): Entries {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// The line
+// ---------------------------------------------------------------------------------------------------------------
+
+// A line is kept in the table of those who wait in a window, as a window of the moment nought: no draw has that
+// moment, since a rule's times are all this century's. A seat's rank is the second it joined, as text of one length,
+// and then its network's name: the order of the ranks is the order of the seconds, and within a second one nobody
+// chooses. A rank of a second is never before that second's own text, and always before the next one's. The window's own row is there, closed and holding none,
+// so that what removes old windows, or all that hangs on a link, removes the line as well; no seat of it is counted.
+
+/** A second as text whose order is the order of the seconds: where the ranks of that second begin. */
+const secondOf = (n: number): string => String(Math.max(0, whole(n))).padStart(16, '0');
+
+// The record and the line in one statement, the record's row first: its rank is empty, which no seat's is.
+const LINE_GET = `SELECT version, data, '' AS rank, '' AS seat, '' AS net FROM links WHERE lid = ?1
+UNION ALL
+SELECT * FROM (SELECT 0, '', rank, seat, net FROM entries WHERE lid = ?1 AND release = 0 AND rank >= ?2 ORDER BY rank, seat LIMIT ?3)
+ ORDER BY rank, seat`;
+// A seat joins only under a link that has a record. One that is in already joins anew only once its second is past (?5).
+const LINE_JOIN = `INSERT INTO entries (lid, release, seat, net, rank, num)
+SELECT ?1, 0, ?2, ?3, ?4, 0 WHERE EXISTS (SELECT 1 FROM links WHERE lid = ?1)
+    ON CONFLICT (lid, release, seat) DO UPDATE SET net = excluded.net, rank = excluded.rank WHERE entries.rank < ?5`;
+const LINE_WINDOW = `INSERT INTO windows (lid, release, n, closed)
+SELECT ?1, 0, 0, 1 WHERE EXISTS (SELECT 1 FROM links WHERE lid = ?1)
+    ON CONFLICT (lid, release) DO NOTHING`;
+// Seats leave (?3 and on) only when the write that follows will find the record at its version (?2).
+const lineLeave = (n: number): string =>
+    `DELETE FROM entries WHERE lid = ?1 AND release = 0 AND seat IN (${Array.from({ length: n }, (_, i) => `?${i + 3}`).join(', ')}) AND ${LINK_THERE}`;
+
+/** The rows of `LINE_GET`: the record, then those in the line. */
+function recordAndLine(rows: SqlRows): RecordAndLine {
+    const [first, ...rest] = rows;
+    if (first === undefined || textOf(first, 'rank') !== '') return { record: null, line: [] };
+    return { record: { version: numberOf(first, 'version'), data: textOf(first, 'data') }, line: rest.map((row): Entry => [textOf(row, 'seat'), textOf(row, 'net')]) };
+}
+
+/** The line of `../ports.ts` over SQL: a read is one statement, a join and a write that takes seats out are one batch each. */
+export function sqlLine(sql: Sql): Line {
+    return {
+        async get(lid: string, since: number, most: number): Promise<RecordAndLine> {
+            return recordAndLine(await sql.all(LINE_GET, [text(lid), secondOf(since), whole(most)]));
+        },
+
+        async join(lid: string, seat: string, net: string, at: number, since: number, most: number): Promise<RecordAndLine> {
+            const out = await batchOf(sql, [
+                { sql: LINE_JOIN, params: [text(lid), text(seat), text(net), secondOf(at) + net, secondOf(since)] },
+                { sql: LINE_WINDOW, params: [lid] },
+                { sql: LINE_GET, params: [lid, secondOf(since), whole(most)] },
+            ]);
+            return recordAndLine(out[2]!);
+        },
+
+        async put(lid: string, data: string, expectVersion: number, leave: readonly string[]): Promise<boolean> {
+            const write: SqlStatement = { sql: LINK_PUT, params: [text(lid), text(data), whole(expectVersion)] };
+            if (leave.length === 0) return (await sql.all(write.sql, write.params)).length === 1;
+            const out = await batchOf(sql, [{ sql: lineLeave(leave.length), params: [lid, expectVersion, ...leave.map(text)] }, write]);
+            return out[1]!.length === 1;
+        },
+    };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // The timed sweep
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -485,7 +546,8 @@ RETURNING lid`;
  * is `everySec`, and `soonSec` while a link's time to be looked at has come: never less than that between two
  * runs, however many ask.
  *
- * A run removes, each bounded: the seats and the closed marks of windows a day past their moment; counts whose
+ * A run removes, each bounded: the seats and the closed marks of windows a day past their moment, and with them
+ * those who stand in a line; counts whose
  * end has come; records `keepSec` after their insert, with all that hangs on them. Nothing is removed sooner
  * than `../ports.ts` allows. It then names the links whose `tidy` time has come: the platform's file calls the
  * guard's `tidy` for each and gives the answer to `sqlTidied`.

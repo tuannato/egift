@@ -652,6 +652,7 @@ export const pt: Record<keyof typeof vi, string> = {
     'gd.lock.body': "Você pode tentar de novo depois das {time}. As tentativas erradas são contadas juntas para os aparelhos no mesmo wifi, ou com o mesmo endereço IP.",
     'gd.down.title': "Não foi possível perguntar ao servidor de presentes",
     'gd.down.body': "Verifique a sua conexão e tente de novo. Se ainda não funcionar, avise quem enviou.",
+    'gd.down.again': "Esta página está tentando de novo sozinha. Se demorar muito, verifique a sua conexão ou avise quem enviou.",
     'gd.none.body': "Não há mais presentes para distribuir.",
     'gd.cannot.title': "Este navegador não consegue abrir o presente",
     'gd.cannot.body': "Abra o link em outro navegador, ou atualize este navegador.",

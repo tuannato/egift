@@ -650,6 +650,7 @@ export const vi = {
     'gd.lock.body': "Thử lại được sau {time}. Số lần gõ sai tính chung cho các máy cùng một wifi, hoặc chung một địa chỉ IP.",
     'gd.down.title': "Chưa hỏi được máy chủ phát quà",
     'gd.down.body': "Hãy kiểm tra mạng rồi thử lại. Nếu vẫn không được, hãy báo cho người gửi.",
+    'gd.down.again': "Trang đang tự thử lại. Nếu chờ lâu vẫn không được, hãy kiểm tra mạng hoặc báo cho người gửi.",
     'gd.none.body': "Không còn phần quà nào để phát.",
     'gd.cannot.title': "Trình duyệt này không mở được phần quà",
     'gd.cannot.body': "Hãy mở link bằng một trình duyệt khác, hoặc cập nhật trình duyệt.",

@@ -2,10 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import schema from './schema.sql?raw';
+import { freeFrom, type Rule } from '../../../src/core/guard/rule';
 import { AGAIN_ALL_MS, AGAIN_MOST_MS, AGAIN_MS, STORE_MS, makeGuard, type Answer, type Guard } from '../guard';
-import type { Chain, Timer } from '../ports';
-import { FakeChain, T0, link, seat, type TestLink } from '../testkit';
-import { CALLS_MOST, SQL_CALLS_MOST, callBudget, countedSql, sqlEntries, sqlMarks, sqlStore, type Sql, type SqlRows, type SqlValue } from './sql';
+import type { Chain, Line, Store, Timer } from '../ports';
+import { FakeChain, RULE, T0, link, seat, txid, type TestLink } from '../testkit';
+import { CALLS_MOST, SQL_CALLS_MOST, callBudget, countedSql, sqlEntries, sqlLine, sqlMarks, sqlStore, sqlSweep, type CountedSql, type Sql, type SqlRows, type SqlValue } from './sql';
 
 /*
  * A crowd at one link, as the hosted guard meets it: every ask has a guard of its own, its own count of calls to
@@ -203,5 +204,381 @@ describe('a crowd at one link, every ask with a guard and a budget of calls of i
         expect(AGAIN_MS).toBe(20);
         expect(AGAIN_MOST_MS).toBe(150);
         expect(AGAIN_ALL_MS).toBeLessThan(STORE_MS);
+    });
+});
+
+/*
+ * The same with a line (`Line`), at a database that does one thing at a time: a call travels to it, waits until those
+ * before it are done, is done, and travels back. Two hundred calls at once are then two hundred calls one after
+ * another, as they are at the host's. People come within two seconds of the set time; whoever is told to try again
+ * does after a while, and whoever is told a moment comes at it.
+ */
+
+/** There and back, and how long a reading and a writing keep the database, in made-up milliseconds. */
+const TRIP = 20;
+const READS = 1;
+const WRITES = 3;
+/** How long the chain takes to answer. */
+const CHAIN = 1300;
+/** A page waits this long for an answer. */
+const PAGE = 15000;
+
+/** A database that does one call at a time. */
+function queueing(db: DatabaseSync, time: MadeUpTime): Sql {
+    let free = 0;
+    const prepared = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+    const run = (sql: string, params: readonly SqlValue[]): SqlRows => {
+        let statement = prepared.get(sql);
+        if (!statement) prepared.set(sql, (statement = db.prepare(sql)));
+        return statement.all(...params) as SqlRows;
+    };
+    const wait = (ms: number): Promise<void> => new Promise(done => time.after(ms, done));
+    const call = async <T>(takes: number, fn: () => T): Promise<T> => {
+        const at = Math.max(time.now + TRIP / 2, free);
+        free = at + takes;
+        await wait(at - time.now);
+        const out = fn();
+        await wait(takes + TRIP / 2);
+        return out;
+    };
+    return {
+        all: (sql, params) => call(sql.startsWith('SELECT') ? READS : WRITES, () => run(sql, params)),
+        batch: list =>
+            call(WRITES + list.length * 0.3, () => {
+                db.exec('BEGIN');
+                try {
+                    const out = list.map(x => run(x.sql, x.params));
+                    db.exec('COMMIT');
+                    return out;
+                } catch (err) {
+                    db.exec('ROLLBACK');
+                    throw err;
+                }
+            }),
+    };
+}
+
+interface RushOptions {
+    readonly people: number;
+    readonly gifts: number;
+    readonly rule?: Partial<Rule>;
+    /** The network of person number `n`; each their own when left out. */
+    readonly net?: (n: number) => number;
+    /** The line in place of the one in SQL, for a test that breaks it; the database's, likewise. */
+    readonly line?: (line: Line) => Line;
+    readonly sql?: (sql: Sql, chance: () => number) => Sql;
+    /** What happens besides, from the moment people come on. */
+    readonly besides?: (world: { sql: Sql; store: Store; db: DatabaseSync; l: TestLink; now: () => number; wait: (ms: number) => Promise<void> }) => Promise<void>;
+    readonly seed?: number;
+}
+
+interface Rush {
+    /** The last answer of each person, by number, and when it came, in made-up milliseconds from the set time. */
+    readonly end: Map<number, Answer>;
+    readonly last: number;
+    /** The longest one ask took, the most calls one made, how often somebody was told to try again, and how often the record was written. */
+    readonly longest: number;
+    readonly calls: number;
+    readonly busy: number;
+    readonly writes: number;
+    readonly record: any;
+    readonly db: DatabaseSync;
+    readonly l: TestLink;
+}
+
+const OPENS = T0 + 600;
+const keyOf = (a: Answer): string => ('refused' in a ? a.refused : Object.keys(a)[0]!);
+
+async function rush(o: RushOptions): Promise<Rush> {
+    const db = new DatabaseSync(':memory:');
+    db.exec(schema);
+    const time = new MadeUpTime();
+    const chance = seeded(o.seed ?? 20261209);
+    const wait = (ms: number): Promise<void> => new Promise(done => time.after(ms, done));
+    /** Time begins when the gifts go out; the link was made before. */
+    let open = false;
+    const clock = { now: () => (open ? OPENS + Math.floor(time.now / 1000) : T0) };
+    const chain = new FakeChain();
+    const plain = queueing(db, time);
+    const far = o.sql ? o.sql(plain, chance) : plain;
+    let ms = 1_700_000_000_000;
+    let writes = 0;
+    const counted: Sql = {
+        async all(sql, params) {
+            const rows = await far.all(sql, params);
+            if (sql.startsWith('UPDATE links SET version') && rows.length === 1) writes++;
+            return rows;
+        },
+        async batch(list) {
+            const out = await far.batch(list);
+            list.forEach((x, i) => {
+                if (x.sql.startsWith('UPDATE links SET version') && out[i]!.length === 1) writes++;
+            });
+            return out;
+        },
+    };
+    const guard = (): { guard: Guard; sql: CountedSql } => {
+        const budget = callBudget(CALLS_MOST);
+        const sql = countedSql(counted, SQL_CALLS_MOST, budget);
+        const asked = async <T>(fn: () => Promise<T>): Promise<T | 'unknown'> => {
+            if (!budget.take()) return 'unknown';
+            await wait(CHAIN * (0.8 + 0.4 * chance()));
+            return fn();
+        };
+        const line = sqlLine(sql);
+        return {
+            sql,
+            guard: makeGuard({
+                store: sqlStore(sql, { clock, millis: () => (ms += 2) }),
+                marks: sqlMarks(sql, clock),
+                entries: sqlEntries(sql),
+                line: o.line ? o.line(line) : line,
+                chain: { at: pkh => asked(() => chain.at(pkh)), spentOf: id => asked(() => chain.spentOf(id)) },
+                clock,
+                random: { bytes: n => new Uint8Array(n).map(() => Math.floor(chance() * 256)) },
+                salt: new Uint8Array(32).fill(7),
+                timer: { after: (t, fn) => time.after(t, fn) },
+            }),
+        };
+    };
+
+    const l = await link(o.gifts, { ...RULE, when: { kind: 'at', t: OPENS }, perNet: 1, ...o.rule });
+    expect(await time.run(guard().guard.handle('new', l.body, 'giver'))).toEqual({ ok: true });
+    chain.pay(txid(1), l.pkh);
+    expect(await time.run(guard().guard.handle('funded', { lid: l.lid, giverProof: l.giverProof, txids: [txid(1)] }, 'giver'))).toEqual({ ok: true });
+    // The waits of the making are over, and time begins.
+    const base = time.now;
+    const now = (): number => time.now - base;
+    const from = clock.now;
+    clock.now = () => (open ? OPENS + Math.floor(now() / 1000) : from());
+    open = true;
+    writes = 0;
+
+    const end = new Map<number, Answer>();
+    let last = 0;
+    let longest = 0;
+    let calls = 0;
+    let busy = 0;
+    const person = async (n: number): Promise<void> => {
+        await wait(chance() * 2000);
+        let tries = 0;
+        for (let k = 0; k < 60; k++) {
+            const g = guard();
+            const started = now();
+            const a = await g.guard.handle('ask', { lid: l.lid, kProof: l.kProof, seat: seat(n) }, `net-${o.net ? o.net(n) : n}`);
+            longest = Math.max(longest, now() - started);
+            calls = Math.max(calls, g.sql.calls());
+            end.set(n, a);
+            last = Math.max(last, now());
+            const until = 'wait' in a && !a.kept ? a.wait : 'refused' in a ? a.until : undefined;
+            if ('refused' in a && a.refused === 'busy') {
+                busy++;
+                await wait(Math.min(30000, 2000 * 2 ** tries++) + chance() * 2000);
+            } else if (until !== undefined) {
+                tries = 0;
+                await wait(Math.max(0, (until - OPENS) * 1000 - now()) + chance() * 2000);
+            } else return;
+        }
+    };
+    const besides = o.besides?.({ sql: far, store: sqlStore(far, { clock }), db, l, now: clock.now, wait });
+    await time.run(Promise.all([besides, ...Array.from({ length: o.people }, (_, i) => person(i + 1))]));
+    const row = db.prepare('SELECT data FROM links WHERE lid = ?').get(l.lid) as { data: string } | undefined;
+    return { end, last, longest, calls, busy, writes, record: row ? JSON.parse(row.data) : null, db, l };
+}
+
+/**
+ * What must hold after every crowd, however it went: no gift has two holders, there are as many seats as gifts
+ * handed out, no network has more than its share (in a round, where each is counted for itself), no more were handed
+ * out by any moment than the rounds had let out by then, and everybody was answered what the record says.
+ */
+function sound(r: Rush): void {
+    const rec = r.record;
+    const rule: Rule = rec.rule;
+    const handed: { a: number; h: number[] }[] = rec.st.filter((x: { h?: number[] }) => x.h);
+    for (const x of handed) expect(x.h).toHaveLength(1);
+    expect(handed).toHaveLength(rec.seats.length);
+    expect(new Set(handed.map(x => x.h[0])).size).toBe(rec.seats.length);
+    rec.seats.forEach((x: unknown[], at: number) => expect(rec.st[x[2] as number].h).toEqual([at]));
+
+    const free = rule.when.kind === 'drip' && rule.after ? freeFrom(rule.when, rec.st.length) : Infinity;
+    const shares = new Map<string, number>();
+    for (const [, net, gift, , , round] of rec.seats) {
+        if (rec.st[gift].a >= free) continue;
+        const key = `${net}:${rule.each ? round : ''}`;
+        shares.set(key, (shares.get(key) ?? 0) + 1);
+    }
+    for (const n of shares.values()) expect(n).toBeLessThanOrEqual(rule.perNet);
+    if (rule.when.kind === 'drip') {
+        const { t, k, everySec } = rule.when;
+        for (let j = 0; j * k < rec.st.length; j++) {
+            expect(handed.filter(x => x.a < t + (j + 1) * everySec).length).toBeLessThanOrEqual(k * (j + 1));
+            if (rule.each) expect(rec.seats.filter((x: unknown[]) => x[5] === j && rec.st[x[2] as number].a < t + (j + 1) * everySec).length).toBeLessThanOrEqual(k * (j + 1));
+        }
+        for (const x of handed) expect(x.a).toBeGreaterThanOrEqual(t);
+    }
+    for (const [n, a] of r.end) {
+        const row = rec.seats.find((x: unknown[]) => x[0] === seat(n));
+        if ('gift' in a) expect(a.gift.i).toBe(row?.[2]);
+        else if (keyOf(a) !== 'busy') expect(row).toBeUndefined();
+    }
+}
+const ended = (r: Rush): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const a of r.end.values()) out[keyOf(a)] = (out[keyOf(a)] ?? 0) + 1;
+    return out;
+};
+
+describe('a crowd at one link with a line, at a database that does one thing at a time', () => {
+    it('three hundred at once for a hundred gifts: everybody is answered within seconds, and a few writes hand out all of them', async () => {
+        const r = await rush({ people: 300, gifts: 100 });
+        sound(r);
+        expect(ended(r)).toEqual({ gift: 100, wait: 200 });
+        expect(r.record.seats).toHaveLength(100);
+        // People come over two seconds and the chain takes one: without a line it is the best part of a minute.
+        expect(r.last).toBeLessThan(8000);
+        expect(r.longest).toBeLessThan(PAGE / 2);
+        expect(r.writes).toBeLessThan(30);
+        // Nobody is told to try again, and no ask comes near what one request may do.
+        expect(r.busy).toBe(0);
+        expect(r.calls).toBeLessThan(SQL_CALLS_MOST / 2);
+    });
+
+    it('a gift for everybody: each has one of their own', async () => {
+        const r = await rush({ people: 100, gifts: 100, seed: 7 });
+        sound(r);
+        expect(ended(r)).toEqual({ gift: 100 });
+        expect(r.last).toBeLessThan(8000);
+        expect(r.calls).toBeLessThan(SQL_CALLS_MOST / 2);
+        // Nobody who was handed a gift stands in the line afterwards.
+        expect(r.db.prepare('SELECT seat FROM entries').all()).toEqual([]);
+    });
+
+    it.each([1, 3])('four people to a network, and %i gifts for one: never more, and as many as that', async perNet => {
+        const r = await rush({ people: 240, gifts: 100, rule: { perNet }, net: n => Math.floor(n / 4) });
+        sound(r);
+        const most = Math.min(100, [...Array(61).keys()].reduce((sum, net) => sum + Math.min(perNet, [...Array(240).keys()].filter(i => Math.floor((i + 1) / 4) === net).length), 0));
+        expect(r.record.seats).toHaveLength(most);
+        expect(r.busy).toBe(0);
+        expect(r.last).toBeLessThan(8000);
+    });
+
+    it.each([1, 2, 3])('in rounds, each counted for itself, and what is left free for all (run %i)', async seed => {
+        const when = { kind: 'drip', t: OPENS, k: 25, everySec: 60 } as const;
+        // Fewer networks than gifts: the share of each is what holds in the rounds, and the rest goes after them.
+        const r = await rush({ people: 150, gifts: 100, rule: { when, perNet: 1, each: 'round', after: 'free' }, net: n => n % 20, seed });
+        sound(r);
+        expect(r.record.seats).toHaveLength(100);
+        // Every round handed out one for each network and no more, though more was let out; then the rest went at once.
+        for (const round of [0, 1, 2]) expect(r.record.seats.filter((x: unknown[]) => x[5] === round)).toHaveLength(20);
+        const free = freeFrom(when, 100);
+        expect(r.record.seats.filter((x: number[]) => r.record.st[x[2]!].a < free)).toHaveLength(80);
+        expect(r.busy).toBe(0);
+        expect(r.longest).toBeLessThan(PAGE / 2);
+    });
+
+    it('in rounds with a share for the whole link: each round hands out what it lets out, within seconds', async () => {
+        const when = { kind: 'drip', t: OPENS, k: 25, everySec: 60 } as const;
+        const r = await rush({ people: 200, gifts: 75, rule: { when, perNet: 1 } });
+        sound(r);
+        expect(r.record.seats).toHaveLength(75);
+        for (const j of [0, 1, 2]) {
+            const of = r.record.st.map((x: { a: number }) => x.a - OPENS - j * 60).filter((a: number) => a >= 0 && a < 60);
+            expect(of).toHaveLength(25);
+            expect(Math.max(...of)).toBeLessThan(10);
+        }
+    });
+
+    it('a write that was made and whose answer never came: whoever made it asks again, and no gift is lost or doubled', async () => {
+        let made = 0;
+        let late = 0;
+        const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+        const wrote = (sql: string): boolean => sql.startsWith('UPDATE links SET version');
+        const r = await rush({
+            people: 150,
+            gifts: 100,
+            sql: sql => {
+                /** Every second write that was made is not answered. */
+                const lost = (rows: SqlRows | undefined): boolean => rows?.length === 1 && made++ % 2 === 1 && ++late > 0;
+                return {
+                    all: async (text, params) => {
+                        const rows = await sql.all(text, params);
+                        return wrote(text) && lost(rows) ? never() : rows;
+                    },
+                    batch: async list => {
+                        const out = await sql.batch(list);
+                        const at = list.findIndex(x => wrote(x.sql));
+                        return at >= 0 && lost(out[at]) ? never() : out;
+                    },
+                };
+            },
+        });
+        sound(r);
+        expect(late).toBeGreaterThan(3);
+        expect(ended(r)).toEqual({ gift: 100, wait: 50 });
+    });
+
+    it('the sweep in the middle of it: whoever it takes out of the line goes on without', async () => {
+        let ran = 0;
+        let most = 0;
+        const r = await rush({
+            people: 200,
+            gifts: 100,
+            besides: async ({ sql, db, now, wait }) => {
+                for (let i = 0; i < 60; i++) {
+                    await wait(100);
+                    most = Math.max(most, Number((db.prepare('SELECT count(*) AS n FROM entries').get() as { n: number }).n));
+                    if ((await sqlSweep(sql, now() + i * 600, { keepSec: 400 * 86400, due: 0 })).ran) ran++;
+                }
+            },
+        });
+        sound(r);
+        expect(ran).toBe(60);
+        expect(most).toBeGreaterThan(5);
+        expect(ended(r)).toEqual({ gift: 100, wait: 100 });
+        expect(r.last).toBeLessThan(PAGE);
+    });
+
+    it('the link deleted in the middle of it: there is no such link from then on, and nothing of its line stays', async () => {
+        let standing = 0;
+        const r = await rush({
+            people: 200,
+            gifts: 100,
+            besides: async ({ store, db, l, wait }) => {
+                while (standing === 0) {
+                    await wait(50);
+                    standing = Number((db.prepare('SELECT count(*) AS n FROM entries').get() as { n: number }).n);
+                }
+                for (;;) {
+                    const held = await store.get(l.lid);
+                    if (held && (await store.delete(l.lid, held.version))) return;
+                }
+            },
+        });
+        expect(r.record).toBeNull();
+        const out = ended(r);
+        expect((out.gift ?? 0) + out.unknown!).toBe(200);
+        expect(out.unknown).toBeGreaterThan(100);
+        for (const table of ['entries', 'windows', 'nets', 'links']) expect(r.db.prepare(`SELECT * FROM ${table}`).all()).toEqual([]);
+    });
+
+    it.each(['throws', 'hangs'])('a line that now and then %s: those it happens to ask again, and all is as it would have been', async how => {
+        const chance = seeded(5);
+        let bad = 0;
+        const r = await rush({
+            people: 120,
+            gifts: 60,
+            line: line => {
+                const maybe = <T>(fn: () => Promise<T>): Promise<T> => {
+                    if (chance() >= 0.1) return fn();
+                    bad++;
+                    return how === 'throws' ? Promise.reject(new Error('no')) : new Promise<T>(() => undefined);
+                };
+                return { get: (...a) => maybe(() => line.get(...a)), join: (...a) => maybe(() => line.join(...a)), put: (...a) => maybe(() => line.put(...a)) };
+            },
+        });
+        sound(r);
+        expect(bad).toBeGreaterThan(5);
+        expect(r.busy).toBeGreaterThanOrEqual(bad);
+        expect(ended(r)).toEqual({ gift: 60, wait: 60 });
     });
 });

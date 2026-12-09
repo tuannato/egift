@@ -652,6 +652,7 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'gd.lock.body': "{time} 之后可以再试。输错次数对连接同一个 wifi，或共用同一个 IP 地址的设备合并计算。",
     'gd.down.title': "暂时无法询问发礼物的服务器",
     'gd.down.body': "请检查网络后重试。如果还是不行，请告诉送礼人。",
+    'gd.down.again': "页面正在自动重试。如果等了很久还是不行，请检查网络或告诉送礼人。",
     'gd.none.body': "已经没有可发放的礼物了。",
     'gd.cannot.title': "这个浏览器打不开这份礼物",
     'gd.cannot.body': "请用其他浏览器打开链接，或更新这个浏览器。",

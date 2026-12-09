@@ -652,6 +652,7 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'gd.lock.body': "{time} 之後可以再試。輸錯次數對連接同一個 wifi，或共用同一個 IP 位址的裝置合併計算。",
     'gd.down.title': "暫時無法詢問發禮物的伺服器",
     'gd.down.body': "請檢查網路後重試。如果還是不行，請告訴送禮人。",
+    'gd.down.again': "頁面正在自動重試。如果等了很久還是不行，請檢查網路或告訴送禮人。",
     'gd.none.body': "已經沒有可發放的禮物了。",
     'gd.cannot.title': "這個瀏覽器打不開這份禮物",
     'gd.cannot.body': "請用其他瀏覽器打開連結，或更新這個瀏覽器。",

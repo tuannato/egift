@@ -62,6 +62,10 @@
  *     and the questions to the nodes that one request makes, the timed run after its answer included, and ends
  *     with "try again" (for the chain: 'unknown') rather than make one more than its settings allow.
  * 16. Every call the adapter makes outward (the store, the counts, the entries, each node) has a timeout of its own.
+ * 17. The line, where the adapter has one. It is kept where the store is. `get` and `join` read the record and the
+ *     line in one step, the record as the store's own `get` reads it; `put` is the store's own compare-and-swap, and
+ *     takes seats out of the line in the same step, and only when it writes. It decides nothing: who stands in it was
+ *     judged before and is judged again.
  */
 
 /** One record as the store holds it: the text, and a number that changes with every write. */
@@ -125,6 +129,31 @@ export interface Entries {
     clear(lid: string, release: number): Promise<void>;
 }
 
+/** A link's record and those who stand in its line, read together. */
+export interface RecordAndLine {
+    readonly record: Stored | null;
+    /** Those in the line, the longest there first; those of one second by their networks' names, then by their seats. */
+    readonly line: readonly Entry[];
+}
+
+/**
+ * The line of a link: those who asked in the same moment as others and whose write lost to another's, each as the seat
+ * and the network it is counted against (the same two as in a window). Its order is by the second of joining and, within
+ * a second, by the network's name, the keyed hash the guard makes: an order nobody chooses. It lives for seconds: `since`
+ * is the oldest moment of joining that still counts. A request that writes the record hands gifts to those in it and takes them out.
+ *
+ * `get` gives the record and the `most` who have stood in the line longest. `join` puts a seat in at the moment `at`
+ * and then reads as `get` does; a seat already in stays where it is, unless its moment is past (earlier than `since`):
+ * then it joins anew. A seat joins only under a link that has a record. `put` writes the record as `Store.put` does over one that is
+ * there, and in the same step takes the seats `leave` out of the line: both, or neither. A seat that stands in no line
+ * may be named.
+ */
+export interface Line {
+    get(lid: string, since: number, most: number): Promise<RecordAndLine>;
+    join(lid: string, seat: string, net: string, at: number, since: number, most: number): Promise<RecordAndLine>;
+    put(lid: string, data: string, expectVersion: number, leave: readonly string[]): Promise<boolean>;
+}
+
 /** What a place holds: its satoshis in all, and whether any coin there carries a token. */
 export interface Place {
     readonly sats: bigint | number | string;
@@ -162,7 +191,8 @@ export interface Chain {
  *  - a count of `Marks`: `spanSec` after its first bump, exactly: a network waits as long as it was told, no
  *    longer and no shorter;
  *  - the entries of a window, and the mark that it is closed: they may go one day after the window's moment
- *    (`release`), and must be gone when the link's record goes. Until then a closed window stays closed.
+ *    (`release`), and must be gone when the link's record goes. Until then a closed window stays closed;
+ *  - those in a line: they may go at any time, and must be gone when the link's record goes.
  * Nothing else is kept. The adapter must also give every call here an end of its own where the platform has
  * one; the guard gives up on a call after `storeMs` or `chainMs` whether or not the adapter does.
  */
@@ -186,6 +216,8 @@ export interface GuardDeps {
     readonly store: Store;
     readonly marks: Marks;
     readonly entries: Entries;
+    /** The line of a link, where many ask at once. Left out: there is none, and every request is on its own. */
+    readonly line?: Line;
     readonly chain: Chain;
     readonly clock: Clock;
     readonly random: Random;
@@ -341,5 +373,43 @@ export class MemoryEntries implements Entries {
     /** How many lists are held, and how long all of them are together, for a test. */
     size(): [lists: number, entries: number] {
         return [this.rows.size, [...this.rows.values()].reduce((n, l) => n + l.length, 0)];
+    }
+}
+
+/** The line in memory, beside a store in memory, as many links as there are. */
+export class MemoryLine implements Line {
+    private readonly rows = new Map<string, Map<string, { net: string; at: number }>>();
+    joins = 0;
+
+    constructor(private readonly store: MemoryStore) {}
+
+    async get(lid: string, since: number, most: number): Promise<RecordAndLine> {
+        const record = await this.store.get(lid);
+        return { record, line: record ? this.standing(lid, since).slice(0, most) : [] };
+    }
+
+    async join(lid: string, seat: string, net: string, at: number, since: number, most: number): Promise<RecordAndLine> {
+        if (this.store.rows.has(lid)) {
+            const line = this.rows.get(lid) ?? new Map<string, { net: string; at: number }>();
+            this.rows.set(lid, line);
+            const here = line.get(seat);
+            if (!here || here.at < since) line.set(seat, { net, at });
+            this.joins++;
+        }
+        return this.get(lid, since, most);
+    }
+
+    async put(lid: string, data: string, expectVersion: number, leave: readonly string[]): Promise<boolean> {
+        if (!(await this.store.put(lid, data, expectVersion))) return false;
+        for (const seat of leave) this.rows.get(lid)?.delete(seat);
+        return true;
+    }
+
+    /** Everybody who stands in a line since a moment or later, in its order. For a test too. */
+    standing(lid: string, since = 0): Entry[] {
+        return [...(this.rows.get(lid) ?? [])]
+            .filter(([, e]) => e.at >= since)
+            .sort(([a, x], [b, y]) => x.at - y.at || byRank([a, '', x.net], [b, '', y.net]))
+            .map(([seat, e]) => [seat, e.net] as const);
     }
 }

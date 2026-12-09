@@ -652,6 +652,7 @@ export const en: Record<keyof typeof vi, string> = {
     'gd.lock.body': "You can try again after {time}. Wrong tries are counted together for devices on one wifi, or sharing one IP address.",
     'gd.down.title': "Could not ask the gift server",
     'gd.down.body': "Check your connection and try again. If it still does not work, tell the sender.",
+    'gd.down.again': "This page is trying again by itself. If it takes long, check your connection or tell the sender.",
     'gd.none.body': "There are no gifts left to hand out.",
     'gd.cannot.title': "This browser cannot open the gift",
     'gd.cannot.body': "Open the link in another browser, or update this browser.",
