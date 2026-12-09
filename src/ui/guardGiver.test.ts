@@ -16,6 +16,7 @@ vi.mock('../core', async orig => {
 import { decodeFragment, deriveKey, encodeLink, fundingPlaces, newSecret, setGuardedLinksForTests, shuffled } from '../core';
 import { b64urlEncode } from '../core/link';
 import { lidOf } from '../core/guard/seal';
+import { setBigGuardedForTests } from '../core/gate';
 import { RESCUE_PREFIX, fromRescue, rescueLine } from '../core/rescue';
 import { findGifts } from '../recover/recover';
 import { KEEP_SEC as SERVER_KEEP_SEC, TXIDS_MAX as SERVER_TXIDS_MAX } from '../../server/guard/guard';
@@ -83,7 +84,7 @@ const password = (text: string, again = text): void => {
     type(box('f-guard-pw2'), again);
 };
 const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
-const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx', 'gift.wrap', 'gift.guard', 'gift.seat'];
+const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx', 'gift.wrap', 'gift.guard', 'gift.seat', 'gift.big'];
 interface NewBody {
     lid: string;
     rule: { v: number; when: { kind: string; t?: number; k?: number; everySec?: number }; windowSec: number; perNet: number; password: boolean; board?: string; holdSec?: number };
@@ -786,11 +787,15 @@ describe('Create with the guard', () => {
         expect(createBtn().disabled).toBe(false);
     });
 
-    it('more than a hundred gifts (made by steps of their own), or one alone, is no guarded link here: nothing is sealed', async () => {
+    it('more than a hundred gifts while big links are off (more than a thousand while on), or one alone, is no guarded link: nothing is sealed', async () => {
         const m = new Uint8Array(16).fill(4);
         const keys = (n: number) => Array.from({ length: n }, (_x, i) => deriveKey(m, i));
         const ask = (n: number) => prepareGuarded({ m, keys: keys(n), password: undefined, choice: { when: { kind: 'now' }, windowSec: 0, perNet: 2 }, link: { wrapper: 'plain' }, origin: 'https://x.test' });
         expect(await ask(101)).toEqual({ ok: false, why: 'count' });
+        setBigGuardedForTests(true);
+        expect(await ask(1001)).toEqual({ ok: false, why: 'count' });
+        expect('send' in (await ask(101))).toBe(true);
+        setBigGuardedForTests(null);
         expect(await ask(1)).toEqual({ ok: false, why: 'seal' });
         expect('send' in (await ask(100))).toBe(true);
     }, 40_000);
@@ -2044,8 +2049,8 @@ describe('what is shipped', () => {
         const files = [...graph(join(cwd, 'src/main.ts'))];
         for (const f of files) {
             const src = readFileSync(f, 'utf8').replace(/import\s+type\s[^;]+;/g, '');
-            if (/guardGiver\.ts$|guardPanel\.ts$|guardPrefs\.ts$/.test(f)) continue;
-            expect(/from\s+['"][^'"]*\/guard(Giver|Panel|Prefs)['"]/.test(src), f).toBe(false);
+            if (/guardGiver\.ts$|guardPanel\.ts$|guardPrefs\.ts$|bigGiver\.ts$|bigSent\.ts$/.test(f)) continue;
+            expect(/from\s+['"][^'"]*\/(guard(Giver|Panel|Prefs)|big(Giver|Sent))['"]/.test(src), f).toBe(false);
             if (!/app\.ts$/.test(f)) continue;
             expect(/from\s+['"]\.\/guardClient['"]/.test(src), f).toBe(false);
         }

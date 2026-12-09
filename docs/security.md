@@ -43,8 +43,8 @@
   switched off paying the recipient's network fee, that several gifts
   made together should get a link each rather than one link for all, and
   that the giver chose to show a gift's amount before it is opened.
-  Guarded links add two entries, `gift.seat` and `gift.guard`, described
-  under "Guarded links".
+  Guarded links add three entries, `gift.seat`, `gift.guard` and
+  `gift.big`, described under "Guarded links".
 - A paid wrapper is shown only when the chain holds its stamp: a funding
   transaction with a marker `EGIF 00 10` (one gift), `EGIF 00 11` (two to
   nine gifts named) or `EGIF 00 12` (every gift the transaction funds with
@@ -366,6 +366,11 @@ What the browser keeps:
   gift made (see "What others can see") also holds the rule, with its set
   time and whether a password is asked, and the day the guard forgets the
   link.
+- A giver's browser, for a guarded link of more than 100 gifts: `gift.big`,
+  one record for the whole link in place of a record for each gift: how many
+  gifts, what they come to, the smallest and the largest, the wrapper, the
+  rule, when it was made and the day the guard forgets it. It is written when
+  the link is made, unless records are switched off.
 - Never a key, the posted link, the rescue line, the password or a proof.
   These live in the page's memory and are gone when the tab closes.
 

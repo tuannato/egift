@@ -127,11 +127,25 @@ describe('source hygiene', () => {
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|password\b|address|sats|wish|lid\b|pkh|Date\b/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
     });
 
-    it('no source file writes to storage except the language, the kept gifts, the favourites, the saved looks, the take-home address, the giver\'s fee choice, the choice of light graphics and the wrapper\'s size, and none uses style attributes', () => {
+    it('the file that keeps the record of a big link writes one named key, from its own reading, and nothing of a link, a key or an address', () => {
+        const f = sources.find(x => x.endsWith('ui/bigSent.ts'))!;
+        const s = readFileSync(f, 'utf8');
+        expect(s).toContain("const BIG_KEY = 'gift.big';");
+        expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(BIG_KEY'))).toBe(true);
+        expect(s.match(/localStorage\.setItem\(/g)?.length).toBe(1);
+        // What is written has been through the same reading as what is read.
+        expect(s).toContain('const k = cleanBig(record);');
+        expect(s).toContain('.map(cleanBig)');
+        expect(/location|\.hash\b|secret\b|\.sk\b|\.pk\b|decodeFragment|encodeLink|\.link\b|posted|rescue|address|place|password\b|lid\b/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
+        // The fields of a record, each read on its own.
+        expect(s.match(/readonly (\w+)\??:/g)?.map(x => x.replace(/readonly |\??:/g, ''))).toEqual(['at', 'n', 'sats', 'min', 'max', 'wrapper', 'dress', 'rule', 'until']);
+    });
+
+    it('no source file writes to storage except the language, the kept gifts, the favourites, the saved looks, the take-home address, the giver\'s fee choice, the choice of light graphics, the wrapper\'s size and the record of a big link, and none uses style attributes', () => {
         for (const f of sources) {
             const s = readFileSync(f, 'utf8');
             expect(/sessionStorage|indexedDB|document\.cookie/.test(s), f).toBe(false);
-            if (!f.endsWith('i18n/index.ts') && !f.endsWith('ui/kept.ts') && !f.endsWith('ui/fav.ts') && !f.endsWith('ui/looks.ts') && !f.endsWith('ui/dest.ts') && !f.endsWith('ui/prefs.ts') && !f.endsWith('ui/calm.ts') && !f.endsWith('ui/guardPrefs.ts') && !f.endsWith('ui/guardSeat.ts') && !f.endsWith('ui/wrapSize.ts')) expect(/localStorage/.test(s), f).toBe(false);
+            if (!f.endsWith('i18n/index.ts') && !f.endsWith('ui/kept.ts') && !f.endsWith('ui/fav.ts') && !f.endsWith('ui/looks.ts') && !f.endsWith('ui/dest.ts') && !f.endsWith('ui/prefs.ts') && !f.endsWith('ui/calm.ts') && !f.endsWith('ui/guardPrefs.ts') && !f.endsWith('ui/guardSeat.ts') && !f.endsWith('ui/wrapSize.ts') && !f.endsWith('ui/bigSent.ts')) expect(/localStorage/.test(s), f).toBe(false);
             expect(/cssText|\bstyle:\s*['"`]|setAttribute\(\s*['"]style/.test(s), f).toBe(false);
             expect(/console\./.test(s), f).toBe(false);
         }

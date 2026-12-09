@@ -14,7 +14,6 @@ import type { Ctx } from '../ctx';
 import { getLang, t } from '../../i18n';
 import { setBatch, setMade } from '../session';
 import type { BatchGift, MadeBatch } from '../session';
-import type { GuardAttempt, MakeFail } from '../guardGiver';
 import { peopleBlock } from '../people';
 import { keepableName } from '../kept';
 import { layout, label, fold } from '../layout';
@@ -421,6 +420,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     // A guarded link is chosen: the two options it is not used with are greyed, and why is said right under them, on a
     // row of its own as the last button is.
     const optNot = h('p', { id: 'f-opt-not', class: 'note opt-btn--row', hidden: true }, t('create.opt.guard'));
+    // Above `GIFTS_MAX` gifts the token is greyed too, for a reason of its own: said in a line the giver's piece adds here (`bigToken`).
     const optButtons = h('div', { class: 'opt-btns', role: 'group', 'aria-label': t('create.opt.label') }, peopleBtn, tokenBtn, riddleBtn, timedOffered ? timedBtn : null, optNot);
     const options = h('div', { class: 'beat opts' }, peoplePanel, tokenPanel, riddlePanel, timedOffered ? timedPanelEl : null, optButtons);
     const OPTS = timedOffered ? (['people', 'token', 'riddle', 'timed'] as const) : (['people', 'token', 'riddle'] as const);
@@ -453,6 +453,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             if (guardOn) b.setAttribute('aria-describedby', optNot.id);
             else b.removeAttribute('aria-describedby');
         }
+        // Above `GIFTS_MAX` gifts the token is greyed, and why is said (`bigToken`).
+        people.guardKit()?.bigToken(tokenBtn, people.big(), open.token, working);
         // What several gifts come to, and who pays their fees, is said with the rows; for one gift, under its amount.
         const home = open.people ? peoplePanel : amountBeat;
         if (feeNote.parentElement !== home) home.append(feeNote, feeRow);
@@ -686,6 +688,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             if (working) return null;
             if (multi && rowSats === null) {
                 if (overCap) return { text: t('people.need.cap'), field: () => people.field('total') };
+                // Too many to list: the total is what is typed, so it is what is missing.
+                if (people.big()) return { text: people.guardKit()!.bigLow(), field: () => people.field('total') };
                 const i = Math.min(...badAmounts);
                 const typed = people.rows()[i]?.amount.trim() ?? '';
                 return { text: t(typed === '' ? 'people.need.amount' : parseXec(typed) === null ? 'people.need.fix' : 'people.need.floor', { n: i + 1, min }), field: () => people.field('amount', i) };
@@ -1252,15 +1256,18 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             const gs = people.guardState();
             const kit = people.guardKit();
             if (gs !== null && (!('choice' in gs) || kit === null || riddle !== undefined || opensAt !== undefined)) throw new Error('The guarded link is not whole');
-            // A riddle holds at most nine gifts, and a package at most `GIFTS_MAX`: never made otherwise, whatever the form said.
-            if (typed.length > GIFTS_MAX || (riddle !== undefined && typed.length > REQUEST_MAX)) throw new Error('Too many gifts');
+            // A riddle holds at most nine gifts, a package at most `GIFTS_MAX`, and a guarded link at most what its
+            // piece of the page allows (`bigCount`): never made otherwise, whatever the form said.
+            const big = typed.length > GIFTS_MAX;
+            if ((big && !(gs !== null && kit!.bigCount(typed.length))) || (riddle !== undefined && typed.length > REQUEST_MAX)) throw new Error('Too many gifts');
             // One link with no riddle: whoever opens it takes the next gift in line. The line is drawn by chance here,
             // once, so which gift comes first is luck and not the order the giver happened to type them in.
             const open = one && riddle === undefined;
             const rows = open ? shuffled(typed, cryptoRandom) : typed;
             const shared = one ? newSecret() : null;
             // One time for all the gifts of a batch.
-            const common = { version: 1 as const, wrapper, recipe, wish: text === '' ? undefined : text, riddle, ...timedBody(opensAt, riddle), ...shownBody() };
+            // (The root of a big link carries nothing else in its records: `core/link.ts`.)
+            const common = { version: 1 as const, wrapper, recipe, wish: text === '' ? undefined : text, riddle, ...timedBody(opensAt, riddle), ...(big ? {} : shownBody()) };
             const gifts: BatchGift[] = [];
             // One link for all: the slow hash once for each different answer, and a slot for each row that uses it.
             const roots = new Map<string, Uint8Array>();
@@ -1268,6 +1275,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             for (let i = 0; i < rows.length; i++) {
                 const row = rows[i]!;
                 submitWhy.textContent = t('people.making', { i: i + 1, n: rows.length });
+                // Many gifts: the page is let breathe every so often, so that it stays alive and the count is seen to move.
+                if (big) await kit!.bigPace(i);
                 // The keys are made here, on the deliberate press, and nowhere earlier.
                 const secret = shared ?? newSecret();
                 let root = secret;
@@ -1301,7 +1310,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 // Locked, and unless the giver hides it, the link names where every gift is, so that a page can say how
                 // many are left. (With no riddle the link itself gives every gift's key: it has no need to name them.)
                 // More than nine behind one link with no riddle: the link says how many (tag 0x04), and only then.
-                ...(one ? { link: encodeLink({ ...common, secret: shared!, many: true, ...(open || draft.riddleHide ? {} : { spots: gifts.map(g => g.place.hash) }), ...(open && gifts.length > REQUEST_MAX ? { count: gifts.length } : {}) }, location.origin) } : {}),
+                ...(one ? { link: encodeLink({ ...common, secret: shared!, many: true, ...(open || draft.riddleHide ? {} : { spots: gifts.map(g => g.place.hash) }), ...(big ? { rootCount: gifts.length } : open && gifts.length > REQUEST_MAX ? { count: gifts.length } : {}) }, location.origin) } : {}),
                 wrapper,
                 ...(recipe !== undefined ? { recipe } : {}),
                 ...(text !== '' ? { wish: text } : {}),
@@ -1318,10 +1327,23 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 // secret, fresh at this press, seals their keys for the guard (`guardGiver.ts`). Nothing is funded
                 // before the guard holds them and the posted link is seen to open every one.
                 submitWhy.textContent = t('guard.sending');
-                const attempt = await track(kit.prepareGuarded({ m: shared!, keys: gifts.map(g => g.key), password: gs.password, choice: gs.choice, link: { wrapper, recipe, wish: text === '' ? undefined : text }, origin: location.origin }));
-                if (disposed) return;
-                if (!('send' in attempt)) return guardFailed(attempt, null, made);
-                return void (await sendGuarded(attempt, made));
+                // What went wrong is said in place of the Create button, with what can be done (`guardStep`).
+                return void (await kit.guardStep({
+                    attempt: track(kit.prepareGuarded({ m: shared!, keys: gifts.map(g => g.key), password: gs.password, choice: gs.choice, link: { wrapper, recipe, wish: text === '' ? undefined : text }, origin: location.origin })),
+                    plain: made,
+                    road: ctx.guard,
+                    gone: () => disposed,
+                    host: finishHost,
+                    made: b => {
+                        setBatch(b);
+                        madeBatch();
+                    },
+                    failed: () => form.classList.add('is-confirming'),
+                    back: () => {
+                        working = false;
+                        showSubmit();
+                    },
+                }));
             }
             setBatch(made);
         } catch {
@@ -1332,84 +1354,6 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             return;
         }
         madeBatch();
-    }
-
-    /** Leave the sealed keys with the guard; only once it holds them, and the posted link agrees, is there a batch to fund. */
-    async function sendGuarded(attempt: GuardAttempt, plain: MadeBatch): Promise<void> {
-        let res: Awaited<ReturnType<GuardAttempt['send']>>;
-        try {
-            res = await track(attempt.send(ctx.guard));
-        } catch {
-            res = { ok: false, why: 'unreachable' };
-        }
-        if (disposed) return;
-        if (!res.ok) return guardFailed(res, attempt, plain);
-        setBatch({ ...plain, guarded: res.made });
-        madeBatch();
-    }
-
-    /**
-     * The guard did not take the link, or the link did not come out as meant: said in words, in place of the Create
-     * button, with what can be done. Trying again sends the very same body; "without the guard" makes the plain
-     * shared link these gifts already are; going back lets the keys go. The form stays still meanwhile.
-     */
-    function guardFailed(fail: MakeFail, attempt: GuardAttempt | null, plain: MadeBatch): void {
-        // Tried again only where a moment may change the answer: a busy guard, or one out of reach. A refusal, an
-        // answer not understood, or a link that did not come out right would come back the same, so the plain link
-        // is what is offered first.
-        const again = attempt !== null && (fail.why === 'busy' || fail.why === 'unreachable');
-        // In the page's words, never the guard's: its reason is a word for programs.
-        const says =
-            fail.why === 'seal'
-                ? (people.guardKit()?.cannotWhy() ?? t('guard.cannot.old'))
-                : t(fail.why === 'refused' ? 'guard.fail.refused' : fail.why === 'busy' ? 'guard.fail.busy' : fail.why === 'unreachable' ? 'guard.fail.unreachable' : fail.why === 'agree' ? 'guard.fail.agree' : 'guard.fail.strange');
-        // A request that went out may have arrived, whatever came back: giving the link up says so to the guard.
-        const letGo = (): void => {
-            if (attempt !== null) attempt.drop(ctx.guard);
-        };
-        const retry = h(
-            'button',
-            {
-                type: 'button',
-                class: 'btn btn-primary guard-retry',
-                onclick: () => {
-                    finishHost.replaceChildren(h('p', { class: 'btn-reason', role: 'status' }, t('guard.sending')));
-                    void sendGuarded(attempt!, plain);
-                },
-            },
-            t('common.retry'),
-        );
-        const without = h(
-            'button',
-            {
-                type: 'button',
-                class: 'btn btn-secondary guard-plain',
-                onclick: () => {
-                    letGo();
-                    setBatch(plain);
-                    madeBatch();
-                },
-            },
-            t('guard.fail.plain'),
-        );
-        const back = h(
-            'button',
-            {
-                type: 'button',
-                class: 'btn btn-quiet btn-back',
-                onclick: () => {
-                    letGo();
-                    working = false;
-                    showSubmit();
-                },
-            },
-            t('create.confirm.cancel'),
-        );
-        finishHost.replaceChildren(
-            h('div', { class: 'confirm-step guard-fail', role: 'group', 'aria-label': t('people.guard') }, label(t('people.guard')), h('p', { class: 'warning', role: 'alert' }, says), h('p', { class: 'note' }, t('guard.fail.plain.why')), again ? retry : null, without, back),
-        );
-        form.classList.add('is-confirming');
-        (again ? retry : without).focus();
     }
 
     /** A batch is made and held (`setBatch`): the form is emptied and the screen that funds it comes up. */
@@ -1449,10 +1393,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const rule = guarded && kit !== null && gs !== null && 'choice' in gs ? kit.ruleOf(gs.choice, gs.password) : null;
         // That its time is near, if it is: the panel keeps this line right for as long as the read-back stands.
         const soon = people.guardSoon();
-        const guardLines: HTMLElement[] =
-            rule !== null && kit !== null
-                ? [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...kit.ruleWords(rule).map(x => h('p', { class: 'note confirm-rule' }, x)), ...(soon !== null ? [soon] : []), h('p', { class: 'warning' }, kit.honestWords(rule, kit.fmtDay(kit.forgetAtOf(Date.now()))))]
-                : [];
+        const guardLines: HTMLElement[] = rule !== null && kit !== null ? kit.readBack(rule, soon) : [];
         const hold = holdButton({
             label: t('create.confirm.hold'),
             again: t('create.confirm.again'),
@@ -1471,7 +1412,9 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const opensWith = (r: { answer: string }): string => normaliseAnswer(r.answer) || normaliseAnswer(answer.value);
         /** How many rows open with this row's answer. */
         const sameAs = (i: number): number => people.rows().filter(r => opensWith(r) === opensWith(people.rows()[i]!)).length;
-        const lines = people.rows().map((r, i) => {
+        // Too many to list: the read-back says what they come to in a few lines (`bigGiver.ts`), and lists no gift.
+        const big = people.big() && kit !== null;
+        const lines = (big ? [] : people.rows()).map((r, i) => {
             const own = draft.riddleOn && normaliseAnswer(r.answer) !== '';
             return h(
                 'li',
@@ -1529,8 +1472,10 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 'div',
                 { class: 'confirm-step', role: 'group', 'aria-label': t('create.confirm.title') },
                 label(t('create.confirm.title')),
-                h('p', { class: 'confirm-body' }, t('people.confirm.body', { n: rowSats.length, total: formatXec(total, lang), wrapper: nameOf(wrapperById(draft.wrapper)) })),
+                h('p', { class: 'confirm-body' }, t(big ? 'people.confirm.big' : 'people.confirm.body', { n: rowSats.length, total: formatXec(total, lang), wrapper: nameOf(wrapperById(draft.wrapper)) })),
                 folded,
+                // What they come to, as typed: the box the rows' place holds on the create step.
+                big ? kit!.bigSummary(rowSats, draft.split) : null,
                 h('ol', { class: 'confirm-list' }, ...lines.slice(0, firstRows), totalRow),
                 moreLines,
                 // A paid wrapper: its price, once, beside the total of the gifts (the total above is the gifts and their fee).

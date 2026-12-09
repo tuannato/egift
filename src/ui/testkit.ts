@@ -35,8 +35,8 @@ export const flush = async (n = 6): Promise<void> => {
  */
 export interface FakeGuard {
     readonly send: GuardSend;
-    /** Every request, in order: the operation and the body as it was sent. */
-    readonly calls: { op: GuardOp; body: string }[];
+    /** Every request, in order: the operation and the body as it was sent, and how long it would be waited for when not the usual time. */
+    readonly calls: { op: GuardOp; body: string; wait?: number }[];
     /** The guard cannot be reached: every request fails as a broken connection does. */
     down: boolean;
     /** Answer every request with this instead of asking the guard (a refusal, say); null asks the guard. */
@@ -100,8 +100,8 @@ export function fakeGuard(chain: DemoChain): FakeGuard {
         skew: 0,
         before: null,
         ask: (op, body, net = 'other-net') => guard.handle(op, body, net),
-        async send(op, body) {
-            fake.calls.push({ op, body });
+        async send(op, body, wait) {
+            fake.calls.push({ op, body, ...(wait !== undefined ? { wait } : {}) });
             if (fake.before !== null) await fake.before(op);
             if (fake.down) throw new Error('the guard cannot be reached');
             if (fake.force !== null) return fake.force;

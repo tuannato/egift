@@ -31,9 +31,11 @@ import { guardedLinks } from '../core/gate';
 import { fmtWhen } from './timed';
 import { parseWhen, whenValue } from './timedPanel';
 
-/** What the panel offers: no more than one link of the create step holds (the guard takes more). */
+/** What the panel offers for a link of up to `GIFTS_MAX` gifts. A big link's own count is its most (`capOf`). */
 const DRIP_K_MAX = Math.min(GUARD_K_MAX, GIFTS_MAX);
 const PER_NET_MAX = Math.min(GUARD_PER_NET_MAX, GIFTS_MAX);
+/** The most a round, or one network, may be set to for a link of `gifts` gifts: the usual most, or a big link's own count. */
+const capOf = (most: number, gifts: number): number => (gifts > GIFTS_MAX ? Math.min(most, gifts) : Math.min(most, GIFTS_MAX));
 
 export { fmtDay, fmtSpan } from './guardWords';
 
@@ -123,11 +125,12 @@ function pick(id: string, options: readonly (readonly [string, string])[], onPic
  * The app's stepper (`people.ts`): a number typed, or moved by one. `row` as for `pick`. `paint` greys the field and
  * both presses while the page works, and a press that would go past 1 or `max`, as the count of people does.
  */
-function stepper(id: string, value: () => string, set: (v: string) => void, max: number, o: { describedBy?: string; row: boolean }): { box: HTMLElement; input: HTMLInputElement; paint: (working: boolean) => void } {
-    const input = h('input', { id, class: 'input mono people-count', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: String(String(max).length), autocomplete: 'off', 'aria-describedby': o.describedBy });
+function stepper(id: string, value: () => string, set: (v: string) => void, most: () => number, o: { describedBy?: string; row: boolean }): { box: HTMLElement; input: HTMLInputElement; paint: (working: boolean) => void } {
+    const input = h('input', { id, class: 'input mono people-count', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: String(String(most()).length), autocomplete: 'off', 'aria-describedby': o.describedBy });
     input.value = value();
     input.addEventListener('input', () => set(input.value));
     const by = (d: number): void => {
+        const max = most();
         const n = whole(value(), 1, max);
         // From nothing, or from what is not a number of the range, either press starts at the least: 1.
         const to = n === null ? 1 : Math.min(max, Math.max(1, n + d));
@@ -139,7 +142,9 @@ function stepper(id: string, value: () => string, set: (v: string) => void, max:
     const dec = step(-1);
     const inc = step(1);
     const paint = (working: boolean): void => {
+        const max = most();
         const n = whole(value(), 1, max);
+        input.maxLength = String(max).length;
         input.disabled = working;
         dec.disabled = working || n === 1;
         inc.disabled = working || n === max;
@@ -236,6 +241,11 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     let working = false;
     /** How many gifts the link will hold: a drip must have handed out its last round before the server forgets. */
     let gifts = 2;
+    /** The most a round, and one network, may be set to now. */
+    const kMax = (): number => capOf(GUARD_K_MAX, gifts);
+    const netMax = (): number => capOf(GUARD_PER_NET_MAX, gifts);
+    /** A big link: no draw and no board (`fitsCount`). What was chosen for them stays in the form, for fewer gifts. */
+    const big = (): boolean => gifts > GIFTS_MAX;
     const everyMax = DRIP_EVERY_MAX_SEC / 60;
     /** A time a little ahead of now, in view, for the giver to change: where a set time starts. */
     const soon = (): string => whenValue(Math.ceil((Date.now() / 1000 + SOON_SEC) / 300) * 300);
@@ -261,8 +271,12 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
      */
     const keep = (): void => {
         if (!guardedLinks()) return;
-        const n = (s: string, max: number): number | undefined => whole(s, 1, max) ?? undefined;
-        saveGuardPrefs({ when: g.when, window: g.window, perNet: n(g.perNet, PER_NET_MAX), k: n(g.k, DRIP_K_MAX), every: n(g.every, everyMax), pwOn: g.pwOn, ...(g.board !== 'count' ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { hold: g.hold } : {}) });
+        // A big link's number is kept as no more than the usual most: what any link may start with.
+        const n = (s: string, max: number, keep = max): number | undefined => {
+            const v = whole(s, 1, max);
+            return v === null ? undefined : Math.min(v, keep);
+        };
+        saveGuardPrefs({ when: g.when, window: g.window, perNet: n(g.perNet, netMax(), PER_NET_MAX), k: n(g.k, kMax(), DRIP_K_MAX), every: n(g.every, everyMax), pwOn: g.pwOn, ...(g.board !== 'count' ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { hold: g.hold } : {}) });
     };
     const changed = (): void => {
         paint();
@@ -306,7 +320,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const soonAgain = h('p', { class: 'warning confirm-soon', hidden: true });
     // Said beside the field when it is the first round's: as the row's own name it would stand above the rounds.
     const atLabel = h('label', { class: 'guard-sub-name', for: 'f-guard-at' }, t('guard.at.drip'));
-    const k = stepper('f-guard-k', () => g.k, v => ((g.k = v), changed()), DRIP_K_MAX, { row: false });
+    const k = stepper('f-guard-k', () => g.k, v => ((g.k = v), changed()), kMax, { row: false });
     const every = pick(
         'f-guard-every',
         EVERY_STEPS.map(m => [String(m), fmtSpan(m * 60)] as const),
@@ -346,7 +360,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     });
 
     // ---- WHO: how many gifts one network may have ----
-    const perNet = stepper('f-guard-pernet', () => g.perNet, v => ((g.perNet = v), changed()), PER_NET_MAX, { describedBy: 'f-guard-pernet-hint f-guard-pernet-warn', row: true });
+    const perNet = stepper('f-guard-pernet', () => g.perNet, v => ((g.perNet = v), changed()), netMax, { describedBy: 'f-guard-pernet-hint f-guard-pernet-warn', row: true });
     const perNetWarn = h('p', { id: 'f-guard-pernet-warn', class: 'warning', role: 'status', hidden: true });
     // With more than one round: that number for the whole link, or for each round.
     const each = either(
@@ -475,13 +489,13 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const fits = (sec: number): boolean => g.when !== 'drip' || sec < everyMin() * 60;
     /** With rounds, how many; null while the size of a round is no number. */
     const rounds = (): number | null => {
-        const kk = whole(g.k, 1, DRIP_K_MAX);
+        const kk = whole(g.k, 1, kMax());
         return kk === null ? null : roundsOf({ k: kk }, gifts);
     };
     /** The two choices about rounds are offered: in rounds, and not all in one (which is a set time). */
     const inRounds = (): boolean => g.when === 'drip' && rounds() !== 1;
     /** The draw as it will be sent: none with "now", and only a length that fits. */
-    const windowNow = (): number => (g.when !== 'now' && g.window > 0 && fits(g.window) ? g.window : 0);
+    const windowNow = (): number => (g.when !== 'now' && g.window > 0 && fits(g.window) && !big() ? g.window : 0);
 
     function state(): GuardState {
         // Asked first: where the browser cannot seal a key there is nothing to choose.
@@ -492,8 +506,8 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             if (typeof at0 === 'string') return { why: at0, field: at };
             if (g.when === 'at') rule = { kind: 'at', t: at0 };
             else {
-                const kk = whole(g.k, 1, DRIP_K_MAX);
-                if (kk === null) return { why: t('guard.need.k', { max: DRIP_K_MAX }), field: k.input };
+                const kk = whole(g.k, 1, kMax());
+                if (kk === null) return { why: t('guard.need.k', { max: kMax() }), field: k.input };
                 const ee = everyMin();
                 // One round for all of them is a set time, and is read back and kept as one. (What was chosen stays in the
                 // fields, and is what is kept for next time: more gifts may be added.)
@@ -504,8 +518,8 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
                 if (last >= forgetAtOf(Date.now()) - 86400) return { why: t('guard.need.drip.end', { days: GUARD_KEEP_DAYS - 1 }), field: every.select };
             }
         }
-        const net = whole(g.perNet, 1, PER_NET_MAX);
-        if (net === null) return { why: t('guard.need.pernet', { max: PER_NET_MAX }), field: perNet.input };
+        const net = whole(g.perNet, 1, netMax());
+        if (net === null) return { why: t('guard.need.pernet', { max: netMax() }), field: perNet.input };
         // "No": no password, whatever was typed once. "Yes": long enough, and typed the same twice.
         let password: string | undefined;
         if (g.pwOn) {
@@ -514,7 +528,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             if (normaliseAnswer(pw2.value) !== norm) return { why: t(pw2.value.trim() === '' ? 'guard.need.pw2' : 'guard.need.pw.same'), field: pw2 };
             password = g.password;
         }
-        const choice: GuardPick = { when: rule, windowSec: windowNow(), perNet: net, ...(g.board !== 'count' ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { holdSec: g.hold } : {}), ...(inRounds() && g.each === 'round' ? { each: g.each } : {}), ...(inRounds() && g.after === 'free' ? { after: g.after } : {}) };
+        const choice: GuardPick = { when: rule, windowSec: windowNow(), perNet: net, ...(g.board !== 'count' && !big() ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { holdSec: g.hold } : {}), ...(inRounds() && g.each === 'round' ? { each: g.each } : {}), ...(inRounds() && g.after === 'free' ? { after: g.after } : {}) };
         // The server reads the rule with the same function: what it would refuse is never sent.
         if (ruleOf(choice, password) === null) return { why: t('guard.need.time', { days: GUARD_KEEP_DAYS - 1 }), field: at };
         return { choice, password };
@@ -523,7 +537,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     /** The line under the time: when it is, or for rounds, how many there are and when the last one is. */
     function atSays(at0: number): string {
         if (g.when !== 'drip') return fmtWhen(at0);
-        const kk = whole(g.k, 1, DRIP_K_MAX);
+        const kk = whole(g.k, 1, kMax());
         if (kk === null) return fmtWhen(at0);
         const rounds = Math.ceil(gifts / kk);
         if (rounds < 2) return t('guard.drip.sum.one', { n: gifts, time: fmtWhen(at0) });
@@ -578,11 +592,12 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         // A length that no longer fits between two rounds gives way to the longest that does.
         if (g.window > 0 && timed && !fits(g.window)) g.window = [...WINDOW_STEPS].reverse().find(fits) ?? 0;
         windowPick.select.value = String(windowNow());
-        windowPick.select.disabled = working || !timed;
-        windowRow.dataset.off = timed ? 'no' : 'yes';
-        windowHint.textContent = t(timed ? 'guard.window.why' : 'guard.window.now');
+        windowPick.select.disabled = working || !timed || big();
+        windowRow.dataset.off = timed && !big() ? 'no' : 'yes';
+        // Above a hundred gifts there is no draw, and that is why it is off.
+        windowHint.textContent = big() ? t('guard.big.window', { max: GIFTS_MAX }) : t(timed ? 'guard.window.why' : 'guard.window.now');
         for (const x of windowPick.options) x.disabled = Number(x.value) > 0 && !fits(Number(x.value));
-        const net = whole(g.perNet, 1, PER_NET_MAX);
+        const net = whole(g.perNet, 1, netMax());
         const two = inRounds();
         const perRound = two && g.each === 'round';
         const turns = rounds();
@@ -600,7 +615,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         if (two && afterRow.parentElement === null) perNetRow.after(afterRow);
         else if (!two) afterRow.remove();
         const at0 = two && g.after === 'free' ? time() : null;
-        const kk = whole(g.k, 1, DRIP_K_MAX);
+        const kk = whole(g.k, 1, kMax());
         after.paint(g.after, typeof at0 === 'number' && kk !== null ? t('guard.after.hint', { time: fmtWhen(freeFrom({ t: at0, k: kk, everySec: everyMin() * 60 }, gifts)), every: fmtSpan(everyMin() * 60) }) : '', working);
         points.paint(two && (g.each === 'round' || g.after === 'free'));
         hold.paint({ hold: g.hold, draw: windowNow() > 0, working });
@@ -610,12 +625,14 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         const differ = pw2.value.trim() !== '' && normaliseAnswer(pw2.value) !== normaliseAnswer(g.password);
         pwHint.textContent = differ ? t('guard.need.pw.same') : t('guard.pw.hint', { min: PASSWORD_MIN });
         pwHint.classList.toggle('field-msg--bad', differ);
-        boardPick.select.value = g.board;
+        boardPick.select.value = big() ? 'count' : g.board;
+        boardRow.dataset.off = big() ? 'yes' : 'no';
         // Set only when it changes, as the line above the card: the same words put in again may be read out again.
-        const says = boardHint(g.board, g.pwOn);
+        const says = big() ? t('guard.big.board', { max: GIFTS_MAX }) : boardHint(g.board, g.pwOn);
         boardMore.hidden = says === '';
         if (boardSays.textContent !== says) boardSays.textContent = says;
         for (const f of [when.select, at, every.select, pwOn.select, pw, pw2, boardPick.select]) f.disabled = working;
+        if (big()) boardPick.select.disabled = true;
         k.paint(working);
         perNet.paint(working);
         if (working) windowPick.select.disabled = true;
@@ -632,7 +649,10 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         },
         sync(s) {
             working = s.working;
+            // Back to a hundred gifts or fewer from a big link: a number set above that is brought down to the most now.
+            const fromBig = gifts > GIFTS_MAX && s.gifts <= GIFTS_MAX;
             gifts = s.gifts;
+            if (fromBig) for (const [f, max] of [['k', kMax()], ['perNet', netMax()]] as const) if (Number(g[f]) > max) g[f] = String(max);
             paint();
         },
     };

@@ -2090,7 +2090,7 @@ describe('what is shipped', () => {
     it('nothing a giver alone needs comes with it, and nothing only tests use', () => {
         const g = graph(receiver, ANY);
         for (const f of g) {
-            expect(/guardGiver\.ts$|guardPanel\.ts$|guardPrefs\.ts$|screens\/create\.ts$|screens\/created\.ts$/.test(f), f).toBe(false);
+            expect(/guardGiver\.ts$|guardPanel\.ts$|guardPrefs\.ts$|bigGiver\.ts$|bigSent\.ts$|screens\/create\.ts$|screens\/created\.ts$/.test(f), f).toBe(false);
             expect(f.startsWith(join(cwd, 'server')), f).toBe(false);
             expect(/testkit|\.test\.ts$/.test(f), f).toBe(false);
         }

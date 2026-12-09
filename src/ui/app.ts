@@ -90,7 +90,7 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
 
     const ctx: Ctx = {
         chain,
-        guard: guard ?? ((op, body) => import('./guardClient').then(m => m.fetchSend(op, body))),
+        guard: guard ?? ((op, body, wait) => import('./guardClient').then(m => m.fetchSend(op, body, wait))),
         demo,
         nav: {
             toHome() {

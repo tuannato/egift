@@ -4,9 +4,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import { toHex } from 'ecash-lib';
-import { bigFundLinks, batchFundLinks } from './bip21';
+import { batchFundLinks } from './bip21';
+import { bigFundLinks, stampBigOpReturnRaw } from './bigFund';
 import { BIG_GIFTS_MAX, FLOOR_SATS, PAY_MAX } from './limits';
-import { STAMP_ALL_MAX_OUTPUTS, STAMP_BIG_ACTION, STAMP_BIG_MAX_OUTPUTS, isStamp, stampAllOpReturnRaw, stampAllScript, stampBigOpReturnRaw, stampedIn } from './stamp';
+import { STAMP_ALL_MAX_OUTPUTS, STAMP_BIG_ACTION, STAMP_BIG_MAX_OUTPUTS, isStamp, stampAllOpReturnRaw, stampAllScript, stampedIn } from './stamp';
 import type { WrapperOffer } from './stamp';
 import { plainGift } from './testkit';
 import type { TxDetail } from './types';

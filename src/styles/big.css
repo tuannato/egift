@@ -1,0 +1,16 @@
+/*
+ * A big link's pieces (more than a hundred gifts): fetched with the giver's own piece of the page (`ui/bigGiver.ts`).
+ */
+
+/* What the gifts come to, where the rows would be: an outlined card, so that it is not taken for a field. */
+.big-box { display: grid; gap: 6px; padding: 14px 16px; border-radius: var(--r-field, 14px); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); }
+.big-box[hidden] { display: none; }
+.big-box > p { margin: 0; }
+.big-box-head { font-size: 22px; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; }
+.big-box-range { display: flex; align-items: baseline; gap: 14px; font-size: 20px; line-height: 1.3; }
+.big-box-k { min-width: 6.5em; color: var(--dim); font-size: 16px; }
+.big-box-v { font-weight: 700; font-variant-numeric: tabular-nums; }
+.confirm-step .big-box { margin: 4px 0; }
+
+/* The payment request put out to copy by hand, where the clipboard says no. */
+.big-request { width: 100%; font-size: 12px; }

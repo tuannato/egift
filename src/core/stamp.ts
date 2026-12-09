@@ -137,11 +137,6 @@ export function stampAllOpReturnRaw(wrapper: string): string {
     return toHex(stampAllScript(wrapper).bytecode).slice(2);
 }
 
-/** The 0x13 stamp of a big link as a BIP21 `op_return_raw` value (see `stampOpReturnRaw`). */
-export function stampBigOpReturnRaw(wrapper: string): string {
-    return toHex(stampAllScript(wrapper, STAMP_BIG_ACTION).bytecode).slice(2);
-}
-
 /** Strict: an even number of hex digits, or it throws. */
 function fromHex(hex: string): Uint8Array {
     if (hex.length % 2 !== 0 || !/^[0-9a-f]*$/.test(hex)) throw new Error('Not hex');

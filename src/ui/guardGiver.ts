@@ -11,8 +11,9 @@
  * Nothing here is stored or logged: K, M, the password and the proofs live in memory, and leave the page only as
  * the body of a request to the guard, which holds no secret (`core/guard/seal.ts`).
  */
-import { GIFTS_MAX, decodeFragment, encodeLink, newSecret } from '../core';
+import { BIG_GIFTS_MAX, GIFTS_MAX, decodeFragment, encodeLink, fundingPlaces, newSecret } from '../core';
 import type { PackageKey } from '../core';
+import { bigGuarded } from '../core/gate';
 import { guardedAgrees, makeGuarded, type Guarded } from '../core/guard/gifts';
 import { TXIDS_MAX, freeFrom, readRule, type Rule } from '../core/guard/rule';
 import { LID_BYTES, canSeal, giftFromWire, giverProofOf, newToWire, type GuardNew } from '../core/guard/seal';
@@ -21,14 +22,17 @@ import { rescueLine } from '../core/rescue';
 import { t } from '../i18n';
 import { h } from './dom';
 import type { Child } from './dom';
+import { bigScreen } from './bigGiver';
 import { guardCall, type GuardFail, type GuardResult, type GuardSend } from './guardClient';
-import { LOOK_AGAIN_MS, fmtDay, forgetAtOf, ruleWords, type GuardPick } from './guardPanel';
+import { LOOK_AGAIN_MS, cannotWhy, fmtDay, forgetAtOf, honestWords, ruleWords, type GuardPick } from './guardPanel';
 import { ruleShort, withStrong } from './guardWords';
+import { track } from './busy';
 import { isInAppBrowser } from './inapp';
 import { copyText, linkButtons } from './linkBox';
 import { qrPanel } from './screens/qr';
 import type { GuardedBatch, MadeBatch } from './session';
 
+export { bigBox, bigCount, bigFileLines, bigLow, bigPace, bigSummary, bigToken } from './bigGiver';
 export { guardPanel, ruleOf, ruleWords, honestWords, fmtDay, forgetAtOf, cannotWhy, GUARD_KEEP_DAYS, WINDOW_STEPS, EVERY_STEPS } from './guardPanel';
 export type { GuardPanel, GuardPick, GuardState } from './guardPanel';
 
@@ -39,11 +43,15 @@ const HASH_BYTES = 32;
 
 const done = (a: Record<string, unknown>): true | undefined => (a.ok === true ? true : undefined);
 
+/** How long the guard is waited for when it is given a big link: its body is many times longer, and so is its work. */
+export const NEW_BIG_WAIT_MS = 60_000;
+
 /**
  * Leave a new link's sealed keys and rule with the guard. `body` is the text the giver's page made once: a second
- * try sends that very text, and the guard answers a body it already holds as it did the first time.
+ * try sends that very text, and the guard answers a body it already holds as it did the first time. `waitMs`: how long
+ * the answer is waited for, when not the usual time.
  */
-export const guardNew = (send: GuardSend, body: string): Promise<GuardResult<true>> => guardCall(send, 'new', body, done);
+export const guardNew = (send: GuardSend, body: string, waitMs?: number): Promise<GuardResult<true>> => guardCall(send, 'new', body, done, waitMs);
 
 /** Tell the guard which transactions paid for a link's gifts, so that it can count what is left exactly. */
 export const guardFunded = (send: GuardSend, o: { readonly lid: string; readonly giverProof: string; readonly txids: readonly string[] }): Promise<GuardResult<true>> =>
@@ -130,8 +138,8 @@ export async function prepareGuarded(o: {
     let posted: string;
     let body: string;
     try {
-        // A link of more than a hundred gifts is made by its own steps, not this one.
-        if (o.keys.length > GIFTS_MAX) return { ok: false, why: 'count' };
+        // No guarded link holds more than this: 100, or a big link's most where this page makes big links (`core/gate.ts`).
+        if (o.keys.length > (bigGuarded() ? BIG_GIFTS_MAX : GIFTS_MAX)) return { ok: false, why: 'count' };
         if (!canSeal()) return { ok: false, why: 'seal' };
         const k = newSecret();
         sealed = await makeGuarded(k, o.m, o.password, o.keys, o.choice);
@@ -148,7 +156,8 @@ export async function prepareGuarded(o: {
     const forgetAt = forgetAtOf(Date.now());
     return {
         async send(road) {
-            const told = await guardNew(road, body);
+            // A big link: the guard is given a minute for it.
+            const told = await guardNew(road, body, o.keys.length > GIFTS_MAX ? NEW_BIG_WAIT_MS : undefined);
             if (!told.ok) return told;
             return { ok: true, made: { posted, rule: sealed.rule, forgetAt, lid, giverProof, kit: KIT } };
         },
@@ -159,7 +168,8 @@ export async function prepareGuarded(o: {
 }
 
 /**
- * What the giver's file holds: the rescue line, the rule in words, the date, and the gifts. The link to post is
+ * What the giver's file holds: the rescue line, the rule in words, the date, and the gifts (for a big link, how many
+ * and what they come to, never a list: `bigFileLines`). The link to post is
  * written only when `withPosted`, once the gifts are paid: the link is posted only when every gift holds what it
  * is meant to.
  */
@@ -204,7 +214,7 @@ function downloadRescue(batch: MadeBatch, gifts: readonly string[], withPosted: 
 /**
  * Step 1 of the screen that funds a guarded batch: the rescue line, as text, with Copy and Download and nothing
  * else. No QR, no share, never a link to tap: the line is the root link, and whoever has it has every gift.
- * `gifts`: the list of gifts as the file of any batch writes it. `onSaved` when the line is known to be kept.
+ * `gifts`: the list of gifts as the file of any batch writes it (a big link's: its few lines). `onSaved` when the line is known to be kept.
  * `funded`: is the link to post on show yet; only then does the file hold it.
  */
 function rescueStep(o: { batch: MadeBatch; gifts: readonly string[]; onSaved: () => void; funded: () => boolean }): Child[] {
@@ -265,7 +275,8 @@ function rescueStep(o: { batch: MadeBatch; gifts: readonly string[]; onSaved: ()
         h('div', { class: 'btn-row btn-row--equal' }, copy, download),
         msg,
         manual,
-        h('p', { class: 'note' }, t('guard.rescue.file')),
+        // A big link's file lists no gift: it says so.
+        h('p', { class: 'note' }, t(o.batch.gifts.length > GIFTS_MAX ? 'guard.rescue.file.big' : 'guard.rescue.file')),
     ];
 }
 
@@ -483,9 +494,92 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
     };
 }
 
-/** What the screen that funds draws for a guarded batch. It reaches that screen on the batch itself (`session.ts`). */
+/**
+ * The read-back's lines about a guarded link: how the gifts will be handed out, in words; that its time is near, if it
+ * is (`soon`, which the panel keeps right); and what it does and does not promise.
+ */
+export function readBack(rule: Rule, soon: HTMLElement | null): HTMLElement[] {
+    return [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...ruleWords(rule).map(x => h('p', { class: 'note confirm-rule' }, x)), ...(soon !== null ? [soon] : []), h('p', { class: 'warning' }, honestWords(rule, fmtDay(forgetAtOf(Date.now()))))];
+}
+
+/**
+ * Leave the sealed keys with the guard; only once it holds them, and the posted link agrees, is there a batch to fund
+ * (`made`, with the guarded link on it). Anything else is said in words in `host`, in place of the Create button, with
+ * what can be done. Tried again only where a moment may change the answer (a busy guard, or one out of reach), with
+ * the very same body; a refusal, an answer not understood, or a link that did not come out right would come back the
+ * same, so the plain link these gifts already are is offered first. Above `GIFTS_MAX` gifts there is no plain link:
+ * try again, or go back. Giving the link up (plain, or back) tells the guard, since a request that went out may have
+ * arrived whatever came back. `gone`: the screen was put away; nothing is drawn then.
+ */
+export async function guardStep(o: { attempt: Promise<GuardAttempt | MakeFail>; plain: MadeBatch; road: GuardSend; gone: () => boolean; host: HTMLElement; made: (b: MadeBatch) => void; failed: () => void; back: () => void }): Promise<void> {
+    const first = await o.attempt;
+    if (o.gone()) return;
+    const attempt = 'send' in first ? first : null;
+    const send = async (a: GuardAttempt): Promise<void> => {
+        const res = await track(a.send(o.road)).catch(() => ({ ok: false, why: 'unreachable' }) as const);
+        if (o.gone()) return;
+        if (!res.ok) return fail(res);
+        o.made({ ...o.plain, guarded: res.made });
+    };
+    const letGo = (): void => {
+        if (attempt !== null) attempt.drop(o.road);
+    };
+    const fail = (f: MakeFail): void => {
+        const why = f.why;
+        const again = attempt !== null && (why === 'busy' || why === 'unreachable');
+        const plainOk = o.plain.gifts.length <= GIFTS_MAX;
+        // In the page's words, never the guard's: its reason is a word for programs.
+        const says = why === 'seal' ? cannotWhy() : t(why === 'refused' ? 'guard.fail.refused' : why === 'busy' ? 'guard.fail.busy' : why === 'unreachable' ? 'guard.fail.unreachable' : why === 'agree' ? 'guard.fail.agree' : 'guard.fail.strange');
+        const btn = (cls: string, text: string, go: () => void): HTMLButtonElement => h('button', { type: 'button', class: cls, onclick: go }, text);
+        const retry = btn('btn btn-primary guard-retry', t('common.retry'), () => {
+            o.host.replaceChildren(h('p', { class: 'btn-reason', role: 'status' }, t('guard.sending')));
+            void send(attempt!);
+        });
+        const without = btn('btn btn-secondary guard-plain', t('guard.fail.plain'), () => {
+            letGo();
+            o.made(o.plain);
+        });
+        const back = btn('btn btn-quiet btn-back', t('create.confirm.cancel'), () => {
+            letGo();
+            o.back();
+        });
+        o.host.replaceChildren(
+            h(
+                'div',
+                { class: 'confirm-step guard-fail', role: 'group', 'aria-label': t('people.guard') },
+                h('p', { class: 'label' }, t('people.guard')),
+                h('p', { class: 'warning', role: 'alert' }, says),
+                ...(plainOk ? [h('p', { class: 'note' }, t('guard.fail.plain.why'))] : []),
+                ...(again ? [retry] : []),
+                ...(plainOk ? [without] : []),
+                back,
+            ),
+        );
+        o.failed();
+        (again ? retry : plainOk ? without : back).focus();
+    };
+    if (attempt === null) return fail(first as MakeFail);
+    await send(attempt);
+}
+
+/**
+ * A guarded batch's links agree: the gifts are those of the root link (a shared link with no riddle), and the posted
+ * link is another link, whose secret gives no gift's key: it reads as a guarded link and names no place.
+ */
+export function postedOk(batch: MadeBatch): boolean {
+    const posted = batch.guarded!.posted;
+    const read = decodeFragment(posted.slice(posted.indexOf('#')));
+    return batch.kind === 'open' && batch.link !== undefined && posted !== batch.link && read !== null && read.guarded !== undefined && fundingPlaces(posted, batch.gifts.map(g => g.key)) === null;
+}
+
+/**
+ * What the screen that funds draws for a guarded batch. It reaches that screen on the batch itself (`session.ts`). A
+ * big link is funded on the same screen; what it needs beside the rest is here too (`bigGiver.ts`).
+ */
 export interface GuardKit {
     rescueStep: typeof rescueStep;
     postedStep: typeof postedStep;
+    postedOk: typeof postedOk;
+    bigScreen: typeof bigScreen;
 }
-const KIT: GuardKit = { rescueStep, postedStep };
+const KIT: GuardKit = { rescueStep, postedStep, postedOk, bigScreen: b => (postedOk(b) ? bigScreen(b) : null) };

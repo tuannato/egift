@@ -55,6 +55,11 @@ export interface PeopleBlock {
     redraw(): void;
     /** Hold every row at this amount (a gift that is only a token), or let the rows go again with what they held before. */
     fix(amount: string | null): void;
+    /**
+     * More than `GIFTS_MAX` gifts behind one guarded link: no row is drawn (they are still kept, as data), and a box
+     * says what they come to. Only a guarded link of XEC alone may be so many.
+     */
+    big(): boolean;
     /** A row's amount or answer box, or (no row named) the box of the total: where a reason under Create points. */
     field(what: 'amount' | 'answer' | 'total', i?: number): HTMLElement | null;
     /** Repaint for what changed outside: the riddle switched on or off, the form busy, a row's amount found wrong. */
@@ -123,6 +128,9 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     const guardHost = h('div', { class: 'people-guard', hidden: true }, h('p', { class: 'note' }, t('pkg.loading')));
     let kit: typeof import('./guardGiver') | null = null;
     let panel: import('./guardGiver').GuardPanel | null = null;
+    // Above `GIFTS_MAX` gifts, the box that says what they come to stands where the rows would be (after `lead`). It comes with the panel.
+    let box: import('./bigGiver').BigBox | null = null;
+    const boxHost = h('div', { class: 'people-big' });
     let kitAsked = false;
     let kitFailed = false;
     let gone = false;
@@ -142,6 +150,8 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
                 kit = m;
                 panel = m.guardPanel({ onChange: opts.onChange });
                 guardHost.replaceChildren(panel.el);
+                // None while this page makes no big links (`core/gate.ts`): then a guarded link holds 100 at most.
+                box = m.bigBox(boxHost);
                 opts.onChange();
             },
             () => {
@@ -204,9 +214,11 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         countSaid,
         ask,
     );
-    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, guardNot, guardHost, totalBlock, lead, list, countBar, capNote, oneOpen, oneStatus, sameWarn);
-    /** The most rows: nine with a riddle, else `GIFTS_MAX`. */
-    const most = (): number => (riddleOn ? REQUEST_MAX : GIFTS_MAX);
+    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, guardNot, guardHost, totalBlock, lead, boxHost, list, countBar, capNote, oneOpen, oneStatus, sameWarn);
+    /** The most rows: nine with a riddle, else `GIFTS_MAX`, or more for a guarded link once the giver's piece has come (`BigBox.most`). */
+    const most = (): number => (riddleOn ? REQUEST_MAX : (box?.most() ?? GIFTS_MAX));
+    /** The gifts are too many to list: one guarded link of more than `GIFTS_MAX`. */
+    const isBig = (): boolean => draft.people.length > GIFTS_MAX;
     const mark = h('span', { class: 'people-mark', 'aria-hidden': 'true' }, draft.peopleOpen ? '−' : '+');
     const toggle = h(
         'button',
@@ -299,7 +311,8 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         // Drawn again: where the box of rows was scrolled to stays (a removed row does not throw the giver to the top).
         const top = list.scrollTop;
         rowParts = [];
-        list.replaceChildren(...draft.people.map(row));
+        // Too many to list: none is drawn (`big`).
+        list.replaceChildren(...(isBig() ? [] : draft.people.map(row)));
         list.scrollTop = top;
         // Whatever a pending question was about, the rows it named may be other rows now: it is not asked any more.
         closeAsk(false);
@@ -318,6 +331,9 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         const n = draft.people.length;
         paintCount(n);
         lead.textContent = t('people.lead', { max: most() });
+        // A guarded link that may be big: what the lead, the rows and the box say (`BigBox.show`). Above `GIFTS_MAX`
+        // gifts only the guarded link holds them: the two other answers are greyed, and `only` says why.
+        const only = box?.show({ lead, list, count, max: most() }) ?? null;
         // Off because of the riddle (not because `GIFTS_MAX` is the most there is): said why, under the button.
         capNote.hidden = !(riddleOn && n >= REQUEST_MAX);
         // A guarded link that can no longer be one (a riddle or a time was switched on, or one row is left) gives way
@@ -333,11 +349,12 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         for (const m of MODES) {
             modeParts[m].setAttribute('aria-checked', String(m === now));
             modeParts[m].tabIndex = m === now ? 0 : -1;
-            modeParts[m].disabled = working || (m === 'guard' && whyNot !== null);
+            modeParts[m].disabled = working || (m === 'guard' && whyNot !== null) || (m !== 'guard' && only !== null);
         }
         modeParts.guard.hidden = !offered;
-        guardNot.hidden = !offered || n < 2 || whyNot === null;
-        guardNot.textContent = whyNot ?? '';
+        const notSaid = only ?? whyNot;
+        guardNot.hidden = !offered || n < 2 || notSaid === null;
+        guardNot.textContent = notSaid ?? '';
         guardHost.hidden = !(draft.guarded && n >= 2);
         if (draft.guarded) loadGuard();
         panel?.sync({ working, gifts: n });
@@ -406,7 +423,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             n < 2 ? '' : s === 0n || fixed() ? t('people.count.sum', { n }) : t(draft.split === 'even' ? 'people.count.sum.even' : draft.split === 'random' ? 'people.count.sum.random' : 'people.count.sum.typed', { n, total: formatXec(s, lang) });
         // Why the number is not what was typed, else (quietly) that the most there is has been reached. The most a
         // riddle allows is said under the rows already (`capNote`).
-        const say = clampSaid !== '' ? clampSaid : !riddleOn && n >= GIFTS_MAX ? t('people.count.max', { max: GIFTS_MAX }) : '';
+        const say = clampSaid !== '' ? clampSaid : !riddleOn && n >= max ? t('people.count.max', { max }) : '';
         // A live region: written only when what it says changes, so it is not read again on every repaint.
         if (countMsg.textContent !== say) countMsg.textContent = say;
     }
@@ -492,9 +509,11 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         // Still an untouched split: the same total is shared out again, the same way, over the rows there will be.
         // Once a row was typed by hand, new rows come empty and the total follows the rows.
         const was = sum();
-        const how = draft.split;
+        // Too many to list from now on: no name, answer or amount typed by hand is kept (the giver was asked first), and
+        // the total is shared out, evenly unless it was by chance. Back to a list: a split by chance is drawn again.
+        const how = box ? box.cross(n, target) : draft.split;
         // The rows on screen are the rows kept, one node each: only then are rows added or taken off one by one.
-        const aligned = rowParts.length === n && list.childElementCount === n;
+        const aligned = rowParts.length === n && list.childElementCount === n && Math.max(n, target) <= GIFTS_MAX;
         if (target > n) {
             const held = draft.peopleWas !== null ? plain(FLOOR_SATS) : '';
             for (let i = n; i < target; i++) draft.people.push({ name: '', amount: held, answer: '' });
@@ -535,7 +554,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             const k = n - target;
             // Each sentence on a line of its own: a list of names has no full stop to end it in every language.
             askText.replaceChildren(...said.map(x => h('span', { class: 'people-ask-line' }, x)));
-            dropBtn.textContent = k === 1 ? t('people.count.drop.one') : t('people.count.drop', { k });
+            dropBtn.textContent = target > n ? box!.go(target) : k === 1 ? t('people.count.drop.one') : t('people.count.drop', { k });
             keepBtn.textContent = t('people.count.keep', { n });
             ask.hidden = false;
             paintState();
@@ -558,6 +577,9 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
      */
     function question(target: number): string[] | null {
         const n = draft.people.length;
+        // Going above `GIFTS_MAX`: the rows are no longer listed, so whatever was typed in them goes (`BigBox.question`).
+        const big = box?.question(n, target, typedIn);
+        if (big !== undefined) return big;
         const lost = draft.people.slice(target).filter(typedIn);
         if (target >= n || lost.length === 0) return null;
         const k = n - target;
@@ -646,6 +668,8 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     dec.addEventListener('click', () => {
         const n = pending ?? draft.people.length;
         if (working || n <= COUNT_MIN) return;
+        // Asked about going above `GIFTS_MAX`: a step either way keeps the rows there are, nothing lost.
+        if (n > draft.people.length) return keepBtn.click();
         askRows(n - 1, '', pending !== null ? dec : null);
         sayCount();
     });
@@ -750,6 +774,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             }
             totalSays();
         },
+        big: () => draft.peopleOpen && isBig(),
         field: (what, i = 0) => (what === 'total' ? (totalBlock.hidden ? (rowParts[0]?.amount ?? null) : total) : (rowParts[i]?.[what] ?? null)),
         sync(o) {
             riddleOn = o.riddleOn;

@@ -13,10 +13,10 @@ export type GuardOp = 'new' | 'look' | 'ask' | 'funded' | 'drop';
 
 /**
  * How a request travels: the operation and its body as text, to the guard's answer as it was parsed from JSON.
- * It rejects when the guard could not be reached. The page's own is `fetchSend`; a test gives one that runs the
- * guard's rules in memory.
+ * It rejects when the guard could not be reached. `waitMs`: how long to wait for the answer, when not `GUARD_WAIT_MS`.
+ * The page's own is `fetchSend`; a test gives one that runs the guard's rules in memory.
  */
-export type GuardSend = (op: GuardOp, body: string) => Promise<unknown>;
+export type GuardSend = (op: GuardOp, body: string, waitMs?: number) => Promise<unknown>;
 
 /** Why the guard refused, in its own words (`server/guard/guard.ts`). */
 export type GuardRefusal = 'bad' | 'unknown' | 'exists' | 'password' | 'network' | 'unfunded' | 'full';
@@ -36,9 +36,9 @@ export const GUARD_WAIT_MS = 15_000;
 const REFUSALS: readonly string[] = ['bad', 'unknown', 'exists', 'password', 'network', 'unfunded', 'full'];
 
 /** The page's own road to the guard. */
-export const fetchSend: GuardSend = async (op, body) => {
+export const fetchSend: GuardSend = async (op, body, waitMs = GUARD_WAIT_MS) => {
     const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), GUARD_WAIT_MS);
+    const timer = setTimeout(() => stop.abort(), waitMs);
     try {
         const res = await fetch(`/api/guard/${op}`, {
             method: 'POST',
@@ -63,9 +63,9 @@ export const fetchSend: GuardSend = async (op, body) => {
  * undefined for an answer that is not one of its own: that, like a refusal in a word this page does not know, is
  * told as "strange". Never throws.
  */
-export async function guardCall<T>(send: GuardSend, op: GuardOp, body: string, read: (answer: Record<string, unknown>) => T | undefined): Promise<GuardResult<T>> {
+export async function guardCall<T>(send: GuardSend, op: GuardOp, body: string, read: (answer: Record<string, unknown>) => T | undefined, waitMs?: number): Promise<GuardResult<T>> {
     try {
-        const a = await send(op, body);
+        const a = await (waitMs === undefined ? send(op, body) : send(op, body, waitMs));
         if (a === null || typeof a !== 'object' || Array.isArray(a)) return { ok: false, why: 'strange' };
         const answer = a as Record<string, unknown>;
         const refused = answer.refused;

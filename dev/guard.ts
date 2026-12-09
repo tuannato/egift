@@ -13,7 +13,7 @@ import type { Plugin } from 'vite';
 import { makeGuard } from '../server/guard/guard';
 import { failover } from '../server/guard/failover';
 import { MemoryEntries, MemoryMarks, MemoryStore, type Chain, type Place, type TxOutput } from '../server/guard/ports';
-import { BODY_MAX } from '../server/guard/wire';
+import { BODY_MAX, BODY_NEW_MAX } from '../server/guard/wire';
 
 /**
  * Every place holds a gift, and any transaction asked about is one that paid every place this guard was given and
@@ -81,16 +81,16 @@ function answer(res: ServerResponse, status: number, body: unknown): void {
     res.end(JSON.stringify(body));
 }
 
-/** The body as text, or null once it is longer than the guard reads. */
-function bodyOf(req: IncomingMessage): Promise<string | null> {
+/** The body as text, or null once it is longer than the guard reads (`most`: a new link's body may be longer). */
+function bodyOf(req: IncomingMessage, most: number): Promise<string | null> {
     return new Promise(done => {
         const parts: Buffer[] = [];
         let size = 0;
         req.on('data', (part: Buffer) => {
             size += part.length;
-            if (size <= BODY_MAX) parts.push(part);
+            if (size <= most) parts.push(part);
         });
-        req.on('end', () => done(size > BODY_MAX ? null : Buffer.concat(parts).toString('utf8')));
+        req.on('end', () => done(size > most ? null : Buffer.concat(parts).toString('utf8')));
         req.on('error', () => done(null));
     });
 }
@@ -114,7 +114,7 @@ export function devGuard(): Plugin {
                         // `server/guard/ports.ts` instead, and takes nothing from here.
                         const origin = req.headers.origin;
                         if (origin !== undefined && new URL(origin).host !== req.headers.host) return answer(res, 403, { refused: 'bad' });
-                        const text = await bodyOf(req);
+                        const text = await bodyOf(req, op === 'new' ? BODY_NEW_MAX : BODY_MAX);
                         if (text === null) return answer(res, 200, { refused: 'bad' });
                         if (op === 'new' && real === null) notePlaces(text);
                         answer(res, 200, await guard.handleText(op, text, req.socket.remoteAddress ?? 'dev'));
