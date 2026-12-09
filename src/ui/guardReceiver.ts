@@ -21,7 +21,7 @@
  * A guard that is busy or cannot be reached is asked again by the page itself (`tryAgain`), and the ask at a moment the
  * page counts down to is made whatever happened before it.
  */
-import { placeOfHash } from '../core';
+import { FLOOR_SATS, placeOfHash, tokenOnly } from '../core';
 import type { Chain, PackageKey, PackageLink, PackageState } from '../core';
 import { guardKeys, openGiftWith } from '../core/guard/gifts';
 import type { GuardKeys } from '../core/guard/gifts';
@@ -176,6 +176,8 @@ interface Board {
     readonly busy: Set<number>;
     /** Read once more already since the last look: a place that cannot be read is left "not known". */
     readonly again: Set<number>;
+    /** What each gift was last read to hold, for the row of a gift taken home since. */
+    readonly held: Map<number, bigint>;
     changed: () => void;
 }
 
@@ -299,6 +301,7 @@ function pump(b: Board, chain: Chain): void {
             .then(
                 s => {
                     b.states[i] = s;
+                    if (s.kind === 'funded' && s.xecSats >= FLOOR_SATS && !tokenOnly(s)) b.held.set(i, s.xecSats);
                 },
                 () => {
                     if (b.again.has(i)) return;
@@ -355,7 +358,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     const lidText = b64urlEncode(lid);
     let mem = memories.get(link);
     if (mem === undefined) {
-        mem = { lostAsked: new Set(), funded: new Set(), serverSaid: false, board: { gifts: [], at: new Map(), given: [], states: [], queue: [], busy: new Set(), again: new Set(), changed: () => {} } };
+        mem = { lostAsked: new Set(), funded: new Set(), serverSaid: false, board: { gifts: [], at: new Map(), given: [], states: [], queue: [], busy: new Set(), again: new Set(), held: new Map(), changed: () => {} } };
         memories.set(link, mem);
     }
     const m = mem;
@@ -417,8 +420,11 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             ? null
             : b.gifts.map((g, i): BarRow => {
                   const k = b.states[i]?.kind;
+                  // A gift on the board is one the giver lets everyone see, its amount with it: what it holds, or for a
+                  // gift taken home what it held when last read here.
+                  const sats = k === 'funded' || k === 'taken' ? (b.held.get(i) ?? null) : null;
                   // Read, and nothing was ever there: said as not funded, which is known, and not as "not known".
-                  return { address: g.place.address, st: k === 'funded' ? 'there' : k === 'taken' ? 'taken' : 'unknown', sats: null, given: b.given[i] === true, unpaid: k === 'empty' };
+                  return { address: g.place.address, st: k === 'funded' ? 'there' : k === 'taken' ? 'taken' : 'unknown', sats, given: b.given[i] === true, unpaid: k === 'empty' };
               });
     function paintBar(): void {
         const l = m.look?.look;

@@ -855,7 +855,10 @@ describe('what cannot be handed out', () => {
 
 describe('what receivers see of the gifts', () => {
     /** The rows of the bar's list on the screen of a network that has had its share. */
+    /** Whether each row of the last list drawn showed an amount. */
+    let figs: string[] = [];
     async function rowsAt(board: Board | undefined): Promise<string[]> {
+        figs = [];
         const w = await world({ perNet: 1, board });
         expect((await w.other(1, w.guard.net)).gift).toBeDefined();
         open(w);
@@ -868,6 +871,7 @@ describe('what receivers see of the gifts', () => {
         await until(() => document.querySelectorAll('.sbl-row').length > 0);
         await flush(10);
         const rows = [...document.querySelectorAll('.sbl-row .sbl-st')].map(x => x.textContent ?? '');
+        figs = [...document.querySelectorAll('.sbl-row')].map(r => (r as HTMLElement).dataset.amt ?? '');
         // Addresses are shown shortened only.
         for (const a of document.querySelectorAll('.sbl-addr')) for (const p of w.places) expect(a.textContent).not.toBe(p);
         return rows;
@@ -884,6 +888,15 @@ describe('what receivers see of the gifts', () => {
     it('every gift: all of them, the one handed out marked, wherever in the order it stands', async () => {
         const rows = await rowsAt('all');
         expect([...rows].sort()).toEqual([t('pkg.bar.list.given'), t('pkg.bar.list.there'), t('pkg.bar.list.there')].sort());
+    }, 30_000);
+
+    it('each gift on the board shows its amount, as the giver chose', async () => {
+        await rowsAt('all');
+        expect(figs).toEqual(['yes', 'yes', 'yes']);
+        const shown = [...document.querySelectorAll('.sbl-row')].map(r => r.textContent ?? '');
+        expect(shown.every(x => x.includes('XEC'))).toBe(true);
+        await rowsAt('given');
+        expect(figs).toEqual(['yes']);
     }, 30_000);
 });
 
