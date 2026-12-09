@@ -257,7 +257,7 @@ describe('asking for more', () => {
         expect(await ask(w, l, 1, 'a', { more: (i + 1) % 6 })).toEqual({ lost: 'unheld' });
         expect(await ask(w, l, 2, 'b', { more: i })).toEqual({ lost: 'unheld' });
         expect(w.chain.reads).toBe(reads);
-        for (const more of [true, -1, 0.5, 100, '0', null]) expect(await ask(w, l, 1, 'a', { more })).toEqual({ refused: 'bad' });
+        for (const more of [true, -1, 0.5, 1000, '0', null]) expect(await ask(w, l, 1, 'a', { more })).toEqual({ refused: 'bad' });
         expect(await ask(w, l, 1, 'a', { more: i, lost: i })).toEqual({ refused: 'bad' });
     });
 

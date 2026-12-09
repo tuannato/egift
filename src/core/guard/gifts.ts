@@ -5,7 +5,7 @@ import { RIDDLE_ROUNDS } from '../limits';
 import { plainPlace } from '../lock';
 import { normaliseAnswer } from '../riddle';
 import type { PackageKey } from '../types';
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, readRule, type Board, type HoldStep, type Rule, type RuleWhen } from './rule';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, fitsCount, readRule, type Board, type HoldStep, type Rule, type RuleWhen } from './rule';
 import { PASSWORD_MIN, SK_BYTES, giverProofOf, isBytes, kProofOf, lidOf, needSecret, openSk, proofHash, pwProofOf, rootFrom, sameBytes, sealKeyOf, sealSk, type GuardNew, type SealedGift } from './seal';
 
 /*
@@ -176,6 +176,8 @@ export async function makeGuarded(k: Uint8Array, m: Uint8Array, password: string
     const asked = password !== undefined;
     const rule = readRule({ v: 1, when: choice?.when, windowSec: choice?.windowSec, perNet: choice?.perNet, password: asked, ...chosen(choice) });
     if (rule === null) throw new Error('Invalid rule');
+    // A big link has neither a board nor a window: the guard would refuse it (`fitsCount`).
+    if (Array.isArray(keys) && !fitsCount(rule, keys.length)) throw new Error('A big link has no board and no window');
     const body = await sealGifts(k, password, m, keys);
     return { body, rule, guarded: { password: asked } };
 }

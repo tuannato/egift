@@ -105,7 +105,7 @@ describe('a stamp for every gift a transaction funds first (0x12)', () => {
         const tx = pay();
         const swap = (script: string): TxDetail => ({ ...tx, outputs: [{ sats: 0n, script }, ...tx.outputs.slice(1)] });
         expect(isStamp(swap(all() + '00'), 'mecha', pkg.place, offer, true)).toBe(false);
-        expect(isStamp(swap(all().replace('0012', '0013')), 'mecha', pkg.place, offer, true)).toBe(false);
+        expect(isStamp(swap(all().replace('0012', '0014')), 'mecha', pkg.place, offer, true)).toBe(false);
         // The same bytes in capitals are the same script.
         expect(isStamp(swap(all().toUpperCase()), 'mecha', pkg.place, offer, true)).toBe(true);
     });

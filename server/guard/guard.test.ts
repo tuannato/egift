@@ -41,13 +41,15 @@ describe('new', () => {
         expect(w.store.rows.get(l.lid)!.data).toBe(kept);
     });
 
-    it('takes two gifts and a hundred, and neither one nor a hundred and one', async () => {
+    it('takes two gifts and a thousand, and neither one nor a thousand and one', async () => {
         const w = world();
         for (const [n, ok] of [
             [1, false],
             [2, true],
             [100, true],
-            [101, false],
+            [101, true],
+            [1000, true],
+            [1001, false],
         ] as const) {
             const l = await link(n);
             expect(await w.guard.handle('new', l.body, 'n1'), String(n)).toEqual(ok ? { ok: true } : BAD);
@@ -116,7 +118,7 @@ describe('new', () => {
             ['a rule of another version', { ...l.body, rule: { ...RULE, v: 2 } }],
             ['a rule as its text', { ...l.body, rule: JSON.stringify(RULE) }],
             ['a time off the minute', { ...l.body, rule: { ...RULE, when: { kind: 'at', t: T0 + 1 } } }],
-            ['a drip of more than a link can hold', { ...l.body, rule: { ...RULE, when: { kind: 'drip', t: T0, k: 101, everySec: 60 } } }],
+            ['a drip of more than a link can hold', { ...l.body, rule: { ...RULE, when: { kind: 'drip', t: T0, k: 1001, everySec: 60 } } }],
             ['a rule of the first shape', { ...l.body, rule: { v: 1, when: { kind: 'now' }, window: false, perNet: 2, password: false } }],
             ['a window on gifts handed out now', { ...l.body, rule: { ...RULE, windowSec: 30 } }],
             ['a window of five seconds', { ...l.body, rule: { ...RULE, when: { kind: 'at', t: T0 }, windowSec: 5 } }],
@@ -129,12 +131,13 @@ describe('new', () => {
         expect(await w.guard.handle('new', l.body, 'n1')).toEqual({ ok: true });
     });
 
-    it('there is no rule without a cap per network: a whole number from one to a hundred, the giver\'s choice', async () => {
+    it('there is no rule without a cap per network: a whole number from one to a thousand, the giver\'s choice', async () => {
         const w = world();
         const rules: [unknown, boolean][] = [
             [{ ...RULE, perNet: 0 }, false],
             [{ ...RULE, perNet: null }, false],
-            [{ ...RULE, perNet: 101 }, false],
+            [{ ...RULE, perNet: 1001 }, false],
+            [{ ...RULE, perNet: 101 }, true],
             [{ ...RULE, perNet: 2.5 }, false],
             [(({ perNet: _p, ...rest }) => rest)(RULE), false],
             [{ ...RULE, perNet: 1 }, true],

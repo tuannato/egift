@@ -367,6 +367,15 @@ describe('a guarded link that hands out at once', () => {
         expect(w.guard.calls.length).toBe(0);
         expect(localStorage.getItem('gift.seat')).toBeNull();
     }, 30_000);
+
+    it('the root of a big link (tag 0x06) is a link a newer page made: this page has no screen for it yet', async () => {
+        const w = await world();
+        history.replaceState(null, '', `/#1.96.${b64urlEncode(new Uint8Array(16).fill(5))}.signal.BgID6A`);
+        app = boot(w.chain, { stay: true, guard: w.guard });
+        await flush(20);
+        expect(app!.root.querySelector('h1')?.textContent).toBe(t('pkg.newer.title'));
+        expect(w.guard.calls.length).toBe(0);
+    }, 30_000);
 });
 
 describe('a set time', () => {

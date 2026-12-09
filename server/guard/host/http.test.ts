@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchSend, guardCall } from '../../../src/ui/guardClient';
 import type { Answer, Guard } from '../guard';
-import { BODY_MAX } from '../wire';
+import { BODY_MAX, BODY_NEW_MAX } from '../wire';
 import { handle, type HostDeps } from './http';
 
 const HOST = 'gift.example';
@@ -277,23 +277,37 @@ describe('the door: the body', () => {
     /** JSON of exactly `bytes` bytes. */
     const jsonOf = (bytes: number): string => `{"p":"${'a'.repeat(bytes - 8)}"}`;
 
-    it('reads a body of exactly the most and none of one byte more', async () => {
+    it.each<[string, number]>([
+        ['ask', BODY_MAX],
+        ['look', BODY_MAX],
+        ['funded', BODY_MAX],
+        ['drop', BODY_MAX],
+        ['new', BODY_NEW_MAX],
+    ])('reads a body of %s of exactly its most and none of one byte more', async (op, max) => {
         const { deps, calls } = fake();
-        const most = jsonOf(BODY_MAX);
-        expect(new TextEncoder().encode(most).length).toBe(BODY_MAX);
-        expect(await read(await handle(ask('new', { body: most }), deps))).toEqual({ status: 200, json: { ok: true } });
+        const most = jsonOf(max);
+        expect(new TextEncoder().encode(most).length).toBe(max);
+        expect(await read(await handle(ask(op, { body: most }), deps))).toEqual({ status: 200, json: { ok: true } });
         expect(calls.length).toBe(1);
-        expect(await read(await handle(ask('new', { body: jsonOf(BODY_MAX + 1) }), deps))).toEqual({ status: 200, json: BAD });
+        expect(await read(await handle(ask(op, { body: jsonOf(max + 1) }), deps))).toEqual({ status: 200, json: BAD });
         expect(calls.length).toBe(1);
     });
 
-    it('counts bytes, not characters', async () => {
+    it('the most of `new` holds a thousand gifts, and every other operation reads no more than before', () => {
+        expect(BODY_MAX).toBe(24_000);
+        expect(BODY_NEW_MAX).toBe(160_000);
+    });
+
+    it.each<[string, number]>([
+        ['ask', BODY_MAX],
+        ['new', BODY_NEW_MAX],
+    ])('counts bytes, not characters, for %s', async (op, max) => {
         const { deps, calls } = fake();
         // Each of these characters is three bytes.
-        const text = `{"p":"${'€'.repeat((BODY_MAX - 8) / 3 + 1)}"}`;
-        expect(text.length).toBeLessThan(BODY_MAX);
-        expect(new TextEncoder().encode(text).length).toBeGreaterThan(BODY_MAX);
-        expect(await read(await handle(ask('new', { body: text }), deps))).toEqual({ status: 200, json: BAD });
+        const text = `{"p":"${'€'.repeat(Math.floor((max - 8) / 3) + 1)}"}`;
+        expect(text.length).toBeLessThan(max);
+        expect(new TextEncoder().encode(text).length).toBeGreaterThan(max);
+        expect(await read(await handle(ask(op, { body: text }), deps))).toEqual({ status: 200, json: BAD });
         expect(calls).toEqual([]);
     });
 
@@ -312,7 +326,10 @@ describe('the door: the body', () => {
         expect(calls[0]?.body).toEqual({ word: '€€' });
     });
 
-    it('stops reading a body that does not end', async () => {
+    it.each<[string, number]>([
+        ['ask', BODY_MAX],
+        ['new', BODY_NEW_MAX],
+    ])('stops reading a body of %s that does not end', async (op, max) => {
         const { deps, calls } = fake();
         let pieces = 0;
         let stopped = false;
@@ -328,11 +345,11 @@ describe('the door: the body', () => {
             },
             { highWaterMark: 0 },
         );
-        expect(await read(await handle(ask('new', { body }), deps))).toEqual({ status: 200, json: BAD });
+        expect(await read(await handle(ask(op, { body }), deps))).toEqual({ status: 200, json: BAD });
         expect(calls).toEqual([]);
         // The piece that passes the most is the last one asked for (a platform may have one more ready).
-        expect(pieces).toBeGreaterThanOrEqual(BODY_MAX / 1000 + 1);
-        expect(pieces).toBeLessThanOrEqual(BODY_MAX / 1000 + 3);
+        expect(pieces).toBeGreaterThanOrEqual(max / 1000 + 1);
+        expect(pieces).toBeLessThanOrEqual(max / 1000 + 3);
         await new Promise(done => setTimeout(done, 0));
         expect(stopped).toBe(true);
     });

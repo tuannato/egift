@@ -10,7 +10,7 @@
  * no answer carries the text of an error.
  */
 import type { Answer, Guard } from '../guard';
-import { BODY_MAX } from '../wire';
+import { bodyMaxOf } from '../wire';
 import { netOf } from './net';
 
 /** What the platform's glue gives the door. */
@@ -59,10 +59,11 @@ function nothing(): Response {
 }
 
 /**
- * The body as text, or null when it is longer than the guard reads, is not UTF-8, or could not be read. It is
- * read piece by piece and given up at the piece that passes BODY_MAX: a long body is never held whole.
+ * The body as text, or null when it is longer than the guard reads for its operation (`most`, `bodyMaxOf`), is not
+ * UTF-8, or could not be read. It is read piece by piece and given up at the piece that passes `most`: a long body is
+ * never held whole.
  */
-async function textOf(request: Request): Promise<string | null> {
+async function textOf(request: Request, most: number): Promise<string | null> {
     const stream = request.body;
     if (stream === null) return '';
     const reader = stream.getReader();
@@ -73,7 +74,7 @@ async function textOf(request: Request): Promise<string | null> {
             const { done, value } = await reader.read();
             if (done) break;
             size += value.byteLength;
-            if (size > BODY_MAX) {
+            if (size > most) {
                 void reader.cancel().catch(() => undefined);
                 return null;
             }
@@ -129,7 +130,8 @@ export async function handle(request: Request, deps: HostDeps): Promise<Response
 
         if (op === 'new' && deps.mode === 'no-new') return answer(200, BUSY);
 
-        const text = await textOf(request);
+        // The operation is known from the path before a byte of the body is read, and sets how much of it is read.
+        const text = await textOf(request, bodyMaxOf(op));
         if (text === null) return answer(200, BAD);
         let body: unknown;
         try {

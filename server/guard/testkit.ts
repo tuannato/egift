@@ -169,13 +169,15 @@ export function record(w: World, l: TestLink): any {
 /**
  * The numbers of a link's gifts in the order the guard hands them out, worked out from the chance the world's
  * store holds for the link (`o` in its record) and written out here a second time, apart from the guard: the
- * gifts' numbers ranked by the keyed hash of each under that chance. A record without it (one from before links
- * had an order) goes by the numbers.
+ * gifts' numbers ranked by the keyed hash of each under that chance. A big link's record holds the order itself
+ * (`ord`). A record without either (one from before links had an order) goes by the numbers.
  */
 export function handOrder(w: World, l: TestLink): number[] {
     const r = record(w, l);
     if (!r) throw new Error('The world holds no such link');
     const numbers = l.pkh.map((_, i) => i);
+    // A big link keeps the order itself.
+    if (r.ord !== undefined) return [...(r.ord as number[])];
     if (r.o === undefined) return numbers;
     const key = unb64(r.o, 16);
     if (!key) throw new Error('The chance of the link\'s order is not 16 bytes');

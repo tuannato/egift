@@ -18,9 +18,9 @@
  */
 import { normaliseAnswer } from '../core';
 import { chosen, type GuardChoice } from '../core/guard/gifts';
-import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX, HOLD_SEC, HOLD_STEPS, KEEP_SEC, PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isHoldStep, readRule, roundsOf, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
+import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX as GUARD_K_MAX, HOLD_SEC, HOLD_STEPS, KEEP_SEC, PER_NET_MAX as GUARD_PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isHoldStep, readRule, roundsOf, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
 import { PASSWORD_MIN, canSeal } from '../core/guard/seal';
-import { isLockTime } from '../core/limits';
+import { GIFTS_MAX, isLockTime } from '../core/limits';
 import { t } from '../i18n';
 import { h } from './dom';
 import { draft } from './draft';
@@ -30,6 +30,10 @@ import { fold } from './layout';
 import { guardedLinks } from '../core/gate';
 import { fmtWhen } from './timed';
 import { parseWhen, whenValue } from './timedPanel';
+
+/** What the panel offers: no more than one link of the create step holds (the guard takes more). */
+const DRIP_K_MAX = Math.min(GUARD_K_MAX, GIFTS_MAX);
+const PER_NET_MAX = Math.min(GUARD_PER_NET_MAX, GIFTS_MAX);
 
 export { fmtDay, fmtSpan } from './guardWords';
 

@@ -65,6 +65,9 @@ function linkFromHash(hash: string): PackageLink | null | 'newer' {
         // With guarded links switched off (`core/gate.ts`) it is said as "newer", never looked under for gifts; on,
         // the gift's screens hand it to the piece that asks the guard (`screens/package.ts`).
         if (r.link.guarded !== undefined) return guardedLinks() ? r.link : 'newer';
+        // The root of a big link (`rootCount`) has no screen on this page yet: said as "newer", never opened as a
+        // link of nine gifts.
+        if (r.link.rootCount !== undefined) return 'newer';
         // A timed gift while timed gifts are switched off (`core/gate.ts`): refused here, before any screen is
         // fetched, like a link that cannot be read.
         return r.link.opensAt !== undefined && !timedGifts() ? null : r.link;

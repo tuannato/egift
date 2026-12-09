@@ -8,7 +8,12 @@
  * keeps its default for it. A field added later (and read by a later page) does not stop an older one reading the
  * rest. Only the giver's piece of the page uses this file, and only while guarded links are offered.
  */
-import { DRIP_EVERY_MAX_SEC, DRIP_EVERY_MIN_SEC, DRIP_K_MAX, PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, isHoldStep, type HoldStep } from '../core/guard/rule';
+import { DRIP_EVERY_MAX_SEC, DRIP_EVERY_MIN_SEC, DRIP_K_MAX as GUARD_K_MAX, PER_NET_MAX as GUARD_PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, isHoldStep, type HoldStep } from '../core/guard/rule';
+import { GIFTS_MAX } from '../core/limits';
+
+/** What is kept for the panel: no more than it offers (`guardPanel.ts`). */
+const DRIP_K_MAX = Math.min(GUARD_K_MAX, GIFTS_MAX);
+const PER_NET_MAX = Math.min(GUARD_PER_NET_MAX, GIFTS_MAX);
 
 const GUARD_KEY = 'gift.guard';
 

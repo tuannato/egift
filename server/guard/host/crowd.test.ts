@@ -270,6 +270,8 @@ interface RushOptions {
     /** What happens besides, from the moment people come on. */
     readonly besides?: (world: { sql: Sql; store: Store; db: DatabaseSync; l: TestLink; now: () => number; wait: (ms: number) => Promise<void> }) => Promise<void>;
     readonly seed?: number;
+    /** The lighter line of big links (`GuardDeps.light`). */
+    readonly light?: boolean;
 }
 
 interface Rush {
@@ -333,6 +335,7 @@ async function rush(o: RushOptions): Promise<Rush> {
                 marks: sqlMarks(sql, clock),
                 entries: sqlEntries(sql),
                 line: o.line ? o.line(line) : line,
+                ...(o.light ? { light: true } : {}),
                 chain: { at: pkh => asked(() => chain.at(pkh)), spentOf: id => asked(() => chain.spentOf(id)) },
                 clock,
                 random: { bytes: n => new Uint8Array(n).map(() => Math.floor(chance() * 256)) },
@@ -442,6 +445,28 @@ describe('a crowd at one link with a line, at a database that does one thing at 
         expect(r.busy).toBe(0);
         expect(r.calls).toBeLessThan(SQL_CALLS_MOST / 2);
     });
+
+    it('three hundred at once for a big link of a thousand gifts, with the lighter line: each has one of their own, within the calls one request may make', async () => {
+        const r = await rush({ people: 300, gifts: 1000, light: true });
+        sound(r);
+        expect(ended(r)).toEqual({ gift: 300 });
+        expect(r.record.seats).toHaveLength(300);
+        expect(r.last).toBeLessThan(PAGE);
+        expect(r.busy).toBe(0);
+        expect(r.calls).toBeLessThan(SQL_CALLS_MOST);
+        expect(r.db.prepare('SELECT seat FROM entries').all()).toEqual([]);
+    });
+
+    for (const people of [600, 1000]) {
+        it(`${people} at once for a big link of a thousand gifts, with the lighter line: each has one of their own, and no ask outlasts the page's wait`, async () => {
+            const r = await rush({ people, gifts: 1000, light: true });
+            sound(r);
+            expect(ended(r)).toEqual({ gift: people });
+            expect(r.longest).toBeLessThan(PAGE);
+            expect(r.calls).toBeLessThan(SQL_CALLS_MOST);
+            expect(r.db.prepare('SELECT seat FROM entries').all()).toEqual([]);
+        }, 120_000);
+    }
 
     it('a gift for everybody: each has one of their own', async () => {
         const r = await rush({ people: 100, gifts: 100, seed: 7 });
@@ -573,7 +598,7 @@ describe('a crowd at one link with a line, at a database that does one thing at 
                     bad++;
                     return how === 'throws' ? Promise.reject(new Error('no')) : new Promise<T>(() => undefined);
                 };
-                return { get: (...a) => maybe(() => line.get(...a)), join: (...a) => maybe(() => line.join(...a)), put: (...a) => maybe(() => line.put(...a)) };
+                return { get: (...a) => maybe(() => line.get(...a)), join: (...a) => maybe(() => line.join(...a)), put: (...a) => maybe(() => line.put(...a)), peek: (...a) => maybe(() => line.peek(...a)) };
             },
         });
         sound(r);

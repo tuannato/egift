@@ -73,6 +73,13 @@ export interface PackageLink {
      * spots, lock time, `showAmount` or count. `password`: the guard also asks for a password the giver told.
      */
     readonly guarded?: { readonly password: boolean };
+    /**
+     * The root link of a big guarded link: how many gifts it holds, 101 to `BIG_GIFTS_MAX` (the keys at index 0 to
+     * rootCount - 1). Kept apart from `count` on purpose: `giftsOf` refuses such a link, so that no reader made for
+     * links of at most `GIFTS_MAX` gifts goes through a thousand keys by accident; only a reader made for big links
+     * reads this field. Only with `many`, and with no riddle, spot, spots, lock time, `showAmount`, count or guard mark.
+     */
+    readonly rootCount?: number;
 }
 
 /**

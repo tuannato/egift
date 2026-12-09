@@ -72,6 +72,18 @@ export interface HostEnv {
     readonly GUARD_SWEEP_EVERY?: string;
     /** `off`: no line where many ask at once (`Line`), and every request is on its own. Left out, or anything else: there is one. */
     readonly GUARD_LINE?: string;
+    /**
+     * `off`: big links (more than a hundred gifts) have the line every link has. Left out, or anything else: theirs
+     * is the lighter one (`GuardDeps.light`). Links of a hundred gifts or fewer are the same either way.
+     */
+    readonly GUARD_LINE_LIGHT?: string;
+    /** A whole number above nought: in the lighter line, from how many standing there a newcomer joins at once. Left out: never. */
+    readonly GUARD_LINE_EARLY?: string;
+    /**
+     * The most big links (more than a hundred gifts) live at one time: a whole number, 0 for none. Left out, or
+     * anything else: BIG_MOST_DEFAULT. The guard answers "busy" to a new big link past it.
+     */
+    readonly GUARD_BIG_MOST?: string;
 }
 
 /** What outlives the answer is handed to the platform here. */
@@ -107,7 +119,15 @@ export interface Settings {
     readonly callsMost: number;
     readonly sweepEvery: number;
     readonly line: boolean;
+    readonly light: boolean;
+    /** 0: never. */
+    readonly early: number;
+    /** 0: no big link is made. */
+    readonly bigMost: number;
 }
+
+/** How many big links may be live when the setting says nothing: none, until they are turned on by the setting. */
+export const BIG_MOST_DEFAULT = 0;
 
 /** The fewest bytes a salt has. */
 const SALT_MIN = 16;
@@ -199,6 +219,9 @@ export function settingsOf(env: HostEnv | null | undefined): Settings | null {
             callsMost: countOf(env.GUARD_CALLS_MOST, CALLS_MOST),
             sweepEvery: countOf(env.GUARD_SWEEP_EVERY, SWEEP_EVERY, SWEEP_EVERY_LEAST),
             line: !(typeof env.GUARD_LINE === 'string' && env.GUARD_LINE.trim().toLowerCase() === 'off'),
+            light: !(typeof env.GUARD_LINE_LIGHT === 'string' && env.GUARD_LINE_LIGHT.trim().toLowerCase() === 'off'),
+            early: countOf(env.GUARD_LINE_EARLY, 0),
+            bigMost: typeof env.GUARD_BIG_MOST === 'string' && env.GUARD_BIG_MOST.trim() === '0' ? 0 : countOf(env.GUARD_BIG_MOST, BIG_MOST_DEFAULT),
         };
     } catch {
         return null;
@@ -345,10 +368,10 @@ function meansOf(db: Db | undefined, set: Settings, more: ServeOptions, nodes: F
 /** A guard over the means of one request. */
 function guardOver(means: Means, set: Settings, clock: Clock): Guard {
     return makeGuard({
-        store: sqlStore(means.sql, { clock, mostLinks: set.linksMost, mostRows: set.rowsMost }),
+        store: sqlStore(means.sql, { clock, mostLinks: set.linksMost, mostRows: set.rowsMost, mostBig: set.bigMost }),
         marks: sqlMarks(means.sql, clock),
         entries: sqlEntries(means.sql),
-        ...(set.line ? { line: sqlLine(means.sql) } : {}),
+        ...(set.line ? { line: sqlLine(means.sql), light: set.light, ...(set.early > 0 ? { early: set.early } : {}) } : {}),
         chain: means.chain,
         clock,
         random: RANDOM,

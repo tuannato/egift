@@ -475,7 +475,7 @@ describe('a write that lost', () => {
 
 describe('a line that fails', () => {
     const parts: (keyof Line)[] = ['get', 'join', 'put'];
-    const port = (w: LineWorld, over: Partial<Line>): Line => ({ get: (...a) => w.line.get(...a), join: (...a) => w.line.join(...a), put: (...a) => w.line.put(...a), ...over });
+    const port = (w: LineWorld, over: Partial<Line>): Line => ({ get: (...a) => w.line.get(...a), join: (...a) => w.line.join(...a), put: (...a) => w.line.put(...a), peek: (...a) => w.line.peek(...a), ...over });
 
     it.each(parts)('is a store that fails, when its %s throws or never answers: try again, and nothing is handed out', async part => {
         for (const bad of [() => Promise.reject(new Error('no')), () => new Promise<never>(() => undefined)]) {

@@ -1,7 +1,7 @@
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, TXIDS_MAX, freeFrom, holdOf, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
-import { FLOOR_SATS } from '../../src/core/limits';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, TXIDS_MAX, fitsCount, freeFrom, holdOf, isBig, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
+import { FLOOR_SATS, GIFTS_MAX } from '../../src/core/limits';
 import type { Entry, GuardDeps, Place, Stored, Timer, TxOutput } from './ports';
-import { BODY_MAX, HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, b64, fields, hex, isB64, isTxid, mac, proofHash, unb64, utf8 } from './wire';
+import { HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, b64, bodyMaxOf, fields, hex, isB64, isTxid, mac, proofHash, unb64, utf8 } from './wire';
 
 /*
  * The guard of a guarded link: it holds the sealed keys of a link's gifts, which it cannot open, and hands them out
@@ -28,8 +28,14 @@ import { BODY_MAX, HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, 
  *
  * The order gifts go in. Every link hands its gifts out in an order of its own, made by chance when the link is
  * made and never shown (`Rec.o`, `orderOf`), not in the order of their numbers: which gift comes next is the
- * link's own secret, and chance decides who gets the large one. Only a record written before there was such an
- * order has none, and goes by its gifts' numbers as it always did.
+ * link's own secret, and chance decides who gets the large one. A big link (more than a hundred gifts) keeps the
+ * order itself, made by chance once (`Rec.ord`), so that no ask works it out again. Only a record written before
+ * there was such an order has none, and goes by its gifts' numbers as it always did.
+ *
+ * Big links. A guarded link of more than a hundred gifts has neither a board nor a window (`fitsCount`), keeps its
+ * order in its record, is counted apart when it is made (BIG_PER_HOUR, and a cap on how many are live, kept by the
+ * store), and, where the adapter allows it, has a lighter line (`GuardDeps.light`): one who stands in it looks at a
+ * one-row answer until it is served, instead of reading and writing the whole record each time.
  *
  * The board. A giver may let whoever looks see the places of the link's gifts (`rule.board`): those handed out, or
  * all of them. A place is the hash of a public key and opens nothing; the page reads amounts and takers from the
@@ -95,6 +101,30 @@ export const AGAIN_ALL_MS = 2000;
  */
 export const LINE_SEC = 20;
 export const LINE_SERVE = 25;
+/** The same most for a big link with the lighter line: one write hands out more, so that a crowd of a thousand is served in a few. */
+export const LINE_SERVE_BIG = 100;
+/**
+ * The lighter line of a big link. One who stands in it looks, before it reads the record, at whether it still stands
+ * there and whether the record was written (`Line.peek`): every LOOK_MS and a part of it more by chance (up to four
+ * times as much as the looks go on), at most LOOKS_MOST times in a row and LOOKS_ALL times in one request. It reads
+ * the record when it has left the line (it was served, or passed over), or when the record was not written for
+ * LOOK_STILL looks in a row: whoever is served is out of the line by then, and it tries a write of its own.
+ * LOOK_ALL_SEC after the request came, it looks no more and tries one write, and a write of it that loses after then
+ * is answered "busy", so that the answer reaches the page while it still waits (GUARD_WAIT_MS on the page is 15
+ * seconds).
+ */
+export const LOOK_MS = 200;
+export const LOOKS_MOST = 12;
+export const LOOKS_ALL = 20;
+export const LOOK_STILL = 2;
+export const LOOK_ALL_SEC = 9;
+/** New big links of one network within an hour (beside NEW_PER_HOUR, which counts them too). */
+export const BIG_PER_HOUR = 3;
+/**
+ * The gifts of a big link never seen paid that are read before it is forgotten: the first ones. Its one payment pays
+ * them in the order of their numbers, so a link whose first ten are not there was never paid.
+ */
+export const UNPAID_BIG_READ = 10;
 /** The most requests that wait their turn at one link; one more is told 'busy'. */
 export const QUEUE_MAX = 500;
 /** How long a reading of the giver's transactions that failed is not tried again. */
@@ -285,9 +315,14 @@ interface Rec {
     e?: number;
     /**
      * The chance the link's gifts are put in order by, to be handed out (`orderOf`): 16 bytes, made with the link.
-     * Never shown. Only a record written before every link had one is without it.
+     * Never shown. Only a record written before every link had one is without it, and a big link, which has `ord`.
      */
     o?: string;
+    /**
+     * A big link's order itself: the gifts' numbers in the order they are handed out in, made by chance once with the
+     * link (`orderOf`). Never shown.
+     */
+    ord?: number[];
 }
 /** What is left of a link that was dropped or forgotten: its name stays taken until the link would have ended. */
 interface Dead {
@@ -356,8 +391,17 @@ const own = (o: object, f: string): boolean => Object.prototype.hasOwnProperty.c
 
 /** A gift nobody was handed, and not known gone; and how many of them a link has. */
 const unhanded = (s: GiftState): boolean => !s.x && !s.h;
-const freeCount = (rec: Rec): number => rec.st.reduce((n, s) => n + (unhanded(s) ? 1 : 0), 0);
-const handedEver = (rec: Rec): number => rec.st.reduce((n, s) => n + (s.a !== undefined ? 1 : 0), 0);
+// Plain loops: a write that serves the line of a big link counts a thousand gifts once for each seat it serves.
+function freeCount(rec: Rec): number {
+    let n = 0;
+    for (const s of rec.st) if (!s.x && !s.h) n++;
+    return n;
+}
+function handedEver(rec: Rec): number {
+    let n = 0;
+    for (const s of rec.st) if (s.a !== undefined) n++;
+    return n;
+}
 /** Gifts a draw promised and that are still kept for their winners. */
 const reserved = (rec: Rec, now: number): number => (rec.wins ?? []).reduce((n, w) => n + (w.u > now ? w.s.length : 0), 0);
 
@@ -385,25 +429,39 @@ function rankOf(seed: string, seat: string): string | null {
 }
 
 /**
- * Where each gift of a link stands in the order its gifts are handed out in: the gifts' numbers ranked by a keyed
- * hash under a value made by chance for this link and kept in its record alone (`Rec.o`). The order comes from
- * that chance and nothing else: not from the link's name, its places or anything a holder of the link has. The
+ * Where each gift of a link stands in the order its gifts are handed out in (`order`), and the gifts in that order
+ * (`turns`): the gifts' numbers ranked by a keyed hash under a value made by chance for this link and kept in its
+ * record alone (`Rec.o`), or, for a big link, the order made by chance and kept as it is (`Rec.ord`). The order comes
+ * from that chance and nothing else: not from the link's name, its places or anything a holder of the link has. The
  * next gift to go is, to everyone, any of those left.
  *
  * Null for a record that has no such value at all: it was written before links had an order, and its gifts go by
  * their numbers, as they did when it was made (where its search stands, `Rec.q`, is counted by number too).
- * 'broken' for a value that is there and is not 16 bytes: the record was damaged. Nothing is handed out by the
- * numbers instead, so that the order stays the link's own secret: the caller is told to try again.
+ * 'broken' for a value that is there and is not 16 bytes, or a kept order that is not every gift's number once: the
+ * record was damaged. Nothing is handed out by the numbers instead, so that the order stays the link's own secret:
+ * the caller is told to try again.
  */
-function orderOf(rec: Rec): number[] | null | 'broken' {
+function orderOf(rec: Rec): { order: number[]; turns: number[] } | null | 'broken' {
+    const n = rec.pkh.length;
+    if (rec.ord !== undefined) {
+        const turns = rec.ord;
+        if (!Array.isArray(turns) || turns.length !== n) return 'broken';
+        const order = new Array<number>(n);
+        for (let k = 0; k < n; k++) {
+            const i = turns[k];
+            if (typeof i !== 'number' || !Number.isInteger(i) || i < 0 || i >= n || order[i] !== undefined) return 'broken';
+            order[i] = k;
+        }
+        return { order, turns: [...turns] };
+    }
     if (rec.o === undefined) return null;
     const key = unb64(rec.o, ORDER_BYTES);
     if (!key) return 'broken';
     const ranked = rec.pkh.map((_, i) => ({ i, rank: hex(mac(key, utf8(String(i)))) }));
     ranked.sort((x, y) => (x.rank < y.rank ? -1 : x.rank > y.rank ? 1 : x.i - y.i));
-    const at = new Array<number>(ranked.length);
-    ranked.forEach((r, n) => (at[r.i] = n));
-    return at;
+    const order = new Array<number>(n);
+    ranked.forEach((r, k) => (order[r.i] = k));
+    return { order, turns: ranked.map(r => r.i) };
 }
 
 /**
@@ -1189,7 +1247,7 @@ export function makeGuard(deps: GuardDeps): Guard {
     }
     const store = {
         get: (lid: string) => within(storeMs, () => deps.store.get(lid)),
-        put: (lid: string, data: string, expect: number | null) => within(storeMs, () => deps.store.put(lid, data, expect)),
+        put: (lid: string, data: string, expect: number | null, big?: boolean) => within(storeMs, () => (big === true ? deps.store.put(lid, data, expect, true) : deps.store.put(lid, data, expect))),
         end: (lid: string, data: string, expect: number) => within(storeMs, () => deps.store.end(lid, data, expect)),
         delete: (lid: string, expect: number) => within(storeMs, () => deps.store.delete(lid, expect)),
     };
@@ -1203,14 +1261,18 @@ export function makeGuard(deps: GuardDeps): Guard {
     /** The line, where the adapter has one; without it every request is on its own. */
     const port = deps.line;
     const line = port && {
-        get: (lid: string) => within(storeMs, () => port.get(lid, deps.clock.now() - LINE_SEC, LINE_SERVE)),
-        join: (lid: string, seat: string, tag: string) =>
+        get: (lid: string, most: number) => within(storeMs, () => port.get(lid, deps.clock.now() - LINE_SEC, most)),
+        join: (lid: string, seat: string, tag: string, most: number) =>
             within(storeMs, () => {
                 const at = deps.clock.now();
-                return port.join(lid, seat, tag, at, at - LINE_SEC, LINE_SERVE);
+                return port.join(lid, seat, tag, at, at - LINE_SEC, most);
             }),
         put: (lid: string, data: string, expect: number, leave: readonly string[]) => within(storeMs, () => port.put(lid, data, expect, leave)),
+        peek: (lid: string, seat: string) => within(storeMs, () => port.peek(lid, seat, deps.clock.now() - LINE_SEC)),
     };
+    /** The lighter line of big links (`GuardDeps.light`), and from how many in it a newcomer joins at once (`GuardDeps.early`). */
+    const light = deps.light === true;
+    const early = typeof deps.early === 'number' && Number.isSafeInteger(deps.early) && deps.early > 0 ? deps.early : 0;
 
     /**
      * One at a time under a name. Requests of this guard on one link take turns at the record, so that none of
@@ -1353,6 +1415,16 @@ export function makeGuard(deps: GuardDeps): Guard {
         readonly tag: string;
         /** This request stands in the line: it joins once. */
         joined: boolean;
+        /** The most of the line one write reads and hands a gift to. */
+        readonly most: number;
+        /** The lighter line: while it stands in the line it looks (`Line.peek`) before it reads the record. */
+        readonly light: boolean;
+        /** How often it has looked so far, in this request. */
+        looks: number;
+        /** When the request came, by the guard's clock: it looks for LOOK_ALL_SEC from then at the most. */
+        readonly since: number;
+        /** Its time to look is over: one more write, and "busy" if that loses. */
+        late: boolean;
         /** Whether a decision whose write lost is one to join the line for. */
         joins(out: T): boolean;
         /** The seats that leave the line with a decision's write. */
@@ -1369,19 +1441,50 @@ export function makeGuard(deps: GuardDeps): Guard {
      * left it are taken out in one step with the write. Every try is a new decision on a new reading: nothing of one
      * whose write lost is kept, but that the request stands in the line.
      */
+    /**
+     * The lighter line: one who stands in it looks at the one-row answer (`Line.peek`) until it has left the line, or
+     * the record was not written for LOOK_STILL looks in a row, or it has looked as often as it may, or for as long
+     * as it may (`late`).
+     */
+    async function lookInLine<T>(lid: string, queue: Queue<T>): Promise<void> {
+        let last: number | null = null;
+        let still = 0;
+        for (let k = 0; k < LOOKS_MOST && queue.looks < LOOKS_ALL; k++) {
+            const left = queue.since + LOOK_ALL_SEC - deps.clock.now();
+            if (left <= 0) {
+                queue.late = true;
+                return;
+            }
+            const chance = deps.random.bytes(1)[0]! / 256;
+            await pause(Math.min(left * 1000, LOOK_MS + Math.floor(chance * LOOK_MS * Math.min(4, 1 + k))));
+            queue.looks++;
+            const seen = await line!.peek(lid, queue.seat);
+            if (seen === null || !seen.here) return;
+            if (seen.version !== last) {
+                last = seen.version;
+                still = 0;
+            } else if (++still >= LOOK_STILL) return;
+        }
+    }
+
     function commit<T>(lid: string, now: number, fn: (c: Ctx, inLine: readonly Entry[]) => T, queue?: Queue<T>): Promise<{ out: T } | 'none' | 'busy'> {
         return inTurn<{ out: T } | 'none' | 'busy'>(lid, async () => {
             let waited = 0;
             let join = false;
+            /** It has just joined the line of its own accord: it looks at once, with no wait for a lost write. */
+            let joinedNow = false;
             for (let n = 0; n < LOOP_MAX; n++) {
                 // The write before this one lost: the others who lost with it are given the time to go first or after.
-                if (n > 0 && waited < AGAIN_ALL_MS) {
+                if (n > 0 && !joinedNow && waited < AGAIN_ALL_MS) {
                     const ms = Math.min(again(n), AGAIN_ALL_MS - waited);
                     waited += ms;
                     await pause(ms);
                 }
+                joinedNow = false;
+                // Standing in the lighter line: the record is read once it has been served, or nobody else writes.
+                if (line && queue?.light && queue.joined && !join) await lookInLine(lid, queue);
                 if (join) queue!.joined = true;
-                const seen = line && queue ? await (join ? line.join(lid, queue.seat, queue.tag) : line.get(lid)) : undefined;
+                const seen = line && queue ? await (join ? line.join(lid, queue.seat, queue.tag, queue.most) : line.get(lid, queue.most)) : undefined;
                 const cur = await load(lid, now, seen?.record);
                 if (cur === null || cur === 'dead') return 'none';
                 const c: Ctx = { rec: cur.rec, now, dirty: false, kill: false };
@@ -1390,9 +1493,19 @@ export function makeGuard(deps: GuardDeps): Guard {
                     if (await bury(lid, c.rec, cur.version)) return { out };
                 } else {
                     if (!c.dirty) return { out };
+                    // In the lighter line, one who would join after a lost write joins at once where `early` or more
+                    // stand there already: its write would most likely lose to theirs.
+                    if (line && queue?.light && early > 0 && !queue.joined && (seen?.line.length ?? 0) >= early && queue.joins(out)) {
+                        queue.joined = true;
+                        await line.join(lid, queue.seat, queue.tag, queue.most);
+                        joinedNow = true;
+                        continue;
+                    }
                     const leave = queue?.leave(out) ?? [];
                     const data = JSON.stringify(c.rec);
                     if (await (line && leave.length > 0 ? line.put(lid, data, cur.version, leave) : store.put(lid, data, cur.version))) return { out };
+                    // Past its time, a request in the lighter line does not try again.
+                    if (queue?.light && (queue.late || deps.clock.now() - queue.since >= LOOK_ALL_SEC)) return 'busy';
                     join = queue !== undefined && !queue.joined && queue.joins(out);
                 }
             }
@@ -1437,7 +1550,9 @@ export function makeGuard(deps: GuardDeps): Guard {
         const known = new Map<number, Seen>();
         if (rec.f !== 0 || now < unpaidAt(rec)) return known;
         const start = rec.e ?? 0;
-        const which = rec.pkh.map((_, i) => i).slice(start, start + CHAIN_TRIES);
+        // A big link is paid in the order of its gifts' numbers (`bigFundLinks`): its first few say whether it was paid.
+        const last = isBig(rec.pkh.length) ? Math.min(UNPAID_BIG_READ, rec.pkh.length) : rec.pkh.length;
+        const which = rec.pkh.map((_, i) => i).slice(start, Math.min(start + CHAIN_TRIES, last));
         const seen = await Promise.all(which.map(i => placeOf(lid, rec.pkh[i]!)));
         which.forEach((i, at) => known.set(i, seen[at]!));
         await commit(lid, now, c => {
@@ -1446,9 +1561,39 @@ export function makeGuard(deps: GuardDeps): Guard {
             if (c.rec.f !== 0 || seen.some(x => x.fact !== 'empty')) return;
             c.rec.e = start + which.length;
             c.dirty = true;
-            if (c.rec.e >= c.rec.pkh.length) c.kill = true;
+            if (c.rec.e >= last) c.kill = true;
         });
         return known;
+    }
+
+    /**
+     * The numbers 0 to n - 1 in an order made by chance (`Random`), every order as likely as every other: each swap
+     * takes four bytes of chance, and a value that would favour some numbers is drawn again. Throws if chance keeps
+     * giving such values (it does not, from a source of chance), so that nothing is made from it.
+     */
+    function shuffled(n: number): number[] {
+        const out = Array.from({ length: n }, (_, i) => i);
+        let pool = deps.random.bytes(4 * n);
+        let at = 0;
+        let redrawn = 0;
+        const below = (k: number): number => {
+            const limit = Math.floor(0x100000000 / k) * k;
+            for (;;) {
+                if (at + 4 > pool.length) {
+                    pool = deps.random.bytes(4 * n);
+                    at = 0;
+                }
+                const u = pool[at]! * 0x1000000 + pool[at + 1]! * 0x10000 + pool[at + 2]! * 0x100 + pool[at + 3]!;
+                at += 4;
+                if (u < limit) return u % k;
+                if (++redrawn > 64) throw new Error('No chance to draw from');
+            }
+        };
+        for (let i = n - 1; i > 0; i--) {
+            const j = below(i + 1);
+            [out[i], out[j]] = [out[j]!, out[i]!];
+        }
+        return out;
     }
 
     async function opNew(body: unknown, net: string): Promise<Answer> {
@@ -1461,13 +1606,18 @@ export function makeGuard(deps: GuardDeps): Guard {
         if (!rule) return BAD;
         const gifts = f.gifts;
         if (!Array.isArray(gifts) || gifts.length < GUARD_GIFTS_MIN || gifts.length > GUARD_GIFTS_MAX) return BAD;
+        // A big link has neither a board nor a window.
+        if (!fitsCount(rule, gifts.length)) return BAD;
+        const big = isBig(gifts.length);
         const sealed: string[] = [];
         const pkh: string[] = [];
+        const places = new Set<string>();
         for (const g of gifts as unknown[]) {
             const gf = fields(g, ['sealed', 'pkh']);
             if (!gf || !isB64(gf.sealed, SEALED_BYTES) || !isB64(gf.pkh, PKH_BYTES)) return BAD;
             // One place twice would be one gift handed out as two.
-            if (pkh.includes(gf.pkh)) return BAD;
+            if (places.has(gf.pkh)) return BAD;
+            places.add(gf.pkh);
             sealed.push(gf.sealed);
             pkh.push(gf.pkh);
         }
@@ -1487,13 +1637,18 @@ export function makeGuard(deps: GuardDeps): Guard {
             if (!counted) {
                 counted = true;
                 if ((await bump(`n:${tagOf(net)}`, 3600)) > NEW_PER_HOUR) return BUSY;
+                // A big link is counted a second time, on a count of its own.
+                if (big && (await bump(`b:${tagOf(net)}`, 3600)) > BIG_PER_HOUR) return BUSY;
                 // Every link hands its gifts out in an order of its own (`orderOf`): its chance is made here, once,
                 // and only for a body that is about to be written: a name that is taken, or a network that made
                 // too many links, draws nothing. It is no part of the body (`same` does not look at it), so the
-                // same body again is still the same link, with the order it was first given.
-                fresh.o = b64(deps.random.bytes(ORDER_BYTES));
+                // same body again is still the same link, with the order it was first given. A big link keeps the
+                // order itself.
+                if (big) fresh.ord = shuffled(pkh.length);
+                else fresh.o = b64(deps.random.bytes(ORDER_BYTES));
             }
-            if (await store.put(lid, JSON.stringify(fresh), null)) return OK;
+            // A big link is said to the store as one: the store keeps a cap on how many are live.
+            if (await store.put(lid, JSON.stringify(fresh), null, big)) return OK;
         }
         return BUSY;
     }
@@ -1588,6 +1743,8 @@ export function makeGuard(deps: GuardDeps): Guard {
         // The network's name at this link, and no other: what the record, the window and the password counts keep.
         const tag = linkTag(lid, net);
         const held = await load(lid, now);
+        // A gift's number past a hundred is one only a big link has: for any other, the request is bad, as it always was.
+        if (about !== null && about >= GIFTS_MAX && (held === null || held === 'dead' || !isBig(held.rec.pkh.length))) return BAD;
         // The record holds the hash of each proof: what is compared is two hashes, which tell nothing by how long it takes.
         if (held === null || held === 'dead' || held.rec.k !== b64(proofHash(kProof))) return wrong(tagOf(net));
         const first = held.rec;
@@ -1603,9 +1760,10 @@ export function makeGuard(deps: GuardDeps): Guard {
 
         // Made once and never changed, so the record read first says it for every round of this call. A record
         // whose order cannot be read is not handed out by its numbers instead: nothing is decided on it.
-        const order = orderOf(first);
-        if (order === 'broken') return BUSY;
-        const turns = order && order.map((_, i) => i).sort((x, y) => order[x]! - order[y]!);
+        const ordered = orderOf(first);
+        if (ordered === 'broken') return BUSY;
+        const order = ordered?.order ?? null;
+        const turns = ordered?.turns ?? null;
 
         // "Lost" (or "more") from a seat that holds no such gift is answered from the record in hand, before the chain is asked
         // anything and with nothing written: the chain is asked only about a gift the seat holds.
@@ -1632,8 +1790,12 @@ export function makeGuard(deps: GuardDeps): Guard {
             readonly joins: boolean;
             readonly leave: readonly string[];
         }
+        // A big link's line is the lighter one where the adapter allows it, and hands out more with one write.
+        const lighter = light && isBig(first.pkh.length);
         const queue: Queue<Decided> | undefined =
-            line && first.rule.windowSec === 0 ? { seat, tag, joined: false, joins: d => d.joins, leave: d => d.leave } : undefined;
+            line && first.rule.windowSec === 0
+                ? { seat, tag, joined: false, most: lighter ? LINE_SERVE_BIG : LINE_SERVE, light: lighter, looks: 0, since: now, late: false, joins: d => d.joins, leave: d => d.leave }
+                : undefined;
         try {
             for (let round = 0; round < LOOP_MAX; round++) {
                 let spent = 0;
@@ -1816,7 +1978,8 @@ export function makeGuard(deps: GuardDeps): Guard {
 
     async function handleText(op: string, text: string, net: string): Promise<Answer> {
         // In bytes, as the body came: a character may be several, and the count in characters is the cheaper test.
-        if (typeof text !== 'string' || text.length > BODY_MAX || utf8(text).length > BODY_MAX) return BAD;
+        const most = bodyMaxOf(op);
+        if (typeof text !== 'string' || text.length > most || utf8(text).length > most) return BAD;
         let body: unknown;
         try {
             body = JSON.parse(text);

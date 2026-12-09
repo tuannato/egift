@@ -9,7 +9,7 @@ import { failoverMemory } from '../failover';
 import { CHAIN_TRIES, EMPTY_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, type Answer } from '../guard';
 import { RULE, T0, link, seat, txid, type TestLink } from '../testkit';
 import { unb64 } from '../wire';
-import { FETCHES_MOST, SQL_MOST_LEAST, SWEEP_EVERY, SWEEP_EVERY_LEAST, SWEEP_NEEDS, SWEEP_ONE_IN, TIDY_MOST, TIDY_SQL_NEEDS, chainOver, countedFetch, kept, serve, settingsOf, soonOf, type Kept, type Db, type DbResult, type DbStatement, type HostEnv, type ServeOptions } from './serve';
+import { BIG_MOST_DEFAULT, FETCHES_MOST, SQL_MOST_LEAST, SWEEP_EVERY, SWEEP_EVERY_LEAST, SWEEP_NEEDS, SWEEP_ONE_IN, TIDY_MOST, TIDY_SQL_NEEDS, chainOver, countedFetch, kept, serve, settingsOf, soonOf, type Kept, type Db, type DbResult, type DbStatement, type HostEnv, type ServeOptions } from './serve';
 import { CALLS_MOST, LINKS_MOST, ROWS_MOST, SQL_CALLS_MOST, TIDY_FIRST_SEC } from './sql';
 
 /*
@@ -979,6 +979,33 @@ describe('the settings', () => {
     it('reads off, and nothing else, as no line where many ask at once', () => {
         for (const off of ['off', ' off ', 'OFF']) expect(settingsOf({ ...base, GUARD_LINE: off })!.line, off).toBe(false);
         for (const on of [undefined, '', 'on', 'no', '0', 'offf', 7 as unknown as string]) expect(settingsOf({ ...base, GUARD_LINE: on })!.line, String(on)).toBe(true);
+    });
+
+    it('the lighter line of big links: off by off alone; a newcomer joins at once only when a number says from how many', () => {
+        for (const off of ['off', ' off ', 'OFF']) expect(settingsOf({ ...base, GUARD_LINE_LIGHT: off })!.light, off).toBe(false);
+        for (const on of [undefined, '', 'on', '0', 'offf', 7 as unknown as string]) expect(settingsOf({ ...base, GUARD_LINE_LIGHT: on })!.light, String(on)).toBe(true);
+        expect(settingsOf({ ...base, GUARD_LINE_EARLY: '5' })!.early).toBe(5);
+        expect(settingsOf({ ...base, GUARD_LINE_EARLY: ' 12 ' })!.early).toBe(12);
+        for (const never of [undefined, '', '0', '-5', '1.5', 'many', '007', 7 as unknown as string]) expect(settingsOf({ ...base, GUARD_LINE_EARLY: never })!.early, String(never)).toBe(0);
+    });
+
+    it('no big link unless a number says how many may be live; 0 says none', () => {
+        expect(BIG_MOST_DEFAULT).toBe(0);
+        expect(settingsOf(base)!.bigMost).toBe(0);
+        expect(settingsOf({ ...base, GUARD_BIG_MOST: '1000' })!.bigMost).toBe(1000);
+        expect(settingsOf({ ...base, GUARD_BIG_MOST: ' 3 ' })!.bigMost).toBe(3);
+        for (const none of [undefined, '', '0', ' 0 ', '-5', '1.5', 'many', '007', 7 as unknown as string]) expect(settingsOf({ ...base, GUARD_BIG_MOST: none })!.bigMost, String(none)).toBe(0);
+    });
+
+    it('a new big link is "busy" with no number for them, and made with one; links of a hundred are made either way', async () => {
+        const w = world();
+        expect(await w.say('new', (await link(101)).body)).toEqual(BUSY);
+        expect(numberIn(w.db, 'SELECT count(*) FROM links')).toBe(0);
+        expect(await w.say('new', (await link(100)).body)).toEqual({ ok: true });
+        w.env.GUARD_BIG_MOST = '1';
+        expect(await w.say('new', (await link(101)).body, address(3))).toEqual({ ok: true });
+        expect(await w.say('new', (await link(1000)).body, address(4))).toEqual(BUSY);
+        expect(numberIn(w.db, "SELECT count(*) FROM links WHERE live = 2")).toBe(1);
     });
 
     it('takes the two numbers when they are whole and above nought, and its own otherwise', () => {

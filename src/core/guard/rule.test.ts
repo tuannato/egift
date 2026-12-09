@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIFTS_MAX, LOCK_MAX_TIME, LOCK_MIN_TIME } from '../limits';
 import { T_2027 } from '../testkit';
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, PER_NET_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isRule, parseRule, readRule, roundsOf, ruleJson, type Rule } from './rule';
+import { DRIP_K_MAX, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, PER_NET_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isRule, parseRule, readRule, roundsOf, ruleJson, type Rule } from './rule';
 
 const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false };
 
@@ -9,9 +9,12 @@ describe('the rule of a guarded link', () => {
     it('the numbers the guard shares', () => {
         expect(HOLD_SEC).toBe(900);
         expect([WINDOW_MIN_SEC, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC]).toEqual([10, 30, 600]);
-        expect(PER_NET_MAX).toBe(GIFTS_MAX);
+        expect(PER_NET_MAX).toBe(1000);
+        expect(DRIP_K_MAX).toBe(1000);
         expect(GUARD_GIFTS_MIN).toBe(2);
-        expect(GUARD_GIFTS_MAX).toBe(GIFTS_MAX);
+        // A number of its own: a guarded link holds up to a thousand, every other package up to a hundred.
+        expect(GUARD_GIFTS_MAX).toBe(1000);
+        expect(GIFTS_MAX).toBe(100);
     });
 
     it('every kind of rule is read, and written in one spelling whatever order its fields came in', () => {
@@ -54,12 +57,12 @@ describe('the rule of a guarded link', () => {
     });
 
     it('the cap per network is the giver\'s number, from one to every gift, whatever the rest of the rule', () => {
-        for (const perNet of [1, 2, 3, 29, 30, 100]) {
+        for (const perNet of [1, 2, 3, 29, 30, 100, 101, 1000]) {
             expect(isRule({ ...base, perNet }), String(perNet)).toBe(true);
             expect(isRule({ ...base, perNet, when: { kind: 'at', t: T_2027 } })).toBe(true);
             expect(isRule({ ...base, perNet, when: { kind: 'drip', t: T_2027, k: 2, everySec: 300 }, windowSec: 60 })).toBe(true);
         }
-        for (const perNet of [0, -1, 101, 1.5, '2', null, undefined, Infinity, Number.NaN]) expect(isRule({ ...base, perNet }), String(perNet)).toBe(false);
+        for (const perNet of [0, -1, 1001, 1.5, '2', null, undefined, Infinity, Number.NaN]) expect(isRule({ ...base, perNet }), String(perNet)).toBe(false);
     });
 
     it('a window is 0 or ten seconds to ten minutes, only with a set time, and shorter than a drip\'s round', () => {
@@ -90,7 +93,7 @@ describe('the rule of a guarded link', () => {
             { ...base, when: { kind: 'at' } }, { ...base, when: { kind: 'at', t: T_2027, k: 1 } },
             { ...base, when: { kind: 'at', t: T_2027 + 1 } }, { ...base, when: { kind: 'at', t: T_2027 + 0.5 } }, { ...base, when: { kind: 'at', t: String(T_2027) } },
             { ...base, when: { kind: 'at', t: LOCK_MIN_TIME - 20 } }, { ...base, when: { kind: 'at', t: LOCK_MAX_TIME } }, { ...base, when: { kind: 'at', t: 2_147_483_700 } },
-            { ...base, when: { ...drip, k: 0 } }, { ...base, when: { ...drip, k: GIFTS_MAX + 1 } }, { ...base, when: { ...drip, k: 1.5 } },
+            { ...base, when: { ...drip, k: 0 } }, { ...base, when: { ...drip, k: DRIP_K_MAX + 1 } }, { ...base, when: { ...drip, k: 1.5 } },
             { ...base, when: { ...drip, everySec: 59 } }, { ...base, when: { ...drip, everySec: 86401 } }, { ...base, when: { ...drip, everySec: 60.5 } },
             { ...base, when: { ...drip, t: T_2027 + 30 } }, { ...base, when: { ...drip, more: 1 } },
             { ...base, when: { kind: 'drip', t: T_2027, k: 2 } },

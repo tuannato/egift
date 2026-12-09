@@ -5,7 +5,8 @@
 -- One record per link. `made` is the adapter's clock at the insert and never changes, so a record is never
 -- forgotten sooner than the guard's own rule would. `tidy` is when the timed run should next name this link to
 -- the guard. `num` is the link's number: the count of links ever made, at its insert. `live` is 1 from the insert
--- until the guard ends the link, and 0 for what is left of an ended link, which only keeps the name taken.
+-- until the guard ends the link (2 for a big link, of more than a hundred gifts), and 0 for what is left of an
+-- ended link, which only keeps the name taken.
 CREATE TABLE IF NOT EXISTS links (
     lid     TEXT    PRIMARY KEY,
     version INTEGER NOT NULL,
@@ -62,9 +63,10 @@ CREATE TABLE IF NOT EXISTS nets (
 
 -- Single numbers. 'schema': the version of this file. 'made': links ever made. 'ended': links ever ended, by
 -- the guard or by the removal of a live record. 'gone': records ever removed. Made less ended is the number of
--- live links; made less gone is the number of records kept. 'swept': when the timed sweep last ran.
+-- live links; made less gone is the number of records kept. 'swept': when the timed sweep last ran. 'big': big
+-- links live now (made by the first big link where it is missing).
 CREATE TABLE IF NOT EXISTS meta (
     k TEXT    PRIMARY KEY,
     v INTEGER NOT NULL
 ) WITHOUT ROWID;
-INSERT INTO meta (k, v) VALUES ('schema', 1), ('made', 0), ('ended', 0), ('gone', 0), ('swept', 0) ON CONFLICT (k) DO NOTHING;
+INSERT INTO meta (k, v) VALUES ('schema', 1), ('made', 0), ('ended', 0), ('gone', 0), ('swept', 0), ('big', 0) ON CONFLICT (k) DO NOTHING;

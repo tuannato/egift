@@ -11,7 +11,7 @@
  * Nothing here is stored or logged: K, M, the password and the proofs live in memory, and leave the page only as
  * the body of a request to the guard, which holds no secret (`core/guard/seal.ts`).
  */
-import { decodeFragment, encodeLink, newSecret } from '../core';
+import { GIFTS_MAX, decodeFragment, encodeLink, newSecret } from '../core';
 import type { PackageKey } from '../core';
 import { guardedAgrees, makeGuarded, type Guarded } from '../core/guard/gifts';
 import { TXIDS_MAX, freeFrom, readRule, type Rule } from '../core/guard/rule';
@@ -57,7 +57,7 @@ export const guardDrop = (send: GuardSend, o: { readonly lid: string; readonly g
  * written, read back, did not open every sealed key to its own gift; nothing was sent. The rest are the guard's
  * (`guardClient.ts`).
  */
-export type MakeFail = GuardFail | { readonly ok: false; readonly why: 'seal' | 'agree' };
+export type MakeFail = GuardFail | { readonly ok: false; readonly why: 'seal' | 'agree' | 'count' };
 
 /** A guarded link sealed, written and checked, not yet with the guard. `send` may be called again: it sends the same body. */
 export interface GuardAttempt {
@@ -125,11 +125,13 @@ export async function prepareGuarded(o: {
     readonly choice: GuardPick;
     readonly link: { readonly wrapper: string; readonly recipe?: string | undefined; readonly wish?: string | undefined };
     readonly origin: string;
-}): Promise<GuardAttempt | { readonly ok: false; readonly why: 'seal' | 'agree' }> {
+}): Promise<GuardAttempt | { readonly ok: false; readonly why: 'seal' | 'agree' | 'count' }> {
     let sealed: Guarded;
     let posted: string;
     let body: string;
     try {
+        // A link of more than a hundred gifts is made by its own steps, not this one.
+        if (o.keys.length > GIFTS_MAX) return { ok: false, why: 'count' };
         if (!canSeal()) return { ok: false, why: 'seal' };
         const k = newSecret();
         sealed = await makeGuarded(k, o.m, o.password, o.keys, o.choice);

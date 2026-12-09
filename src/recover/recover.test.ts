@@ -200,6 +200,9 @@ describe('the recovery tool, against the fixed vectors', () => {
         expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BQEA')).toEqual({ kind: 'newer' });
         expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BQEB')).toEqual({ kind: 'newer' });
         expect((await findGifts('https://egift.cash/snowbox/#1.32.AAECAwQFBgcICQoLDA0ODw.snowbox')).kind).toBe('gifts');
+        // The root of a big link (tag 0x06, here 101 and 1000 gifts): read by a reader of its own, not by this tool yet.
+        expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BgIAZQ')).toEqual({ kind: 'newer' });
+        expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BgID6A')).toEqual({ kind: 'newer' });
     });
 
     it('coins typed by hand: one to a line, XEC or token; anything else is refused whole', () => {

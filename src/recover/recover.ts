@@ -49,6 +49,9 @@ export async function findGifts(pasted: string, answer?: string): Promise<Readin
     // there is nothing for this tool to find under it (it never talks to the guard). Said as a link this tool cannot
     // read, never searched: the giver's rescue line is what opens those gifts here.
     if (link.guarded !== undefined) return { kind: 'newer' };
+    // The root of a big link is read by a reader of its own, which this tool does not have yet: said as a link it
+    // cannot read, never searched as one of nine gifts.
+    if (link.rootCount !== undefined) return { kind: 'newer' };
     let root = link.secret;
     if (link.riddle !== undefined) {
         if (answer === undefined || answer.trim() === '') return { kind: 'answer', link };

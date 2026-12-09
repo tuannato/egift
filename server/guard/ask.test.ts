@@ -260,7 +260,7 @@ describe('ask: proofs', () => {
             ['lost as text', { ...good, lost: '0' }],
             ['lost below nought', { ...good, lost: -1 }],
             ['lost and a half', { ...good, lost: 0.5 }],
-            ['lost beyond any link', { ...good, lost: 100 }],
+            ['lost beyond any link', { ...good, lost: 1000 }],
             ['lost that is null', { ...good, lost: null }],
             ['lost that is not a number', { ...good, lost: Number.NaN }],
         ];

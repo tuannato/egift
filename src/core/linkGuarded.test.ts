@@ -120,10 +120,11 @@ describe('a guarded link (tag 0x05)', () => {
     });
 
     it('whatever the last field holds, this page and the page before read it the same unless it holds tag 0x05', () => {
-        // Every string of up to three records over the tags 0 to 6, with values that are right, wrong and odd.
+        // Every string of up to three records over the tags 0 to 5 and two this page does not know, with values that are
+        // right, wrong and odd. (Tag 0x06, the count of a big link's root, came after: `linkBig.test.ts` reads it.)
         const records: number[][] = [];
         const t = [Math.floor(T_2027 / 0x1000000) % 256, Math.floor(T_2027 / 0x10000) % 256, Math.floor(T_2027 / 0x100) % 256, T_2027 % 256];
-        records.push([0, 0], [1, 4, ...t], [1, 4, 0, 0, 0, 1], [1, 3, 1, 2, 3], [2, 0], [2, 1, 0], [3, 0], [3, 1, 1], [4, 1, 9], [4, 1, 10], [4, 1, 100], [4, 1, 101], [4, 2, 0, 10], [6, 0], [6, 1, 0], [7, 2, 1, 2]);
+        records.push([0, 0], [1, 4, ...t], [1, 4, 0, 0, 0, 1], [1, 3, 1, 2, 3], [2, 0], [2, 1, 0], [3, 0], [3, 1, 1], [4, 1, 9], [4, 1, 10], [4, 1, 100], [4, 1, 101], [4, 2, 0, 10], [8, 0], [8, 1, 0], [7, 2, 1, 2]);
         const heads = [`#1.${64}.${b64(secret)}.signal.`, `#1.${32 + 64}.${b64(secret)}.signal.`, `#1.${8 + 64}.${b64(secret)}.signal.${text('r')}.`, `#1.${8 + 32 + 64}.${b64(secret)}.signal.${text('r')}.`, `#1.${8 + 16 + 64}.${b64(secret)}.signal.${text('r')}.${b64(spot)}.`];
         let n = 0;
         const walk = (bytes: number[], depth: number): void => {
@@ -152,7 +153,7 @@ describe('a guarded link (tag 0x05)', () => {
             expect(readFragment(head + b64(Uint8Array.from(bytes))), `${bytes}`).toEqual({ kind: 'none' });
         }
         // After it, a tag this page does not know: "newer", as after any other record.
-        expect(readFragment(head + b64(Uint8Array.from([5, 1, 0, 6, 0])))).toEqual({ kind: 'newer' });
+        expect(readFragment(head + b64(Uint8Array.from([5, 1, 0, 7, 0])))).toEqual({ kind: 'newer' });
     });
 
     it('read: only in a link shared by several, and "newer" beside a riddle, spots, a lock time, the amount shown first or a count', () => {

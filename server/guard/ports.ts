@@ -41,7 +41,8 @@
  *     the content type must be `application/json`; the method must be POST; and no CORS header is ever sent, on
  *     any answer: the guard is asked by its own page and by nothing else.
  * 10. Every answer carries `cache-control: no-store` and `x-content-type-options: nosniff`.
- * 11. The body is cut off at BODY_MAX bytes while it is being read, not measured after it was read whole.
+ * 11. The body is cut off at the most bytes of its operation (`bodyMaxOf`: BODY_NEW_MAX for `new`, BODY_MAX for
+ *     every other) while it is being read, not measured after it was read whole.
  * 12. The network (`net`). It is the address the platform itself says the request came from (its own
  *     client-address header), never a header a caller can write. An IPv4 address whole;
  *     an IPv6 address cut to its first 64 bits (one household is given that many); an IPv4 address written as
@@ -83,10 +84,14 @@ export interface Stored {
  * writes is all that stays of the link (its name, kept taken until the link would have ended). It is compared and
  * written exactly as a `put` is. A store that counts its live links stops counting this one in the same step;
  * the guard says so here, in words, so that no store has to read it out of a record's text.
+ *
+ * `big`, with `null` only: the new record is a big link's (more than a hundred gifts). A store keeps a cap on how
+ * many of those are live, beside its cap on all live links, and refuses a new one past it as it refuses a link past
+ * that one; the guard says so in words here too.
  */
 export interface Store {
     get(lid: string): Promise<Stored | null>;
-    put(lid: string, data: string, expectVersion: number | null): Promise<boolean>;
+    put(lid: string, data: string, expectVersion: number | null, big?: boolean): Promise<boolean>;
     end(lid: string, data: string, expectVersion: number): Promise<boolean>;
     delete(lid: string, expectVersion: number): Promise<boolean>;
 }
@@ -147,11 +152,15 @@ export interface RecordAndLine {
  * then it joins anew. A seat joins only under a link that has a record. `put` writes the record as `Store.put` does over one that is
  * there, and in the same step takes the seats `leave` out of the line: both, or neither. A seat that stands in no line
  * may be named.
+ *
+ * `peek` is the one-row answer of the lighter line: the record's version, and whether the seat stands in the line
+ * since `since` or later (`here`); null when there is no record. It reads neither the record's text nor the line.
  */
 export interface Line {
     get(lid: string, since: number, most: number): Promise<RecordAndLine>;
     join(lid: string, seat: string, net: string, at: number, since: number, most: number): Promise<RecordAndLine>;
     put(lid: string, data: string, expectVersion: number, leave: readonly string[]): Promise<boolean>;
+    peek(lid: string, seat: string, since: number): Promise<{ readonly version: number; readonly here: boolean } | null>;
 }
 
 /** What a place holds: its satoshis in all, and whether any coin there carries a token. */
@@ -218,6 +227,16 @@ export interface GuardDeps {
     readonly entries: Entries;
     /** The line of a link, where many ask at once. Left out: there is none, and every request is on its own. */
     readonly line?: Line;
+    /**
+     * True: a big link's line is the lighter one (`Line.peek`, LINE_SERVE_BIG). Left out: every link's line is the one
+     * every link has. Links of a hundred gifts or fewer have that one either way.
+     */
+    readonly light?: boolean;
+    /**
+     * With the lighter line: from how many standing in it a request that would join after a lost write joins at once
+     * instead of trying the write. Left out, or 0: it always tries the write first.
+     */
+    readonly early?: number;
     readonly chain: Chain;
     readonly clock: Clock;
     readonly random: Random;
@@ -245,6 +264,9 @@ const turn = (): Promise<void> => new Promise(done => setTimeout(done, 0));
 export class MemoryStore implements Store {
     readonly rows = new Map<string, Stored>();
     readonly ended = new Set<string>();
+    /** The big links among the records, and how many of them may be live (`bigMost`; no cap when left at Infinity). */
+    readonly big = new Set<string>();
+    bigMost = Number.POSITIVE_INFINITY;
     beforePut: ((lid: string, data: string) => boolean | void | Promise<boolean | void>) | null = null;
     lag = false;
     gets = 0;
@@ -256,14 +278,23 @@ export class MemoryStore implements Store {
         return this.rows.get(lid) ?? null;
     }
 
-    async put(lid: string, data: string, expectVersion: number | null): Promise<boolean> {
+    async put(lid: string, data: string, expectVersion: number | null, big?: boolean): Promise<boolean> {
         if (this.beforePut && (await this.beforePut(lid, data)) === true) return false;
         if (this.lag) await turn();
         const cur = this.rows.get(lid);
         if ((cur?.version ?? null) !== expectVersion) return false;
+        if (expectVersion === null && big === true) {
+            if (this.liveBig() >= this.bigMost) throw new Error('The store keeps as many big links as it may');
+            this.big.add(lid);
+        }
         this.rows.set(lid, { version: (cur?.version ?? 0) + 1, data });
         this.puts++;
         return true;
+    }
+
+    /** How many big links are live: kept, and not ended. */
+    liveBig(): number {
+        return [...this.big].filter(lid => !this.ended.has(lid)).length;
     }
 
     /** A `put` in every way; when it wrote, the link is no longer among the live ones. */
@@ -278,6 +309,7 @@ export class MemoryStore implements Store {
         if (this.rows.get(lid)?.version !== expectVersion) return false;
         this.rows.delete(lid);
         this.ended.delete(lid);
+        this.big.delete(lid);
         return true;
     }
 
@@ -380,6 +412,7 @@ export class MemoryEntries implements Entries {
 export class MemoryLine implements Line {
     private readonly rows = new Map<string, Map<string, { net: string; at: number }>>();
     joins = 0;
+    peeks = 0;
 
     constructor(private readonly store: MemoryStore) {}
 
@@ -403,6 +436,14 @@ export class MemoryLine implements Line {
         if (!(await this.store.put(lid, data, expectVersion))) return false;
         for (const seat of leave) this.rows.get(lid)?.delete(seat);
         return true;
+    }
+
+    async peek(lid: string, seat: string, since: number): Promise<{ readonly version: number; readonly here: boolean } | null> {
+        this.peeks++;
+        const record = await this.store.get(lid);
+        if (!record) return null;
+        const at = this.rows.get(lid)?.get(seat)?.at;
+        return { version: record.version, here: at !== undefined && at >= since };
     }
 
     /** Everybody who stands in a line since a moment or later, in its order. For a test too. */

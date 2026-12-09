@@ -1,6 +1,6 @@
 import type { FundLinks, Place } from './types';
-import { CAP_SATS, DUST_SATS, FLOOR_SATS, PAY_MAX, TOKEN_REQUEST_MAX } from './limits';
-import { BATCH_MAX, STAMP_ALL_MAX_OUTPUTS, batchOpReturnRaw, isValidOffer, stampAllOpReturnRaw, stampOpReturnRaw } from './stamp';
+import { BIG_GIFTS_MAX, CAP_SATS, DUST_SATS, FLOOR_SATS, PAY_MAX, TOKEN_REQUEST_MAX } from './limits';
+import { BATCH_MAX, STAMP_ALL_MAX_OUTPUTS, STAMP_BIG_MAX_OUTPUTS, batchOpReturnRaw, isValidOffer, stampAllOpReturnRaw, stampBigOpReturnRaw, stampOpReturnRaw } from './stamp';
 import type { WrapperOffer } from './stamp';
 import { parseEcashAddress } from './tx';
 import { isSoundPlace } from './lock';
@@ -70,6 +70,28 @@ export function stampedFundLinks(p: { place: Place; sats: bigint; wrapper: strin
     return roads(bip21);
 }
 
+/** The gifts of one request as they are paid: each a sound place, at least the floor, no address twice, all within the cap. */
+function payableGifts(list: readonly { readonly place: Place; readonly sats: bigint }[]): { address: string; hash: Uint8Array; sats: bigint }[] {
+    const gifts = list.map(g => {
+        const parsed = payable(g.place);
+        if (typeof g.sats !== 'bigint' || g.sats < FLOOR_SATS) throw new Error('The amount is under the floor');
+        if (g.sats > CAP_SATS) throw new Error('The amount is over the cap');
+        return { address: parsed.address, hash: parsed.hash, sats: g.sats };
+    });
+    if (new Set(gifts.map(g => g.address)).size !== gifts.length) throw new Error('A package is listed twice');
+    // Gifts at the cap would be more than there is: the whole batch is held to the cap of one gift.
+    if (gifts.reduce((sum, g) => sum + g.sats, 0n) > CAP_SATS) throw new Error('The batch is over the cap');
+    return gifts;
+}
+
+/** The maker's address of a paid wrapper, which must be none of the gifts. */
+function makerOf(offer: WrapperOffer, gifts: readonly { readonly address: string }[]): { address: string } {
+    const maker = parseEcashAddress(offer.payTo);
+    if (maker === null || !isValidOffer(offer)) throw new Error('Not a valid offer');
+    if (gifts.some(g => g.address === maker.address)) throw new Error('The price cannot be paid to a package');
+    return maker;
+}
+
 /**
  * The roads for funding several packages with ONE transaction, and (with `paid`) stamping all of them with one
  * payment of the wrapper's price:
@@ -84,28 +106,44 @@ export function stampedFundLinks(p: { place: Place; sats: bigint; wrapper: strin
  */
 export function batchFundLinks(p: { gifts: readonly { readonly place: Place; readonly sats: bigint }[]; paid?: { readonly wrapper: string; readonly offer: WrapperOffer } }): FundLinks {
     if (!Array.isArray(p.gifts) || p.gifts.length < 2 || p.gifts.length > PAY_MAX) throw new Error('A batch is two to PAY_MAX gifts');
-    const gifts = p.gifts.map(g => {
-        const parsed = payable(g.place);
-        if (typeof g.sats !== 'bigint' || g.sats < FLOOR_SATS) throw new Error('The amount is under the floor');
-        if (g.sats > CAP_SATS) throw new Error('The amount is over the cap');
-        return { address: parsed.address, hash: parsed.hash, sats: g.sats };
-    });
-    if (new Set(gifts.map(g => g.address)).size !== gifts.length) throw new Error('A package is listed twice');
-    // Gifts at the cap would be more than there is: the whole batch is held to the cap of one gift.
-    if (gifts.reduce((sum, g) => sum + g.sats, 0n) > CAP_SATS) throw new Error('The batch is over the cap');
+    const gifts = payableGifts(p.gifts);
     const pair = (address: string, sats: bigint): string => `&addr=${address}&amount=${bip21Amount(sats)}`;
     let tail = '';
     let marker = '';
     if (p.paid !== undefined) {
-        const maker = parseEcashAddress(p.paid.offer.payTo);
-        if (maker === null || !isValidOffer(p.paid.offer)) throw new Error('Not a valid offer');
-        if (gifts.some(g => g.address === maker.address)) throw new Error('The price cannot be paid to a package');
+        const maker = makerOf(p.paid.offer, gifts);
         if (gifts.length + 3 > STAMP_ALL_MAX_OUTPUTS) throw new Error('Too many gifts for one stamp');
         marker = `&op_return_raw=${gifts.length <= BATCH_MAX ? batchOpReturnRaw(p.paid.wrapper, gifts.map(g => g.hash)) : stampAllOpReturnRaw(p.paid.wrapper)}`;
         tail = pair(maker.address, p.paid.offer.sats);
     }
     const [first, ...rest] = gifts;
     return roads(`${first!.address}?amount=${bip21Amount(first!.sats)}${marker}${rest.map(g => pair(g.address, g.sats)).join('')}${tail}`);
+}
+
+/**
+ * The roads for funding the gifts of a big link (more than `PAY_MAX`, at most `BIG_GIFTS_MAX`) with ONE request, and
+ * (with `paid`) stamping all of them with one payment of the wrapper's price, the 0x13 stamp:
+ * `ecash:<gift 1>?amount=<gift 1>[&op_return_raw=<0x13 marker>&addr=<maker>&amount=<price>]&addr=<gift 2>&amount=<gift 2>…`.
+ * The price comes right after the first gift, before the others: a wallet that splits so long a payment into several
+ * transactions by itself keeps the marker, the first gift and the price in its first one, so the price is paid once
+ * and stamps the gifts of that transaction. Gifts a wallet puts in a later transaction carry no stamp and open in the
+ * default wrapper. A big link has no other request: no top-up and no payments split by hand.
+ *
+ * Each gift at least the floor, no address twice, the whole within the cap; with `paid`, the marker, the gifts, the
+ * price and the change within `STAMP_BIG_MAX_OUTPUTS`. Without `paid`, no marker and no price.
+ */
+export function bigFundLinks(p: { gifts: readonly { readonly place: Place; readonly sats: bigint }[]; paid?: { readonly wrapper: string; readonly offer: WrapperOffer } }): FundLinks {
+    if (!Array.isArray(p.gifts) || p.gifts.length <= PAY_MAX || p.gifts.length > BIG_GIFTS_MAX) throw new Error('A big link is more than PAY_MAX gifts, and at most BIG_GIFTS_MAX');
+    const gifts = payableGifts(p.gifts);
+    const pair = (address: string, sats: bigint): string => `&addr=${address}&amount=${bip21Amount(sats)}`;
+    let paid = '';
+    if (p.paid !== undefined) {
+        const maker = makerOf(p.paid.offer, gifts);
+        if (gifts.length + 3 > STAMP_BIG_MAX_OUTPUTS) throw new Error('Too many gifts for one stamp');
+        paid = `&op_return_raw=${stampBigOpReturnRaw(p.paid.wrapper)}${pair(maker.address, p.paid.offer.sats)}`;
+    }
+    const [first, ...rest] = gifts;
+    return roads(`${first!.address}?amount=${bip21Amount(first!.sats)}${paid}${rest.map(g => pair(g.address, g.sats)).join('')}`);
 }
 
 /**

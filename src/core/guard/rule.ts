@@ -1,4 +1,4 @@
-import { GIFTS_MAX, isLockTime } from '../limits';
+import { BIG_GIFTS_MAX, GIFTS_MAX, isLockTime } from '../limits';
 
 /*
  * The rule of a guarded link: how the giver chose the gifts to be handed out. It is kept at the guard and never in
@@ -50,8 +50,15 @@ export const WINDOW_MIN_SEC = 10;
 export const WINDOW_MAX_SEC = 600;
 /** A guarded link is a link shared by several: at least two gifts. */
 export const GUARD_GIFTS_MIN = 2;
-/** And at most what one press makes. */
-export const GUARD_GIFTS_MAX = GIFTS_MAX;
+/**
+ * And at most this many, a number of its own: a guarded link may hold more gifts than any other package
+ * (`GIFTS_MAX`). One of more than `GIFTS_MAX` is a big link, and its rule has neither a board nor a window
+ * (`fitsCount`).
+ */
+export const GUARD_GIFTS_MAX = BIG_GIFTS_MAX;
+
+/** Is a guarded link of this many gifts a big one? */
+export const isBig = (count: number): boolean => count > GIFTS_MAX;
 
 /**
  * Every link is forgotten by the guard this long after it was made; what is left then opens with the giver's rescue
@@ -62,11 +69,11 @@ export const KEEP_SEC = 400 * 86400;
 export const TXIDS_MAX = 12;
 
 /** The limits of a drip. A round may hand out every gift of the largest link: it is the giver's own number that says how many. */
-export const DRIP_K_MAX = GIFTS_MAX;
+export const DRIP_K_MAX = GUARD_GIFTS_MAX;
 export const DRIP_EVERY_MIN_SEC = 60;
 export const DRIP_EVERY_MAX_SEC = 86400;
 /** The most one network may be set to be handed: every gift of the largest link. */
-export const PER_NET_MAX = GIFTS_MAX;
+export const PER_NET_MAX = GUARD_GIFTS_MAX;
 
 export type RuleWhen =
     | { readonly kind: 'now' }
@@ -182,6 +189,15 @@ export function readRule(x: unknown): Rule | null {
     } catch {
         return null;
     }
+}
+
+/**
+ * Does a rule go with a link of this many gifts? A big link (`isBig`) shows no board and opens no window: both would
+ * be a list or a draw over every gift, which a link of that size does not carry. Every rule goes with a link of
+ * `GIFTS_MAX` gifts or fewer.
+ */
+export function fitsCount(rule: Rule, count: number): boolean {
+    return !isBig(count) || (rule.board === undefined && rule.windowSec === 0);
 }
 
 /** Is this value exactly a rule? */

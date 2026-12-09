@@ -989,30 +989,42 @@ describe('answers the adapters do not take', () => {
         const clock = { now: () => 5 };
         await expect(sqlStore(answering([[{ version: 9 }], [], [{ here: 1 }]]), { clock }).put('a', 'one', null)).rejects.toThrow();
         await expect(sqlStore(answering([[], [{ v: 1 }], [{ here: 1 }]]), { clock }).put('a', 'one', null)).rejects.toThrow();
-        // A delete: what the record was, the two counts, three removals, the record.
+        // A delete: what the record was, the two counts, the count of big links, three removals, the record.
         const live = [{ live: 1 }];
+        const big = [{ live: 2 }];
         const over = [{ live: 0 }];
         const one = [{ v: 1 }];
         const gone = [{ lid: 'a' }];
-        expect(await sqlStore(answering([live, one, one, [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
-        expect(await sqlStore(answering([over, [], one, [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
-        expect(await sqlStore(answering([[], [], [], [], [], [], []]), { clock }).delete('a', 1)).toBe(false);
-        await expect(sqlStore(answering([live, [], one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([over, one, one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([live, one, [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([live, one, one, [], [], [], []]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([[], [], [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([[{ live: '1' }], one, one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        // An end: what the record was, the count, the write.
+        expect(await sqlStore(answering([live, one, [], one, [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
+        expect(await sqlStore(answering([big, one, one, one, [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
+        expect(await sqlStore(answering([over, [], [], one, [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
+        expect(await sqlStore(answering([[], [], [], [], [], [], [], []]), { clock }).delete('a', 1)).toBe(false);
+        await expect(sqlStore(answering([live, [], [], one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([over, one, [], one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([live, one, [], [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([live, one, [], one, [], [], [], []]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([[], [], [], [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([[{ live: '1' }], one, [], one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        // The count of big links moves for a big link, and for no other.
+        await expect(sqlStore(answering([big, one, [], one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([live, one, one, one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        // An end: what the record was, the count, the count of big links, the write.
         const wrote = [{ version: 2 }];
-        expect(await sqlStore(answering([live, one, wrote]), { clock }).end('a', 'over', 1)).toBe(true);
-        expect(await sqlStore(answering([over, [], wrote]), { clock }).end('a', 'over', 1)).toBe(true);
-        expect(await sqlStore(answering([[], [], []]), { clock }).end('a', 'over', 1)).toBe(false);
-        await expect(sqlStore(answering([live, [], wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([over, one, wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
+        expect(await sqlStore(answering([live, one, [], wrote]), { clock }).end('a', 'over', 1)).toBe(true);
+        expect(await sqlStore(answering([big, one, one, wrote]), { clock }).end('a', 'over', 1)).toBe(true);
+        expect(await sqlStore(answering([over, [], [], wrote]), { clock }).end('a', 'over', 1)).toBe(true);
+        expect(await sqlStore(answering([[], [], [], []]), { clock }).end('a', 'over', 1)).toBe(false);
+        await expect(sqlStore(answering([live, [], [], wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([over, one, [], wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([live, one, [], []]), { clock }).end('a', 'over', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([[], [], [], wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
         await expect(sqlStore(answering([live, one, []]), { clock }).end('a', 'over', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([[], [], wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([live, one]), { clock }).end('a', 'over', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([big, one, [], wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([live, one, one, wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
+        // A new big link: the write, the count of big links, the count of links, whether the name is there.
+        expect(await sqlStore(answering([[{ version: 9 }], one, one, []]), { clock }).put('a', 'one', null, true)).toBe(true);
+        await expect(sqlStore(answering([[{ version: 9 }], [], one, []]), { clock }).put('a', 'one', null, true)).rejects.toThrow();
+        await expect(sqlStore(answering([[], one, [], [{ here: 0 }]]), { clock }).put('a', 'one', null, true)).rejects.toThrow();
     });
 
     it('throws when a count could not be written, and on a value that is not a whole number or not text', async () => {
@@ -1393,7 +1405,8 @@ describe('the tables', () => {
         expect(count(db, "SELECT v FROM meta WHERE k = 'ended'")).toBe(1);
         expect(count(db, "SELECT v FROM meta WHERE k = 'gone'")).toBe(1);
         expect(count(db, "SELECT v FROM meta WHERE k = 'swept'")).toBe(777);
-        expect(count(db, 'SELECT count(*) FROM meta')).toBe(5);
+        expect(count(db, "SELECT v FROM meta WHERE k = 'big'")).toBe(0);
+        expect(count(db, 'SELECT count(*) FROM meta')).toBe(6);
         expect(await liveLinks(sql)).toBe(1);
     });
 

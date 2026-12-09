@@ -190,7 +190,8 @@ by which the operator can stop it.
 
 What it is:
 
-- One posted link for 2 to 100 gifts, handed out one at a time by a small
+- One posted link for 2 to 100 gifts (the guard takes up to 1000; a link of
+  more than 100 has no draw and no board), handed out one at a time by a small
   server on the page's own domain, the guard. The gifts are the ordinary gifts
   of one shared link (never with a riddle or a lock time): their keys come
   from a 16-byte root secret, and they are funded like any gifts made
@@ -296,7 +297,7 @@ not in the link. Anyone with the posted link can read it there, except the
 password itself.
 
 - When: from the moment the gifts are paid; from a set time; or in rounds
-  from a set time, 1 to 100 gifts every round, a round every minute to every
+  from a set time, 1 to 1000 gifts every round, a round every minute to every
   24 hours. Rounds are what stops all gifts going at once, and they leave
   some for people who come late. A set time is not a lock on the chain: only
   the guard waits, and the giver can take the gifts back with the rescue line

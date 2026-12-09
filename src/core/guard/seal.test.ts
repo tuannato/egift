@@ -268,12 +268,12 @@ describe('what is refused before anything is sealed', () => {
         expect(() => pwProofOf(K)).toThrow('32 bytes');
         expect(() => sealKeyOf(K)).toThrow('32 bytes');
         await expect(sealGifts(K, undefined, K, keys)).rejects.toThrow('must not be the root');
-        // Two gifts at least, a hundred at most: what the guard takes.
-        await expect(sealGifts(K, undefined, M, [])).rejects.toThrow('2 to 100 gifts');
-        await expect(sealGifts(K, undefined, M, keys.slice(0, 1))).rejects.toThrow('2 to 100 gifts');
+        // Two gifts at least, a thousand at most: what the guard takes.
+        await expect(sealGifts(K, undefined, M, [])).rejects.toThrow('2 to 1000 gifts');
+        await expect(sealGifts(K, undefined, M, keys.slice(0, 1))).rejects.toThrow('2 to 1000 gifts');
         await expect(sealGifts(K, undefined, M, keys.slice(0, 2))).resolves.toBeTruthy();
-        const many = Array.from({ length: 101 }, (_, i) => deriveKey(M, i));
-        await expect(sealGifts(K, undefined, M, many)).rejects.toThrow('2 to 100 gifts');
+        const many = Array.from({ length: 1001 }, (_, i) => deriveKey(M, i));
+        await expect(sealGifts(K, undefined, M, many)).rejects.toThrow('2 to 1000 gifts');
         expect((await sealGifts(K, undefined, M, many.slice(0, 100))).gifts.length).toBe(100);
         // Every key is the root secret's own, in its order: another root, a key out of place, halves that disagree.
         const not = 'not the root secret';
@@ -366,9 +366,18 @@ describe('one password, said three times: the seal, the rule, the posted link', 
         await expect(makeGuarded(K, M, undefined, keys, { ...choice, holdSec: 900 as 60 })).rejects.toThrow('Invalid rule');
     });
 
+    it('a link of more than a hundred gifts is made with neither a board nor a window', async () => {
+        const many = Array.from({ length: 101 }, (_, i) => deriveKey(M, i));
+        const at = { ...choice, when: { kind: 'at', t: 1_900_000_020 } } as const;
+        await expect(makeGuarded(K, M, undefined, many, { ...at, board: 'all' })).rejects.toThrow('no board');
+        await expect(makeGuarded(K, M, undefined, many, { ...at, windowSec: 30 })).rejects.toThrow('no board');
+        expect((await makeGuarded(K, M, undefined, many, at)).body.gifts).toHaveLength(101);
+        expect((await makeGuarded(K, M, undefined, many.slice(0, 100), { ...at, board: 'all', windowSec: 30 })).body.gifts).toHaveLength(100);
+    });
+
     it('refuses, before anything is sealed, a choice that is no rule and everything sealGifts refuses', async () => {
         await expect(makeGuarded(K, M, undefined, keys, { ...choice, perNet: 0 })).rejects.toThrow('Invalid rule');
-        await expect(makeGuarded(K, M, undefined, keys, { ...choice, perNet: 101 })).rejects.toThrow('Invalid rule');
+        await expect(makeGuarded(K, M, undefined, keys, { ...choice, perNet: 1001 })).rejects.toThrow('Invalid rule');
         // A window needs a set time: a moment everybody knows beforehand.
         await expect(makeGuarded(K, M, undefined, keys, { ...choice, windowSec: 30 })).rejects.toThrow('Invalid rule');
         await expect(makeGuarded(K, M, undefined, keys, { ...choice, when: { kind: 'at', t: 5 } })).rejects.toThrow('Invalid rule');
@@ -379,7 +388,7 @@ describe('one password, said three times: the seal, the rule, the posted link', 
         expect(Object.keys(g.rule)).toEqual(['v', 'when', 'windowSec', 'perNet', 'password']);
         await expect(makeGuarded(K, M, 'abcde', keys, choice)).rejects.toThrow('at least 6');
         await expect(makeGuarded(K, SEAT_ROOT, undefined, keys, choice)).rejects.toThrow('not the root secret');
-        await expect(makeGuarded(K, M, undefined, keys.slice(0, 1), choice)).rejects.toThrow('2 to 100 gifts');
+        await expect(makeGuarded(K, M, undefined, keys.slice(0, 1), choice)).rejects.toThrow('2 to 1000 gifts');
     });
 
     it('guardedAgrees is false as soon as one of the three says another thing', async () => {

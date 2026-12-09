@@ -50,6 +50,11 @@ export const SQL_CALLS_MOST = 40;
 export const LINKS_MOST = 10000;
 /** The most records kept in all, live links and what is left of ended ones together, when no other number is set. */
 export const ROWS_MOST = 200000;
+/**
+ * The most big links (more than a hundred gifts) that are live at one time when no other number is set: each record
+ * is up to about 220 kB, so a thousand of them stay well within what the database holds.
+ */
+export const BIG_LINKS_MOST = 1000;
 /** How long after its insert the timed run first names a link to the guard. */
 export const TIDY_FIRST_SEC = 7 * 86400;
 /** How long the entries of a window and the mark that it is closed are kept after the window's moment, at the least. */
@@ -159,6 +164,8 @@ export interface SqlStoreOptions {
     readonly mostLinks?: number;
     /** The most records kept in all (ROWS_MOST when left out). */
     readonly mostRows?: number;
+    /** The most big links that are live at one time (BIG_LINKS_MOST when left out). */
+    readonly mostBig?: number;
 }
 
 const LINK_GET = 'SELECT version, data FROM links WHERE lid = ?1';
@@ -169,15 +176,27 @@ const LINK_GET = 'SELECT version, data FROM links WHERE lid = ?1';
 const MADE = "(SELECT v FROM meta WHERE k = 'made')";
 const ENDED = "(SELECT v FROM meta WHERE k = 'ended')";
 const GONE = "(SELECT v FROM meta WHERE k = 'gone')";
+// The fourth count: big links live now. A record is live as 1, or as 2 for a big link; 0 once ended. The count is
+// kept up and down by the batches that make, end and remove such a record; its row is made with the first big link,
+// so a database without it needs nothing pasted.
+const BIG = "coalesce((SELECT v FROM meta WHERE k = 'big'), 0)";
 
 // A new record, written only while fewer links are live than their most (?6), fewer records are kept than
-// their most (?7), and no record has the name. It takes the next number of the count of links made.
+// their most (?7), for a big link (?8 is 2) fewer big links are live than their most (?9), and no record has the
+// name. It takes the next number of the count of links made.
 const LINK_NEW = `INSERT INTO links (lid, version, data, made, tidy, num, live)
-SELECT ?1, ?2, ?3, ?4, ?5, ${MADE} + 1, 1
+SELECT ?1, ?2, ?3, ?4, ?5, ${MADE} + 1, ?8
  WHERE ${MADE} - ${ENDED} < ?6
    AND ${MADE} - ${GONE} < ?7
+   AND (?8 = 1 OR ${BIG} < ?9)
     ON CONFLICT (lid) DO NOTHING
 RETURNING version`;
+// The count of big links goes up exactly when the statement before it wrote a big link: the new record is the only
+// one whose number is above the count of links made, which goes up after this.
+const LINK_NEW_BIG = `INSERT INTO meta (k, v)
+SELECT 'big', 1 WHERE EXISTS (SELECT 1 FROM links WHERE lid = ?1 AND live = 2 AND num = ${MADE} + 1)
+    ON CONFLICT (k) DO UPDATE SET v = v + 1
+RETURNING v`;
 // The count of links made goes up exactly when the statement before it wrote: the new record is the only one
 // whose number is above the count.
 const LINK_NEW_COUNT = `UPDATE meta SET v = v + 1
@@ -191,8 +210,10 @@ const LINK_PUT = 'UPDATE links SET version = version + 1, data = ?2 WHERE lid = 
 // the question the write acts on (is the record there, at this version), and neither changes its answer. The
 // count goes up only for a record that was live, so a link is counted as ended once, whatever comes after.
 const LINK_WAS = 'SELECT live FROM links WHERE lid = ?1 AND version = ?2';
-const LINK_LIVE = 'EXISTS (SELECT 1 FROM links WHERE lid = ?1 AND version = ?2 AND live = 1)';
+const LINK_LIVE = 'EXISTS (SELECT 1 FROM links WHERE lid = ?1 AND version = ?2 AND live > 0)';
 const LINK_END_COUNT = `UPDATE meta SET v = v + 1 WHERE k = 'ended' AND ${LINK_LIVE} RETURNING v`;
+// A big link that was live leaves the count of big links, in the same batch.
+const LINK_END_BIG = "UPDATE meta SET v = v - 1 WHERE k = 'big' AND EXISTS (SELECT 1 FROM links WHERE lid = ?1 AND version = ?2 AND live = 2) RETURNING v";
 const LINK_END = 'UPDATE links SET version = version + 1, data = ?3, live = 0 WHERE lid = ?1 AND version = ?2 RETURNING version';
 
 // A delete, in the order: what the record is before it, the two counts, what hangs on the link, the record
@@ -207,7 +228,12 @@ const LINK_GONE = 'DELETE FROM links WHERE lid = ?1 AND version = ?2 RETURNING l
 
 /** Whether the record a batch was about was live before it: read from the batch's first statement. */
 function wasLive(rows: SqlRows): boolean {
-    return rows.length === 1 && numberOf(rows[0]!, 'live') === 1;
+    return rows.length === 1 && numberOf(rows[0]!, 'live') > 0;
+}
+
+/** Whether it was a live big link. */
+function wasBig(rows: SqlRows): boolean {
+    return rows.length === 1 && numberOf(rows[0]!, 'live') === 2;
 }
 
 /**
@@ -220,8 +246,11 @@ function wasLive(rows: SqlRows): boolean {
  * that finds the store at either THROWS: the guard answers busy once. (`false` means only "a record has that
  * name".) Records already kept are written, ended and deleted as before.
  *
- * `end` writes as `put` does and, in the same step, takes the link out of the count of live links: its place is
- * free for a new link at once. What it wrote stays a record, counted among the records kept until it is removed.
+ * The number of live big links has a most of its own: a `put` of a new big link (`big`) past it throws as well.
+ *
+ * `end` writes as `put` does and, in the same step, takes the link out of the count of live links (and of live big
+ * links): its place is free for a new link at once. What it wrote stays a record, counted among the records kept
+ * until it is removed.
  *
  * `delete` removes, in the same step, the entries of the link's windows and the marks that they are closed.
  */
@@ -229,6 +258,7 @@ export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
     const millis = options.millis ?? Date.now;
     const most = whole(options.mostLinks ?? LINKS_MOST);
     const mostRows = whole(options.mostRows ?? ROWS_MOST);
+    const mostBig = whole(options.mostBig ?? BIG_LINKS_MOST);
     return {
         async get(lid: string): Promise<Stored | null> {
             const rows = await sql.all(LINK_GET, [text(lid)]);
@@ -236,18 +266,19 @@ export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
             return row === undefined ? null : { version: numberOf(row, 'version'), data: textOf(row, 'data') };
         },
 
-        async put(lid: string, data: string, expectVersion: number | null): Promise<boolean> {
+        async put(lid: string, data: string, expectVersion: number | null, big?: boolean): Promise<boolean> {
             if (expectVersion !== null) {
                 const rows = await sql.all(LINK_PUT, [text(lid), text(data), whole(expectVersion)]);
                 return rows.length === 1;
             }
             const now = whole(options.clock.now());
-            const [made, counted, here] = await batchOf(sql, [
-                { sql: LINK_NEW, params: [text(lid), whole(millis()), text(data), now, now + TIDY_FIRST_SEC, most, mostRows] },
-                { sql: LINK_NEW_COUNT, params: [lid] },
-                { sql: LINK_HERE, params: [lid] },
-            ]);
-            if (made.length !== counted.length) throw new Error('The count of links does not agree with the links');
+            const live = big === true ? 2 : 1;
+            const write = { sql: LINK_NEW, params: [text(lid), whole(millis()), text(data), now, now + TIDY_FIRST_SEC, most, mostRows, live, mostBig] };
+            // A big link is counted among the big ones before the count of links made moves on, which that count asks.
+            const out = await batchOf(sql, [write, ...(live === 2 ? [{ sql: LINK_NEW_BIG, params: [lid] }] : []), { sql: LINK_NEW_COUNT, params: [lid] }, { sql: LINK_HERE, params: [lid] }]);
+            const [made, bigCounted] = out;
+            const [counted, here] = out.slice(-2);
+            if (made!.length !== counted!.length || (live === 2 && bigCounted!.length !== made!.length)) throw new Error('The count of links does not agree with the links');
             if (made.length === 1) return true;
             if (here.length === 1 && numberOf(here[0], 'here') === 1) return false;
             throw new Error('The store keeps as many links as it may');
@@ -255,27 +286,29 @@ export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
 
         async end(lid: string, data: string, expectVersion: number): Promise<boolean> {
             const at = [text(lid), whole(expectVersion)];
-            const [was, counted, written] = await batchOf(sql, [
+            const [was, counted, bigCounted, written] = await batchOf(sql, [
                 { sql: LINK_WAS, params: at },
                 { sql: LINK_END_COUNT, params: at },
+                { sql: LINK_END_BIG, params: at },
                 { sql: LINK_END, params: [...at, text(data)] },
             ]);
-            if (written.length !== was.length || counted.length !== (wasLive(was) ? 1 : 0)) throw new Error('The count of links does not agree with the links');
+            if (written.length !== was.length || counted.length !== (wasLive(was) ? 1 : 0) || bigCounted.length !== (wasBig(was) ? 1 : 0)) throw new Error('The count of links does not agree with the links');
             return written.length === 1;
         },
 
         async delete(lid: string, expectVersion: number): Promise<boolean> {
             const params = [text(lid), whole(expectVersion)];
-            const [was, ended, counted, , , , gone] = await batchOf(sql, [
+            const [was, ended, bigEnded, counted, , , , gone] = await batchOf(sql, [
                 { sql: LINK_WAS, params },
                 { sql: LINK_END_COUNT, params },
+                { sql: LINK_END_BIG, params },
                 { sql: LINK_GONE_COUNT, params },
                 { sql: LINK_GONE_ENTRIES, params },
                 { sql: LINK_GONE_NETS, params },
                 { sql: LINK_GONE_WINDOWS, params },
                 { sql: LINK_GONE, params },
             ]);
-            if (gone.length !== was.length || counted.length !== was.length || ended.length !== (wasLive(was) ? 1 : 0)) throw new Error('The count of links does not agree with the links');
+            if (gone.length !== was.length || counted.length !== was.length || ended.length !== (wasLive(was) ? 1 : 0) || bigEnded.length !== (wasBig(was) ? 1 : 0)) throw new Error('The count of links does not agree with the links');
             return gone.length === 1;
         },
     };
@@ -438,6 +471,12 @@ SELECT ?1, 0, 0, 1 WHERE EXISTS (SELECT 1 FROM links WHERE lid = ?1)
 // Seats leave (?3 and on) only when the write that follows will find the record at its version (?2).
 const lineLeave = (n: number): string =>
     `DELETE FROM entries WHERE lid = ?1 AND release = 0 AND seat IN (${Array.from({ length: n }, (_, i) => `?${i + 3}`).join(', ')}) AND ${LINK_THERE}`;
+/** The most seats `lineLeave` takes, one value each: a statement is given a hundred values at the most. */
+export const LEAVE_EACH_MOST = 97;
+// More seats than that (the line of a big link): the list is one JSON value (?3).
+const LINE_LEAVE_LIST = `DELETE FROM entries WHERE lid = ?1 AND release = 0 AND seat IN (SELECT value FROM json_each(?3)) AND ${LINK_THERE}`;
+// The lighter line's one row: the record's version, and whether the seat stands in the line since ?3.
+const LINE_PEEK = `SELECT version, EXISTS (SELECT 1 FROM entries WHERE lid = ?1 AND release = 0 AND seat = ?2 AND rank >= ?3) AS here FROM links WHERE lid = ?1`;
 
 /** The rows of `LINE_GET`: the record, then those in the line. */
 function recordAndLine(rows: SqlRows): RecordAndLine {
@@ -465,8 +504,18 @@ export function sqlLine(sql: Sql): Line {
         async put(lid: string, data: string, expectVersion: number, leave: readonly string[]): Promise<boolean> {
             const write: SqlStatement = { sql: LINK_PUT, params: [text(lid), text(data), whole(expectVersion)] };
             if (leave.length === 0) return (await sql.all(write.sql, write.params)).length === 1;
-            const out = await batchOf(sql, [{ sql: lineLeave(leave.length), params: [lid, expectVersion, ...leave.map(text)] }, write]);
+            const out = await batchOf(sql, [
+                leave.length <= LEAVE_EACH_MOST
+                    ? { sql: lineLeave(leave.length), params: [lid, expectVersion, ...leave.map(text)] }
+                    : { sql: LINE_LEAVE_LIST, params: [lid, expectVersion, JSON.stringify(leave.map(text))] },
+                write,
+            ]);
             return out[1]!.length === 1;
+        },
+
+        async peek(lid: string, seat: string, since: number): Promise<{ readonly version: number; readonly here: boolean } | null> {
+            const row = (await sql.all(LINE_PEEK, [text(lid), text(seat), secondOf(since)]))[0];
+            return row === undefined ? null : { version: numberOf(row, 'version'), here: numberOf(row, 'here') === 1 };
         },
     };
 }
@@ -524,10 +573,11 @@ const SWEEP_WINDOWS = `DELETE FROM windows WHERE (lid, release) IN (
 // Counts whose end has come (?1 now).
 const SWEEP_MARKS = 'DELETE FROM marks WHERE key IN (SELECT key FROM marks WHERE ends <= ?1 LIMIT ?2)';
 // Links made at least the keeping time ago (?1 = now less that time), the oldest ?2 of them, in one fixed order:
-// every statement below names the same links. The two counts first (those still live among them are counted as
-// ended as well), then what hangs on them, then the records.
+// every statement below names the same links. The counts first (those still live among them are counted as ended
+// as well, and the big ones among those leave the count of big links), then what hangs on them, then the records.
 const OLD_LINKS = 'SELECT lid FROM links WHERE made <= ?1 ORDER BY made, lid LIMIT ?2';
-const SWEEP_LINKS_ENDED = `UPDATE meta SET v = v + (SELECT count(*) FROM links WHERE live = 1 AND lid IN (${OLD_LINKS})) WHERE k = 'ended'`;
+const SWEEP_LINKS_ENDED = `UPDATE meta SET v = v + (SELECT count(*) FROM links WHERE live > 0 AND lid IN (${OLD_LINKS})) WHERE k = 'ended'`;
+const SWEEP_LINKS_BIG = `UPDATE meta SET v = v - (SELECT count(*) FROM links WHERE live = 2 AND lid IN (${OLD_LINKS})) WHERE k = 'big'`;
 const SWEEP_LINKS_COUNT = `UPDATE meta SET v = v + (SELECT count(*) FROM (${OLD_LINKS})) WHERE k = 'gone'`;
 const SWEEP_LINKS_ENTRIES = `DELETE FROM entries WHERE lid IN (${OLD_LINKS})`;
 const SWEEP_LINKS_NETS = `DELETE FROM nets WHERE lid IN (${OLD_LINKS})`;
@@ -568,6 +618,7 @@ export async function sqlSweep(sql: Sql, now: number, options: SqlSweepOptions):
         { sql: SWEEP_WINDOWS, params: day },
         { sql: SWEEP_MARKS, params: [at, most] },
         { sql: SWEEP_LINKS_ENDED, params: old },
+        { sql: SWEEP_LINKS_BIG, params: old },
         { sql: SWEEP_LINKS_COUNT, params: old },
         { sql: SWEEP_LINKS_ENTRIES, params: old },
         { sql: SWEEP_LINKS_NETS, params: old },

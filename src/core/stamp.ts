@@ -31,7 +31,8 @@ import type { Chain, Coin, Place, TxDetail } from './types';
  * Forever: the readers of 0x10 (one package), 0x11 (two to nine named packages) and 0x12 (every gift its
  * transaction funds: the gift's oldest coin, or its first payment in its history) are never loosened; the rules of
  * 0x12, its output cap `STAMP_ALL_MAX_OUTPUTS` among them, are fixed. A larger cap or any other change of meaning later is a NEW action byte, never a new reading of one
- * already sent.
+ * already sent. 0x13 is such a byte: the rules of 0x12 word for word, with the output cap of a big link
+ * (`STAMP_BIG_MAX_OUTPUTS`), and fixed in the same way.
  */
 
 /** What a wrapper costs to send a gift in, and who is paid. Ships with the page; never read from a link or the chain. */
@@ -118,14 +119,27 @@ export const STAMP_ALL_MAX_OUTPUTS = 103;
  * gift the same transaction funds with at least the floor of a gift, as that gift's first funding only (`look`,
  * `stampedIn`). At most 34 bytes (33 as `op_return_raw`).
  */
-export function stampAllScript(wrapper: string): Script {
+export function stampAllScript(wrapper: string, action: typeof STAMP_ALL_ACTION | typeof STAMP_BIG_ACTION = STAMP_ALL_ACTION): Script {
     if (typeof wrapper !== 'string' || !WRAPPER_RE.test(wrapper)) throw new Error('Invalid wrapper id');
-    return Script.fromOps([OP_RETURN, pushBytesOp(strToBytes('EGIF')), pushBytesOp(new Uint8Array([0x00, STAMP_ALL_ACTION])), pushBytesOp(strToBytes(wrapper))]);
+    return Script.fromOps([OP_RETURN, pushBytesOp(strToBytes('EGIF')), pushBytesOp(new Uint8Array([0x00, action])), pushBytesOp(strToBytes(wrapper))]);
 }
+
+/**
+ * The action byte of the stamp of a big link: the rules of 0x12 word for word (every gift its transaction funds first,
+ * no package named), in a transaction of at most `STAMP_BIG_MAX_OUTPUTS` outputs. Written only for a big link.
+ */
+export const STAMP_BIG_ACTION = 0x13;
+/** A 0x13 stamp counts only in a transaction of at most this many outputs: the marker, a thousand gifts, the price, change. Fixed forever. */
+export const STAMP_BIG_MAX_OUTPUTS = 1003;
 
 /** The 0x12 stamp as a BIP21 `op_return_raw` value (see `stampOpReturnRaw`). */
 export function stampAllOpReturnRaw(wrapper: string): string {
     return toHex(stampAllScript(wrapper).bytecode).slice(2);
+}
+
+/** The 0x13 stamp of a big link as a BIP21 `op_return_raw` value (see `stampOpReturnRaw`). */
+export function stampBigOpReturnRaw(wrapper: string): string {
+    return toHex(stampAllScript(wrapper, STAMP_BIG_ACTION).bytecode).slice(2);
 }
 
 /** Strict: an even number of hex digits, or it throws. */
@@ -209,6 +223,7 @@ export { isValidOffer };
  * - the transaction has at most `STAMP_ALL_MAX_OUTPUTS` outputs;
  * - ONE output pays the package at least the floor of a gift;
  * - the maker's address is not the package's.
+ * A 0x13 stamp (`STAMP_BIG_ACTION`) counts by the same rules, with `STAMP_BIG_MAX_OUTPUTS` for the most outputs.
  * `original` changes nothing for 0x10 and 0x11.
  * Never throws: anything malformed is simply not a stamp.
  */
@@ -239,9 +254,11 @@ function stampOf(tx: TxDetail | null | undefined, wrapper: string, place: Place,
         let named: readonly string[] = [toHex(pkh)];
         const funds = (): boolean => tx.outputs.some(o => lower(o.script) === pkg && typeof o.sats === 'bigint' && o.sats >= FLOOR_SATS);
         if (lower(data[0]!.script) !== marker) {
-            if (lower(data[0]!.script) === toHex(stampAllScript(wrapper).bytecode)) {
+            // 0x12, and 0x13 with its own cap: the same rules, each with its own most outputs.
+            const all = lower(data[0]!.script) === toHex(stampAllScript(wrapper).bytecode) ? STAMP_ALL_MAX_OUTPUTS : lower(data[0]!.script) === toHex(stampAllScript(wrapper, STAMP_BIG_ACTION).bytecode) ? STAMP_BIG_MAX_OUTPUTS : 0;
+            if (all > 0) {
                 // Every gift the transaction funds first: only its original funding, a bounded transaction, a real gift.
-                if (original !== true || tx.outputs.length > STAMP_ALL_MAX_OUTPUTS || !funds()) return 'no';
+                if (original !== true || tx.outputs.length > all || !funds()) return 'no';
             } else {
                 const members = batchMembers(lower(data[0]!.script), wrapper);
                 if (members === null || !members.includes(toHex(pkh))) return 'no';
@@ -271,7 +288,7 @@ function stampOf(tx: TxDetail | null | undefined, wrapper: string, place: Place,
 
 /**
  * Is the package stamped by one of the transactions of its history (`Chain.past`, newest first, one bounded page)?
- * For a gift already taken home, which has no coins left to read. 0x10 and 0x11 as `isStamp`; a 0x12 stamp counts
+ * For a gift already taken home, which has no coins left to read. 0x10 and 0x11 as `isStamp`; a 0x12 (or 0x13) stamp counts
  * only when its transaction is the package's original funding: no transaction of the history paying the package at
  * least the floor of a gift is in an EARLIER block (one in the same block is no earlier: a block has no order inside;
  * one in no block yet is later than any in a block). A history as long as one page (`PAST_MAX`) may have lost its

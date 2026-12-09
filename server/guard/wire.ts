@@ -91,7 +91,11 @@ export function fields(o: unknown, required: readonly string[], optional: readon
 export { LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, proofHash };
 /** The hash of a proof: 32 bytes, like the proof. */
 export const HASH_BYTES = PROOF_BYTES;
-/** The largest body the guard reads, in bytes. A hundred gifts are about 14,000. */
+/** The largest body the guard reads, in bytes, for every operation but `new`. A hundred gifts are about 14,000. */
 export const BODY_MAX = 24_000;
+/** The largest body of `new`, in bytes: a thousand gifts are about 130,000. */
+export const BODY_NEW_MAX = 160_000;
+/** The largest body the guard reads for an operation: `new` carries the gifts, every other one a few fields. */
+export const bodyMaxOf = (op: string): number => (op === 'new' ? BODY_NEW_MAX : BODY_MAX);
 /** A transaction's name: 64 hexadecimal digits, small letters. */
 export const isTxid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);

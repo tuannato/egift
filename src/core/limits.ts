@@ -85,6 +85,12 @@ export function isLockTime(t: unknown): t is number {
  */
 export const GIFTS_MAX = 100;
 
+/**
+ * The most gifts of a big link: a guarded link of more than `GIFTS_MAX` gifts, funded by one payment and handed out
+ * by the guard. Only a guarded link is ever this large; every other package stays within `GIFTS_MAX`.
+ */
+export const BIG_GIFTS_MAX = 1000;
+
 /** How many transactions of an address's history are read at once (`Chain.past`, one page). A full page may not hold the oldest. */
 export const PAST_MAX = 100;
 

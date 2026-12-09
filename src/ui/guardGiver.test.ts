@@ -786,11 +786,11 @@ describe('Create with the guard', () => {
         expect(createBtn().disabled).toBe(false);
     });
 
-    it('more than a hundred gifts, or one alone, is no guarded link: nothing is sealed', async () => {
+    it('more than a hundred gifts (made by steps of their own), or one alone, is no guarded link here: nothing is sealed', async () => {
         const m = new Uint8Array(16).fill(4);
         const keys = (n: number) => Array.from({ length: n }, (_x, i) => deriveKey(m, i));
         const ask = (n: number) => prepareGuarded({ m, keys: keys(n), password: undefined, choice: { when: { kind: 'now' }, windowSec: 0, perNet: 2 }, link: { wrapper: 'plain' }, origin: 'https://x.test' });
-        expect(await ask(101)).toEqual({ ok: false, why: 'seal' });
+        expect(await ask(101)).toEqual({ ok: false, why: 'count' });
         expect(await ask(1)).toEqual({ ok: false, why: 'seal' });
         expect('send' in (await ask(100))).toBe(true);
     }, 40_000);

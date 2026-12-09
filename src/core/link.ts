@@ -1,5 +1,5 @@
 import type { PackageLink } from './types';
-import { GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } from './limits';
+import { BIG_GIFTS_MAX, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } from './limits';
 
 /*
  * Fragment grammar (everything after `#`):
@@ -64,6 +64,21 @@ import { GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, isLockTime } 
  *   opens anything.
  * A page written before this tag says "newer" of every link that has it, rather than take the posted secret for the
  * gifts' root and look at nine places that never held anything.
+ *
+ * Tag 0x06, "count of a big link": exactly two bytes, big-endian, how many gifts the root link of a big guarded link
+ * holds, from `GIFTS_MAX` + 1 to `BIG_GIFTS_MAX`: its gifts are the secret's keys at index 0 to count - 1. It is read
+ * into a field of its own (`rootCount`), never into `count`, and `giftsOf` refuses it: a reader made for links of at
+ * most `GIFTS_MAX` gifts stops instead of going through a thousand keys. Only in a link with the "shared by several"
+ * bit, with no riddle, no spot field, and none of the tags 0x01 to 0x05. What it reads as:
+ * - a value that is not two bytes long is not a link (`null`);
+ * - a count of `GIFTS_MAX` or less is not a link (such a link is spelled with tag 0x04, or with no count);
+ * - a count above `BIG_GIFTS_MAX` is "newer";
+ * - beside a riddle it is "newer", as a count there is;
+ * - else, without the "shared by several" bit it is not a link (`null`);
+ * - beside tag 0x04 it is not a link (`null`): two counts would be two spellings;
+ * - beside a lock time, "show the amount first", the guard mark or a token (the item field) it is "newer": none is
+ *   made by this page.
+ * A page written before this tag says "newer" of every link that has it.
  */
 
 // The longest link: every field at its limit, and the nine addresses a shared link may name. (A link with a count names
@@ -111,16 +126,21 @@ const TAG_COUNT = 0x04;
 const TAG_GUARDED = 0x05;
 /** The one bit of that byte this page knows: a password is asked. */
 const GUARDED_PASSWORD = 1;
+/** The record that says how many gifts the root link of a big guarded link holds. Two bytes, big-endian. */
+const TAG_ROOT_COUNT = 0x06;
 
 /**
  * How many gifts a link holds, by its own words: one for a link to one gift; for a link shared by several, its count
  * when it has one, else nine (the most a link without a count may hold: its readers look at nine places).
  */
-export function giftsOf(link: Pick<PackageLink, 'many' | 'count' | 'guarded'>): number {
+export function giftsOf(link: Pick<PackageLink, 'many' | 'count' | 'guarded' | 'rootCount'>): number {
     // A posted link does not say how many gifts it has (the guard does), and its secret gives none of their keys.
     // Every caller of this goes on to derive that many keys from the secret: refused here, so that one that forgot
     // to ask what kind of link it has stops, instead of looking at places that never held anything.
     if (link.guarded !== undefined) throw new Error('A guarded link does not hold its gifts');
+    // The root of a big link is read by the readers made for it alone (`rootCount`): every caller of this one was
+    // made for links of at most `GIFTS_MAX` gifts.
+    if (link.rootCount !== undefined) throw new Error('A big link is read by its own reader');
     return link.many !== true ? 1 : (link.count ?? REQUEST_MAX);
 }
 
@@ -301,6 +321,15 @@ export function encodeLink(link: PackageLink, origin: string): string {
         if (link.opensAt !== undefined || link.riddleWaits !== undefined || link.showAmount !== undefined || link.count !== undefined) throw new Error('A guarded link carries nothing else in its records');
         more.push(TAG_GUARDED, 1, link.guarded.password ? GUARDED_PASSWORD : 0);
     }
+    if (link.rootCount !== undefined) {
+        const n = link.rootCount;
+        if (typeof n !== 'number' || !Number.isInteger(n) || n <= GIFTS_MAX || n > BIG_GIFTS_MAX) throw new Error('Invalid count');
+        // Refused beside everything the decoder refuses it beside: the one spelling of the root of a big link.
+        if (link.many !== true || link.riddle !== undefined || link.spot !== undefined || link.spots !== undefined) throw new Error('Only a shared link without a riddle has a count');
+        if (link.opensAt !== undefined || link.riddleWaits !== undefined || link.showAmount !== undefined || link.count !== undefined || link.guarded !== undefined) throw new Error('The root of a big link carries nothing else in its records');
+        if (link.item !== undefined) throw new Error('The root of a big link carries no token');
+        more.push(TAG_ROOT_COUNT, 2, Math.floor(n / 256), n % 256);
+    }
     if (more.length > 0) {
         flags |= FLAG_MORE;
         tail.push(b64urlEncode(new Uint8Array(more)));
@@ -339,8 +368,8 @@ export function readFragment(hash: string): LinkReading {
  * The records of the last field. `null`: not what any page writes. `newer`: well-formed as far as this page can
  * read, then a tag it does not know.
  */
-function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number; guarded?: { readonly password: boolean } } | null | 'newer' {
-    const out: { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number; guarded?: { readonly password: boolean } } = {};
+function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number; guarded?: { readonly password: boolean }; rootCount?: number } | null | 'newer' {
+    const out: { opensAt?: number; riddleWaits?: true; showAmount?: true; count?: number; guarded?: { readonly password: boolean }; rootCount?: number } = {};
     // At least one record: an empty field would be a second spelling of the link without it.
     if (bytes.length === 0) return null;
     let last = -1;
@@ -383,6 +412,17 @@ function readMore(bytes: Uint8Array): { opensAt?: number; riddleWaits?: true; sh
             if (bits & ~GUARDED_PASSWORD) return 'newer';
             out.guarded = { password: (bits & GUARDED_PASSWORD) !== 0 };
             i += 3;
+            continue;
+        }
+        if (tag === TAG_ROOT_COUNT) {
+            // Two bytes, always.
+            if (bytes[i + 1] !== 2 || i + 4 > bytes.length) return null;
+            const n = bytes[i + 2]! * 256 + bytes[i + 3]!;
+            // A hundred or fewer has its own spelling (tag 0x04, or none). More than this page holds: a later page's link.
+            if (n <= GIFTS_MAX) return null;
+            if (n > BIG_GIFTS_MAX) return 'newer';
+            out.rootCount = n;
+            i += 4;
             continue;
         }
         if (tag !== TAG_OPENS_AT) return 'newer';
@@ -476,6 +516,7 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
     let showAmount: true | undefined;
     let count: number | undefined;
     let guarded: { readonly password: boolean } | undefined;
+    let rootCount: number | undefined;
     if (flags & FLAG_MORE) {
         const bytes = b64urlDecode(parts[next++]!);
         if (bytes === null) return null;
@@ -504,6 +545,16 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
             if (opensAt !== undefined || showAmount !== undefined || count !== undefined) return 'newer';
             guarded = more.guarded;
         }
+        if (more.rootCount !== undefined) {
+            // Asked in the order of a count: beside a riddle, a later page's; without the shared bit, no link.
+            if (riddle !== undefined) return 'newer';
+            if (!(flags & FLAG_MANY)) return null;
+            // Two counts are two spellings of one link.
+            if (count !== undefined) return null;
+            // Beside a token: not made by this page, which funds big links in XEC only.
+            if (opensAt !== undefined || showAmount !== undefined || guarded !== undefined || item !== undefined) return 'newer';
+            rootCount = more.rootCount;
+        }
     }
 
     const link: { -readonly [K in keyof PackageLink]: PackageLink[K] } = { version: 1, secret, wrapper };
@@ -519,5 +570,6 @@ function decodeStrict(hash: string): PackageLink | null | 'newer' {
     if (showAmount !== undefined) link.showAmount = showAmount;
     if (count !== undefined) link.count = count;
     if (guarded !== undefined) link.guarded = guarded;
+    if (rootCount !== undefined) link.rootCount = rootCount;
     return link;
 }
