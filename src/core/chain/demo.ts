@@ -43,6 +43,8 @@ export interface DemoChain extends Chain {
     mine(time?: number): void;
     chainTime(): Promise<ChainTime>;
     onBlock(onBlock: () => void): () => void;
+    /** The coins at each address, in the order asked (`ManyReader`, what a big link's take reads with). */
+    readMany(addresses: readonly string[]): Promise<readonly (readonly Coin[])[]>;
 }
 
 interface Box {
@@ -549,6 +551,10 @@ export function createDemoChain(opts: { delayMs?: number } = {}): DemoChain {
                     resolve(rec.status === 'pending' ? 'unknown' : rec.status);
                 });
             });
+        },
+
+        async readMany(addresses): Promise<readonly (readonly Coin[])[]> {
+            return addresses.map(a => (boxes.get(key(a))?.coins ?? []).map(c => ({ ...c })));
         },
 
         async past(address): Promise<readonly TxDetail[]> {

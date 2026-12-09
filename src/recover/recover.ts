@@ -10,6 +10,7 @@
 import { SweepError, buildGiftSweep, buildSweep, deriveKey, giftsOf, holdings, placeOf, placeOfHash, plainPlace, readFragment, riddleRoot } from '../core';
 import type { Coin, PackageKey, PackageLink, Place, Sweep, TokenKind } from '../core';
 import { fromRescue } from '../core/rescue';
+import { guardedRootGifts, type RootGift } from '../core/takeAll';
 
 /** One place a gift of the link may be at. The key stays inside this module's values and is never shown. */
 export interface Found {
@@ -49,8 +50,8 @@ export async function findGifts(pasted: string, answer?: string): Promise<Readin
     // there is nothing for this tool to find under it (it never talks to the guard). Said as a link this tool cannot
     // read, never searched: the giver's rescue line is what opens those gifts here.
     if (link.guarded !== undefined) return { kind: 'newer' };
-    // The root of a big link is read by a reader of its own, which this tool does not have yet: said as a link it
-    // cannot read, never searched as one of nine gifts.
+    // The root of a big link is read by a reader of its own (`findGuardedRoot`), whose take the screen does not offer yet: said
+    // as a link it cannot read, never searched as one of nine gifts.
     if (link.rootCount !== undefined) return { kind: 'newer' };
     let root = link.secret;
     if (link.riddle !== undefined) {
@@ -65,6 +66,16 @@ export async function findGifts(pasted: string, answer?: string): Promise<Readin
         found.push({ index, kind: 'plain', place: plainPlace(key), key });
     }
     return { kind: 'gifts', link, found };
+}
+
+/**
+ * The gifts of a guarded link, from the giver's rescue line (or a big link's root link), for the take of everything at
+ * once (`core/takeAll.ts`: `guardedRootGifts`, `readLeft`, `takeAll`, `settleTakeAll`); null for anything else. The
+ * tool's screen does not offer that take yet: until it does, `findGifts` says "newer" of a big link and lists the gifts
+ * of a smaller one one by one, as before.
+ */
+export function findGuardedRoot(pasted: string): { readonly link: PackageLink; readonly gifts: readonly RootGift[] } | null {
+    return guardedRootGifts(pasted);
 }
 
 /** Does the link itself say this is one of its gifts? True when it names no places (then only the chain can say). */

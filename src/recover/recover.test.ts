@@ -14,7 +14,10 @@ import before from '../core/before-timed.fixture.json';
 import { buildGiftSweep, buildSweep, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace, riddleRoot } from '../core';
 import type { Coin } from '../core';
 import { T_2027, readRawTx } from '../core/testkit';
-import { findGifts, namedByLink, namedPlaces, parseCoins, summaryOf, sweepOf, toHex } from './recover';
+import { createDemoChain } from '../core/chain/demo';
+import { rescueLine } from '../core/rescue';
+import { buildTakeAll, readLeft } from '../core/takeAll';
+import { findGuardedRoot, findGifts, namedByLink, namedPlaces, parseCoins, summaryOf, sweepOf, toHex } from './recover';
 import type { Found } from './recover';
 
 const s0 = Uint8Array.from({ length: 16 }, (_, i) => i);
@@ -223,5 +226,38 @@ describe('the recovery tool, against the fixed vectors', () => {
         const tok = parseCoins(`${id}:0:546:${'a1'.repeat(32)}:alp:12550`)!;
         expect(() => sweepOf({ index: 0, kind: 'plain', place: plainPlace(key), key }, tok, home)).toThrow();
         expect(() => buildGiftSweep({ key, place: plainPlace(key), coins: tok, to: home, marker: null, tokenId: 'a1'.repeat(32) })).toThrow();
+    });
+});
+
+describe('a guarded link in the recovery tool', () => {
+    const m = Uint8Array.from({ length: 16 }, (_, i) => 90 + i);
+    const rootLink = encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, rootCount: 300 }, 'https://egift.cash');
+
+    it('is still "newer" on the screen, and its gifts are the core\'s, from the rescue line or the link', async () => {
+        expect((await findGifts(rescueLine(rootLink))).kind).toBe('newer');
+        for (const pasted of [rescueLine(rootLink), rootLink, ` ${rootLink.slice(rootLink.indexOf('#'))} `]) {
+            const big = findGuardedRoot(pasted);
+            expect(big?.gifts.length).toBe(300);
+            expect(big!.gifts[299]!.place).toEqual(plainPlace(deriveKey(m, 299)));
+        }
+        expect(findGuardedRoot(before.links.plain)).toBeNull();
+        expect(findGuardedRoot(rescueLine(before.links.plain))).toBeNull();
+        expect(findGuardedRoot('nothing')).toBeNull();
+        // A guarded link of forty: its rescue line gives its forty gifts; the same link pasted as a link is a plain link.
+        const forty = encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, count: 40 }, 'https://egift.cash');
+        expect(findGuardedRoot(rescueLine(forty))?.gifts.map(g => g.place)).toEqual(Array.from({ length: 40 }, (_, i) => plainPlace(deriveKey(m, i))));
+        expect(findGuardedRoot(forty)).toBeNull();
+    });
+
+    it('signs, through the core, one take of everything left to one address', async () => {
+        const gifts = findGuardedRoot(rescueLine(rootLink))!.gifts;
+        const d = createDemoChain({ delayMs: 5 });
+        gifts.forEach((g, i) => d.fund(g.place.address, 1000n, { txid: (i + 1).toString(16).padStart(64, '0'), outIdx: 0 }));
+        d.steal(gifts[17]!.place.address);
+        const left = await readLeft(d, { readMany: a => d.readMany(a) }, gifts);
+        expect(left.giftsLeft).toBe(299);
+        const plan = buildTakeAll({ gifts, left, to: home });
+        expect(plan.txs.length).toBe(1);
+        expect(plan.txs[0]!.sentSats + plan.txs[0]!.feeSats).toBe(299_000n);
     });
 });
