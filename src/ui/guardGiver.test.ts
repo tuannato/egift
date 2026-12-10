@@ -1192,7 +1192,7 @@ describe('the steps of a guarded batch, in their words', () => {
     }, 60_000);
 
     it('every word of these steps and of the panel is said in all thirteen languages', () => {
-        const keys = ['guard.rescue.body', 'guard.rescue.name', 'guard.rescue.keep', 'guard.rescue.copy', 'guard.rescue.download', 'guard.rescue.file', 'guard.posted.body', 'guard.posted.pw', 'guard.posted.again', 'guard.next', 'guard.note', 'guard.server', 'guard.how.sum', 'guard.sent.rule', 'guard.sent.sum', 'guard.sent.body', 'guard.sent.s1', 'guard.sent.s2', 'guard.recover'] as const;
+        const keys = ['guard.rescue.body', 'guard.rescue.name', 'guard.rescue.keep', 'guard.rescue.copy', 'guard.rescue.download', 'guard.rescue.file', 'guard.posted.body', 'guard.posted.pw', 'guard.posted.again', 'guard.next', 'guard.note', 'guard.server', 'guard.how.sum', 'guard.sent.rule', 'guard.sent.sum', 'guard.sent.body', 'sent.all.go', 'sent.all.nostore', 'guard.recover'] as const;
         const all = tables_forTest();
         expect(Object.keys(all).length).toBe(13);
         for (const [lang, table] of Object.entries(all)) for (const k of keys) expect(typeof table[k] === 'string' && table[k].trim() !== '', `${lang} ${k}`).toBe(true);
@@ -1200,7 +1200,6 @@ describe('the steps of a guarded batch, in their words', () => {
         for (const [lang, table] of Object.entries(all)) {
             const body = table['guard.sent.body']!;
             expect(body.indexOf('gift-rescue.txt'), lang).toBeGreaterThan(0);
-            expect(table['guard.sent.s2'], lang).not.toContain('gift-rescue.txt');
         }
         expect(all.en['guard.posted.again']).not.toMatch(/again/i);
         // The rescue line's one name, in English and in Vietnamese: no "rescue" of another kind, no "guard" for the server.
@@ -1499,7 +1498,7 @@ describe('the rule in short words', () => {
 });
 
 describe('the card of a guarded batch on "Gifts sent"', () => {
-    it('says the rule and the date in one line; the way back is folded, closed, in three steps, the recovery file\'s button fetched when it is opened', async () => {
+    it('says the rule and the date in one line; the way back is folded, closed, and opened it fetches a box for the rescue line and the recovery file\'s button', async () => {
         const rule = JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
         const forget = Math.floor(Date.now() / 1000) + 400 * 86400;
         const at = Date.now() - 60_000;
@@ -1515,14 +1514,23 @@ describe('the card of a guarded batch on "Gifts sent"', () => {
         const fold = card.querySelector<HTMLDetailsElement>('details.fold.guard-sent-fold')!;
         expect(fold.open).toBe(false);
         expect(fold.querySelector('summary')!.textContent).toBe(t('guard.sent.sum'));
-        expect([...fold.querySelectorAll('ol.steps > li > p:first-child')].map(p => p.textContent)).toEqual([t('guard.sent.s1'), t('guard.sent.s2'), t('guard.sent.s3')]);
-        // No field to paste into: that is the recovery file's own.
+        expect(fold.querySelector('.fold-body > p.note')!.textContent).toBe(t('guard.sent.body'));
+        // Nothing of the way back is fetched while the fold is closed.
         expect(fold.querySelector('input, textarea')).toBeNull();
         expect(fold.querySelector('button')).toBeNull();
         fold.open = true;
         fold.dispatchEvent(new Event('toggle'));
-        await until(() => fold.querySelector('button') !== null, 20_000);
-        const get = fold.querySelector<HTMLButtonElement>('ol.steps > li:first-child button')!;
+        await until(() => fold.querySelector('.take-all-file button') !== null, 20_000);
+        // A box for the rescue line, which no browser fills in, corrects or remembers.
+        const box = fold.querySelector<HTMLTextAreaElement>('textarea.take-all-line')!;
+        expect(box.getAttribute('autocomplete')).toBe('off');
+        expect(box.getAttribute('spellcheck')).toBe('false');
+        expect(box.getAttribute('autocorrect')).toBe('off');
+        expect(box.getAttribute('autocapitalize')).toBe('off');
+        expect(fold.querySelector(`label[for="${box.id}"]`)!.textContent).toBe(t('guard.rescue.label'));
+        // Nothing to take until a line is pasted.
+        expect(fold.querySelector<HTMLElement>('.take-all-work')!.hidden).toBe(true);
+        const get = fold.querySelector<HTMLButtonElement>('.take-all-file button')!;
         expect(get.textContent).toBe(t('recover.get'));
         expect(get.className).toBe('btn btn-secondary btn-small');
         // Before the date line and "forget".
@@ -1542,15 +1550,15 @@ describe('the card of a guarded batch on "Gifts sent"', () => {
         const fold = $<HTMLDetailsElement>('.guard-sent-fold');
         fold.open = true;
         fold.dispatchEvent(new Event('toggle'));
-        await until(() => fold.querySelector('button') !== null, 20_000);
+        await until(() => fold.querySelector('.take-all-file button') !== null, 20_000);
         // Another language paints the list again: the fold comes back open, and its button is fetched for it.
         (app.root.querySelector('.lang-item[data-lang="vi"]') as HTMLButtonElement).click();
         await flush();
         const again = $<HTMLDetailsElement>('.guard-sent-fold');
         expect(again).not.toBe(fold);
         expect(again.open).toBe(true);
-        await until(() => again.querySelector('ol.steps > li:first-child button') !== null, 20_000);
-        expect(again.querySelector('ol.steps > li:first-child button')!.textContent).toBe(t('recover.get'));
+        await until(() => again.querySelector('.take-all-file button') !== null, 20_000);
+        expect(again.querySelector('.take-all-file button')!.textContent).toBe(t('recover.get'));
         app.stop();
         app = null;
         document.body.replaceChildren();
@@ -1958,8 +1966,9 @@ describe('the rescue line', () => {
         // The posted link dressed as a rescue line is still the posted link: no gift is looked for under it.
         const posted = b.guarded!.posted;
         const dressed = RESCUE_PREFIX + posted.slice(posted.indexOf('#') + 1);
-        expect((await findGifts(dressed)).kind).toBe('newer');
-        expect((await findGifts(posted)).kind).toBe('newer');
+        // The recovery tool asks for the rescue line in its place.
+        expect((await findGifts(dressed)).kind).toBe('posted');
+        expect((await findGifts(posted)).kind).toBe('posted');
         const root = await shown(frag);
         expect(root).toContain('screen-package');
         expect(root).not.toContain(t('pkg.newer.title'));

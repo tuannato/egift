@@ -4,6 +4,12 @@ import { noteSvg } from './note';
 import { odometer, odometerLength } from './odometer';
 import { prefersReducedMotion } from './stageCard';
 
+/** An address where money is sent, as a take shows it before the press: its start and its end, never the whole of it. */
+export function shortDest(to: string): string {
+    const body = to.replace(/^ecash:/i, '');
+    return `${body.slice(0, 6)}…${body.slice(-4)}`;
+}
+
 /** `ecash:qz8t…05zx` → `qz8t…05zx`: the reference for a package. Public data. */
 export function shortId(address: string): string {
     const bare = address.includes(':') ? address.slice(address.indexOf(':') + 1) : address;

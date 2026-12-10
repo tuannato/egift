@@ -5,7 +5,7 @@ import { explorerButton } from '../explorer';
 import { fold } from '../layout';
 import { track } from '../busy';
 import { getLang, t } from '../../i18n';
-import { amountBlock } from '../amount';
+import { amountBlock, shortDest } from '../amount';
 import { stopwatch, tick } from '../stopwatch';
 import { cue } from '../sound';
 import { forgetDest, keepsDest, rememberDest, savedDest, setKeepsDest } from '../dest';
@@ -305,11 +305,6 @@ function run(s: TakeSession, o: TakeHomeOpts, timed: boolean): void {
     );
 }
 
-/** An address as this panel shows it: its start and its end, never the whole of it. */
-const shortDest = (to: string): string => {
-    const body = to.replace(/^ecash:/i, '');
-    return `${body.slice(0, 6)}…${body.slice(-4)}`;
-};
 
 export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
     const lang = getLang();

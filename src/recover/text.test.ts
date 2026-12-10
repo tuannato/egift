@@ -1,0 +1,47 @@
+/**
+ * The recovery tool's words (`text.ts`): every language says every sentence, with the same blanks to fill, and the
+ * language is picked from the browser as the site picks it.
+ */
+import { describe, expect, it } from 'vitest';
+import { LANGS, LANG_INFO, TEXT, langOf, pickLang } from './text';
+
+const blanks = (s: string): string[] => [...s.matchAll(/\{(\w+)\}/g)].map(m => m[1]!).sort();
+
+describe('the recovery tool speaks the site\'s thirteen languages', () => {
+    it('every language has every key, none empty, each with the same blanks as English', () => {
+        expect(LANGS).toEqual(['en', 'de', 'es', 'fr', 'id', 'ja', 'ko', 'pt', 'ru', 'th', 'vi', 'zh-Hans', 'zh-Hant']);
+        const keys = Object.keys(TEXT.en).sort();
+        expect(keys.length).toBeGreaterThan(70);
+        for (const l of LANGS) {
+            expect(Object.keys(TEXT[l]).sort(), l).toEqual(keys);
+            expect(LANG_INFO[l].name.trim(), l).not.toBe('');
+            for (const k of keys) {
+                const s = TEXT[l][k as keyof (typeof TEXT)['en']];
+                expect(s.trim(), `${l}.${k}`).not.toBe('');
+                expect(blanks(s), `${l}.${k}`).toEqual(blanks(TEXT.en[k as keyof (typeof TEXT)['en']]));
+            }
+        }
+    });
+
+    it('no language but English is English (a key left untranslated shows here)', () => {
+        for (const l of LANGS) {
+            if (l === 'en') continue;
+            const same = (Object.keys(TEXT.en) as (keyof (typeof TEXT)['en'])[]).filter(k => TEXT[l][k] === TEXT.en[k]);
+            // Only words that are the same in both: "final" in Indonesian.
+            expect(same.filter(k => !(l === 'id' && k === 'sFinal')), l).toEqual([]);
+        }
+    });
+
+    it('the language is the browser\'s first one the tool speaks, else English', () => {
+        expect(pickLang(['vi-VN', 'en'])).toBe('vi');
+        expect(pickLang(['xx', 'pt-BR'])).toBe('pt');
+        expect(pickLang(['zh-TW'])).toBe('zh-Hant');
+        expect(pickLang(['zh-Hant-HK'])).toBe('zh-Hant');
+        expect(pickLang(['zh-CN'])).toBe('zh-Hans');
+        expect(pickLang(['zh'])).toBe('zh-Hans');
+        expect(pickLang(['nl-NL', ''])).toBe('en');
+        expect(pickLang([])).toBe('en');
+        expect(langOf('JA')).toBe('ja');
+        expect(langOf('it')).toBeNull();
+    });
+});

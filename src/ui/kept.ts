@@ -35,6 +35,8 @@ import type { KeepsakeLook } from './keepsakeArt';
 const STORE_KEY = 'gift.kept';
 /** Gifts a giver funded: where the package is, never its link. */
 const SENT_KEY = 'gift.sent';
+/** The key of a big link's records (`bigSent.ts`, which alone writes it): only whether it is there is read here. */
+const BIG_KEY = 'gift.big';
 /** Whether records are written without a press. Only "off" is ever stored: no entry means they are. */
 const AUTO_KEY = 'gift.auto';
 /** The most records kept; the oldest go first. */
@@ -283,6 +285,18 @@ function cleanSent(x: unknown): Sent | null {
         // Only a rule in its one spelling, and a day with it: anything else is dropped, the two together.
         ...(typeof r.rule === 'string' && parseRule(r.rule) !== null && untilFits(r.until, r.at) ? { rule: r.rule, until: r.until as number } : {}),
     };
+}
+
+/**
+ * Is there a record of a big link (`bigSent.ts`)? Only whether its key is there: the records
+ * are read by that file, which is the giver's and is fetched only when "Gifts sent" needs it.
+ */
+export function anyBigKept(): boolean {
+    try {
+        return localStorage.getItem(BIG_KEY) !== null;
+    } catch {
+        return false;
+    }
 }
 
 /** The remembered gifts, newest first. */

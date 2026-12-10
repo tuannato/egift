@@ -25,6 +25,8 @@ export interface Found {
 export type Reading =
     | { readonly kind: 'none' }
     | { readonly kind: 'newer' }
+    /** The link a guarded link's giver shared: it opens no gift here; its rescue line does. */
+    | { readonly kind: 'posted' }
     /** A riddle link: its places are known only with the answer. */
     | { readonly kind: 'answer'; readonly link: PackageLink }
     | { readonly kind: 'gifts'; readonly link: PackageLink; readonly found: readonly Found[] };
@@ -47,11 +49,11 @@ export async function findGifts(pasted: string, answer?: string): Promise<Readin
     if (r.kind !== 'link') return r;
     const link = r.link;
     // A guarded link is the posted one: its secret opens sealed keys the guard keeps, and is the root of no gift, so
-    // there is nothing for this tool to find under it (it never talks to the guard). Said as a link this tool cannot
-    // read, never searched: the giver's rescue line is what opens those gifts here.
-    if (link.guarded !== undefined) return { kind: 'newer' };
-    // The root of a big link is read by a reader of its own (`findGuardedRoot`), whose take the screen does not offer yet: said
-    // as a link it cannot read, never searched as one of nine gifts.
+    // there is nothing for this tool to find under it (it never talks to the guard). Never searched: the screen asks
+    // for the giver's rescue line, which is what opens those gifts here.
+    if (link.guarded !== undefined) return { kind: 'posted' };
+    // The root of a big link is read by a reader of its own (`findGuardedRoot`), which the screen asks first: here it is
+    // said as a link this reader cannot read, never searched as one of nine gifts.
     if (link.rootCount !== undefined) return { kind: 'newer' };
     let root = link.secret;
     if (link.riddle !== undefined) {
@@ -71,8 +73,8 @@ export async function findGifts(pasted: string, answer?: string): Promise<Readin
 /**
  * The gifts of a guarded link, from the giver's rescue line (or a big link's root link), for the take of everything at
  * once (`core/takeAll.ts`: `guardedRootGifts`, `readLeft`, `takeAll`, `settleTakeAll`); null for anything else. The
- * tool's screen does not offer that take yet: until it does, `findGifts` says "newer" of a big link and lists the gifts
- * of a smaller one one by one, as before.
+ * tool's screen asks this first; `findGifts` still says "newer" of a big link, and lists the gifts of a smaller one one
+ * by one (the screen's folded "gift by gift").
  */
 export function findGuardedRoot(pasted: string): { readonly link: PackageLink; readonly gifts: readonly RootGift[] } | null {
     return guardedRootGifts(pasted);

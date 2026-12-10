@@ -7,7 +7,9 @@
  *
  * Only a reader made for big links goes through a big link's keys (`giftsOf` refuses such a link on purpose). Nothing
  * here is stored: keys, coins and signed transactions live in memory, the transactions that may still be on their way
- * for the life of the page (`kept`), never a key and never the link.
+ * for the life of the page (`kept`), never a key and never the link. That memory is this page's alone: another tab,
+ * a reload or the recovery tool does not know of a take still on its way, and a take from there to another address
+ * may then go out beside it. Both pay the giver's own addresses; the network keeps one of them.
  *
  * There is no road here for signing from coins typed or pasted by hand: a take is signed only from a reading this
  * file made of the chain itself (`readLeft`), whose every coin says, as a node told it, whether it carries a token.
@@ -167,10 +169,20 @@ function soundCoin(c: Coin): boolean {
  * `READERS` at a time, each asked twice before it counts as unread. Every coin at a place is found, whichever
  * transaction brought it.
  *
- * Never rejects: a place no node answered for is listed in `unread`.
+ * Never rejects: a place no node answered for is listed in `unread`. `onRead`, when given, is told how many places
+ * have been read (or given up on) so far, out of how many.
  */
-export async function readLeft(chain: Chain, many: ManyReader | undefined, gifts: readonly RootGift[]): Promise<LeftReading> {
+export async function readLeft(chain: Chain, many: ManyReader | undefined, gifts: readonly RootGift[], onRead?: (done: number, of: number) => void): Promise<LeftReading> {
     const found = new Map<number, Map<string, Coin>>();
+    let done = 0;
+    const tell = (n: number): void => {
+        done += n;
+        try {
+            onRead?.(done, gifts.length);
+        } catch {
+            /* a listener is a nicety */
+        }
+    };
     const put = (index: number, coins: readonly Coin[]): void => {
         const at = found.get(index) ?? new Map<string, Coin>();
         for (const c of coins) if (soundCoin(c)) at.set(op(c), c);
@@ -193,6 +205,7 @@ export async function readLeft(chain: Chain, many: ManyReader | undefined, gifts
                 put(g.index, rows[j]!);
                 answered.add(g.index);
             });
+            tell(part.length);
         }
         pending = pending.filter(g => !answered.has(g.index));
     }
@@ -214,6 +227,7 @@ export async function readLeft(chain: Chain, many: ManyReader | undefined, gifts
                 }
                 if (state === null || !Array.isArray(state.coins)) unread.push(g.index);
                 else put(g.index, state.coins);
+                tell(1);
             }
         };
         await Promise.all(Array.from({ length: READERS }, reader));
@@ -409,6 +423,39 @@ export function buildTakeAll(p: { readonly gifts: readonly RootGift[]; readonly 
 }
 
 /**
+ * What a take of `left` would bring home to `to`: the final XEC coins it would spend, cut into transactions as
+ * `buildTakeAll` cuts them, each paying that one address. Without `to` (or with text that is no address), a standard
+ * wallet address is assumed (`p2pkh`; a script address is two bytes shorter, so its fee can only be the same or
+ * lower). Nothing is signed. `sentSats` is 0 when nothing would
+ * arrive above the dust limit.
+ */
+export function takeAllEstimate(left: LeftReading, to?: string, maxBytes: number = TAKE_TX_MAX_BYTES): { readonly sentSats: bigint; readonly feeSats: bigint; readonly txs: number; readonly coins: number } {
+    const coins = left.holdings.flatMap(h => h.coins.filter(c => soundCoin(c) && !c.token && c.final === true));
+    if (coins.length === 0) return { sentSats: 0n, feeSats: 0n, txs: 0, coins: 0 };
+    const parsed = to === undefined ? null : parseEcashAddress(to);
+    const dest = parsed === null ? Script.p2pkh(new Uint8Array(20)) : parsed.type === 'p2pkh' ? Script.p2pkh(parsed.hash) : Script.p2sh(parsed.hash);
+    const max = Math.min(maxBytes, TX_HARD_MAX_BYTES);
+    let fit = 0;
+    while (takeSize(fit + 1, dest) <= max) fit++;
+    if (fit === 0) return { sentSats: 0n, feeSats: 0n, txs: 0, coins: coins.length };
+    const count = Math.ceil(coins.length / fit);
+    const each = Math.ceil(coins.length / count);
+    let sent = 0n;
+    let fee = 0n;
+    let txs = 0;
+    for (let at = 0; at < coins.length; at += each) {
+        const part = coins.slice(at, at + each);
+        const f = calcTxFee(takeSize(part.length, dest), FEE_PER_KB);
+        const s = part.reduce((t, c) => t + c.sats, 0n) - f;
+        if (s < DUST_SATS) return { sentSats: 0n, feeSats: 0n, txs: 0, coins: coins.length };
+        sent += s;
+        fee += f;
+        txs++;
+    }
+    return { sentSats: sent, feeSats: fee, txs, coins: coins.length };
+}
+
+/**
  * Where one transaction of a take stands:
  * - `sent`: a node has it; sent, not yet final (`settleTakeAll` follows it);
  * - `final`: the network has made it final;
@@ -473,6 +520,19 @@ const drop = (id: string, txid: string): void => {
     if (rest.length > 0) kept.set(id, rest);
     else kept.delete(id);
 };
+
+/**
+ * The address an earlier take of this link went to, while one of its transactions may still be on its way (kept in
+ * memory for the life of the page), else null. A take to another address is refused until it is settled.
+ */
+export function takeOnItsWay(gifts: readonly RootGift[]): string | null {
+    return kept.get(linkId(gifts))?.[0]?.to ?? null;
+}
+
+/** The address a take of this link now under way was asked for, else null. Another address is refused until it ends. */
+export function takeRunning(gifts: readonly RootGift[]): string | null {
+    return running.get(linkId(gifts))?.asked ?? null;
+}
 
 async function lookupOf(chain: Chain, txid: string): Promise<TxLookup> {
     if (chain.lookup === undefined) return 'unknown';

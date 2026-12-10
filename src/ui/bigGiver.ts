@@ -19,6 +19,7 @@ import { draft } from './draft';
 import { ruleJson } from '../core/guard/rule';
 import { getLang, t } from '../i18n';
 import { forgetBig, rememberBig } from './bigSent';
+import { linkMark } from '../core/linkMark';
 import type { Ctx } from './ctx';
 import { h } from './dom';
 import { dressOf } from './kept';
@@ -199,6 +200,7 @@ export function keepBig(batch: MadeBatch): void {
         ...(dressOf(batch.recipe) !== undefined ? { dress: dressOf(batch.recipe)! } : {}),
         rule: ruleJson(g.rule),
         until: g.forgetAt,
+        mark: linkMark(batch.gifts[0]!.place.script),
     });
 }
 

@@ -33,9 +33,15 @@ export interface BigSent {
     readonly rule: string;
     /** The day the server forgets the link, unix seconds. */
     readonly until: number;
+    /**
+     * A short mark of the link (`core/linkMark.ts`): eight hexadecimal characters made from public data, so that a
+     * pasted rescue line of another link of the same size is told apart. Absent in a record written before it.
+     */
+    readonly mark?: string;
 }
 
 const DIGITS = /^\d{1,30}$/;
+const MARK = /^[0-9a-f]{8}$/;
 
 /** One record read back from storage, or null for anything that is not one. Storage is not trusted. */
 function cleanBig(x: unknown): BigSent | null {
@@ -61,6 +67,7 @@ function cleanBig(x: unknown): BigSent | null {
         ...(dress !== undefined ? { dress } : {}),
         rule: r.rule,
         until: r.until,
+        ...(typeof r.mark === 'string' && MARK.test(r.mark) ? { mark: r.mark } : {}),
     };
 }
 

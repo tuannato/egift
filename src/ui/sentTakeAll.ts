@@ -1,0 +1,361 @@
+/*
+ * The giver's way back on "Gifts sent" for a guarded link: a box to paste the rescue line, what is left at the link's
+ * places, one press that takes it all home to one address (`core/takeAll.ts`), and, for a link of at most `GIFTS_MAX`
+ * gifts, the same gift by gift. Fetched by the giver's page only when the giver opens the way back (`heavy.ts` names
+ * it, so it is never part of what a gift's recipient fetches).
+ *
+ * Nothing here is stored: the pasted line, the keys it opens and the coins read live in this box's memory for as
+ * long as the card is on the page, and the box is emptied once a take is tried. The line must be the card's own: a
+ * line of another link is said so, and nothing is taken with it.
+ */
+import '../styles/takeall.css';
+import { parseEcashAddress } from '../core/address';
+import { chronikMany } from '../core/chain/chronikMany';
+import { GIFTS_MAX } from '../core/limits';
+import { formatXec } from '../core/money';
+import { guardedRootGifts, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, type LeftReading, type ManyReader, type RootGift, type TakeAllResult, type TakeTxResult } from '../core/takeAll';
+import type { Chain, PackageLink } from '../core/types';
+import { getLang, t } from '../i18n';
+import type { Key } from '../i18n';
+import { h } from './dom';
+import { explorerRef } from './explorer';
+import { shortDest, shortId } from './amount';
+import { linkMark } from '../core/linkMark';
+import { fmtDay } from './guardWords';
+import { fold } from './layout';
+import { recoveryGet } from './timedFund';
+
+/** What a card of "Gifts sent" knows of its link: enough to tell its own rescue line from another link's. */
+export interface CardOfLink {
+    /** The places of the gifts the card holds (a link of at most `GIFTS_MAX` gifts): each must be one of the line's. */
+    readonly addresses?: readonly string[];
+    /** A big link's count of gifts (its record keeps no place): the line's own count must be the same. */
+    readonly count?: number;
+    /** A big link's mark (`core/linkMark.ts`), when its record has one: the line's own mark must be the same. */
+    readonly mark?: string;
+    /** How many gifts the link was made with, for "k/n left". */
+    readonly n: number;
+    /** The day the server forgets the link, unix seconds: until then it may still hand gifts out. */
+    readonly until?: number;
+}
+
+export interface TakeAllOpts {
+    readonly chain: Chain;
+    /** The card this box belongs to. Absent for the box at the top of the page, which takes any guarded link's line. */
+    readonly card?: CardOfLink;
+    /** This box is still on the page: a list drawn anew or a screen left ends it. */
+    readonly alive: () => boolean;
+    /** Unique among the boxes on the page, for the ids of its fields. */
+    readonly id: string;
+}
+
+/** Is the pasted link the card's own? */
+export function sameLink(card: CardOfLink | undefined, link: PackageLink, gifts: readonly RootGift[]): boolean {
+    if (card === undefined) return true;
+    if (card.count !== undefined) return link.rootCount === card.count && gifts.length > 0 && (card.mark === undefined || linkMark(gifts[0]!.place.script) === card.mark);
+    if (card.addresses === undefined || card.addresses.length === 0) return false;
+    const places = new Set(gifts.map(g => g.place.address));
+    return card.addresses.every(a => places.has(a));
+}
+
+/** What one transaction of a take says, in words. */
+function stateWords(r: TakeTxResult): string {
+    switch (r.state) {
+        case 'sent':
+            return t('take.settling');
+        case 'final':
+            return t('take.done.title');
+        case 'lost':
+            return t('sent.all.tx.lost');
+        case 'unknown':
+            return t('take.pending');
+        case 'refused':
+            if (r.why === 'token') return t('take.err.token');
+            if (r.why === 'conflict') return t('sent.all.tx.lost');
+            return t(`take.err.${r.why ?? 'rejected'}` as Key);
+    }
+}
+
+/** Why nothing was sent, in words. */
+function errorWords(code: Extract<TakeAllResult, { kind: 'error' }>['code']): string {
+    switch (code) {
+        case 'bad-address':
+            return t('take.addr.bad');
+        case 'nothing':
+            return t('sent.all.none');
+        case 'dust':
+            return t('take.err.dust');
+        case 'token':
+            return t('take.err.token');
+        case 'offline':
+        case 'rejected':
+        case 'early':
+        case 'disagree':
+            return t(`take.err.${code}`);
+        case 'conflict':
+            return t('sent.all.rebuilt');
+    }
+}
+
+export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
+    const lang = getLang();
+    const xec = (sats: bigint): string => formatXec(sats, lang);
+    const asMany = o.chain as ManyReader;
+    const many: ManyReader = typeof asMany.readMany === 'function' ? asMany : chronikMany();
+
+    const line = h('textarea', {
+        id: `${o.id}-line`,
+        class: 'input textarea mono take-all-line',
+        rows: 3,
+        autocomplete: 'off',
+        autocapitalize: 'off',
+        autocorrect: 'off',
+        spellcheck: 'false',
+        placeholder: 'egift-rescue:…',
+        'aria-describedby': `${o.id}-said`,
+    });
+    const said = h('p', { id: `${o.id}-said`, class: 'note take-all-said', role: 'status', 'aria-live': 'polite' });
+    const retry = h('button', { type: 'button', class: 'btn btn-quiet btn-small', hidden: true }, t('common.retry'));
+
+    const head = h('p', { class: 'take-all-head' });
+    const notes = h('div', { class: 'stack take-all-notes' });
+    const leftBox = h('div', { class: 'take-all-left' }, head);
+    // Under the address it is worked out for, next to the button that sends it.
+    const net = h('p', { class: 'note take-all-net' });
+    const addr = h('input', { id: `${o.id}-addr`, class: 'input mono', type: 'text', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', placeholder: 'ecash:…', 'aria-describedby': `${o.id}-addr-msg` });
+    const addrMsg = h('p', { id: `${o.id}-addr-msg`, class: 'field-msg', role: 'alert' });
+    const go = h('button', { type: 'button', class: 'btn btn-primary take-all-go' }, t('sent.all.go'));
+    const until = o.card?.until;
+    const isLive = (): boolean => until !== undefined && until * 1000 > Date.now();
+    // A card knows the day its server forgets the link; the box at the top does not, and says what may be so.
+    const live = isLive() ? h('p', { class: 'warning take-all-live' }, t('sent.all.live', { date: fmtDay(until!) })) : o.card === undefined ? h('p', { class: 'note take-all-live' }, t('sent.all.live.maybe')) : null;
+    const form = h('div', { class: 'stack take-all-form' }, h('div', { class: 'field' }, h('label', { class: 'label', for: `${o.id}-addr` }, t('take.addr.label')), addr, addrMsg), net, go, live);
+    const txList = h('ul', { class: 'take-all-txs' });
+    const after = h('div', { class: 'stack take-all-after' });
+    const check = h('button', { type: 'button', class: 'btn btn-secondary btn-small', hidden: true }, t('take.check'));
+    const eachList = h('ul', { class: 'take-all-each' });
+    const each = fold(t('sent.all.each'), null, eachList);
+    each.classList.add('take-all-each-fold');
+    const work = h('div', { class: 'stack take-all-work', hidden: true }, leftBox, notes, form, txList, after, check, each);
+    const file = recoveryGet();
+
+    host.replaceChildren(
+        h('label', { class: 'label', for: `${o.id}-line` }, t('guard.rescue.label')),
+        line,
+        h('p', { class: 'note' }, `${t('guard.rescue.keep')} ${t('sent.all.nostore')}`),
+        said,
+        retry,
+        work,
+        h('div', { class: 'take-all-file' }, file.button, h('p', { class: 'note' }, t('sent.all.file.note')), file.said),
+    );
+
+    /** The link the pasted line opens, while it is the card's own. */
+    let gifts: readonly RootGift[] | null = null;
+    let n: number | null = null;
+    let left: LeftReading | null = null;
+    let busy = false;
+    /** A later read or line wins: an earlier one that comes back after it says nothing. */
+    let gen = 0;
+    /** The latest take: what an earlier take's follow-up finds once it is over is not painted over a newer one. */
+    let takeNo = 0;
+    /** The address typed, once it is one money may go to (checked as it is typed), else null. */
+    let dest: string | null = null;
+
+    const setBusy = (on: boolean): void => {
+        busy = on;
+        go.disabled = on || left === null || dest === null || takeAllEstimate(left, dest).sentSats === 0n;
+        addr.disabled = on;
+        line.disabled = on;
+        for (const b of eachList.querySelectorAll('button')) (b as HTMLButtonElement).disabled = on || dest === null;
+    };
+
+    /**
+     * What a press would bring home, said before it: with an address that is one, where it goes (its start and its
+     * end, enough to tell a wrong paste from the right one at a glance) and the amount after the fee to that address.
+     */
+    const paintNet = (): void => {
+        if (left === null) return;
+        const est = takeAllEstimate(left, dest ?? undefined);
+        net.hidden = est.coins === 0;
+        const sum = est.sentSats > 0n ? t('take.confirm', { amount: xec(est.sentSats), fee: xec(est.feeSats) }) : t('take.err.dust');
+        net.textContent = dest !== null && est.sentSats > 0n ? `${t('take.confirm.to', { to: shortDest(dest) })} ${sum}` : sum;
+        setBusy(busy);
+    };
+
+    const paintLeft = (): void => {
+        if (left === null || gifts === null) return;
+        const r = left;
+        if (r.unread.length >= gifts.length) {
+            // No node answered for any place: one sentence, and a way to ask again.
+            work.hidden = true;
+            said.textContent = t('take.err.offline');
+            retry.hidden = false;
+            return;
+        }
+        said.textContent = '';
+        retry.hidden = true;
+        work.hidden = false;
+        const amount = xec(r.xecSats);
+        head.textContent = n !== null ? t('sent.all.left', { k: r.giftsLeft, n, amount }) : t('sent.all.left.some', { k: r.giftsLeft, amount });
+        notes.replaceChildren(
+            ...[r.unread.length > 0 ? t('sent.all.unread', { n: r.unread.length }) : null, r.arriving > 0 ? t('sent.all.arriving', { n: r.arriving }) : null, r.tokenCoins > 0 ? t('sent.all.token', { n: r.tokenCoins }) : null, r.giftsLeft === 0 ? t('sent.all.none') : null]
+                .filter((x): x is string => x !== null)
+                .map(x => h('p', { class: 'note' }, x)),
+        );
+        const est = takeAllEstimate(r);
+        form.hidden = est.coins === 0;
+        // Gift by gift, for a link of at most a hundred gifts: each gift that holds XEC, with its own press.
+        const rows = gifts.length <= GIFTS_MAX ? r.holdings.filter(x => x.coins.some(c => c.final === true)) : [];
+        each.hidden = rows.length === 0;
+        eachList.replaceChildren(
+            ...rows.map(x => {
+                const g = gifts!.find(y => y.index === x.index)!;
+                const sats = x.coins.filter(c => c.final === true).reduce((s, c) => s + c.sats, 0n);
+                return h(
+                    'li',
+                    { class: 'take-all-row', 'data-index': String(x.index) },
+                    h('span', null, `${t('people.nth', { n: x.index + 1 })} · ${xec(sats)} XEC`),
+                    h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => void take(g) }, t('take.go')),
+                );
+            }),
+        );
+        checkAddr();
+    };
+
+    const readNow = async (): Promise<void> => {
+        if (gifts === null) return;
+        const mine = ++gen;
+        const of = gifts;
+        retry.hidden = true;
+        said.textContent = t('sent.all.reading', { k: 0, n: of.length });
+        const r = await readLeft(o.chain, many, of, (done, all) => {
+            if (mine === gen && o.alive()) said.textContent = t('sent.all.reading', { k: done, n: all });
+        });
+        if (mine !== gen || !o.alive()) return;
+        left = r;
+        paintLeft();
+    };
+    retry.addEventListener('click', () => void readNow());
+
+    const paintTxs = (txs: readonly TakeTxResult[]): void => {
+        let i = 0;
+        txList.replaceChildren(
+            ...txs.map(r => {
+                const label = r.earlier === true ? t('sent.all.tx.earlier', { amount: xec(r.sentSats) }) : t('sent.all.tx', { i: ++i, amount: xec(r.sentSats) });
+                return h('li', { class: 'take-all-tx', 'data-state': r.state }, h('span', null, `${label} · ${stateWords(r)} `), explorerRef('tx', r.txid, shortId(r.txid)));
+            }),
+        );
+    };
+
+    /** Follow what may still be on its way until the network says, then read again what is left: only for the latest take. */
+    const settle = async (txs: readonly TakeTxResult[], mine: number): Promise<void> => {
+        if (gifts === null) return;
+        const of = gifts;
+        check.hidden = true;
+        const settled = await settleTakeAll(o.chain, of, txs);
+        if (!o.alive() || gifts !== of || mine !== takeNo) return;
+        paintTxs(settled);
+        const open = settled.filter(x => x.state === 'sent' || x.state === 'unknown');
+        check.hidden = open.length === 0;
+        check.onclick = () => void settle(settled, mine);
+        await readNow();
+    };
+
+    /** Check the address as it is typed: `dest` is set only for one money may go to; why not is said under the field. */
+    const checkAddr = (): void => {
+        const text = addr.value.trim();
+        addrMsg.classList.remove('field-msg--bad');
+        addrMsg.textContent = '';
+        const p = parseEcashAddress(text);
+        const bad = (k: Key): void => {
+            dest = null;
+            // Nothing typed yet is no mistake.
+            if (text === '') return;
+            addrMsg.textContent = t(k);
+            addrMsg.classList.add('field-msg--bad');
+        };
+        if (p === null) bad('take.addr.bad');
+        else if (gifts?.some(g => g.place.address === p.address)) bad('take.addr.link');
+        else dest = p.address;
+        paintNet();
+    };
+    addr.addEventListener('input', checkAddr);
+
+    /** Take everything (or one gift's coins, `only`) home to the address typed. */
+    const take = async (only?: RootGift): Promise<void> => {
+        if (busy || gifts === null) return;
+        checkAddr();
+        const to = dest;
+        if (to === null) return;
+        const of = gifts;
+        // A take to another address waits while an earlier one is under way or may still be out there: two could race.
+        const away = takeRunning(of) ?? takeOnItsWay(of);
+        if (away !== null && away !== to) {
+            after.replaceChildren(h('p', { class: 'warning' }, t('sent.all.elsewhere', { to: away })));
+            return;
+        }
+        // Everything, while the server may still hand gifts out: asked once more, in words, before anything goes.
+        if (only === undefined && isLive() && !window.confirm(t('sent.all.live', { date: fmtDay(until!) }))) return;
+        const mine = ++takeNo;
+        setBusy(true);
+        ++gen;
+        after.replaceChildren();
+        said.textContent = t('take.working');
+        let r: TakeAllResult;
+        try {
+            const part = only === undefined ? undefined : await readLeft(o.chain, many, [only]);
+            r = await takeAll({ chain: o.chain, many, gifts: of, to, left: part, onSent: so => o.alive() && paintTxs(so) });
+        } catch {
+            r = { kind: 'error', code: 'offline', message: '' };
+        }
+        if (!o.alive() || gifts !== of) return;
+        setBusy(false);
+        said.textContent = '';
+        if (r.kind === 'error') {
+            const elsewhere = takeRunning(of) ?? takeOnItsWay(of);
+            after.replaceChildren(h('p', { class: 'warning' }, elsewhere !== null && elsewhere !== to ? t('sent.all.elsewhere', { to: elsewhere }) : errorWords(r.code)));
+            return;
+        }
+        // The line has done its work: out of the box, kept in this box's memory only for pressing again.
+        line.value = '';
+        paintTxs(r.txs);
+        const rest = r.arriving > 0 || r.unread.length > 0 || r.txs.some(x => x.state === 'refused' || x.state === 'lost');
+        after.replaceChildren(
+            ...[r.rebuilt > 0 ? t('sent.all.rebuilt') : null, r.txs.some(x => x.state !== 'refused') ? t('take.confirm.to', { to: r.to }) : null, rest ? t('sent.all.again') : null]
+                .filter((x): x is string => x !== null)
+                .map(x => h('p', { class: 'note' }, x)),
+        );
+        await settle(r.txs, mine);
+    };
+    go.addEventListener('click', () => void take());
+
+    const onLine = (): void => {
+        if (busy) return;
+        const text = line.value.trim();
+        ++gen;
+        gifts = null;
+        left = null;
+        work.hidden = true;
+        retry.hidden = true;
+        txList.replaceChildren();
+        after.replaceChildren();
+        if (text === '') {
+            said.textContent = '';
+            return;
+        }
+        const r = guardedRootGifts(text);
+        if (r === null) {
+            said.textContent = t('sent.all.notline');
+            return;
+        }
+        if (!sameLink(o.card, r.link, r.gifts)) {
+            said.textContent = t('sent.all.other');
+            return;
+        }
+        gifts = r.gifts;
+        n = o.card?.n ?? r.link.rootCount ?? r.link.count ?? null;
+        checkAddr();
+        void readNow();
+    };
+    line.addEventListener('input', onLine);
+}

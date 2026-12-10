@@ -3,7 +3,8 @@
  *
  *   dist/egift-recover.html
  *
- * It opens a gift from its link when the site cannot be reached (`src/recover/`). Everything it needs is inside the
+ * It opens a gift from its link, or every gift of a guarded link from its rescue line, when the site cannot be
+ * reached (`src/recover/`), in the site's thirteen languages. Everything it needs is inside the
  * file: its script (the page's own core, with the signing library), its styles, no picture, no font. It asks
  * nothing of the host it was fetched from, so a copy saved today works for as long as browsers run it.
  *
@@ -67,6 +68,16 @@ button:disabled{opacity:.5;cursor:default}
 .does{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
 .note{font-size:14px;color:var(--dim);overflow-wrap:anywhere}
 .bad{color:var(--bad);font-weight:600}
+select{font:15px/1.2 inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.left{margin:12px 0;padding:12px 14px;border-radius:10px;background:var(--fill)}
+.big{font-size:20px;font-weight:700;margin:0}
+.status{margin-top:12px}
+.txs{padding-left:22px}
+.tx{margin:8px 0}
+.byone{margin:20px 0;padding-top:12px;border-top:1px solid var(--line)}
+.byone summary{cursor:pointer;color:var(--accent);font-weight:600}
+.hidden{display:none}
+.state{overflow-wrap:anywhere}
 `.replace(/\n/g, '');
 
 const html = `<!doctype html>

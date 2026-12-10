@@ -36,7 +36,10 @@ describe('source hygiene', () => {
         // The switch holds one fixed word and nothing else.
         expect(s).toContain("localStorage.setItem(AUTO_KEY, 'off');");
         // Storage is only ever touched through a key that is one of the two record constants, or the switch.
-        expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(key') || c.endsWith('(AUTO_KEY'))).toBe(true);
+        expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(key') || c.endsWith('(AUTO_KEY') || c === 'localStorage.getItem(BIG_KEY')).toBe(true);
+        // The key of a big link's records is only looked at, never written, and is the very key its own file writes.
+        expect(s).toContain("const BIG_KEY = 'gift.big';");
+        expect(readFileSync(sources.find(x => x.endsWith('ui/bigSent.ts'))!, 'utf8')).toContain("const BIG_KEY = 'gift.big';");
         expect(s).toContain('function write(key: typeof STORE_KEY | typeof SENT_KEY,');
         expect(s).toContain('function readList(key: typeof STORE_KEY | typeof SENT_KEY)');
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b/.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
@@ -138,7 +141,7 @@ describe('source hygiene', () => {
         expect(s).toContain('.map(cleanBig)');
         expect(/location|\.hash\b|secret\b|\.sk\b|\.pk\b|decodeFragment|encodeLink|\.link\b|posted|rescue|address|place|password\b|lid\b/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
         // The fields of a record, each read on its own.
-        expect(s.match(/readonly (\w+)\??:/g)?.map(x => x.replace(/readonly |\??:/g, ''))).toEqual(['at', 'n', 'sats', 'min', 'max', 'wrapper', 'dress', 'rule', 'until']);
+        expect(s.match(/readonly (\w+)\??:/g)?.map(x => x.replace(/readonly |\??:/g, ''))).toEqual(['at', 'n', 'sats', 'min', 'max', 'wrapper', 'dress', 'rule', 'until', 'mark']);
     });
 
     it('no source file writes to storage except the language, the kept gifts, the favourites, the saved looks, the take-home address, the giver\'s fee choice, the choice of light graphics, the wrapper\'s size and the record of a big link, and none uses style attributes', () => {

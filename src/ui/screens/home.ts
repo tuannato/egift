@@ -2,8 +2,10 @@ import { shortId } from '../amount';
 import { aroundOf, fmtWhen } from '../timedText';
 import { explorerRef } from '../explorer';
 import { rich } from '../ecash';
-import { downloadKeepsake, forgetSent, forgetSentMany, keptRef, keptTokenText, keptWhen, loadKept, loadSent, partOf, removeKept } from '../kept';
+import { anyBigKept, downloadKeepsake, forgetSent, forgetSentMany, keptRef, keptTokenText, keptWhen, loadKept, loadSent, partOf, removeKept } from '../kept';
 import type { Sent } from '../kept';
+import type { BigSent } from '../bigSent';
+import type { CardOfLink } from '../sentTakeAll';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
 import { isHoliday, offerOf, inLang } from '../../wrappers/meta';
@@ -92,6 +94,10 @@ interface Door {
  */
 /** A wrapper's name in the page's language, or nothing when there is no such wrapper. */
 const nameOf = (def: { readonly name: Readonly<Record<'vi' | 'en', string>> } | undefined): string => (def ? inLang(def.name, getLang()) : '');
+/** Anything on "Gifts sent": a gift's record, or a big link's one record. */
+const anySent = (): boolean => loadSent().length > 0 || anyBigKept();
+/** The giver's file that reads a big link's record (`bigSent.ts`): fetched the first time "Gifts sent" has one to show. */
+let bigKept: typeof import('../bigSent') | null = null;
 
 export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     const lang = getLang();
@@ -107,6 +113,16 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     /** The "watch it open" button on the counter, while it is in view: shown once the worn door's scene is mounted. */
     let playBtn: HTMLButtonElement | null = null;
     let disposed = false;
+    /**
+     * The boxes of the way back on "Gifts sent", by their fold's key, for as long as this page is up: a list drawn
+     * again (a page come back to after a while, a forgotten card, a record that arrived) puts the same box back, with
+     * what was pasted, read and taken in it, instead of an empty one. A box whose card is not drawn is let go.
+     */
+    const takeBoxes = new Map<string, { readonly host: HTMLElement; readonly lang: string; readonly id: string; asked: boolean }>();
+    let boxIds = 0;
+    const boxesUsed = new Set<string>();
+    /** The box at the top of "Gifts sent" is wanted open: its door on the shop was pressed. */
+    let pasteOpen = false;
     /** The price on a door and on the counter: what the shelf says the wrapper costs to send with. */
     const price = (def: ShelfDef): string => {
         const offer = offerOf(def);
@@ -342,7 +358,23 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 t(key),
             );
         const card = (title: string, ...content: (Node | null)[]) => h('section', { class: 'home-card' }, h('h2', { class: 'label home-card-title' }, title), ...content);
-        const mine = loadKept().length > 0 || loadSent().length > 0;
+        const mine = loadKept().length > 0 || anySent();
+        // A quiet way in for a giver who has a rescue line, always there: a browser that forgot every record still
+        // reaches the box at the top of "Gifts sent".
+        const rescue = h(
+            'button',
+            {
+                type: 'button',
+                class: 'btn btn-quiet btn-small home-tab home-rescue',
+                onclick: () => {
+                    view = 'sent';
+                    listPage.sent = 0;
+                    pasteOpen = true;
+                    renderBody();
+                },
+            },
+            t('sent.paste.nav'),
+        );
         return h(
             'nav',
             { class: 'home-cards', 'aria-label': t('home.nav.label') },
@@ -350,14 +382,14 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             mine
                 ? card(
                       t('home.card.mine'),
-                      h('div', { class: 'home-card-row' }, loadKept().length > 0 ? open('kept', 'kept.nav') : null, loadSent().length > 0 ? open('sent', 'sent.nav') : null),
+                      h('div', { class: 'home-card-row' }, loadKept().length > 0 ? open('kept', 'kept.nav') : null, anySent() ? open('sent', 'sent.nav') : null, rescue),
                   )
                 : null,
             card(
                 t('home.how.title'),
                 h('ol', { class: 'home-brief' }, h('li', null, t('home.how.1.t')), h('li', null, t('home.how.2.t')), h('li', null, t('home.how.3.t'))),
                 // Buying a wrapper runs now: its page sits with how the thing works, not with what is to come.
-                h('div', { class: 'home-card-row' }, open('how', 'home.nav.how'), open('market', 'home.nav.market')),
+                h('div', { class: 'home-card-row' }, open('how', 'home.nav.how'), open('market', 'home.nav.market'), mine ? null : rescue),
             ),
             card(
                 t('home.card.safe'),
@@ -703,41 +735,54 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         /** A timed gift's time, from its record: why it is "not taken" until then. */
         const opens = (k: Sent): HTMLElement | null => (k.opensAt === undefined ? null : h('p', { class: 'note sent-opens' }, t('timed.opens', { time: fmtWhen(aroundOf(k.opensAt)) })));
         /**
-         * A batch behind a guarded link: its rule in one line, and, folded away, the way back to what nobody took
-         * home (rare, and late). The recovery file's button is fetched with the funding screens' piece, the one place
-         * that names the file, when the fold is first opened, or as the card is built when the fold comes back open.
-         * The fold is known by its batch (the public key of its group, never a link), so a repaint keeps it as it was;
-         * a card of one record left of a batch shows the same part under the same name.
+         * The way back for a guarded link: a fold that, when first opened, fetches the giver's take-all piece through the
+         * funding screens' piece (`heavy.ts`), which puts there a box to paste the rescue line, the take, and the recovery
+         * file's button. Nothing of it is fetched while the fold stays closed. The fold is known by `key` (a batch's time and
+         * size, a gift's public address or a big record's time; never a link), so a repaint keeps it as it was.
          */
-        const guardPart = (k: Sent): HTMLElement[] => {
-            const rule = k.rule !== undefined ? parseRule(k.rule) : null;
-            if (rule === null || k.until === undefined) return [];
-            const first = h('li', null, h('p', null, t('guard.sent.s1')));
-            const steps = h('ol', { class: 'steps' }, first, h('li', null, h('p', null, t('guard.sent.s2'))), h('li', null, h('p', null, t('guard.sent.s3'))));
-            const back = fold(t('guard.sent.sum'), { id: `home.sent.guard.${batchOf(k) ?? k.address}` }, h('p', { class: 'note' }, t('guard.sent.body')), steps);
-            back.classList.add('guard-sent-fold');
-            let asked = false;
+        const wayBack = (summary: string, key: string, lead: string, card: CardOfLink | undefined, openNow = false): HTMLDetailsElement => {
+            let box = takeBoxes.get(key);
+            if (box === undefined || box.lang !== lang) {
+                box = { host: h('div', { class: 'stack take-all' }), lang, id: `take-all-${++boxIds}`, asked: false };
+                takeBoxes.set(key, box);
+            }
+            boxesUsed.add(key);
+            const { host } = box;
+            const mine = box;
+            const back = fold(summary, { id: key }, h('p', { class: 'note' }, lead), host);
+            const alive = (): boolean => !disposed && takeBoxes.get(key) === mine;
             const get = (): void => {
-                if (asked) return;
-                asked = true;
-                void import('../../heavy').then(
-                    m => {
-                        if (disposed) return;
-                        const { button, said } = m.recoveryGet();
-                        first.replaceChildren(first.firstChild!, button, said);
-                    },
-                    () => {
-                        asked = false;
-                        if (disposed) return;
-                        first.replaceChildren(first.firstChild!, h('p', { class: 'note' }, t('pkg.neterr')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: get }, t('common.retry')));
-                    },
-                );
+                if (mine.asked) return;
+                mine.asked = true;
+                host.replaceChildren(h('p', { class: 'note' }, t('sent.status.reading')));
+                void import('../../heavy')
+                    .then(m => m.sentTakeAll())
+                    .then(
+                        m => {
+                            if (!alive()) return;
+                            m.mountTakeAll(host, { chain: ctx.chain, ...(card === undefined ? {} : { card }), alive, id: mine.id });
+                        },
+                        () => {
+                            mine.asked = false;
+                            if (!alive()) return;
+                            host.replaceChildren(h('p', { class: 'note' }, t('pkg.neterr')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: get }, t('common.retry')));
+                        },
+                    );
             };
             back.addEventListener('toggle', () => {
                 if (back.open) get();
             });
-            // Open since before the repaint: its button is wanted now, with no toggle to come.
+            if (openNow && !back.open) back.open = true;
+            // Open since before the repaint (or asked for open): its box is wanted now, with no toggle to come.
             if (back.open) get();
+            return back;
+        };
+        /** A batch behind a guarded link: its rule in one line, and, folded away, the way back to what nobody took home. */
+        const guardPart = (k: { readonly rule?: string | undefined; readonly until?: number | undefined }, key: string, card: CardOfLink): HTMLElement[] => {
+            const rule = k.rule !== undefined ? parseRule(k.rule) : null;
+            if (rule === null || k.until === undefined) return [];
+            const back = wayBack(t('guard.sent.sum'), `home.sent.guard.${key}`, t('guard.sent.body'), { ...card, until: k.until });
+            back.classList.add('guard-sent-fold');
             return [h('p', { class: 'note guard-sent-rule' }, t('guard.sent.rule', { rule: capFirst(ruleShort(rule, ' · ', true)), date: fmtDay(k.until) })), back];
         };
         /** Gifts made together, as one card: how many are still there, and a line for each. */
@@ -975,7 +1020,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 readBtn,
                 list,
                 moreBtn,
-                ...guardPart(sorted[0]!),
+                ...guardPart(sorted[0]!, batchOf(sorted[0]!) ?? sorted[0]!.address, { addresses: sorted.map(k => k.address), n }),
                 h('p', { class: 'note' }, [keptWhen(sorted[0]!, lang), nameOf(wrapperById(sorted[0]!.wrapper))].filter(x => x !== '').join(' · ')),
                 h(
                     'div',
@@ -994,7 +1039,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                                     sentTakes.delete(k.address);
                                     takesBegun.delete(k.address);
                                 }
-                                if (loadSent().length === 0) view = 'shelf';
+                                if (!anySent()) view = 'shelf';
                                 renderBody();
                             },
                         },
@@ -1047,7 +1092,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 readBtn,
                 // The giver's own name for it and its place in a batch come first: they are what tells nine gifts apart.
                 // One gift left of a guarded batch still has the batch's rule and its way back.
-                ...guardPart(k),
+                ...guardPart(k, batchOf(k) ?? k.address, { addresses: [k.address], n: partOf(k.part)?.n ?? 1 }),
                 h('p', { class: 'note' }, [k.name ?? '', k.part ?? '', keptWhen(k, lang), name, `${t('gift.ref.label')} `].filter(x => x !== '').join(' · '), explorerRef('address', k.address, shortId(k.address))),
                 h(
                     'div',
@@ -1061,7 +1106,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                                 if (!window.confirm(t('sent.forget.confirm'))) return;
                                 forgetSent(k.address);
                                 sentStates.delete(k.address);
-                                if (loadSent().length === 0) view = 'shelf';
+                                if (!anySent()) view = 'shelf';
                                 renderBody();
                             },
                         },
@@ -1071,10 +1116,59 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             );
             return item;
         };
-        // Gifts made together stand as one card, where the first of them was in the list; the others one by one.
+        /**
+         * A big link (more than a hundred gifts): its one record, as one card. Its figures, its rule and the way back;
+         * no row for each gift, and nothing is read until the rescue line is pasted (the record keeps no place).
+         */
+        const bigCard = (b: BigSent): HTMLElement => {
+            const item = h('li', { class: 'kept-card sent-big' });
+            const [total, min, max] = [formatXec(BigInt(b.sats), lang), formatXec(BigInt(b.min), lang), formatXec(BigInt(b.max), lang)];
+            item.append(
+                h('p', { class: 'kept-line' }, t('sent.group.title', { n: b.n })),
+                h('p', { class: 'kept-line sent-big-sum' }, b.min === b.max ? t('sent.big.even', { total, each: min }) : t('sent.big.sum', { total, min, max })),
+                ...guardPart(b, `big.${b.at}`, { count: b.n, n: b.n, ...(b.mark !== undefined ? { mark: b.mark } : {}) }),
+                h('p', { class: 'note' }, [keptWhen(b, lang), nameOf(wrapperById(b.wrapper))].filter(x => x !== '').join(' · ')),
+                h(
+                    'div',
+                    { class: 'btn-row' },
+                    h(
+                        'button',
+                        {
+                            type: 'button',
+                            class: 'btn btn-quiet btn-small btn-back',
+                            onclick: () => {
+                                if (!window.confirm(t('sent.group.forget.confirm', { n: b.n }))) return;
+                                bigKept?.forgetBig(b.at);
+                                if (!anySent()) view = 'shelf';
+                                renderBody();
+                            },
+                        },
+                        t('sent.group.forget'),
+                    ),
+                ),
+            );
+            return item;
+        };
+        // Gifts made together stand as one card, where the first of them was in the list; the others one by one. A big
+        // link's record stands where its time puts it among them.
         const groups = new Map<string, Sent[]>();
-        const order: (Sent | string)[] = [];
+        const order: (Sent | string | BigSent)[] = [];
+        // The records of big links come with their file: the list is drawn again once it is here.
+        const bigs = bigKept?.loadBig() ?? [];
+        if (bigKept === null && anyBigKept()) {
+            const gen = sentGen;
+            void import('../bigSent').then(
+                m => {
+                    bigKept = m;
+                    if (!disposed && gen === sentGen && view === 'sent') renderBody();
+                },
+                () => {
+                    /* the other cards are drawn; the big ones wait for the next visit */
+                },
+            );
+        }
         for (const k of list) {
+            while (bigs.length > 0 && bigs[0]!.at >= k.at) order.push(bigs.shift()!);
             const key = batchOf(k);
             if (key === null) order.push(k);
             else {
@@ -1087,19 +1181,27 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         }
         // Only the cards of the page in view are built, and only they are asked about: a long list is not a flood of
         // requests. Gifts made together are one card, however many they are.
+        order.push(...bigs);
         const at = pageAt('sent', order.length);
         const items = order.slice(at * PAGE_ROWS, (at + 1) * PAGE_ROWS).map(x => {
-            if (typeof x !== 'string') return single(x);
+            if (typeof x !== 'string') return 'address' in x ? single(x) : bigCard(x);
             const ks = groups.get(x)!;
             return ks.length > 1 ? group(ks) : single(ks[0]!);
         });
-        return page(t('sent.page.title'), h('p', { class: 'note' }, t('sent.page.lead')), h('ul', { class: 'kept-list' }, ...items), pager('sent', order.length), fold(t('sent.warn.sum'), { id: 'home.sent.warn' }, h('p', { class: 'note' }, t('sent.warn'))));
+        // A rescue line whose card this browser no longer shows (a list the browser forgot): pasted at the top.
+        const lost = wayBack(t('sent.paste.sum'), 'home.sent.paste', t('sent.paste.body'), undefined, pasteOpen);
+        pasteOpen = false;
+        lost.classList.add('sent-paste-fold');
+        return page(t('sent.page.title'), h('p', { class: 'note' }, t('sent.page.lead')), lost, h('ul', { class: 'kept-list' }, ...items), pager('sent', order.length), fold(t('sent.warn.sum'), { id: 'home.sent.warn' }, h('p', { class: 'note' }, t('sent.warn'))));
     }
 
     function renderBody(): void {
         sentGen++;
         dropUnstarted();
+        boxesUsed.clear();
         const nodes = view === 'kept' ? kept() : view === 'sent' ? sent() : view === 'how' ? how() : view === 'about' ? about() : view === 'workshop' ? workshop() : view === 'market' ? market() : shelf();
+        // A box whose card is not drawn any more is let go, with whatever it held.
+        for (const k of [...takeBoxes.keys()]) if (!boxesUsed.has(k)) takeBoxes.delete(k);
         body.replaceChildren(...nodes);
         body.dataset.view = view;
     }

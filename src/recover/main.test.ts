@@ -5,20 +5,43 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/** The fake network: what each address holds, and how a read goes. */
+/** The fake network: what each address holds, and how a read goes; or, for a guarded link's take, a whole demo chain. */
 const net = vi.hoisted(() => ({
+    /** A node that will not say a transaction leaves every token alone. */
+    tokenDoubt: false,
     read: (async () => {
         throw new Error('no fake read set');
     }) as (address: string) => Promise<unknown>,
+    demo: null as null | import('../core/chain/demo').DemoChain,
 }));
 vi.mock('../core', async orig => {
     const real = await orig<typeof import('../core')>();
-    return { ...real, createChronikChain: () => ({ read: (a: string) => net.read(a), broadcast: async () => '' }) };
+    const demo = (): import('../core/chain/demo').DemoChain => {
+        if (net.demo === null) throw new Error('down');
+        return net.demo;
+    };
+    return {
+        ...real,
+        createChronikChain: () => ({
+            read: (a: string) => (net.demo ? net.demo.read(a) : net.read(a)),
+            broadcast: async (raw: Uint8Array) => (net.demo ? net.demo.broadcast(raw) : ''),
+            settle: (...a: Parameters<import('../core').Chain['settle']>) => demo().settle(...a),
+            lookup: async (txid: string) => demo().lookup!(txid),
+            validate: async (raw: Uint8Array) => (net.tokenDoubt ? { normal: false, failedParsings: 1, entries: [], outputs: [] } : demo().validate!(raw)),
+        }),
+    };
 });
+// Many places in one question: the demo chain's own, or no answer at all.
+vi.mock('../core/chain/chronikMany', () => ({
+    chronikMany: () => ({ readMany: async (a: readonly string[]) => (net.demo ? net.demo.readMany(a) : Promise.reject(new Error('down'))) }),
+}));
 
-import { deriveKey, encodeLink, plainPlace } from '../core';
+import { createDemoChain, deriveKey, encodeLink, plainPlace } from '../core';
+import { rescueLine } from '../core/rescue';
 import type { Coin, PackageState } from '../core';
-import { mountRecover } from './main';
+import { formatXec } from '../core/money';
+const formatXecEn = (sats: bigint): string => formatXec(sats, 'en');
+import { mountRecover, setSettleWaitForTests } from './main';
 
 const secret = Uint8Array.from({ length: 16 }, (_, i) => 40 + i);
 const home = plainPlace(deriveKey(new Uint8Array(16).fill(7))).address;
@@ -30,6 +53,8 @@ const taken: PackageState = { kind: 'taken', coins: [], xecSats: 0n, hasToken: f
 
 let root: HTMLElement;
 beforeEach(() => {
+    net.demo = null;
+    net.tokenDoubt = false;
     root = document.createElement('main');
     document.body.replaceChildren(root);
     mountRecover(root);
@@ -188,5 +213,247 @@ describe('the recovery page reads a link of 100 gifts', () => {
         await until(() => !go.disabled);
         expect(places()).toHaveLength(1);
         expect(coinBox(places()[0]!)).not.toBeNull();
+    });
+});
+
+/** Paste `text`, type the address, press "Find the gift", and wait until the press is done. */
+async function paste(text: string): Promise<void> {
+    const link = root.querySelector('textarea')!;
+    link.value = text;
+    link.dispatchEvent(new Event('input'));
+    // The form's own address field (not one a result may show further down).
+    const inputs = [...root.children].filter(c => c.classList.contains('field')).flatMap(f => [...f.querySelectorAll('input')]);
+    const to = inputs[inputs.length - 1]!;
+    to.value = home;
+    to.dispatchEvent(new Event('input'));
+    const go = root.querySelector<HTMLButtonElement>('button.go')!;
+    go.click();
+    await until(() => !go.disabled);
+}
+const outText = (): string => root.querySelector('.out')!.textContent!;
+const takeButton = (): HTMLButtonElement | undefined => [...root.querySelectorAll<HTMLButtonElement>('.out button.go')].find(b => b.textContent === 'Take it all home');
+
+describe('a guarded link\'s rescue line in the recovery tool: everything taken home in one press', () => {
+    const m = Uint8Array.from({ length: 16 }, (_, i) => 120 + i);
+    const placeOf = (i: number): string => plainPlace(deriveKey(m, i)).address;
+
+    it('a root of 150 gifts (tag 0x06): what is left, what arrives after the fee, one press, final; no list of gifts', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        net.demo = d;
+        for (let i = 0; i < 150; i++) d.fund(placeOf(i), 1000n, { txid: (i + 1).toString(16).padStart(64, '0'), outIdx: 0 });
+        d.steal(placeOf(3));
+        d.steal(placeOf(77));
+        await paste(rescueLine(encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, rootCount: 150 }, 'https://egift.cash')));
+        expect(outText()).toContain('A guarded link · 150 gifts');
+        expect(outText()).toContain('Read 150 of 150 places.');
+        expect(root.querySelector('.out .left')!.textContent).toBe('148 of 150 gifts left · 1,480 XEC');
+        expect(outText()).toContain(`Taken to ${home}, it comes to `);
+        expect(outText()).toMatch(/it comes to [\d,.]+ XEC \(after [\d,.]+ XEC of network fee\)\./);
+        // No gift-by-gift list for a link of more than 100 gifts, and no coins typed by hand.
+        expect(places()).toHaveLength(0);
+        expect(root.querySelector('.out details')).toBeNull();
+        expect(root.querySelectorAll('.out textarea')).toHaveLength(0);
+        const net0 = /comes to ([\d,.]+) XEC/.exec(outText())![1]!;
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        const lines = [...root.querySelectorAll('.out .tx')].map(li => li.textContent!);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain(`Transaction 1 (148 gift(s)): ${net0} XEC · final`);
+        // What the page said would arrive is what arrived.
+        const there = (await d.read(home)) as PackageState;
+        expect(formatXecEn(there.xecSats)).toBe(net0);
+        expect(outText()).toContain(`Done. What was taken is in the wallet ${home} and final`);
+        expect(outText()).not.toContain('Press “Take it all home” again');
+    }, 60_000);
+
+    it('a guarded link of 40: the one press first, and gift by gift folded under it', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        net.demo = d;
+        for (let i = 0; i < 40; i++) d.fund(placeOf(i), 2000n);
+        await paste(rescueLine(encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, count: 40 }, 'https://egift.cash')));
+        expect(root.querySelector('.out .left')!.textContent).toBe('40 of 40 gifts left · 800 XEC');
+        expect(takeButton()).toBeDefined();
+        const fold = root.querySelector<HTMLDetailsElement>('.out details.byone')!;
+        expect(fold.querySelector('summary')!.textContent).toBe('Take gift by gift');
+        expect(fold.open).toBe(false);
+        expect(places()).toHaveLength(0);
+        fold.open = true;
+        fold.dispatchEvent(new Event('toggle'));
+        await until(() => fold.querySelectorAll('.place textarea.raw').length === 40);
+        expect([...fold.querySelectorAll('.place .addr')].map(a => a.textContent)).toEqual(Array.from({ length: 40 }, (_, i) => placeOf(i)));
+    }, 60_000);
+
+    it('the same link of 40 pasted as a link (not its rescue line) is read gift by gift, exactly as before', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        net.demo = d;
+        for (let i = 0; i < 40; i++) d.fund(placeOf(i), 2000n);
+        await paste(encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, count: 40 }, 'https://egift.cash'));
+        expect(takeButton()).toBeUndefined();
+        expect(outText()).not.toContain('A guarded link');
+        expect(places()).toHaveLength(40);
+    }, 60_000);
+
+    it('coins still arriving and token coins are said, left where they are, and the press says there is more to take later', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        net.demo = d;
+        for (let i = 0; i < 120; i++) d.fund(placeOf(i), 1000n);
+        d.fund(placeOf(5), 3000n, { final: false });
+        d.fund(placeOf(9), 546n, { token: true });
+        await paste(rescueLine(encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, rootCount: 120 }, 'https://egift.cash')));
+        expect(root.querySelector('.out .left')!.textContent).toBe('120 of 120 gifts left · 1,230 XEC');
+        expect(outText()).toContain('1 coin(s) still arriving: the network has not made them final. They are left for a later press.');
+        expect(outText()).toContain('1 token coin(s) left where they are: this take moves XEC only.');
+        takeButton()!.click();
+        await until(() => outText().includes('again for the rest'));
+        expect([...root.querySelectorAll('.out .tx')].map(li => li.textContent)).toEqual([expect.stringContaining('Transaction 1 (120 gift(s)):') as unknown as string]);
+        expect(root.querySelector('.out .tx')!.textContent).toContain('· final');
+        expect(outText()).not.toContain('Done.');
+        // The arriving coin and the token coin are still where they were.
+        const five = (await d.read(placeOf(5))) as PackageState;
+        expect(five.coins.map(c => c.sats)).toEqual([3000n]);
+        expect(((await d.read(placeOf(9))) as PackageState).coins.filter(c => c.token)).toHaveLength(1);
+    }, 60_000);
+
+    it('more than 100 gifts and no host answers: one sentence, and no box to type coins in', async () => {
+        net.read = async () => {
+            throw new Error('down');
+        };
+        await paste(rescueLine(encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, rootCount: 120 }, 'https://egift.cash')));
+        expect(outText()).toContain('No eCash host answered. Try again later; for this link, coins cannot be typed by hand.');
+        expect(root.querySelector('.out details')).toBeNull();
+        expect(takeButton()).toBeUndefined();
+        expect(root.querySelectorAll('.out textarea, .out .place')).toHaveLength(0);
+    }, 60_000);
+});
+
+describe('a guarded link\'s take when things go unusually', () => {
+    const m = Uint8Array.from({ length: 16 }, (_, i) => 60 + i);
+    const placeOf = (i: number): string => plainPlace(deriveKey(m, i)).address;
+    const small = (n: number): string => rescueLine(encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, count: n }, 'https://egift.cash'));
+    const big = (n: number): string => rescueLine(encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, rootCount: n }, 'https://egift.cash'));
+    const formTo = (): HTMLElement => [...root.children].filter(c => c.classList.contains('field')).at(-1)! as HTMLElement;
+    const takeAddr = (): HTMLInputElement => root.querySelector<HTMLInputElement>('.out > .field input')!;
+    const lostTwo = Uint8Array.from({ length: 16 }, (_, i) => 200 - i);
+    const other = plainPlace(deriveKey(lostTwo)).address;
+
+    it('a link of 40 with no host: the fold is still there, and in it the coins can be typed by hand', async () => {
+        net.read = async () => {
+            throw new Error('down');
+        };
+        await paste(small(40));
+        expect(outText()).toContain('No eCash host answered. Open “Take gift by gift” below to type the coins by hand.');
+        const fold = root.querySelector<HTMLDetailsElement>('.out details.byone')!;
+        fold.open = true;
+        fold.dispatchEvent(new Event('toggle'));
+        await until(() => fold.querySelectorAll('.place').length === 40);
+        expect([...fold.querySelectorAll('button')].filter(b => b.textContent === 'Type its coins by hand')).toHaveLength(40);
+    }, 60_000);
+
+    it('only token coins left: no "nothing left", and the fold is offered', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        net.demo = d;
+        d.fund(placeOf(2), 546n, { token: true });
+        await paste(small(12));
+        expect(outText()).toContain('No XEC is left; 1 token coin(s) are still there.');
+        expect(outText()).not.toContain('Nothing is left');
+        expect(root.querySelector('.out details.byone')).not.toBeNull();
+    }, 60_000);
+
+    it('one address on screen: the form\'s field is hidden; the one shown is what the fee line names and where the money goes', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        net.demo = d;
+        for (let i = 0; i < 12; i++) d.fund(placeOf(i), 2000n);
+        await paste(small(12));
+        expect(formTo().classList.contains('hidden')).toBe(true);
+        expect(takeAddr().value).toBe(home);
+        takeAddr().value = other;
+        takeAddr().dispatchEvent(new Event('input'));
+        await until(() => outText().includes(`Taken to ${other}`));
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        expect(outText()).toContain(`in the wallet ${other} and final`);
+        expect(((await d.read(other)) as PackageState).kind).toBe('funded');
+        expect(((await d.read(home)) as PackageState).kind).toBe('empty');
+        // Another link: the form's own field again, holding the address last used.
+        await paste('hello');
+        expect(formTo().classList.contains('hidden')).toBe(false);
+    }, 60_000);
+
+    it('a gift taken by someone between the reading and the press: read again, built anew, said', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        net.demo = d;
+        for (let i = 0; i < 120; i++) d.fund(placeOf(i), 1000n);
+        await paste(big(120));
+        d.steal(placeOf(10));
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        expect(outText()).toContain('Someone took gifts at the same moment: the places were read again and the take was built anew (1 time(s)).');
+        expect(root.querySelector('.out .tx')!.textContent).toContain('Transaction 1 (119 gift(s)):');
+    }, 60_000);
+
+    it('a node that will not clear the tokens: refused in words, said once, and not "press again"', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        net.demo = d;
+        for (let i = 0; i < 120; i++) d.fund(placeOf(i), 1000n);
+        await paste(big(120));
+        net.tokenDoubt = true;
+        takeButton()!.click();
+        await until(() => !takeButton()!.disabled && outText().includes('refused'));
+        expect(root.querySelector('.out .tx')!.textContent).toContain('refused by the network (no node confirmed that it leaves every token alone)');
+        expect(outText()).toContain('Nothing in this tool moves them.');
+        expect(outText()).not.toContain('again for the rest');
+    }, 60_000);
+
+    it('not final in time: "Check again"; then a take to another address is refused, naming the address still on its way', async () => {
+        setSettleWaitForTests(50);
+        const d = createDemoChain({ delayMs: 5 });
+        net.demo = d;
+        for (let i = 0; i < 120; i++) d.fund(placeOf(i), 1000n);
+        d.fund(placeOf(119), 500n);
+        await paste(big(120));
+        d.nextVerdict('unknown');
+        const pick = root.querySelector<HTMLSelectElement>('select.lang')!;
+        takeButton()!.click();
+        // While the take runs, the language and "Find the gift" wait.
+        expect(pick.disabled).toBe(true);
+        expect(([...root.children].find(c => c.matches('button.go')) as HTMLButtonElement).disabled).toBe(true);
+        await until(() => [...root.querySelectorAll('.out button')].some(b => b.textContent === 'Check again'));
+        expect(root.querySelector('.out .tx')!.textContent).toContain('sent, not yet final');
+        expect(pick.disabled).toBe(false);
+        takeAddr().value = other;
+        takeAddr().dispatchEvent(new Event('input'));
+        takeButton()!.click();
+        await until(() => outText().includes('An earlier take to'));
+        expect(outText()).toContain(`An earlier take to ${home} may still be on its way.`);
+        setSettleWaitForTests(60_000);
+    }, 60_000);
+});
+
+describe('the language', () => {
+    it('is picked from the browser (English here), and a menu of thirteen changes it, keeping what was typed; what was found goes, to be found again in the new language', async () => {
+        const pick = root.querySelector<HTMLSelectElement>('select.lang')!;
+        expect(pick.value).toBe('en');
+        expect([...pick.options].map(o => o.value)).toEqual(['en', 'de', 'es', 'fr', 'id', 'ja', 'ko', 'pt', 'ru', 'th', 'vi', 'zh-Hans', 'zh-Hant']);
+        expect(root.querySelector('h1')!.textContent).toBe('eGift recovery tool');
+        await paste('hello');
+        expect(outText()).toContain('This is not a gift link.');
+        pick.value = 'vi';
+        pick.dispatchEvent(new Event('change'));
+        expect(document.documentElement.lang).toBe('vi');
+        expect(root.querySelector('h1')!.textContent).toBe('Công cụ khôi phục eGift');
+        expect(root.querySelector('button.go')!.textContent).toBe('Tìm món quà');
+        expect(root.querySelector('textarea')!.value).toBe('hello');
+        expect(outText()).toBe('');
+        const again = root.querySelector<HTMLSelectElement>('select.lang')!;
+        expect(again.value).toBe('vi');
+        again.value = 'ja';
+        again.dispatchEvent(new Event('change'));
+        expect(root.querySelector('h1')!.textContent).toBe('eGift 復旧ツール');
+        await paste('hello');
+        expect(outText()).toContain('これはギフトのリンクではありません。');
+        again.value = 'en';
+        root.querySelector<HTMLSelectElement>('select.lang')!.value = 'en';
+        root.querySelector<HTMLSelectElement>('select.lang')!.dispatchEvent(new Event('change'));
+        expect(document.documentElement.lang).toBe('en');
     });
 });

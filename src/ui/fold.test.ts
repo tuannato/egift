@@ -309,7 +309,11 @@ describe('no screen folds what must be read', () => {
         (app.root.querySelector('.home-back') as HTMLButtonElement).click();
         buttonByText(app.root, t('sent.nav')).click();
         await flush(12);
-        expect(folds(app.root).length).toBe(1);
+        // "Gifts sent" folds two: the box for a rescue line whose card is not here, and the note under the list.
+        expect(folds(app.root).length).toBe(2);
+        const paste = foldBy(app.root, t('sent.paste.sum'));
+        expect(paste.open).toBe(false);
+        expect(paste.classList.contains('sent-paste-fold')).toBe(true);
         const sent = foldBy(app.root, t('sent.warn.sum'));
         expect(sent.open).toBe(false);
         expect(sent.querySelector('.fold-body')!.textContent).toBe(t('sent.warn'));

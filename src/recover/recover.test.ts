@@ -169,11 +169,12 @@ describe('the recovery tool, against the fixed vectors', () => {
         expect(burnt.tokenCoins).toBe(0);
         expect(burnt.coins).toBe(2);
         expect(burnt.sentSats + burnt.feeSats).toBe(10546n);
-        // The tool says so in both languages, in the offline note and beside the hex.
+        // The tool says so in every language (English and Vietnamese checked here), in the offline note and beside the hex.
         const page = readFileSync(join(__dirname, 'main.ts'), 'utf8');
         expect(page.match(/say\('burn'\)/g)?.length).toBe(2);
-        expect(page).toContain('DESTROYED');
-        expect(page).toContain('HUỶ vĩnh viễn');
+        const words = readFileSync(join(__dirname, 'text.ts'), 'utf8');
+        expect(words).toContain('DESTROYED');
+        expect(words).toContain('HUỶ vĩnh viễn');
         expect(page).toContain("code === 'bad-address' ? say('toSelf')");
     });
 
@@ -199,11 +200,11 @@ describe('the recovery tool, against the fixed vectors', () => {
         expect((await findGifts('')).kind).toBe('none');
         expect((await findGifts('https://egift.cash/snowbox/#1.64.AAECAwQFBgcICQoLDA0ODw.snowbox.AQRrNuyA_wEA')).kind).toBe('newer');
         // A guarded link (tag 0x05), with and without a password: its secret is the root of no gift, so nothing is
-        // looked for under it. The same link without the mark is read as before.
-        expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BQEA')).toEqual({ kind: 'newer' });
-        expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BQEB')).toEqual({ kind: 'newer' });
+        // looked for under it, and the screen asks for its rescue line. The same link without the mark is read as before.
+        expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BQEA')).toEqual({ kind: 'posted' });
+        expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BQEB')).toEqual({ kind: 'posted' });
         expect((await findGifts('https://egift.cash/snowbox/#1.32.AAECAwQFBgcICQoLDA0ODw.snowbox')).kind).toBe('gifts');
-        // The root of a big link (tag 0x06, here 101 and 1000 gifts): read by a reader of its own, not by this tool yet.
+        // The root of a big link (tag 0x06, here 101 and 1000 gifts): read by a reader of its own (`findGuardedRoot`), which the screen asks first.
         expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BgIAZQ')).toEqual({ kind: 'newer' });
         expect(await findGifts('https://egift.cash/snowbox/#1.96.AAECAwQFBgcICQoLDA0ODw.snowbox.BgID6A')).toEqual({ kind: 'newer' });
     });
@@ -233,7 +234,7 @@ describe('a guarded link in the recovery tool', () => {
     const m = Uint8Array.from({ length: 16 }, (_, i) => 90 + i);
     const rootLink = encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, rootCount: 300 }, 'https://egift.cash');
 
-    it('is still "newer" on the screen, and its gifts are the core\'s, from the rescue line or the link', async () => {
+    it('is "newer" to the gift-by-gift reader, and its gifts are the core\'s, from the rescue line or the link', async () => {
         expect((await findGifts(rescueLine(rootLink))).kind).toBe('newer');
         for (const pasted of [rescueLine(rootLink), rootLink, ` ${rootLink.slice(rootLink.indexOf('#'))} `]) {
             const big = findGuardedRoot(pasted);

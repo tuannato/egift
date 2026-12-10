@@ -1,0 +1,19 @@
+/*
+ * The giver's way back on "Gifts sent" (`ui/sentTakeAll.ts`): fetched with that piece, never by the shop.
+ */
+
+/* What is left: an outlined card, so that it is not taken for a field. */
+.take-all-left { padding: 14px 16px; border-radius: var(--r-field, 14px); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); }
+.take-all-head { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
+/* A fixed box that wraps the long line: a box sized to its content would grow as wide as the line and push the card off the screen. */
+.take-all-line { width: 100%; font-size: 13px; min-height: 84px; field-sizing: fixed; overflow-wrap: anywhere; word-break: break-all; }
+.take-all-go { width: 100%; }
+.take-all-work[hidden], .take-all-form[hidden], .take-all-each-fold[hidden], .take-all-net[hidden] { display: none; }
+.take-all-txs, .take-all-each { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.take-all-tx { font-size: var(--t13, 13px); line-height: 1.45; }
+.take-all-tx[data-state="refused"], .take-all-tx[data-state="lost"] { color: var(--dim); }
+.take-all-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+.take-all-file { display: grid; gap: 6px; justify-items: start; }
+.take-all-file > .note { margin: 0; }
+/* Addresses and transaction ids are long words: they break anywhere rather than widen the card. */
+.take-all { min-width: 0; overflow-wrap: anywhere; }

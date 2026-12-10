@@ -13,7 +13,7 @@ import { DUST_SATS } from './limits';
 import { encodeLink, giftsOf } from './link';
 import { P2PKH_INPUT_BYTES } from './lock';
 import { rescueLine } from './rescue';
-import { REBUILDS_MAX, TAKE_TX_MAX_BYTES, buildTakeAll, guardedRootGifts, forgetTakes, readLeft, settleTakeAll, takeAll, type LeftReading, type RootGift, type ManyReader } from './takeAll';
+import { REBUILDS_MAX, TAKE_TX_MAX_BYTES, buildTakeAll, guardedRootGifts, forgetTakes, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, type LeftReading, type RootGift, type ManyReader } from './takeAll';
 import { T_2027, hexToBytes, plainGift, pushesOf, readRawTx, sighashAll } from './testkit';
 import { ChainError, SweepError } from './types';
 import type { Chain, Coin, PackageLink, TxDetail } from './types';
@@ -563,5 +563,34 @@ describe('sending a take', () => {
         expect(b).toBe(a);
         expect(await c).toMatchObject({ kind: 'error', code: 'rejected' });
         expect(await a).toMatchObject({ kind: 'tried', txs: [{ state: 'sent' }] });
+    });
+});
+
+describe('what the giver\'s page asks of a take before the press', () => {
+    it('a take under way names its address until it ends; one still on its way names it until it is settled', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const gifts = giftsFor(101);
+        fundRange(d, gifts, 0, 101, 'fund-101-run');
+        expect(takeRunning(gifts)).toBeNull();
+        const run = takeAll({ chain: d, many: many(d), gifts, to: home.address });
+        expect(takeRunning(gifts)).toBe(home.address);
+        const r = await run;
+        expect(r.kind).toBe('tried');
+        expect(takeRunning(gifts)).toBeNull();
+        expect(takeOnItsWay(gifts)).toBe(home.address);
+        if (r.kind === 'tried') await settleTakeAll(d, gifts, r.txs);
+        expect(takeOnItsWay(gifts)).toBeNull();
+    });
+
+    it('the amount before the press is what the take then sends, to the address given', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const gifts = giftsFor(101);
+        fundRange(d, gifts, 0, 101, 'fund-101-est');
+        const left = await readLeft(d, many(d), gifts);
+        const est = takeAllEstimate(left, home.address);
+        const plan = buildTakeAll({ gifts, left, to: home.address });
+        expect(est.sentSats).toBe(plan.txs.reduce((s, t) => s + t.sentSats, 0n));
+        expect(est.feeSats).toBe(plan.txs.reduce((s, t) => s + t.feeSats, 0n));
+        expect(est.txs).toBe(plan.txs.length);
     });
 });
