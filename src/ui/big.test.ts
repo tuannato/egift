@@ -97,9 +97,9 @@ async function madeBig(n = 150, total = String(n * 10)): Promise<void> {
     await press(() => getBatch() !== null && app!.root.querySelector('.screen-batch') !== null);
 }
 
-describe('while this page makes no big links (the shipped switch)', () => {
+describe('while this page makes no big links (the switch off)', () => {
     it('a guarded link holds 100 at most, as before: no box, no ask, no greying, and nothing larger is sealed', async () => {
-        setBigGuardedForTests(null);
+        setBigGuardedForTests(false);
         await guardedOpen('3000');
         expect($('.people-lead').textContent).toBe(t('people.lead', { max: GIFTS_MAX }));
         expect(box('f-count').maxLength).toBe(3);

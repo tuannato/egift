@@ -48,12 +48,12 @@ export function setGuardedLinksForTests(value: boolean | null): void {
 /*
  * The switch for guarded links of more than 100 gifts (`BIG_GIFTS_MAX` at most), beside the one above. Off, a guarded
  * link holds at most 100 gifts, as before there were big links: the create step offers no more, and the giver's page
- * sends none larger. Read only by the giver's own piece of the page (`ui/bigGiver.ts`, `ui/guardGiver.ts`). Off until
- * the guard takes big links and every way to take their gifts home is in place.
+ * sends none larger. Read only by the giver's own piece of the page (`ui/bigGiver.ts`, `ui/guardGiver.ts`). On, the
+ * server still decides how many big links it keeps; when it keeps no more, the giver is told so before paying.
  */
 
 /** True: a guarded link may hold up to `BIG_GIFTS_MAX` gifts. False: up to 100, as every other link. */
-export const BIG_GUARDED = false;
+export const BIG_GUARDED = true;
 
 let bigOn: boolean = BIG_GUARDED;
 

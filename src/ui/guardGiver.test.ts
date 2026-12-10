@@ -801,6 +801,7 @@ describe('Create with the guard', () => {
         const m = new Uint8Array(16).fill(4);
         const keys = (n: number) => Array.from({ length: n }, (_x, i) => deriveKey(m, i));
         const ask = (n: number) => prepareGuarded({ m, keys: keys(n), password: undefined, choice: { when: { kind: 'now' }, windowSec: 0, perNet: 2 }, link: { wrapper: 'plain' }, origin: 'https://x.test' });
+        setBigGuardedForTests(false);
         expect(await ask(101)).toEqual({ ok: false, why: 'count' });
         setBigGuardedForTests(true);
         expect(await ask(1001)).toEqual({ ok: false, why: 'count' });
