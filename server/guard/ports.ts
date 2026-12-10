@@ -91,10 +91,41 @@ export interface Stored {
  */
 export interface Store {
     get(lid: string): Promise<Stored | null>;
-    put(lid: string, data: string, expectVersion: number | null, big?: boolean): Promise<boolean>;
+    put(lid: string, data: string, expectVersion: number | null, big?: boolean, more?: NewRecord): Promise<boolean>;
     end(lid: string, data: string, expectVersion: number): Promise<boolean>;
     delete(lid: string, expectVersion: number): Promise<boolean>;
+    /** How many links are live, and of them big ones, beside their caps. Left out: the guard takes no new link that needs it. */
+    usage?(): Promise<Usage>;
 }
+
+/**
+ * What a new record brings beside its text (`Store.put` with `null`). `funds`: the transactions that paid for its gifts;
+ * each is kept bound to this link, in the same step as the record, so that one payment funds one link only. A record
+ * whose transactions are bound to another link is not written: the store throws `FundsTaken`. `margin`: the link paid the
+ * server's fee, and may be written past the caps on live links, by `marginOf` of each. `tidy`: when the timed run
+ * first looks at the record, in whole seconds (the store's own default when left out).
+ */
+export interface NewRecord {
+    readonly funds?: readonly string[];
+    readonly margin?: boolean;
+    readonly tidy?: number;
+}
+
+/** How full the store is: live links and their cap, live big links and theirs. A cap of 0 takes none. */
+export interface Usage {
+    readonly live: number;
+    readonly liveMost: number;
+    readonly big: number;
+    readonly bigMost: number;
+}
+
+/** How far past a cap a link that paid the server's fee may still be written: a fiftieth of it, and at least 20, never more than the cap itself. */
+export const marginOf = (most: number): number => (most <= 0 || !Number.isFinite(most) ? 0 : Math.min(most, Math.max(20, Math.ceil(most / 50))));
+
+/** Thrown by `Store.put` of a new record when a cap on live links (or on big ones) is reached. */
+export class StoreFull extends Error {}
+/** Thrown by `Store.put` of a new record when one of its transactions is bound to another link already. */
+export class FundsTaken extends Error {}
 
 /**
  * Counts that are not worth a link's record: wrong proofs, wrong passwords and new links of one network.
@@ -169,10 +200,21 @@ export interface Place {
     readonly token: boolean;
 }
 
-/** One output of a transaction: the hash it pays when it is a plain pay-to-public-key-hash, and whether it is spent. */
+/**
+ * One output of a transaction: the hash it pays when it is a plain pay-to-public-key-hash, and whether it is spent;
+ * where the chain says so, its satoshis and whether it carries a token.
+ */
 export interface TxOutput {
     readonly pkh: Uint8Array | null;
     readonly spent: boolean;
+    readonly sats?: bigint;
+    readonly token?: boolean;
+}
+
+/** A whole transaction as the guard reads it to take a new link: whether the network holds it final, and every output. */
+export interface TxRead {
+    readonly final: boolean;
+    readonly outputs: readonly TxOutput[];
 }
 
 /**
@@ -188,6 +230,11 @@ export interface TxOutput {
 export interface Chain {
     at(pkh: Uint8Array): Promise<Place | 'unknown'>;
     spentOf(txid: string): Promise<TxOutput[] | 'unknown'>;
+    /**
+     * A transaction whole: its outputs with their satoshis and tokens, and whether it is final. 'unknown' as for
+     * `spentOf`. A chain without it cannot judge a new link's payment, and the guard takes none.
+     */
+    tx?(txid: string): Promise<TxRead | 'unknown'>;
 }
 
 /**
@@ -250,6 +297,15 @@ export interface GuardDeps {
     /** How long a call to the chain, and one to the store, the counts or the entries, is waited for, in milliseconds (4500 and 5000 when left out). */
     readonly chainMs?: number;
     readonly storeMs?: number;
+    /** The server's fee for a new link where one is due, in sats: of 100 gifts or fewer, and of more (FEE_SMALL_SATS and FEE_BIG_SATS when left out). */
+    readonly fees?: { readonly small: number; readonly big: number };
+    /** From how full a cap, in percent, every new link of its kind pays the fee (SURGE_AT when left out); null: never for that reason. */
+    readonly surgeAt?: number | null;
+    /**
+     * True only in tests of records made before links were registered after their payment: a `new` without the
+     * transactions that paid for it is then taken as it was before. Never set by the hosted guard.
+     */
+    readonly unpaidNew?: true;
 }
 
 /** A turn of the event loop: what a real store, far away, takes at the least. */
@@ -267,6 +323,10 @@ export class MemoryStore implements Store {
     /** The big links among the records, and how many of them may be live (`bigMost`; no cap when left at Infinity). */
     readonly big = new Set<string>();
     bigMost = Number.POSITIVE_INFINITY;
+    /** The most live links (no cap when left at Infinity). */
+    liveMost = Number.POSITIVE_INFINITY;
+    /** Which link each payment is bound to (`NewRecord.funds`). */
+    readonly funds = new Map<string, string>();
     beforePut: ((lid: string, data: string) => boolean | void | Promise<boolean | void>) | null = null;
     lag = false;
     gets = 0;
@@ -278,18 +338,29 @@ export class MemoryStore implements Store {
         return this.rows.get(lid) ?? null;
     }
 
-    async put(lid: string, data: string, expectVersion: number | null, big?: boolean): Promise<boolean> {
+    async put(lid: string, data: string, expectVersion: number | null, big?: boolean, more?: NewRecord): Promise<boolean> {
         if (this.beforePut && (await this.beforePut(lid, data)) === true) return false;
         if (this.lag) await turn();
         const cur = this.rows.get(lid);
         if ((cur?.version ?? null) !== expectVersion) return false;
-        if (expectVersion === null && big === true) {
-            if (this.liveBig() >= this.bigMost) throw new Error('The store keeps as many big links as it may');
-            this.big.add(lid);
+        if (expectVersion === null) {
+            const funds = more?.funds ?? [];
+            if (funds.some(t => this.funds.has(t) && this.funds.get(t) !== lid)) throw new FundsTaken();
+            const extra = (most: number): number => (more?.margin === true ? marginOf(most) : 0);
+            if (this.live() >= this.liveMost + extra(this.liveMost)) throw new StoreFull();
+            if (big === true) {
+                if (this.liveBig() >= this.bigMost + extra(this.bigMost)) throw new StoreFull();
+                this.big.add(lid);
+            }
+            for (const t of funds) this.funds.set(t, lid);
         }
         this.rows.set(lid, { version: (cur?.version ?? 0) + 1, data });
         this.puts++;
         return true;
+    }
+
+    async usage(): Promise<Usage> {
+        return { live: this.live(), liveMost: this.liveMost, big: this.liveBig(), bigMost: this.bigMost };
     }
 
     /** How many big links are live: kept, and not ended. */
@@ -310,6 +381,7 @@ export class MemoryStore implements Store {
         this.rows.delete(lid);
         this.ended.delete(lid);
         this.big.delete(lid);
+        for (const [t, of] of this.funds) if (of === lid) this.funds.delete(t);
         return true;
     }
 
@@ -328,6 +400,8 @@ export class MemoryMarks implements Marks {
     lag = false;
     broken = false;
     bumps = 0;
+    /** How many of the bumps counted one more (`by` 1); the others only read. */
+    wrote = 0;
 
     constructor(private readonly clock: Clock) {}
 
@@ -339,6 +413,7 @@ export class MemoryMarks implements Marks {
         const row = this.rows.get(key);
         const live = row && now < row.until ? row : null;
         if (by === 0) return live?.n ?? 0;
+        this.wrote++;
         const n = (live?.n ?? 0) + 1;
         this.rows.set(key, { n, until: live?.until ?? now + spanSec });
         return n;

@@ -70,3 +70,14 @@ CREATE TABLE IF NOT EXISTS meta (
     v INTEGER NOT NULL
 ) WITHOUT ROWID;
 INSERT INTO meta (k, v) VALUES ('schema', 1), ('made', 0), ('ended', 0), ('gone', 0), ('swept', 0), ('big', 0) ON CONFLICT (k) DO NOTHING;
+
+-- Schema 2: links registered after their payment. Each payment a link was taken with is bound to that link, so that
+-- one payment funds one link; the rows go when the link's record goes. Every statement adds and may be run again.
+CREATE TABLE IF NOT EXISTS funds (
+    txid TEXT PRIMARY KEY,
+    lid  TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS funds_lid ON funds (lid);
+-- What is left of ended links, oldest first: the first to be removed when the records kept reach their most.
+CREATE INDEX IF NOT EXISTS links_live_made ON links (live, made);
+UPDATE meta SET v = 2 WHERE k = 'schema' AND v < 2;

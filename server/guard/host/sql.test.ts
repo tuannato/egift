@@ -2,7 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import schema from './schema.sql?raw';
-import { MemoryEntries, MemoryLine, MemoryMarks, MemoryStore, type Entries, type Line, type Marks, type Store } from '../ports';
+import { FundsTaken, MemoryEntries, MemoryLine, MemoryMarks, MemoryStore, StoreFull, marginOf, type Chain, type Entries, type Line, type Marks, type Store } from '../ports';
+import { NEW_PLACE_READS, TXIDS_MAX, makeGuard } from '../guard';
+import { FakeChain, T0, link, txid } from '../testkit';
+import { TIDY_SQL_NEEDS } from './serve';
 import { CALLS_MOST, LINKS_MOST, ROWS_MOST, SQL_CALLS_MOST, TIDY_FIRST_SEC, callBudget, countedSql, sqlEntries, sqlLine, sqlMarks, sqlStore, sqlSweep, sqlTidied, type Sql, type SqlRows, type SqlValue } from './sql';
 
 /*
@@ -904,20 +907,36 @@ describe('the store in SQL', () => {
         expect(count(db, 'SELECT count(*) FROM links')).toBe(3);
     });
 
-    it('keeps no more records in all than their most, ended ones among them', async () => {
-        const { store, sql } = sqlWorld({ mostLinks: 2, mostRows: 3 });
+    it('keeps no more records in all than their most: what is left of the oldest ended link makes room for a new one', async () => {
+        const { store, sql, db, time } = sqlWorld({ mostLinks: 2, mostRows: 3 });
         for (const lid of ['a', 'b', 'c']) {
+            time.now++;
             expect(await store.put(lid, 'one', null)).toBe(true);
             expect(await store.end(lid, 'over', (await store.get(lid))!.version)).toBe(true);
         }
+        db.prepare("INSERT INTO entries (lid, release, seat, net, rank, num) VALUES ('a', 50, 's', 'n', 'r', 1)").run();
+        db.prepare("INSERT INTO funds (txid, lid) VALUES ('t-a', 'a')").run();
         expect(await liveLinks(sql)).toBe(0);
         expect(await rowsKept(sql)).toBe(3);
-        await expect(store.put('d', 'one', null)).rejects.toThrow();
-        expect(await store.put('a', 'one', null)).toBe(false);
-        // A record that goes makes room for one.
-        expect(await store.delete('a', (await store.get('a'))!.version)).toBe(true);
+        // At the most, the oldest ended record goes, with all that hangs on it, and the new one is written.
         expect(await store.put('d', 'one', null)).toBe(true);
-        await expect(store.put('e', 'one', null)).rejects.toThrow();
+        expect(await store.get('a')).toBeNull();
+        expect(count(db, "SELECT count(*) FROM entries WHERE lid = 'a'")).toBe(0);
+        expect(count(db, "SELECT count(*) FROM funds WHERE lid = 'a'")).toBe(0);
+        expect(await rowsKept(sql)).toBe(3);
+        expect(count(db, 'SELECT count(*) FROM links')).toBe(3);
+        expect(await liveLinks(sql)).toBe(1);
+        expect(count(db, 'SELECT count(*) FROM links WHERE live = 1')).toBe(1);
+        // A name that is held stays held.
+        expect(await store.put('b', 'one', null)).toBe(false);
+        // Only live records left at the most: nothing is removed, and the new one is refused.
+        expect(await store.put('e', 'one', null)).toBe(true);
+        expect(await store.get('b')).toBeNull();
+        expect(await store.end('d', 'over', (await store.get('d'))!.version)).toBe(true);
+        expect(await store.put('f', 'one', null)).toBe(true);
+        await expect(store.put('g', 'one', null)).rejects.toBeInstanceOf(StoreFull);
+        expect(await rowsKept(sql)).toBe(3);
+        expect(count(db, 'SELECT count(*) FROM links')).toBe(3);
         expect(ROWS_MOST).toBe(200000);
     });
 
@@ -987,8 +1006,10 @@ describe('answers the adapters do not take', () => {
 
     it('throws when a record and the count of links do not agree', async () => {
         const clock = { now: () => 5 };
-        await expect(sqlStore(answering([[{ version: 9 }], [], [{ here: 1 }]]), { clock }).put('a', 'one', null)).rejects.toThrow();
-        await expect(sqlStore(answering([[], [{ v: 1 }], [{ here: 1 }]]), { clock }).put('a', 'one', null)).rejects.toThrow();
+        // A new record: the seven statements that make room, the record, its payments, the count, whether it is there, whether a payment is bound.
+        const room: Record<string, unknown>[][] = [[], [], [], [], [], [], []];
+        await expect(sqlStore(answering([...room, [{ version: 9 }], [], [], [{ here: 1 }], [{ bound: 0 }]]), { clock }).put('a', 'one', null)).rejects.toThrow();
+        await expect(sqlStore(answering([...room, [], [], [{ v: 1 }], [{ here: 1 }], [{ bound: 0 }]]), { clock }).put('a', 'one', null)).rejects.toThrow();
         // A delete: what the record was, the two counts, the count of big links, three removals, the record.
         const live = [{ live: 1 }];
         const big = [{ live: 2 }];
@@ -1021,10 +1042,10 @@ describe('answers the adapters do not take', () => {
         await expect(sqlStore(answering([live, one, []]), { clock }).end('a', 'over', 1)).rejects.toThrow();
         await expect(sqlStore(answering([big, one, [], wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
         await expect(sqlStore(answering([live, one, one, wrote]), { clock }).end('a', 'over', 1)).rejects.toThrow();
-        // A new big link: the write, the count of big links, the count of links, whether the name is there.
-        expect(await sqlStore(answering([[{ version: 9 }], one, one, []]), { clock }).put('a', 'one', null, true)).toBe(true);
-        await expect(sqlStore(answering([[{ version: 9 }], [], one, []]), { clock }).put('a', 'one', null, true)).rejects.toThrow();
-        await expect(sqlStore(answering([[], one, [], [{ here: 0 }]]), { clock }).put('a', 'one', null, true)).rejects.toThrow();
+        // A new big link: room, the write, the count of big links, its payments, the count of links, whether the name is there, whether a payment is bound.
+        expect(await sqlStore(answering([...room, [{ version: 9 }], one, [], one, [], [{ bound: 0 }]]), { clock }).put('a', 'one', null, true)).toBe(true);
+        await expect(sqlStore(answering([...room, [{ version: 9 }], [], [], one, [], [{ bound: 0 }]]), { clock }).put('a', 'one', null, true)).rejects.toThrow();
+        await expect(sqlStore(answering([...room, [], one, [], [], [{ here: 0 }], [{ bound: 0 }]]), { clock }).put('a', 'one', null, true)).rejects.toThrow();
     });
 
     it('throws when a count could not be written, and on a value that is not a whole number or not text', async () => {
@@ -1395,12 +1416,12 @@ describe('the tables', () => {
         await marks.bump('k', 10);
         await entries.add('a', 50, 's', 'n', rank(1), 9, 9);
         await sqlSweep(sql, 777, { keepSec: 1000, due: 0 });
-        const dump = (): string => JSON.stringify(['links', 'marks', 'entries', 'windows', 'nets', 'meta'].map(t => db.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all()));
+        const dump = (): string => JSON.stringify(['links', 'marks', 'entries', 'windows', 'nets', 'meta', 'funds'].map(t => db.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all()));
         const before = dump();
         db.exec(schema);
         db.exec(schema);
         expect(dump()).toBe(before);
-        expect(count(db, "SELECT v FROM meta WHERE k = 'schema'")).toBe(1);
+        expect(count(db, "SELECT v FROM meta WHERE k = 'schema'")).toBe(2);
         expect(count(db, "SELECT v FROM meta WHERE k = 'made'")).toBe(2);
         expect(count(db, "SELECT v FROM meta WHERE k = 'ended'")).toBe(1);
         expect(count(db, "SELECT v FROM meta WHERE k = 'gone'")).toBe(1);
@@ -1431,5 +1452,107 @@ describe('the tables', () => {
         const due = plan('SELECT lid FROM links WHERE tidy <= ?1 ORDER BY tidy, lid LIMIT ?3', 5, 0, 5);
         expect(due).toContain('links_tidy');
         expect(due).not.toContain('TEMP B-TREE');
+    });
+});
+
+describe('the payments that funded a link, in SQL', () => {
+    it('binds each payment to one link: another link naming it is refused, the same link again is the same', async () => {
+        const { store, db } = sqlWorld();
+        expect(await store.put('a', 'one', null, false, { funds: ['t1', 't2'] })).toBe(true);
+        expect(count(db, "SELECT count(*) FROM funds WHERE lid = 'a'")).toBe(2);
+        await expect(store.put('b', 'one', null, false, { funds: ['t3', 't2'] })).rejects.toBeInstanceOf(FundsTaken);
+        expect(await store.get('b')).toBeNull();
+        expect(count(db, 'SELECT count(*) FROM funds')).toBe(2);
+        expect(count(db, "SELECT v FROM meta WHERE k = 'made'")).toBe(1);
+        // The same name again: held, and nothing is bound twice.
+        expect(await store.put('a', 'one', null, false, { funds: ['t1'] })).toBe(false);
+        expect(count(db, 'SELECT count(*) FROM funds')).toBe(2);
+    });
+
+    it('lets a link that paid the fee past the cap on live links by its margin, and no further', async () => {
+        const { store, sql } = sqlWorld({ mostLinks: 2 });
+        for (const lid of ['a', 'b']) expect(await store.put(lid, 'one', null)).toBe(true);
+        await expect(store.put('c', 'one', null)).rejects.toBeInstanceOf(StoreFull);
+        const margin = marginOf(2);
+        for (let i = 0; i < margin; i++) expect(await store.put(`m${i}`, 'one', null, false, { funds: [`f${i}`], margin: true })).toBe(true);
+        await expect(store.put('late', 'one', null, false, { funds: ['late'], margin: true })).rejects.toBeInstanceOf(StoreFull);
+        expect(await liveLinks(sql)).toBe(2 + margin);
+        expect(await store.usage!()).toEqual({ live: 2 + margin, liveMost: 2, big: 0, bigMost: expect.any(Number) });
+    });
+
+    it('binds again a payment left bound to the same name by an earlier record of it', async () => {
+        const { store, db } = sqlWorld();
+        expect(await store.put('a', 'one', null, false, { funds: ['t1'] })).toBe(true);
+        expect(await store.delete('a', (await store.get('a'))!.version)).toBe(true);
+        // Not swept yet: still bound to 'a'. The name made again with the same payment is written, without a throw.
+        expect(await store.put('a', 'two', null, false, { funds: ['t1', 't2'] })).toBe(true);
+        expect(count(db, "SELECT count(*) FROM funds WHERE lid = 'a'")).toBe(2);
+    });
+
+    it('writes the first look of the timed run when the guard gives one, never before now', async () => {
+        const { store, db, time } = sqlWorld();
+        time.now = 5_000;
+        expect(await store.put('a', 'one', null, false, { funds: ['t1'], tidy: 5_000 + 3600 })).toBe(true);
+        expect(count(db, "SELECT tidy FROM links WHERE lid = 'a'")).toBe(5_000 + 3600);
+        expect(await store.put('b', 'one', null, false, { funds: ['t2'], tidy: 10 })).toBe(true);
+        expect(count(db, "SELECT tidy FROM links WHERE lid = 'b'")).toBe(5_000);
+    });
+
+    it('lets the payments of a deleted record go with the timed sweep', async () => {
+        const { store, sql, db } = sqlWorld();
+        expect(await store.put('a', 'one', null, false, { funds: ['t1'] })).toBe(true);
+        expect(await store.delete('a', (await store.get('a'))!.version)).toBe(true);
+        await sqlSweep(sql, 1_000_000, { keepSec: 1000, due: 0 });
+        expect(count(db, 'SELECT count(*) FROM funds')).toBe(0);
+        // Free again: a new link may name it.
+        expect(await store.put('b', 'one', null, false, { funds: ['t1'] })).toBe(true);
+    });
+
+    it('keeps the four counts in step with the rows when room is made', async () => {
+        const { store, db, time } = sqlWorld({ mostRows: 4 });
+        for (const lid of ['a', 'b', 'c', 'd']) {
+            time.now++;
+            expect(await store.put(lid, 'one', null)).toBe(true);
+            expect(await store.end(lid, 'over', (await store.get(lid))!.version)).toBe(true);
+        }
+        for (const lid of ['e', 'f']) expect(await store.put(lid, 'one', null)).toBe(true);
+        const meta = (k: string): number => count(db, 'SELECT v FROM meta WHERE k = ?', k);
+        expect(meta('made') - meta('gone')).toBe(count(db, 'SELECT count(*) FROM links'));
+        expect(meta('made') - meta('ended')).toBe(count(db, 'SELECT count(*) FROM links WHERE live > 0'));
+        expect(meta('big')).toBe(count(db, 'SELECT count(*) FROM links WHERE live = 2'));
+        expect(count(db, 'SELECT count(*) FROM links WHERE live < 0')).toBe(0);
+        expect((await Promise.all(['a', 'b'].map(l => store.get(l)))).every(r => r === null)).toBe(true);
+    });
+});
+
+describe('a new link within the calls of one request', () => {
+    it('reads twelve transactions and eight places, writes the link, and stays within the budget', async () => {
+        const db = database();
+        const budget = callBudget(CALLS_MOST);
+        const sql = countedSql(shim(db), SQL_CALLS_MOST, budget);
+        const clock = { now: () => T0 };
+        const chain = new FakeChain();
+        const counted: Chain = {
+            at: p => (budget.take() ? chain.at(p) : Promise.resolve('unknown')),
+            spentOf: t => (budget.take() ? chain.spentOf(t) : Promise.resolve('unknown')),
+            tx: t => (budget.take() ? chain.tx(t) : Promise.resolve('unknown')),
+        };
+        let ms = 1;
+        const guard = makeGuard({
+            store: sqlStore(sql, { clock, millis: () => (ms += 2) }),
+            marks: sqlMarks(sql, clock),
+            entries: sqlEntries(sql),
+            chain: counted,
+            clock,
+            random: { bytes: n => new Uint8Array(n) },
+            salt: new Uint8Array(32).fill(7),
+        });
+        const l = await link(TXIDS_MAX + NEW_PLACE_READS);
+        const ids = Array.from({ length: TXIDS_MAX }, (_, i) => txid(i + 1));
+        ids.forEach((id, i) => chain.payWhole(id, [{ pkh: l.pkh[i]!, sats: 100_000 }]));
+        chain.fund(l.pkh.slice(TXIDS_MAX));
+        expect(await guard.handle('new', { ...l.body, txids: ids }, 'n')).toEqual({ ok: true });
+        expect(CALLS_MOST - budget.left()).toBeLessThanOrEqual(CALLS_MOST - TIDY_SQL_NEEDS);
+        expect(count(db, 'SELECT count(*) FROM funds')).toBe(TXIDS_MAX);
     });
 });

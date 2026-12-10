@@ -65,6 +65,13 @@ export const isBig = (count: number): boolean => count > GIFTS_MAX;
  * line only. Here, not with the guard's own figures, because the giver's page says the day to the giver.
  */
 export const KEEP_SEC = 400 * 86400;
+/**
+ * How far ahead a guarded link may start, in days and seconds: its set time (the first round, with rounds) at most this
+ * long after it is made. A plain timed link has no such limit. The guard allows a day more, for a clock that is off.
+ */
+export const START_AHEAD_DAYS = 60;
+export const START_AHEAD_SEC = START_AHEAD_DAYS * 86400;
+
 /** The most transactions a giver names as the ones that paid for the gifts: the page sends no more, the guard reads no more. */
 export const TXIDS_MAX = 12;
 

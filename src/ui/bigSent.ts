@@ -5,7 +5,8 @@
  * the server forgets it. Never a key, a link, the rescue line, the posted link or a gift's address: the record type
  * has no field that could carry one, and every field is read back on its own.
  *
- * Written once, when the link is made, unless the giver switched records off (`autoKeep`). Only the giver's piece of
+ * Written once its gifts are seen paid, and again with its rule once the server took it, unless the giver switched
+ * records off (`autoKeep`). Only the giver's piece of
  * the page uses this file.
  */
 import { BIG_GIFTS_MAX, GIFTS_MAX } from '../core/limits';
@@ -29,10 +30,13 @@ export interface BigSent {
     readonly wrapper: string;
     /** How the giver dressed the wrapper (a recipe in its one spelling). */
     readonly dress?: string;
-    /** The rule the server hands the gifts out by, in its one spelling (`ruleJson`). */
-    readonly rule: string;
-    /** The day the server forgets the link, unix seconds. */
-    readonly until: number;
+    /**
+     * The rule the server hands the gifts out by, in its one spelling (`ruleJson`), and the day the server forgets the
+     * link, unix seconds. Both absent while this page has not seen the server take the link (the gifts were paid, and
+     * the tab may have closed before): the card then offers only the way back.
+     */
+    readonly rule?: string;
+    readonly until?: number;
     /**
      * A short mark of the link (`core/linkMark.ts`): eight hexadecimal characters made from public data, so that a
      * pasted rescue line of another link of the same size is told apart. Absent in a record written before it.
@@ -53,9 +57,11 @@ function cleanBig(x: unknown): BigSent | null {
     const [sats, min, max] = [BigInt(r.sats as string), BigInt(r.min as string), BigInt(r.max as string)];
     // The figures of one link: the smallest no larger than the largest, and every gift together no more or less than they allow.
     if (min > max || sats < min * BigInt(r.n) || sats > max * BigInt(r.n)) return null;
-    if (typeof r.rule !== 'string' || parseRule(r.rule) === null) return null;
+    // A rule and a day together, or neither (a link this page did not see taken).
+    const taken = r.rule !== undefined || r.until !== undefined;
+    if (taken && (typeof r.rule !== 'string' || parseRule(r.rule) === null)) return null;
     // The day the server forgets it: no earlier than the link was made, and no later than the server keeps one from then.
-    if (typeof r.until !== 'number' || !Number.isSafeInteger(r.until) || r.until < Math.floor(r.at / 1000) || r.until > r.at / 1000 + KEEP_SEC + 86400) return null;
+    if (taken && (typeof r.until !== 'number' || !Number.isSafeInteger(r.until) || r.until < Math.floor(r.at / 1000) || r.until > r.at / 1000 + KEEP_SEC + 86400)) return null;
     const dress = dressOf(r.dress);
     return {
         at: r.at,
@@ -65,8 +71,7 @@ function cleanBig(x: unknown): BigSent | null {
         max: r.max as string,
         wrapper: typeof r.wrapper === 'string' ? [...r.wrapper].slice(0, 40).join('') : '',
         ...(dress !== undefined ? { dress } : {}),
-        rule: r.rule,
-        until: r.until,
+        ...(taken ? { rule: r.rule as string, until: r.until as number } : {}),
         ...(typeof r.mark === 'string' && MARK.test(r.mark) ? { mark: r.mark } : {}),
     };
 }

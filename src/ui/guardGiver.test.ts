@@ -1,4 +1,5 @@
 import { readFileSync, existsSync } from 'node:fs';
+import { madeBodies } from './guardMade';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,12 +16,15 @@ vi.mock('../core', async orig => {
 
 import { decodeFragment, deriveKey, encodeLink, fundingPlaces, newSecret, setGuardedLinksForTests, shuffled } from '../core';
 import { b64urlEncode } from '../core/link';
+import { formatXec } from '../core';
+import { parseEcashAddress } from '../core/address';
+import { PROJECT_ADDRESS } from '../core/project';
 import { lidOf } from '../core/guard/seal';
 import { setBigGuardedForTests } from '../core/gate';
 import { RESCUE_PREFIX, fromRescue, rescueLine } from '../core/rescue';
 import { findGifts } from '../recover/recover';
 import { KEEP_SEC as SERVER_KEEP_SEC, TXIDS_MAX as SERVER_TXIDS_MAX } from '../../server/guard/guard';
-import { KEEP_SEC, TXIDS_MAX } from '../core/guard/rule';
+import { KEEP_SEC, START_AHEAD_DAYS, TXIDS_MAX } from '../core/guard/rule';
 import { t, tables_forTest } from '../i18n';
 import '../i18n/all';
 import { loadSent, rememberSentMany } from './kept';
@@ -32,7 +36,7 @@ import { plainGift } from '../core/testkit';
 import { parseRule } from '../core/guard/rule';
 import { draft } from './draft';
 import type { GuardSend } from './guardClient';
-import { FUNDED_WAITS_MS, GUARD_KEEP_DAYS, ruleOf, ruleWords, guardDrop, guardFunded, guardNew, newFromText, prepareGuarded, rescueFile, textsAgree } from './guardGiver';
+import { FEE_MOST_SATS, FUNDED_WAITS_MS, GUARD_KEEP_DAYS, ruleOf, ruleWords, guardDrop, guardFunded, guardNew, newFromText, prepareGuarded, rescueFile, textsAgree } from './guardGiver';
 import { resetCreate } from './screens/create';
 import { clearBatch, getBatch } from './session';
 import { whenValue } from './timedPanel';
@@ -90,7 +94,8 @@ interface NewBody {
     rule: { v: number; when: { kind: string; t?: number; k?: number; everySec?: number }; windowSec: number; perNet: number; password: boolean; board?: string; holdSec?: number };
     gifts: unknown[];
 }
-const news = (): NewBody[] => app!.guard.calls.filter(c => c.op === 'new').map(c => JSON.parse(c.body) as NewBody);
+// The guard is told a body only after the gifts are paid: what the create step wrote is read where the page notes it.
+const news = (): NewBody[] => madeBodies().map(b => JSON.parse(b) as NewBody);
 
 /** The page with an amount typed, "several people" open with `n` rows, and the guarded link chosen with its choices in view. */
 async function guarded(n = 3, amount = '1000'): Promise<void> {
@@ -601,7 +606,9 @@ describe('Create with the guard', () => {
         expect(sent.every(b => b.gifts.length === 3)).toBe(true);
         // A fresh secret each press: another link id, another body. Nothing was kept, nothing can be funded.
         expect(new Set(sent.map(b => b.lid)).size).toBe(3);
-        expect(new Set(app!.guard.calls.filter(c => c.op === 'new').map(c => c.body)).size).toBe(3);
+        expect(new Set(madeBodies()).size).toBe(3);
+        // Before anything is paid the guard is only asked for its quote: no body goes to it.
+        expect(app!.guard.calls.some(c => c.op === 'new')).toBe(false);
         // Each link given up was named to the guard, to be forgotten.
         expect(app!.guard.calls.filter(c => c.op === 'drop').length).toBe(2);
         expect(getBatch()).toBeNull();
@@ -641,8 +648,11 @@ describe('Create with the guard', () => {
         $<HTMLButtonElement>('.guard-retry').click();
         await until(() => getBatch() !== null);
         const calls = app!.guard.calls;
-        expect(calls.map(c => c.op)).toEqual(['new', 'new']);
+        // Only the quote is asked on the create step; the body is the one written at the press.
+        expect(calls.map(c => c.op)).toEqual(['quote', 'quote']);
         expect(calls[1]!.body).toBe(calls[0]!.body);
+        expect(madeBodies()).toHaveLength(1);
+        expect(getBatch()!.guarded!.body).toBe(madeBodies()[0]);
         const b = getBatch()!;
         expect(b.guarded).toBeDefined();
         // The posted link carries the secret whose id the guard was given; the root link funds the gifts, the posted one none.
@@ -700,7 +710,7 @@ describe('Create with the guard', () => {
         expect(app!.root.querySelector('.guard-rescue')).toBeNull();
         // The request may have arrived: the guard is asked to forget the link that was given up.
         await until(() => app!.guard.calls.some(c => c.op === 'drop'));
-        expect(app!.guard.calls.map(c => c.op)).toEqual(['new', 'drop']);
+        expect(app!.guard.calls.map(c => c.op)).toEqual(['quote', 'drop']);
         expect((JSON.parse(app!.guard.calls[1]!.body) as { lid: string }).lid).toBe(news()[0]!.lid);
     }, 60_000);
 
@@ -748,7 +758,7 @@ describe('Create with the guard', () => {
         password('Open Sesame');
         await made();
         const b = getBatch()!;
-        const body = app!.guard.calls[0]!.body;
+        const body = b.guarded!.body;
         const m = decodeFragment(b.link!.slice(b.link!.indexOf('#')))!.secret;
         const posted = b.guarded!.posted;
         expect(await textsAgree(body, posted, m, 'Open Sesame', 3)).toBe(true);
@@ -812,21 +822,22 @@ describe('Create with the guard', () => {
         expect(app!.root.textContent).toContain(t('batch.tok.title'));
     }, 40_000);
 
-    it('a drip must hand out its last round before the guard forgets the link', async () => {
+    it('a guarded link starts at most sixty days ahead; a later date is pointed to a plain timed link', async () => {
         await guarded(4);
+        pick('f-guard-when', 'at');
+        const minute = Math.floor(Date.now() / 60_000) * 60;
+        type(box('f-guard-at'), whenValue(minute + START_AHEAD_DAYS * 86400 + 3600));
+        expect(createBtn().disabled).toBe(true);
+        expect($('#f-guard-at-msg').textContent).toBe(t('guard.need.ahead', { days: START_AHEAD_DAYS }));
+        type(box('f-guard-at'), whenValue(minute + START_AHEAD_DAYS * 86400 - 3600));
+        expect(createBtn().disabled).toBe(false);
+        // In rounds too: the first round is the start.
         pick('f-guard-when', 'drip');
-        type(box('f-guard-at'), whenValue(Math.floor(Date.now() / 60_000) * 60 + 397 * 86400));
         type(box('f-guard-k'), '1');
         pick('f-guard-every', '1440');
-        // Four gifts, one a day: the last on day 400.
+        expect(createBtn().disabled).toBe(false);
+        type(box('f-guard-at'), whenValue(minute + START_AHEAD_DAYS * 86400 + 3600));
         expect(createBtn().disabled).toBe(true);
-        type(box('f-guard-k'), '4');
-        expect(createBtn().disabled).toBe(false);
-        type(box('f-guard-k'), '2');
-        expect(createBtn().disabled).toBe(false);
-        type(box('f-guard-k'), '1');
-        pick('f-guard-every', '60');
-        expect(createBtn().disabled).toBe(false);
     });
 
     it('the read-back of a plain shared link offers the guarded one, and takes the giver back to its choices', async () => {
@@ -894,10 +905,12 @@ describe('the screen that funds a guarded batch', () => {
         b.gifts.slice(0, 2).forEach((g, i) => app!.chain.fund(g.place.address, g.sats, { txid: 'ab'.repeat(32), outIdx: i }));
         await flush(20);
         expect(wrap().hidden).toBe(true);
-        expect(app!.guard.calls.some(c => c.op === 'funded')).toBe(false);
+        expect(app!.guard.calls.some(c => c.op === 'funded' || c.op === 'new')).toBe(false);
         app!.chain.fund(b.gifts[2]!.place.address, b.gifts[2]!.sats, { txid: 'ab'.repeat(32), outIdx: 2 });
         await until(() => !wrap().hidden);
-        const told = app!.guard.calls.filter(c => c.op === 'funded').map(c => JSON.parse(c.body) as { lid: string; txids: string[] });
+        // The server is given the link now, with the payment that paid it, and takes it.
+        const told = app!.guard.calls.filter(c => c.op === 'new').map(c => JSON.parse(c.body) as { lid: string; txids: string[] });
+        expect(b.guarded!.registered).toBe(true);
         expect(told.at(-1)).toMatchObject({ lid: b.guarded!.lid, txids: ['ab'.repeat(32)] });
         expect(b.guarded!.told).toBe('ab'.repeat(32));
         expect($('.guard-untold').hidden).toBe(true);
@@ -957,7 +970,7 @@ describe('the screen that funds a guarded batch', () => {
         // (no plain coin), and is counted as funded.
         b.gifts.forEach((g, i) => app!.chain.fund(g.place.address, g.sats, { ...tok, txid: 'cd'.repeat(32), outIdx: i }));
         await until(() => !$('.guard-posted-wrap').hidden);
-        const told = app!.guard.calls.filter(c => c.op === 'funded').map(c => (JSON.parse(c.body) as { txids: string[] }).txids);
+        const told = app!.guard.calls.filter(c => c.op === 'new').map(c => (JSON.parse(c.body) as { txids: string[] }).txids);
         expect(told.at(-1)).toEqual(['cd'.repeat(32)]);
         expect(b.guarded!.told).toBe('cd'.repeat(32));
         expect($('.guard-untold').hidden).toBe(true);
@@ -970,6 +983,8 @@ describe('the screen that funds a guarded batch', () => {
             await guarded(2);
             await made();
             const b = getBatch()!;
+            // These are the payments told once the server took the link (`new`, tested on its own below).
+            b.guarded!.registered = true;
             const sent: string[][] = [];
             const send: GuardSend = async (op, body) => {
                 expect(op).toBe('funded');
@@ -979,7 +994,7 @@ describe('the screen that funds a guarded batch', () => {
                 return a;
             };
             const s = b.guarded!.kit.postedStep({ batch: b, gifts: ['one', 'two'], send, waits });
-            const [, untold, link] = s.el as HTMLElement[];
+            const [, , , untold, link] = s.el as HTMLElement[];
             return { b, s, sent, untold: untold!, link: link! };
         }
         const idle = (): Promise<void> => new Promise(r => setTimeout(r, 30));
@@ -1286,7 +1301,7 @@ describe('a hand-out that is near', () => {
         near(true, 'nine');
         vi.advanceTimersByTime(9 * 60_000);
         near(false, 'past');
-        expect($('#f-guard-at-msg').textContent).toBe(t('guard.need.time', { days: GUARD_KEEP_DAYS - 1 }));
+        expect($('#f-guard-at-msg').textContent).toBe(t('guard.need.time', { days: START_AHEAD_DAYS }));
         // Two months ahead, further than one timer can be set for: nothing is said before its moment.
         const far = now + 60 * 86400;
         vi.setSystemTime(now * 1000);
@@ -1367,7 +1382,7 @@ describe('the link to post, once its time has passed', () => {
         expect(full).not.toBeNull();
         const none = vi.getTimerCount();
         const s = b.guarded!.kit.postedStep({ batch: { ...b, guarded: { ...b.guarded!, rule: full! } }, gifts: ['one', 'two'], send: async () => ({ ok: true }) });
-        const [, , link] = s.el as HTMLElement[];
+        const link = (s.el as HTMLElement[])[4];
         const late = link!.querySelector<HTMLElement>('.guard-posted-late')!;
         const show = async (): Promise<void> => {
             s.sync({ ready: true, txids: ['ab'.repeat(32)], rounds: 0 });
@@ -1696,7 +1711,7 @@ describe('how long a gift is kept for the one it went to', () => {
         }
         const plain = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false };
         expect(news().map(n => n.rule)).toEqual([plain, { ...plain, holdSec: 60 }, { ...plain, holdSec: 180 }, { ...plain, holdSec: 1800 }, plain]);
-        expect(app!.guard.calls.filter(c => c.op === 'new')[0]!.body).not.toContain('holdSec');
+        expect(madeBodies()[0]).not.toContain('holdSec');
         expect(ruleOf({ when: { kind: 'now' }, windowSec: 0, perNet: 3, holdSec: 60 }, undefined)!.holdSec).toBe(60);
     }, 60_000);
 
@@ -1823,7 +1838,7 @@ describe('what receivers may see of the gifts (the board)', () => {
             await flush();
             back();
         }
-        const bodies = app!.guard.calls.filter(c => c.op === 'new').map(c => c.body);
+        const bodies = madeBodies();
         expect(bodies[0]).not.toContain('board');
         expect(news().map(n => n.rule)).toEqual([
             { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false },
@@ -1991,18 +2006,18 @@ describe('the rescue line', () => {
 describe('the guard client', () => {
     it('folds what comes back into a small answer: taken, refused with its word, busy, not reached, or not understood', async () => {
         const body = '{}';
-        expect(await guardNew(async () => ({ ok: true }), body)).toMatchObject({ ok: true });
-        expect(await guardNew(async () => ({ refused: 'exists' }), body)).toEqual({ ok: false, why: 'refused', reason: 'exists' });
-        expect(await guardNew(async () => ({ refused: 'busy' }), body)).toMatchObject({ ok: false, why: 'busy' });
-        expect(await guardNew(async () => ({ refused: 'full', until: 1700000000 }), body)).toEqual({ ok: false, why: 'refused', reason: 'full', until: 1700000000 });
+        expect(await guardNew(async () => ({ ok: true }), body, [])).toMatchObject({ ok: true });
+        expect(await guardNew(async () => ({ refused: 'exists' }), body, [])).toEqual({ ok: false, why: 'refused', reason: 'exists' });
+        expect(await guardNew(async () => ({ refused: 'busy' }), body, [])).toMatchObject({ ok: false, why: 'busy' });
+        expect(await guardNew(async () => ({ refused: 'full', until: 1700000000 }), body, [])).toEqual({ ok: false, why: 'refused', reason: 'full', until: 1700000000 });
         // Something answered, in words this page does not know: not the same as no answer.
-        expect(await guardNew(async () => ({ refused: 'made-up' }), body)).toEqual({ ok: false, why: 'strange' });
-        expect(await guardNew(async () => 'nonsense', body)).toEqual({ ok: false, why: 'strange' });
-        expect(await guardNew(async () => ({}), body)).toEqual({ ok: false, why: 'strange' });
+        expect(await guardNew(async () => ({ refused: 'made-up' }), body, [])).toEqual({ ok: false, why: 'strange' });
+        expect(await guardNew(async () => 'nonsense', body, [])).toEqual({ ok: false, why: 'strange' });
+        expect(await guardNew(async () => ({}), body, [])).toEqual({ ok: false, why: 'strange' });
         expect(
             await guardNew(async () => {
                 throw new Error('down');
-            }, body),
+            }, body, []),
         ).toEqual({ ok: false, why: 'unreachable' });
         const sent: string[] = [];
         const road = async (op: string, text: string): Promise<unknown> => (sent.push(op + ' ' + text), { ok: true });
@@ -2067,5 +2082,214 @@ describe('what is shipped', () => {
         const client = readFileSync(join(cwd, 'src/ui/guardClient.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
         expect(/giverProof|guardNew|guardFunded|guardDrop|txids/.test(client)).toBe(false);
         expect(readFileSync(join(cwd, 'src/ui/guardGiver.ts'), 'utf8')).not.toMatch(/ForTests/);
+    });
+});
+
+describe('the server takes a guarded link only once its gifts are paid', () => {
+    const FEE = 1_000_000n;
+    const tx = (i: number): string => i.toString(16).padStart(2, '0').repeat(32);
+    const idle = (): Promise<void> => new Promise(r => setTimeout(r, 30));
+
+    it('the create step only asks the quote; a fee it names is in the total, said in one line, with what a closed tab costs', async () => {
+        await guarded(2);
+        app!.guard.force = { quote: { fee: Number(FEE), full: false } };
+        await made();
+        app!.guard.force = null;
+        const b = getBatch()!;
+        expect(app!.guard.calls.map(c => c.op)).toEqual(['quote']);
+        expect(JSON.parse(app!.guard.calls[0]!.body)).toEqual({ count: 2 });
+        expect(b.guarded!.fee).toBe(FEE);
+        expect($('.guard-fee-line').textContent).toBe(t('guard.fee.line', { fee: '10,000' }));
+        expect($('.guard-fee-lost').textContent).toBe(t('guard.fee.lost'));
+        expect($('.guard-after').textContent).toBe(t('guard.posted.after'));
+        const gifts = b.gifts.reduce((a, g) => a + g.sats, 0n);
+        expect($('.screen-batch').textContent).toContain(formatXec(gifts + FEE, 'en'));
+    }, 40_000);
+
+    it('no fee due: no fee line and no line about it; a server with no room is told as busy, before anything is paid', async () => {
+        await guarded(2);
+        await made();
+        expect(getBatch()!.guarded!.fee).toBe(0n);
+        expect(app!.root.querySelector('.guard-fee-line')).toBeNull();
+        expect(app!.root.querySelector('.guard-fee-lost')).toBeNull();
+        app!.stop();
+        clearBatch();
+        resetCreate();
+        document.body.replaceChildren();
+        await guarded(2);
+        app!.guard.force = { quote: { fee: 0, full: true } };
+        await failed();
+        expect($('.guard-fail [role=alert]').textContent).toBe(t('guard.fail.busy'));
+        expect(app!.root.querySelector('.guard-plain')).not.toBeNull();
+        expect(getBatch()).toBeNull();
+        // A fee above what this page ever asks is an answer it does not understand.
+        back();
+        app!.guard.force = { quote: { fee: Number(FEE_MOST_SATS) + 1, full: false } };
+        await failed();
+        expect($('.guard-fail [role=alert]').textContent).toBe(t('guard.fail.strange'));
+    }, 60_000);
+
+    it('paid: the link is given with its payment, the cards are plain until the server took it, and then say its rule', async () => {
+        stubClipboard();
+        await guarded(2);
+        await made();
+        const b = getBatch()!;
+        buttonByText($('.screen-created'), t('guard.rescue.copy')).click();
+        await flush();
+        app!.guard.force = { refused: 'unfunded' };
+        fundAll();
+        await until(() => !$('.guard-new-fail').hidden);
+        expect($('.guard-new-fail [role=alert]').textContent).toBe(t('guard.new.unfunded'));
+        expect($('.guard-new-fail').textContent).toContain(t('guard.new.safe'));
+        expect($('.guard-posted-wrap').hidden).toBe(true);
+        expect($<HTMLTextAreaElement>('.guard-posted').value).toBe('');
+        const cards = loadSent();
+        expect(cards).toHaveLength(2);
+        expect(cards.every(c => c.rule === undefined && c.until === undefined)).toBe(true);
+        // Try again: taken this time.
+        app!.guard.force = null;
+        buttonByText($('.guard-new-fail'), t('common.retry')).click();
+        await until(() => !$('.guard-posted-wrap').hidden);
+        const sent = JSON.parse(app!.guard.calls.filter(c => c.op === 'new').at(-1)!.body) as { lid: string; txids: string[] };
+        expect(sent).toMatchObject({ lid: b.guarded!.lid, txids: ['ab'.repeat(32)] });
+        expect(b.guarded!.registered).toBe(true);
+        const after = loadSent();
+        expect(after.every(c => c.rule !== undefined && c.until === b.guarded!.forgetAt)).toBe(true);
+        expect(stored()).not.toContain(b.guarded!.lid);
+    }, 40_000);
+
+    it('not taken after payment: the plain link of the same gifts, the record at the server asked to go', async () => {
+        stubClipboard();
+        await guarded(2);
+        await made();
+        const b = getBatch()!;
+        buttonByText($('.screen-created'), t('guard.rescue.copy')).click();
+        await flush();
+        app!.guard.force = { refused: 'full' };
+        fundAll();
+        await until(() => !$('.guard-new-fail').hidden);
+        expect($('.guard-new-fail [role=alert]').textContent).toBe(t('guard.new.full'));
+        // No link on show: the line says it comes once the server takes the link, and Try again is the solid button.
+        expect($('.step--send .batch-next').textContent).toBe(t('guard.next.wait'));
+        expect($('.guard-new-fail .guard-retry').classList.contains('btn-primary')).toBe(true);
+        // No way to take everything back for a link of a hundred or fewer: its plain link is that.
+        expect(app!.root.querySelector('.guard-takeback')).toBeNull();
+        app!.guard.force = null;
+        buttonByText($('.guard-new-fail'), t('guard.fail.plain')).click();
+        await until(() => app!.guard.calls.some(c => c.op === 'drop'));
+        await until(() => app!.root.querySelector('.guard-rescue') === null);
+        const plain = getBatch()!;
+        expect(plain.guarded).toBeUndefined();
+        expect(plain.link).toBe(b.link);
+        expect(plain.wasGuarded).toBe(true);
+        // The rescue line saved in step 1 is that same link now: said where the link is sent from.
+        expect(app!.root.querySelector('.guard-plain-saved')!.textContent).toBe(t('guard.plain.saved'));
+        expect((JSON.parse(app!.guard.calls.find(c => c.op === 'drop')!.body) as { lid: string }).lid).toBe(b.guarded!.lid);
+    }, 40_000);
+
+    /** The step by itself, before the server took the link, with a road of the test's own. */
+    async function before(answers: unknown[], o: { chain?: unknown; waits?: readonly number[] } = {}) {
+        await guarded(2);
+        await made();
+        const b = getBatch()!;
+        const sent: { op: string; txids: string[] }[] = [];
+        const send: GuardSend = async (op, body) => {
+            sent.push({ op, txids: (JSON.parse(body) as { txids?: string[] }).txids ?? [] });
+            const a = answers.length > 1 ? answers.shift() : answers[0];
+            if (a === 'throw') throw new Error('down');
+            return a;
+        };
+        let taken = 0;
+        const s = b.guarded!.kit.postedStep({ batch: b, gifts: ['one', 'two'], send, waits: o.waits ?? [0, 0], chain: o.chain as never, feeEveryMs: 5, registered: () => taken++ });
+        const [telling, feeBox, refused, , link] = s.el as HTMLElement[];
+        return { b, s, sent, telling: telling!, refused: refused!, feeBox: feeBox!, link: link!, taken: () => taken };
+    }
+
+    it('not final yet: waited for by itself, said as the network confirming, then taken; later payments are told as before', async () => {
+        let said = '';
+        const x = await before([{ refused: 'busy' }, { ok: true }, { ok: true }], { waits: [40] });
+        x.s.sync({ ready: true, txids: [tx(1)], rounds: 0 });
+        await idle();
+        said = x.telling.textContent ?? '';
+        expect(said).toBe(t('guard.posted.confirming'));
+        await until(() => x.s.shown());
+        expect(x.taken()).toBe(1);
+        expect(x.sent.map(s => s.op)).toEqual(['new', 'new']);
+        x.s.sync({ ready: true, txids: [tx(1), tx(2)], rounds: 1 });
+        await until(() => x.sent.length === 3);
+        expect(x.sent[2]).toEqual({ op: 'funded', txids: [tx(1), tx(2)] });
+        x.s.stop();
+    }, 40_000);
+
+    it('a fee asked after payment: its own request, found on the chain, named first with the gifts\' payment', async () => {
+        const feeTx = tx(9);
+        const project = `76a914${[...parseEcashAddress(PROJECT_ADDRESS)!.hash].map(v => v.toString(16).padStart(2, '0')).join('')}88ac`;
+        let paidFee = false;
+        const chain = {
+            read: async () => ({ coins: paidFee ? [{ txid: feeTx, outIdx: 1, sats: 546n, token: false }] : [] }),
+            detail: async (id: string) => (id === feeTx ? { txid: feeTx, inputs: [], outputs: [{ sats: FEE, script: project }, { sats: 546n, script: '' }] } : null),
+        };
+        const x = await before([{ refused: 'fee', fee: Number(FEE) }, { ok: true }], { chain });
+        x.s.sync({ ready: true, txids: [tx(1)], rounds: 0 });
+        await until(() => !x.feeBox.hidden);
+        expect(x.feeBox.textContent).toContain(t('guard.fee.asked', { fee: '10,000' }));
+        expect(x.feeBox.textContent).toContain(t('guard.fee.waiting'));
+        expect(x.feeBox.textContent).toContain(t('guard.fee.lost'));
+        // The same ways to pay as the gifts had: the web wallet, the app, and a QR.
+        for (const k of ['created.fund.web', 'created.fund.app', 'created.fund.qr'] as const) expect(buttonByText(x.feeBox, t(k))).toBeTruthy();
+        // The ways out stand under it, with no refusal said.
+        expect(x.refused.hidden).toBe(false);
+        expect(x.refused.querySelector<HTMLElement>('[role=alert]')!.hidden).toBe(true);
+        expect(x.refused.querySelector('.guard-retry')!.classList.contains('btn-secondary')).toBe(true);
+        expect(x.refused.querySelector('.guard-retry')!.classList.contains('btn-primary')).toBe(false);
+        expect(x.link.hidden).toBe(true);
+        paidFee = true;
+        await until(() => x.s.shown());
+        expect(x.sent.map(s => s.txids)).toEqual([[tx(1)], [feeTx, tx(1)]]);
+        expect(x.b.guarded!.feeTx).toBe(feeTx);
+        expect(x.feeBox.hidden).toBe(true);
+        expect(x.refused.hidden).toBe(true);
+        x.s.stop();
+    }, 40_000);
+
+    it('a fee asked after payment can be left: trying again asks without the fee, and a second press of a wallet asks first', async () => {
+        const chain = { read: async () => ({ coins: [] }), detail: async () => null };
+        const x = await before([{ refused: 'fee', fee: Number(FEE) }, { ok: true }], { chain });
+        x.s.sync({ ready: true, txids: [tx(1)], rounds: 0 });
+        await until(() => !x.feeBox.hidden);
+        const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+        const web = buttonByText(x.feeBox, t('created.fund.web'));
+        web.click();
+        expect(open).toHaveBeenCalledTimes(1);
+        web.click();
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(x.feeBox.querySelector<HTMLElement>('.guard-fee-again')!.hidden).toBe(false);
+        open.mockRestore();
+        buttonByText(x.refused, t('common.retry')).click();
+        await until(() => x.s.shown());
+        expect(x.sent.map(s => s.txids)).toEqual([[tx(1)], [tx(1)]]);
+        expect(x.feeBox.hidden).toBe(true);
+        x.s.stop();
+    }, 40_000);
+
+    it('a paid link the server answers busy is tried again a while longer, said as the network confirming', async () => {
+        const x = await before([...Array.from({ length: 6 }, () => ({ refused: 'busy' })), { ok: true }], { waits: [0, 0] });
+        x.s.sync({ ready: true, txids: [tx(1)], rounds: 0 });
+        await until(() => x.s.shown());
+        expect(x.sent.filter(s => s.op === 'new')).toHaveLength(7);
+        x.s.stop();
+    }, 40_000);
+
+    it('the fee this page asks at the most is the server\'s; a fee refusal names its amount, or is not understood', async () => {
+        // 1,000,000 XEC: the most the server takes a fee setting as (`FEE_MOST_XEC` in its settings, held there to the same figure).
+        expect(FEE_MOST_SATS).toBe(100_000_000n);
+        expect(await guardNew(async () => ({ refused: 'fee', fee: 5000 }), '{}', [])).toEqual({ ok: false, why: 'refused', reason: 'fee', fee: 5000 });
+        expect(await guardNew(async () => ({ refused: 'fee' }), '{}', [])).toEqual({ ok: false, why: 'strange' });
+        expect(await guardNew(async () => ({ refused: 'far' }), '{}', [])).toEqual({ ok: false, why: 'refused', reason: 'far' });
+        expect(await guardNew(async () => ({ refused: 'fee', fee: 1.5 }), '{}', [])).toEqual({ ok: false, why: 'strange' });
+        // The payments go in the body, after what the page wrote.
+        let body = '';
+        await guardNew(async (_op, b) => ((body = b), { ok: true }), JSON.stringify({ lid: 'x' }), [tx(1)]);
+        expect(JSON.parse(body)).toEqual({ lid: 'x', txids: [tx(1)] });
     });
 });

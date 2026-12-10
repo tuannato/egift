@@ -7,12 +7,13 @@ vi.mock('../stage', async orig => {
 });
 
 import { setGuardedLinksForTests } from '../core';
-import { readRule, ruleJson, type Rule } from '../core/guard/rule';
+import { START_AHEAD_DAYS, readRule, ruleJson, type Rule } from '../core/guard/rule';
 import { plainGift } from '../core/testkit';
 import { t } from '../i18n';
 import '../i18n/all';
 import { draft } from './draft';
 import { honestWords, rescueFile, ruleWords } from './guardGiver';
+import { madeBodies } from './guardMade';
 import { fmtDay, fmtSpan, ruleShort } from './guardWords';
 import { rememberSentMany } from './kept';
 import { resetCreate } from './screens/create';
@@ -55,7 +56,8 @@ const pick = (id: string, value: string): void => {
 };
 const createBtn = (): HTMLButtonElement => $<HTMLButtonElement>('button[type=submit]');
 const submit = (): void => void $<HTMLFormElement>('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-const rule = (): Rule => (JSON.parse(app!.guard.calls.filter(c => c.op === 'new').at(-1)!.body) as { rule: Rule }).rule;
+// The guard is asked only for its quote on the create step: the rule is read as the page sealed it.
+const rule = (): Rule => (JSON.parse(madeBodies().at(-1)!) as { rule: Rule }).rule;
 
 /** A whole minute, a month ahead. */
 const AT = Math.floor(Date.now() / 60_000) * 60 + 30 * 86400;
@@ -180,16 +182,15 @@ describe('the two choices about rounds, in the panel', () => {
         expect(said('f-guard-each')).toBe(t('guard.each.hint', { rounds: 3, most: 3, n: 6 }));
     }, 60_000);
 
-    it('what is left must come free before the server forgets the link', async () => {
+    it('the first round starts at most sixty days ahead, whatever comes after it', async () => {
         await inRounds(4, 2);
-        // The last round a day after the first, the free time a day after that.
         pick('f-guard-every', '1440');
-        type(box('f-guard-at'), whenValue(Math.floor(Date.now() / 60_000) * 60 + 397 * 86400 + 3600));
-        expect(createBtn().disabled).toBe(false);
+        const minute = Math.floor(Date.now() / 60_000) * 60;
+        type(box('f-guard-at'), whenValue(minute + START_AHEAD_DAYS * 86400 - 3600));
         part('f-guard-after', 'free').click();
-        expect(createBtn().disabled).toBe(true);
-        part('f-guard-after', 'stay').click();
         expect(createBtn().disabled).toBe(false);
+        type(box('f-guard-at'), whenValue(minute + START_AHEAD_DAYS * 86400 + 3600));
+        expect(createBtn().disabled).toBe(true);
     }, 60_000);
 
     it('each answer is one stop of the Tab key, and the arrows go round', async () => {

@@ -4,6 +4,7 @@
  * lists none either; the screen that funds asks for one payment, by Cashtab Web or a copied request, and keeps one
  * record for the whole link.
  */
+import { madeBodies } from './guardMade';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../stage', async orig => {
@@ -279,10 +280,11 @@ describe('the read-back and the press', () => {
         });
         expect(said.length).toBeGreaterThan(0);
         await until(() => app!.root.querySelector('.screen-batch') !== null);
-        const news = app!.guard.calls.filter(c => c.op === 'new');
-        expect(news).toHaveLength(1);
-        expect(news[0]!.wait).toBe(NEW_BIG_WAIT_MS);
-        expect((JSON.parse(news[0]!.body) as { gifts: unknown[] }).gifts).toHaveLength(150);
+        // Before payment the guard is only asked for its quote; the body is written for after the payment.
+        expect(app!.guard.calls.map(c => c.op)).toEqual(['quote']);
+        expect(JSON.parse(app!.guard.calls[0]!.body)).toEqual({ count: 150 });
+        expect((JSON.parse(madeBodies()[0]!) as { gifts: unknown[] }).gifts).toHaveLength(150);
+        expect(NEW_BIG_WAIT_MS).toBe(60_000);
         // The root link names its count in its own field, and carries nothing else in its records.
         const b = getBatch()!;
         const root = decodeFragment(b.link!.slice(b.link!.indexOf('#')))!;
@@ -315,7 +317,7 @@ describe('the read-back and the press', () => {
         expect('send' in (await ask(101))).toBe(true);
         // The wait asked for goes with the request.
         let waited: number | undefined;
-        await guardNew(async (_op, _body, w) => ((waited = w), { ok: true }), '{}', NEW_BIG_WAIT_MS);
+        await guardNew(async (_op, _body, w) => ((waited = w), { ok: true }), '{}', [], NEW_BIG_WAIT_MS);
         expect(waited).toBe(NEW_BIG_WAIT_MS);
     }, 60_000);
 });
@@ -356,7 +358,22 @@ describe('the funding screen of a big link', () => {
         copy.click();
         await flush();
         expect(clip.written.at(-1)).toBe(want.bip21);
-        // One record for the whole link; never a key or a link; no record for each gift.
+        // No record before the server took the link; no record for each gift.
+        expect(loadBig()).toHaveLength(0);
+        expect(loadSent()).toHaveLength(0);
+    }, 120_000);
+
+    it('the one record of a big link is written once the server took it, never a key or a link', async () => {
+        stubClipboard();
+        await madeBig(150);
+        const b = getBatch()!;
+        await keep();
+        const txid = 'ce'.repeat(32);
+        const tx = { txid, inputs: ['76a914' + '00'.repeat(20) + '88ac'], outputs: b.gifts.map(g => ({ sats: g.sats, script: g.place.script })) };
+        b.gifts.forEach((g, i) => app!.chain.fund(g.place.address, g.sats, { txid, outIdx: i, tx }));
+        await until(() => b.guarded!.registered === true);
+        const told = app!.guard.calls.filter(c => c.op === 'new');
+        expect(told.at(-1)!.wait).toBe(NEW_BIG_WAIT_MS);
         const rec = loadBig();
         expect(rec).toHaveLength(1);
         expect(rec[0]).toMatchObject({ n: 150, sats: String(150_000n + 150n * (b.feeCovered ?? 0n)), rule: ruleJson(b.guarded!.rule), until: b.guarded!.forgetAt });
@@ -375,7 +392,7 @@ describe('the funding screen of a big link', () => {
         // What the page read before it told the guard (the guard then reads for itself).
         let pageReads = -1;
         app!.guard.before = op => {
-            if (op === 'funded' && pageReads < 0) pageReads = read.mock.calls.length;
+            if (op === 'new' && pageReads < 0) pageReads = read.mock.calls.length;
         };
         b.gifts.forEach((g, i) => app!.chain.fund(g.place.address, g.sats, { txid, outIdx: i, tx }));
         await until(() => text().includes(t('batch.status.all', { n: 120 })));
@@ -465,7 +482,8 @@ describe('the record of a link never paid', () => {
         stubClipboard();
         vi.spyOn(window, 'confirm').mockReturnValue(true);
         await madeBig(110);
-        expect(loadBig()).toHaveLength(1);
+        // Nothing was paid, so the server never took the link: there is no record to take away.
+        expect(loadBig()).toHaveLength(0);
         buttonByText($('.screen-batch'), t('batch.startover')).click();
         expect(loadBig()).toHaveLength(0);
         expect(getBatch()).toBeNull();
@@ -488,6 +506,14 @@ describe('the giver\'s file and record', () => {
         const rule = ruleJson({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false } as never);
         expect(rememberBig({ ...ok, rule })).toBe(true);
         expect(loadBig()).toHaveLength(1);
+        // A link this page did not see taken: neither rule nor day. One without the other is no record.
+        const { rule: _r, until: _u, ...untaken } = ok;
+        expect(rememberBig({ ...untaken, at: ok.at + 1 })).toBe(true);
+        expect(loadBig()[0]).not.toHaveProperty('rule');
+        expect(rememberBig({ ...untaken, at: ok.at + 2, rule })).toBe(false);
+        expect(rememberBig({ ...untaken, at: ok.at + 3, until: ok.until })).toBe(false);
+        forgetBig(ok.at + 1);
+        expect(loadBig()).toHaveLength(1);
         for (const bad of [{ n: 100 }, { n: 1001 }, { min: '2000' }, { sats: '1' }, { at: -1 }, { until: 1 }, { sats: 'x' }]) {
             localStorage.setItem('gift.big', JSON.stringify([{ ...ok, rule, ...bad }]));
             expect(loadBig(), JSON.stringify(bad)).toEqual([]);
@@ -500,4 +526,30 @@ describe('the giver\'s file and record', () => {
         expect(rememberBig({ ...ok, rule })).toBe(false);
         expect(localStorage.getItem('gift.big')).toBeNull();
     });
+});
+
+describe('a big link the server did not take after payment', () => {
+    it('offers trying again and taking every gift back, never a plain link', async () => {
+        stubClipboard();
+        await madeBig(120);
+        const b = getBatch()!;
+        await keep();
+        app!.guard.force = { refused: 'unfunded' };
+        const txid = 'cf'.repeat(32);
+        const tx = { txid, inputs: ['76a914' + '00'.repeat(20) + '88ac'], outputs: b.gifts.map(g => ({ sats: g.sats, script: g.place.script })) };
+        b.gifts.forEach((g, i) => app!.chain.fund(g.place.address, g.sats, { txid, outIdx: i, tx }));
+        await until(() => app!.root.querySelector('.guard-new-fail:not([hidden])') !== null);
+        const box = $('.guard-new-fail');
+        expect(box.querySelector('.guard-plain')).toBeNull();
+        expect(box.querySelector('.guard-takeback')).not.toBeNull();
+        expect(box.querySelector('.guard-retry')).not.toBeNull();
+        // Its gifts were seen paid: "Gifts sent" keeps a card of it, with no rule, since the server did not take it.
+        const rec = loadBig();
+        expect(rec).toHaveLength(1);
+        expect(rec[0]!.n).toBe(120);
+        expect(rec[0]!.rule).toBeUndefined();
+        expect(rec[0]!.until).toBeUndefined();
+        buttonByText(box, t('guard.new.takeback')).click();
+        await until(() => box.querySelector('.take-all-line') !== null);
+    }, 120_000);
 });

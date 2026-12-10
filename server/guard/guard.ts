@@ -1,6 +1,7 @@
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, TXIDS_MAX, fitsCount, freeFrom, holdOf, isBig, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, START_AHEAD_SEC, TXIDS_MAX, fitsCount, freeFrom, holdOf, isBig, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
 import { FLOOR_SATS, GIFTS_MAX } from '../../src/core/limits';
-import type { Entry, GuardDeps, Place, Stored, Timer, TxOutput } from './ports';
+import { FundsTaken, StoreFull, marginOf, type Entry, type GuardDeps, type Place, type Stored, type Timer, type TxOutput, type TxRead, type Usage } from './ports';
+import { FEE_BIG_SATS, FEE_SMALL_SATS, IDLE_AT, SURGE_AT, isProject } from './fee';
 import { HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, b64, bodyMaxOf, fields, hex, isB64, isTxid, mac, proofHash, unb64, utf8 } from './wire';
 
 /*
@@ -46,12 +47,20 @@ import { HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES
 
 const DAY = 86400;
 const HOUR = 3600;
-/** A link whose gifts are all known gone is forgotten this long after the last one went. */
-export const KEEP_GONE_SEC = 30 * DAY;
+/**
+ * A link whose gifts are all known gone is forgotten this long after the last one went: late visitors of a post
+ * still read that nothing is left for a few days, and a reading of "gone" from a node that lags can be put right.
+ */
+export const KEEP_GONE_SEC = 3 * DAY;
+/** How often the timed run looks at a link whose gifts are not all known gone, to forget it once they are. */
+export const KEEP_LOOK_SEC = 30 * DAY;
 // How long any link is kept, and how many transactions a giver may name: shared with the page (`core/guard/rule.ts`).
 export { KEEP_SEC, TXIDS_MAX };
-/** A link nobody paid for is forgotten once it is this old and every gift was read as not there. */
-export const KEEP_UNFUNDED_SEC = 7 * DAY;
+/**
+ * A link nobody paid for (one made before links were registered after their payment) is forgotten once it is this
+ * old and every gift was read as not there.
+ */
+export const KEEP_UNFUNDED_SEC = 2 * HOUR;
 /** How often one call decides again (after a chain read, or a write that lost a race) before it says 'busy'. */
 export const LOOP_MAX = 50;
 /** How many gifts one call may read as not there before it gives up. A gift read as there is never counted. */
@@ -71,8 +80,21 @@ export const BATCH_HELD = 2;
 export const ENTRANTS_MAX = 1000;
 /** Wrong proofs of one network within a minute, after which it is told 'busy'. */
 export const WRONG_PER_MIN = 10;
-/** New links of one network within an hour. */
+/** New links of one network within an hour that pay no fee for being made by that network. */
 export const NEW_PER_HOUR = 20;
+/** Tries at a new link of one network within an hour, counted before the chain is read for any of them. */
+export const NEW_TRIES_PER_HOUR = 120;
+/**
+ * The gifts of a new link that may be read place by place, because no transaction it names pays them (a token, or
+ * several top-ups): more than this and the link is not taken.
+ */
+export const NEW_PLACE_READS = 8;
+/** When a cap is nearly full, a link nobody opened is forgotten this long after its start. */
+export const IDLE_SEC = 7 * DAY;
+/** How often the timed run looks again at a link nobody opened, once its IDLE_SEC are over, to see whether a cap is nearly full. */
+export const IDLE_LOOK_SEC = 7 * DAY;
+/** A link registered after its payment has its transactions read again by the timed run this long after it was made. */
+export const CHECKS_SEC: readonly number[] = [HOUR, DAY, 7 * DAY];
 /** Wrong passwords of one network at one link: this many in ten minutes, and this many in six hours. */
 export const PW_SHORT = 10;
 export const PW_SHORT_SEC = 600;
@@ -145,7 +167,7 @@ export const GONE_AGAIN_SEC = 600;
 /** How long the chance of a link's order is (`Rec.o`). */
 const ORDER_BYTES = 16;
 
-export type Refused = 'bad' | 'unknown' | 'exists' | 'password' | 'network' | 'busy' | 'unfunded' | 'full';
+export type Refused = 'bad' | 'unknown' | 'exists' | 'password' | 'network' | 'busy' | 'unfunded' | 'full' | 'fee' | 'far';
 
 /** One gift as it is handed out: which, its sealed key, its place. */
 export interface WireGift {
@@ -204,7 +226,11 @@ export interface BoardGift {
  * answer for both, and for a link that was forgotten or dropped); 'exists' another body for a link's name that is
  * or was taken; 'password' a wrong password, or a network that has to wait after too many (`until`); 'network' this
  * network has had its share (`until`, only on a link whose rule has `each` or `after`: when it may have more); 'busy' try again in a moment; 'unfunded' the gifts are not there (not paid for yet);
- * 'full' the window that is open holds as many as it can, and this seat is not in its draw (`until`: its end).
+ * 'full' the window that is open holds as many as it can, and this seat is not in its draw (`until`: its end); for
+ * `new` and `quote`, the server holds as many links as it may; 'fee' a new link is taken only with the server's fee
+ * paid, `fee` sats, which its transactions do not pay; 'far' a new link would start further ahead than a guarded
+ * link may (`START_AHEAD_SEC`). `quote`: whether a new link of so many gifts would be taken
+ * now (`full`), and the fee it would pay (0 for none).
  * `gift` comes with every place of the link (the page must never send a gift to another gift of the same link),
  * and with `gone` when the guard reads that this seat's gift is no longer there. `held`: until when the gift is
  * kept for this seat alone (the moment it was first handed out and the link's hold, `holdOf`), told only to the
@@ -221,7 +247,8 @@ export interface BoardGift {
  */
 export type Answer =
     | { readonly ok: true }
-    | { readonly refused: Refused; readonly until?: number }
+    | { readonly refused: Refused; readonly until?: number; readonly fee?: number }
+    | { readonly quote: { readonly fee: number; readonly full: boolean } }
     | { readonly look: Look }
     | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number; readonly more?: number }
     | { readonly wait: number; readonly draw?: true; readonly kept?: true }
@@ -409,13 +436,46 @@ const reserved = (rec: Rec, now: number): number => (rec.wins ?? []).reduce((n, 
 const endsAt = (rec: { made: number }): number => rec.made + KEEP_SEC;
 
 /**
- * From when a link never seen paid is read gift by gift, to be forgotten if none is there. A link whose rule names
- * a time is given its seven days from that time: the giver may well pay for it shortly before, and a visitor who
- * comes early must not be the end of it.
+ * From when a link never seen paid is read gift by gift, to be forgotten if none is there: from when it was made, for
+ * a timed link too. Such a record was made before links were registered after their payment; none is made now.
  */
 function unpaidAt(rec: Rec): number {
-    const w = rec.rule.when;
-    return (w.kind === 'now' ? rec.made : Math.max(rec.made, w.t)) + KEEP_UNFUNDED_SEC;
+    return rec.made + KEEP_UNFUNDED_SEC;
+}
+
+/** Does a link that starts at `t` start further ahead of `now` than a guarded link may? A day more is allowed for a clock that is off. */
+const tooFar = (t: number, now: number): boolean => t > now + START_AHEAD_SEC + DAY;
+
+/** When a link's gifts may first be handed out: its set time, or when it was made. */
+const startOf = (rec: Rec): number => (rec.rule.when.kind === 'now' ? rec.made : Math.max(rec.made, rec.rule.when.t));
+
+/**
+ * The giver took every gift back before anyone was handed one: no gift was ever handed out, every gift is paid by
+ * the giver's named transactions, and every such output is spent. Nobody holds any gift's key then, and the record
+ * is ended.
+ */
+function takenBack(rec: Rec): boolean {
+    return rec.tx !== undefined && rec.st.length > 0 && rec.st.every(s => s.a === undefined && s.c === 1 && !s.u && (s.t === 1 || s.x === 1));
+}
+
+/**
+ * Has anyone opened the link: was a gift handed out and then taken from its place? A gift handed out whose place the
+ * giver's transactions do not cover (it was read place by place) counts as taken, since nothing here would see it go.
+ */
+function opened(rec: Rec): boolean {
+    return rec.st.some(s => s.a !== undefined && (s.x === 1 || s.c !== 1));
+}
+
+/** From when a paid link nobody opened (`opened`) may be forgotten while a cap is nearly full; never once it was opened. */
+function idleFrom(rec: Rec): number {
+    if (rec.f === 0 || opened(rec)) return Infinity;
+    return startOf(rec) + IDLE_SEC;
+}
+
+/** Is the cap of this kind of link more than IDLE_AT percent full (for a big link, either cap)? */
+function nearlyFull(u: Usage, big: boolean): boolean {
+    const over = (n: number, most: number): boolean => most > 0 && Number.isFinite(most) && n * 100 > most * IDLE_AT;
+    return over(u.live, u.liveMost) || (big && over(u.big, u.bigMost));
 }
 
 /**
@@ -598,9 +658,12 @@ function room(rec: Rec, now: number): number {
     return Math.min(free, budget) - reserved(rec, now);
 }
 
-/** Keep `z`, the moment the last gift went, in step with the gifts. */
+/**
+ * Keep `z`, the moment the last gift went, in step with the gifts. A gift nobody was handed counts as gone once the
+ * giver's own transactions show its coins spent: nobody else holds its key.
+ */
 function fixGone(c: Ctx): void {
-    const all = c.rec.st.every(s => s.x);
+    const all = c.rec.st.every(s => s.x || (s.a === undefined && s.c === 1 && !s.u && s.t === 1));
     if (all && c.rec.z === 0) c.rec.z = c.now;
     else if (!all && c.rec.z !== 0) c.rec.z = 0;
     else return;
@@ -1116,21 +1179,50 @@ export function judge(p: Place | 'unknown'): Fact {
     }
 }
 
-/** A transaction's outputs as the guard uses them: the place each pays, as text, and whether it is spent; or null. */
-function outputs(o: TxOutput[] | 'unknown'): { pkh: string | null; spent: boolean }[] | null {
+/** One output as the guard uses it: the place it pays, as text, whether it is spent, and where the chain said so its satoshis and token. */
+interface Out {
+    readonly pkh: string | null;
+    readonly spent: boolean;
+    readonly sats?: bigint;
+    readonly token?: boolean;
+}
+
+/** A transaction's outputs as the guard uses them; or null. */
+function outputs(o: readonly TxOutput[] | 'unknown'): Out[] | null {
     try {
         if (!Array.isArray(o)) return null;
-        const out: { pkh: string | null; spent: boolean }[] = [];
-        for (const x of o) {
+        const out: Out[] = [];
+        for (const x of o as readonly TxOutput[]) {
             if (x === null || typeof x !== 'object' || typeof x.spent !== 'boolean') return null;
             if (x.pkh !== null && !(x.pkh instanceof Uint8Array && x.pkh.length === PKH_BYTES)) return null;
-            out.push({ pkh: x.pkh === null ? null : b64(x.pkh), spent: x.spent });
+            if (x.sats !== undefined && (typeof x.sats !== 'bigint' || x.sats < 0n)) return null;
+            if (x.token !== undefined && typeof x.token !== 'boolean') return null;
+            out.push({ pkh: x.pkh === null ? null : b64(x.pkh), spent: x.spent, ...(x.sats !== undefined ? { sats: x.sats } : {}), ...(x.token !== undefined ? { token: x.token } : {}) });
         }
         return out;
     } catch {
         return null;
     }
 }
+
+/** A whole transaction as the guard uses it, or null. */
+function txRead(t: TxRead | 'unknown'): { final: boolean; outs: Out[]; project: bigint } | null {
+    try {
+        if (t === 'unknown' || t === null || typeof t !== 'object' || typeof t.final !== 'boolean') return null;
+        const outs = outputs(t.outputs);
+        if (outs === null || outs.length === 0 || outs.some(o => o.sats === undefined || o.token === undefined)) return null;
+        let project = 0n;
+        t.outputs.forEach((o, i) => {
+            if (o.pkh !== null && isProject(o.pkh)) project += outs[i]!.sats!;
+        });
+        return { final: t.final, outs, project };
+    } catch {
+        return null;
+    }
+}
+
+/** An output that pays a gift: any token, or at least a gift's least amount. Where the chain gave no amount, any output, as before. */
+const fundsAGift = (o: Out): boolean => o.sats === undefined || o.token === true || o.sats >= FLOOR_SATS;
 
 /** Forget what an earlier list of transactions said: which gifts it paid, and that gifts nobody was handed were gone by it. */
 function forgetReading(c: Ctx): void {
@@ -1152,11 +1244,12 @@ function forgetReading(c: Ctx): void {
  * called gone, since the giver may have paid it again with a transaction it did not name. Gifts the transactions
  * do not pay, or that hold a coin they do not explain, are left to be read place by place.
  */
-function applyReading(c: Ctx, tx: readonly string[], outs: readonly { pkh: string | null; spent: boolean }[][]): void {
+function applyReading(c: Ctx, tx: readonly string[], outs: readonly (readonly Out[])[]): void {
     const { rec, now } = c;
     if (!rec.tx || rec.tx.join() !== tx.join()) return;
     const paid = new Map<string, boolean>();
-    for (const list of outs) for (const o of list) if (o.pkh !== null) paid.set(o.pkh, (paid.get(o.pkh) ?? false) || !o.spent);
+    // A few satoshis sent to a gift's place (as the payment of the fee alone sends) do not make a gift.
+    for (const list of outs) for (const o of list) if (o.pkh !== null && fundsAGift(o)) paid.set(o.pkh, (paid.get(o.pkh) ?? false) || !o.spent);
     let any = false;
     rec.pkh.forEach((pkh, i) => {
         const st = rec.st[i]!;
@@ -1245,9 +1338,19 @@ export function makeGuard(deps: GuardDeps): Guard {
             );
         });
     }
+    const fees = deps.fees ?? { small: FEE_SMALL_SATS, big: FEE_BIG_SATS };
+    const surgeAt = deps.surgeAt === undefined ? SURGE_AT : deps.surgeAt;
     const store = {
         get: (lid: string) => within(storeMs, () => deps.store.get(lid)),
         put: (lid: string, data: string, expect: number | null, big?: boolean) => within(storeMs, () => (big === true ? deps.store.put(lid, data, expect, true) : deps.store.put(lid, data, expect))),
+        /** A new record with what it brings (`NewRecord`). */
+        make: (lid: string, data: string, big: boolean, funds: readonly string[], margin: boolean, tidy: number) =>
+            within(storeMs, () => deps.store.put(lid, data, null, big, { funds, tidy, ...(margin ? { margin } : {}) })),
+        usage: () =>
+            within(storeMs, async (): Promise<Usage> => {
+                if (deps.store.usage === undefined) throw new Error('The store cannot say how full it is');
+                return deps.store.usage();
+            }),
         end: (lid: string, data: string, expect: number) => within(storeMs, () => deps.store.end(lid, data, expect)),
         delete: (lid: string, expect: number) => within(storeMs, () => deps.store.delete(lid, expect)),
     };
@@ -1343,10 +1446,21 @@ export function makeGuard(deps: GuardDeps): Guard {
         } else there.delete(key);
         return { fact, at: now, real: true };
     };
-    const outputsOf = (txid: string): Promise<{ pkh: string | null; spent: boolean }[] | null> =>
+    const outputsOf = (txid: string): Promise<Out[] | null> =>
         shared(`t:${txid}`, async () => {
             try {
                 return outputs(await within(chainMs, () => deps.chain.spentOf(txid)));
+            } catch {
+                return null;
+            }
+        });
+    /** A transaction whole, for a new link; null when the chain could not say. */
+    const wholeTx = (txid: string): Promise<ReturnType<typeof txRead>> =>
+        shared(`w:${txid}`, async () => {
+            try {
+                const tx = deps.chain.tx;
+                if (tx === undefined) return null;
+                return txRead(await within(chainMs, () => tx.call(deps.chain, txid)));
             } catch {
                 return null;
             }
@@ -1520,7 +1634,7 @@ export function makeGuard(deps: GuardDeps): Guard {
      * the same transactions writes what they say once. One dated further ahead than a reading stands is written over.
      * The record after it, and whether it holds this call's own reading (`own`); null when nothing was read.
      */
-    async function refresh(lid: string, rec: Rec, now: number, age: number): Promise<{ rec: Rec; own: boolean } | null> {
+    async function refresh(lid: string, rec: Rec, now: number, age: number): Promise<{ rec: Rec; own: boolean; ended?: true } | null> {
         const tx = rec.tx;
         if (!tx || (rec.rt !== undefined && now >= rec.rt && now - rec.rt < age)) return null;
         const failed = txFailed.get(lid);
@@ -1532,10 +1646,15 @@ export function makeGuard(deps: GuardDeps): Guard {
             return null;
         }
         txFailed.delete(lid);
-        const done = await commit(lid, now, c => {
+        const done = await commit(lid, now, (c): { rec: Rec; own: boolean; ended?: true } => {
             const same = c.rec.tx?.join() === tx.join();
             if (same && c.rec.rt !== undefined && c.rec.rt >= now && c.rec.rt - now < FRESH_SEC) return { rec: c.rec, own: false };
-            applyReading(c, tx, outs as { pkh: string | null; spent: boolean }[][]);
+            applyReading(c, tx, outs as Out[][]);
+            // Every gift taken back before anyone was handed one: the link is over.
+            if (same && takenBack(c.rec)) {
+                c.kill = true;
+                return { rec: c.rec, own: true, ended: true };
+            }
             return { rec: c.rec, own: same };
         });
         return typeof done === 'object' ? done.out : null;
@@ -1596,9 +1715,49 @@ export function makeGuard(deps: GuardDeps): Guard {
         return out;
     }
 
-    async function opNew(body: unknown, net: string): Promise<Answer> {
-        const f = fields(body, ['lid', 'kHash', 'pwHash', 'giverHash', 'rule', 'gifts']);
+    /**
+     * What a new link of this kind pays and whether it is taken at all, by how full the store is and how many links
+     * this network made in the last hour. `full`: past the cap on live links (or on big ones) by more than a link that
+     * paid the fee may go (`marginOf`), or big links are not taken at all. A fee is due when the network has made its
+     * free share this hour, when a cap is more than `surgeAt` percent full, or when a cap is reached. Nothing is counted.
+     */
+    async function quoteOf(tag: string, big: boolean, usage: Usage): Promise<{ fee: number; full: boolean }> {
+        const past = (n: number, most: number, extra: number): boolean => !(n < most + extra);
+        const full = past(usage.live, usage.liveMost, marginOf(usage.liveMost)) || (big && past(usage.big, usage.bigMost, marginOf(usage.bigMost)));
+        if (full) return { fee: 0, full: true };
+        const over = (n: number, most: number, at: number): boolean => most > 0 && n * 100 > most * at;
+        const surge = surgeAt !== null && (over(usage.live, usage.liveMost, surgeAt) || (big && over(usage.big, usage.bigMost, surgeAt)));
+        const capped = usage.live >= usage.liveMost || (big && usage.big >= usage.bigMost);
+        let due = surge || capped;
+        if (!due) {
+            const [made, madeBig] = await Promise.all([bump(`n:${tag}`, 3600, 0), big ? bump(`b:${tag}`, 3600, 0) : Promise.resolve(0)]);
+            due = made >= NEW_PER_HOUR || (big && madeBig >= BIG_PER_HOUR);
+        }
+        return { fee: due ? (big ? fees.big : fees.small) : 0, full: false };
+    }
+
+    /** Would a new link of `count` gifts be taken now, and for what fee? Read only: nothing is counted or written. */
+    async function opQuote(body: unknown, net: string): Promise<Answer> {
+        const f = fields(body, ['count'], ['start']);
         if (!f) return BAD;
+        const count = f.count;
+        if (typeof count !== 'number' || !Number.isInteger(count) || count < GUARD_GIFTS_MIN || count > GUARD_GIFTS_MAX) return BAD;
+        // A timed link says when it starts: one that starts too far ahead is refused before anything is paid.
+        if (own(f, 'start')) {
+            const start = f.start;
+            if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0) return BAD;
+            if (tooFar(start, deps.clock.now())) return { refused: 'far' };
+        }
+        const usage = await store.usage();
+        return { quote: await quoteOf(tagOf(net), isBig(count), usage) };
+    }
+
+    async function opNew(body: unknown, net: string): Promise<Answer> {
+        const f = fields(body, ['lid', 'kHash', 'pwHash', 'giverHash', 'rule', 'gifts'], ['txids']);
+        if (!f) return BAD;
+        // A link is taken only with the transactions that paid for its gifts.
+        const paidFirst = own(f, 'txids');
+        if (!paidFirst && deps.unpaidNew !== true) return BAD;
         if (!isB64(f.lid, LID_BYTES) || !isB64(f.kHash, HASH_BYTES) || !isB64(f.pwHash, HASH_BYTES) || !isB64(f.giverHash, HASH_BYTES)) return BAD;
         // Three proofs of three different things: two alike is a page that mixed them up.
         if (f.kHash === f.pwHash || f.kHash === f.giverHash || f.pwHash === f.giverHash) return BAD;
@@ -1621,33 +1780,124 @@ export function makeGuard(deps: GuardDeps): Guard {
             sealed.push(gf.sealed);
             pkh.push(gf.pkh);
         }
+        const tx: string[] = [];
+        if (paidFirst) {
+            const txids = f.txids;
+            if (!Array.isArray(txids) || txids.length < 1 || txids.length > TXIDS_MAX) return BAD;
+            for (const t of txids as unknown[]) {
+                if (!isTxid(t) || tx.includes(t)) return BAD;
+                tx.push(t);
+            }
+        }
         const now = deps.clock.now();
         const lid = f.lid;
         const fresh: Rec = { v: 1, made: now, k: f.kHash, p: f.pwHash, g: f.giverHash, rule, sealed, pkh, st: sealed.map(() => ({})), seats: [], nets: [], f: 0, z: 0, q: 0 };
         const same = (r: Rec): boolean =>
             r.k === fresh.k && r.p === fresh.p && r.g === fresh.g && ruleJson(r.rule) === ruleJson(rule) && r.sealed.join() === sealed.join() && r.pkh.join() === pkh.join();
+        if (!paidFirst) return oldNew(lid, fresh, same, big, net);
+
+        // The same body again is the page trying again: it is told what it was told, and nothing is counted again.
+        const first = await load(lid, now);
+        if (first === 'dead') return { refused: 'exists' };
+        if (first) return same(first.rec) ? OK : { refused: 'exists' };
+        const tag = tagOf(net);
+        // A guarded link starts at most START_AHEAD_SEC ahead; links already made are not asked again (above).
+        if (rule.when.kind !== 'now' && tooFar(rule.when.t, now)) return { refused: 'far' };
+        // Every try is counted before the chain is read for it.
+        if ((await bump(`c:${tag}`, 3600)) > NEW_TRIES_PER_HOUR) return BUSY;
+
+        // The named transactions, whole: final, and paying this link's gifts.
+        const read = await Promise.all(tx.map(wholeTx));
+        if (read.some(r => r === null)) return BUSY;
+        const txs = read as NonNullable<(typeof read)[number]>[];
+        // Not final yet: the page asks again in a moment.
+        if (txs.some(r => !r.final)) return BUSY;
+        const paid = new Set<string>();
+        let project = 0n;
+        const feeOf = big ? fees.big : fees.small;
+        // The transactions the link is taken with and bound to: those that fund a gift or pay a whole fee.
+        const kept: string[] = [];
+        const keptTxs: (typeof txs)[number][] = [];
+        txs.forEach((r, at) => {
+            let funds = false;
+            for (const o of r.outs) {
+                if (o.pkh !== null && places.has(o.pkh) && !o.spent && fundsAGift(o)) {
+                    paid.add(o.pkh);
+                    funds = true;
+                }
+            }
+            // One that funds no gift counts when it is the payment of the fee alone: a whole fee of its kind to the
+            // project. Any other (a small top-up of a gift) is passed over: it is neither counted nor bound.
+            if (!funds && (feeOf <= 0 || r.project < BigInt(feeOf))) return;
+            kept.push(tx[at]!);
+            keptTxs.push(r);
+            project += r.project;
+        });
+        // Every transaction named pays one of this link's own places: one that pays none is not its funding.
+        if (txs.some(r => !r.outs.some(o => o.pkh !== null && places.has(o.pkh)))) return { refused: 'unfunded' };
+        if (kept.length === 0) return { refused: 'unfunded' };
+        // A gift no named transaction funds is read at its place, a few at the most, and only when the giver named as
+        // many transactions as a link may name: the page names every one it saw, up to that many.
+        const rest = pkh.filter(p => !paid.has(p));
+        if (rest.length > 0 && (rest.length > NEW_PLACE_READS || tx.length < TXIDS_MAX)) return { refused: 'unfunded' };
+        const seen = await Promise.all(rest.map(p => placeOf(lid, p, true)));
+        if (seen.some(x => x.fact === 'unknown')) return BUSY;
+        if (seen.some(x => x.fact !== 'funded')) return { refused: 'unfunded' };
+
+        // The fee, where one is due, paid to the project by the named transactions together.
+        const quote = await quoteOf(tag, big, await store.usage());
+        if (quote.full) return { refused: 'full' };
+        if (quote.fee > 0 && project < BigInt(quote.fee)) return { refused: 'fee', fee: quote.fee };
+
+        // The record is born paid: what the transactions say is in it, and what was read place by place.
+        const c: Ctx = { rec: { ...fresh, tx: kept, f: now }, now, dirty: false, kill: false };
+        applyReading(c, kept, keptTxs.map(r => r.outs));
+        absorb(c, new Map(rest.map((p, at) => [pkh.indexOf(p), seen[at]!] as const)));
+        // Every link hands its gifts out in an order of its own (`orderOf`), made here once. A big link keeps the order itself.
+        if (big) c.rec.ord = shuffled(pkh.length);
+        else c.rec.o = b64(deps.random.bytes(ORDER_BYTES));
+        const data = JSON.stringify(c.rec);
+        for (let attempt = 0; attempt < LOOP_MAX; attempt++) {
+            try {
+                // One payment funds one link: the store binds the transactions to this one in the same step.
+                // Its first look by the timed run is the first reading again of its transactions (`CHECKS_SEC`).
+                if (await store.make(lid, data, big, kept, quote.fee > 0, now + CHECKS_SEC[0]!)) break;
+            } catch (e) {
+                if (e instanceof StoreFull) return { refused: 'full' };
+                if (e instanceof FundsTaken) return { refused: 'unfunded' };
+                throw e;
+            }
+            // A name taken meanwhile: the same body is the same link.
+            const held = await load(lid, now);
+            if (held === 'dead') return { refused: 'exists' };
+            if (held) return same(held.rec) ? OK : { refused: 'exists' };
+            if (attempt === LOOP_MAX - 1) return BUSY;
+        }
+        // Counted against the network's free share only once it was made.
+        try {
+            await bump(`n:${tag}`, 3600);
+            if (big) await bump(`b:${tag}`, 3600);
+        } catch {
+            /* the link is made; a count that failed is only a free link more */
+        }
+        return OK;
+    }
+
+    /** A `new` without the transactions that paid for it, as it was taken before (`GuardDeps.unpaidNew`, tests only). */
+    async function oldNew(lid: string, fresh: Rec, same: (r: Rec) => boolean, big: boolean, net: string): Promise<Answer> {
+        const now = fresh.made;
         let counted = false;
         for (let attempt = 0; attempt < LOOP_MAX; attempt++) {
             const held = await load(lid, now);
-            // A name that was a link's stays that link's, for as long as the link would have lived.
             if (held === 'dead') return { refused: 'exists' };
-            // The same body again is the page trying again: it is told what it was told. Another body is never
-            // taken for a link that is held: the sealed keys of a link are written once.
             if (held) return same(held.rec) ? OK : { refused: 'exists' };
             if (!counted) {
                 counted = true;
                 if ((await bump(`n:${tagOf(net)}`, 3600)) > NEW_PER_HOUR) return BUSY;
-                // A big link is counted a second time, on a count of its own.
                 if (big && (await bump(`b:${tagOf(net)}`, 3600)) > BIG_PER_HOUR) return BUSY;
-                // Every link hands its gifts out in an order of its own (`orderOf`): its chance is made here, once,
-                // and only for a body that is about to be written: a name that is taken, or a network that made
-                // too many links, draws nothing. It is no part of the body (`same` does not look at it), so the
-                // same body again is still the same link, with the order it was first given. A big link keeps the
-                // order itself.
-                if (big) fresh.ord = shuffled(pkh.length);
+                if (big) fresh.ord = shuffled(fresh.pkh.length);
                 else fresh.o = b64(deps.random.bytes(ORDER_BYTES));
             }
-            // A big link is said to the store as one: the store keeps a cap on how many are live.
             if (await store.put(lid, JSON.stringify(fresh), null, big)) return OK;
         }
         return BUSY;
@@ -1660,7 +1910,9 @@ export function makeGuard(deps: GuardDeps): Guard {
         const held = await load(f.lid, now);
         if (held === null || held === 'dead') return UNKNOWN;
         // A look asks the chain only about the giver's transactions, and only when what it knows of them is old.
-        const rec = (await refresh(f.lid, held.rec, now, LOOK_FRESH_SEC))?.rec ?? held.rec;
+        const read = await refresh(f.lid, held.rec, now, LOOK_FRESH_SEC);
+        if (read?.ended) return UNKNOWN;
+        const rec = read?.rec ?? held.rec;
         const w = rec.rule.when;
         const windowEnd = openWindow(rec, now)?.end ?? null;
         // The board, where the rule has one, is read off the record already in hand: no store, no chain. It is
@@ -1777,6 +2029,7 @@ export function makeGuard(deps: GuardDeps): Guard {
         // transactions are read again unless they were read for this link a moment ago (LOST_FRESH_SEC), and then
         // the gift's own place is asked instead (`factNow`).
         const read = await refresh(lid, first, now, about === null ? FRESH_SEC : LOST_FRESH_SEC);
+        if (read?.ended) return UNKNOWN;
         const txNow = about !== null && read?.own === true;
         const known = await sweep(lid, first, now);
         let draw: Query['draw'] = null;
@@ -1900,7 +2153,7 @@ export function makeGuard(deps: GuardDeps): Guard {
         // A list is taken only once the chain has shown every transaction of it: the page tries again. The same
         // list is then never taken while the chain is away and refused when it is back.
         if (outs.some(o => o === null)) return BUSY;
-        const read = outs as { pkh: string | null; spent: boolean }[][];
+        const read = outs as Out[][];
         // Transactions that pay none of the link's gifts are not its funding: a slip, and nothing to count by.
         if (!read.some(list => list.some(o => o.pkh !== null && held.rec.pkh.includes(o.pkh)))) return BAD;
         const done = await commit(lid, now, c => {
@@ -1909,6 +2162,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 c.rec.tx = tx;
             }
             applyReading(c, tx, read);
+            if (takenBack(c.rec)) c.kill = true;
         });
         if (done === 'none') return UNKNOWN;
         if (done === 'busy') return BUSY;
@@ -1940,6 +2194,37 @@ export function makeGuard(deps: GuardDeps): Guard {
                     if (held !== null && 'rec' in held && held.rec.f === 0) return now;
                 }
             }
+            if (held !== null && 'rec' in held) {
+                const rec = held.rec;
+                // The giver's transactions are read again a few times after the link was made, so that a link taken
+                // back before anyone came is forgotten even when nobody asks about it.
+                const due = rec.tx !== undefined ? CHECKS_SEC.map(x => rec.made + x).filter(at => at <= now && (rec.rt === undefined || rec.rt < at)) : [];
+                if (due.length > 0) {
+                    const r = await refresh(lid, rec, now, 0);
+                    if (r === null) return now + HOUR;
+                    held = await read(lid, now);
+                }
+            }
+            if (held !== null && 'rec' in held && idleFrom(held.rec) <= now) {
+                // A link nobody opened, a week after its start, while a cap is nearly full: forgotten. The giver's
+                // transactions are read first, so that a gift taken since the last reading is seen.
+                const usage = await store.usage();
+                if (nearlyFull(usage, isBig(held.rec.pkh.length))) {
+                    if (held.rec.tx !== undefined) {
+                        await refresh(lid, held.rec, now, HOUR);
+                        held = await read(lid, now);
+                        // Transactions that could not be read forget nothing: later, not at once.
+                        if (held !== null && 'rec' in held && held.rec.tx !== undefined && (held.rec.rt === undefined || now - held.rec.rt >= HOUR)) return now + HOUR;
+                    }
+                    if (held !== null && 'rec' in held && idleFrom(held.rec) <= now) {
+                        const done = await commit(lid, now, c => {
+                            if (!opened(c.rec)) c.kill = true;
+                        });
+                        if (done === 'busy') return now + HOUR;
+                        held = await read(lid, now);
+                    }
+                }
+            }
             if (held === null) return 'gone';
             let next: number;
             if ('dead' in held) {
@@ -1949,9 +2234,13 @@ export function makeGuard(deps: GuardDeps): Guard {
                 next = endsAt({ made: held.dead });
             } else {
                 const rec = held.rec;
-                // The thirty days begin when the last gift is known gone: from then if it is, from now at the soonest if not.
-                next = Math.min(endsAt(rec), (rec.z > 0 ? rec.z : now) + KEEP_GONE_SEC);
+                // The days begin when the last gift is known gone; while one is not, the link is looked at now and then.
+                next = Math.min(endsAt(rec), rec.z > 0 ? rec.z + KEEP_GONE_SEC : now + KEEP_LOOK_SEC);
                 if (rec.f === 0) next = Math.min(next, unpaidAt(rec));
+                if (rec.tx !== undefined) for (const x of CHECKS_SEC) if (rec.made + x > now) next = Math.min(next, rec.made + x);
+                // Nobody opened it: looked at a week after its start, then every IDLE_LOOK_SEC while it stays so.
+                const idle = idleFrom(rec);
+                if (idle !== Infinity) next = Math.min(next, idle > now ? idle : now + IDLE_LOOK_SEC);
             }
             return Number.isSafeInteger(next) && next > now ? next : now + DAY;
         } catch {
@@ -1965,6 +2254,7 @@ export function makeGuard(deps: GuardDeps): Guard {
             // The network is the adapter's to give: without one nothing can be counted, so nothing is done.
             if (typeof net !== 'string' || net.length === 0 || net.length > 64) return BUSY;
             if (op === 'new') return await opNew(body, net);
+            if (op === 'quote') return await opQuote(body, net);
             if (op === 'look') return await opLook(body);
             if (op === 'ask') return await opAsk(body, net);
             if (op === 'drop') return await opDrop(body, net);

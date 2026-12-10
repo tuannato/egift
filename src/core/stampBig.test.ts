@@ -10,6 +10,7 @@ import { BIG_GIFTS_MAX, FLOOR_SATS, PAY_MAX } from './limits';
 import { STAMP_ALL_MAX_OUTPUTS, STAMP_BIG_ACTION, STAMP_BIG_MAX_OUTPUTS, isStamp, stampAllOpReturnRaw, stampAllScript, stampedIn } from './stamp';
 import type { WrapperOffer } from './stamp';
 import { plainGift } from './testkit';
+import { PROJECT_ADDRESS } from './project';
 import type { TxDetail } from './types';
 
 const pkg = plainGift(new Uint8Array(16).fill(1));
@@ -100,6 +101,19 @@ describe('the payment request of a big link', () => {
         expect(r.bip21).not.toContain(maker.address);
         expect(r.bip21.startsWith(`${pkg.address}?amount=10.00&addr=${others[0]!.address}&amount=10.00`)).toBe(true);
         expect(outputs(r.bip21).length).toBe(1 + 2 * 149);
+    });
+
+    it("with the guard's fee: one output with the price when the project is paid, else one right after the first gift", () => {
+        const fee = 10_000_000n;
+        const project: WrapperOffer = { sats: 50_000n, payTo: PROJECT_ADDRESS };
+        const paid = bigFundLinks({ gifts: list(BIG_GIFTS_MAX), paid: { wrapper: 'mecha', offer: project }, fee });
+        expect(paid.bip21.startsWith(`${pkg.address}?amount=10.00&op_return_raw=${stampBigOpReturnRaw('mecha')}&addr=${PROJECT_ADDRESS}&amount=100500.00&addr=${others[0]!.address}`)).toBe(true);
+        expect(paid.bip21.split(PROJECT_ADDRESS).length - 1).toBe(1);
+        const free = bigFundLinks({ gifts: list(150), fee });
+        expect(free.bip21.startsWith(`${pkg.address}?amount=10.00&addr=${PROJECT_ADDRESS}&amount=100000.00&addr=${others[0]!.address}`)).toBe(true);
+        expect(outputs(free.bip21).length).toBe(1 + 2 + 2 * 149);
+        // A price paid elsewhere and a fee: one output more, which the largest link has no room for.
+        expect(() => bigFundLinks({ gifts: list(BIG_GIFTS_MAX), paid: { wrapper: 'mecha', offer }, fee })).toThrow();
     });
 
     it('takes 101 to a thousand gifts, and the largest fits the stamp with the price and change', () => {

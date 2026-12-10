@@ -1326,7 +1326,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 // The gifts are the root link's, made above exactly as a plain shared link's are. Now a second
                 // secret, fresh at this press, seals their keys for the guard (`guardGiver.ts`). Nothing is funded
                 // before the guard holds them and the posted link is seen to open every one.
-                submitWhy.textContent = t('guard.sending');
+                submitWhy.textContent = t('guard.asking');
                 // What went wrong is said in place of the Create button, with what can be done (`guardStep`).
                 return void (await kit.guardStep({
                     attempt: track(kit.prepareGuarded({ m: shared!, keys: gifts.map(g => g.key), password: gs.password, choice: gs.choice, link: { wrapper, recipe, wish: text === '' ? undefined : text }, origin: location.origin })),

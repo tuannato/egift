@@ -21,7 +21,7 @@
  *
  * No text of an error made here carries a value, a name or a statement.
  */
-import type { Clock, Entries, Entry, Line, Marks, RecordAndLine, Store, Stored } from '../ports';
+import { FundsTaken, StoreFull, marginOf, type Clock, type Entries, type Entry, type Line, type Marks, type NewRecord, type RecordAndLine, type Store, type Stored, type Usage } from '../ports';
 
 /** A value a statement is given: text or a whole number, nothing else. */
 export type SqlValue = string | number;
@@ -181,16 +181,56 @@ const GONE = "(SELECT v FROM meta WHERE k = 'gone')";
 // so a database without it needs nothing pasted.
 const BIG = "coalesce((SELECT v FROM meta WHERE k = 'big'), 0)";
 
-// A new record, written only while fewer links are live than their most (?6), fewer records are kept than
-// their most (?7), for a big link (?8 is 2) fewer big links are live than their most (?9), and no record has the
+// A new record, written only while fewer links are live than their most (?6, and ?11 more for a link that paid the
+// fee), fewer records are kept than their most (?7), for a big link (?8 is 2) fewer big links are live than their
+// most (?9, and ?12 more), none of its payments (?10, a JSON list) is bound to another link, and no record has the
 // name. It takes the next number of the count of links made.
+const NEW_ROOM = `${MADE} - ${ENDED} < ?6 + ?11
+   AND (?8 = 1 OR ${BIG} < ?9 + ?12)
+   AND NOT EXISTS (SELECT 1 FROM funds WHERE txid IN (SELECT value FROM json_each(?10)) AND lid <> ?1)`;
 const LINK_NEW = `INSERT INTO links (lid, version, data, made, tidy, num, live)
 SELECT ?1, ?2, ?3, ?4, ?5, ${MADE} + 1, ?8
- WHERE ${MADE} - ${ENDED} < ?6
+ WHERE ${NEW_ROOM}
    AND ${MADE} - ${GONE} < ?7
-   AND (?8 = 1 OR ${BIG} < ?9)
     ON CONFLICT (lid) DO NOTHING
 RETURNING version`;
+// Its payments are bound to it exactly when the statement before wrote it: the new record is the only one whose
+// number is above the count of links made, which goes up after this. A payment still bound to this same name (left
+// from an earlier record of it that the sweep has not cleared yet) is bound again, and counted as bound.
+const LINK_NEW_FUNDS = `INSERT INTO funds (txid, lid)
+SELECT value, ?1 FROM json_each(?2) WHERE EXISTS (SELECT 1 FROM links WHERE lid = ?1 AND num = ${MADE} + 1)
+    ON CONFLICT (txid) DO UPDATE SET lid = excluded.lid WHERE funds.lid = ?1
+RETURNING txid`;
+// Why a new record was not written, when it was not: a payment bound to another link.
+const LINK_BOUND = 'SELECT EXISTS (SELECT 1 FROM funds WHERE txid IN (SELECT value FROM json_each(?2)) AND lid <> ?1) AS bound';
+// At the most records kept (?1), what is left of the oldest ended links makes room, before the new record is written:
+// as many as it takes for one more record, twenty at the most. They are marked first (live -1, which nothing else
+// is), then counted as removed, then removed with all that hangs on them.
+// Room is made only for a record that would then be written: its name is free, and every other condition of
+// `LINK_NEW` holds. It is given the values of `LINK_NEW` and reads those of them it needs.
+const EVICT_MARK = `UPDATE links SET live = -1
+ WHERE NOT EXISTS (SELECT 1 FROM links WHERE lid = ?1)
+   AND ${NEW_ROOM}
+   AND lid IN (SELECT lid FROM links WHERE live = 0 ORDER BY made, lid LIMIT max(0, min(20, ${MADE} - ${GONE} - ?7 + 1)))`;
+const EVICTED = 'SELECT lid FROM links WHERE live = -1';
+const EVICT_COUNT = `UPDATE meta SET v = v + (SELECT count(*) FROM links WHERE live = -1) WHERE k = 'gone'`;
+const EVICT_ENTRIES = `DELETE FROM entries WHERE lid IN (${EVICTED})`;
+const EVICT_NETS = `DELETE FROM nets WHERE lid IN (${EVICTED})`;
+const EVICT_WINDOWS = `DELETE FROM windows WHERE lid IN (${EVICTED})`;
+const EVICT_FUNDS = `DELETE FROM funds WHERE lid IN (${EVICTED})`;
+const EVICT_LINKS = 'DELETE FROM links WHERE live = -1';
+/** The statements that make room among the records kept, in their order, for the new record of `LINK_NEW`'s values. */
+const evict = (values: readonly SqlValue[]): SqlStatement[] => [
+    { sql: EVICT_MARK, params: values },
+    { sql: EVICT_COUNT, params: [] },
+    { sql: EVICT_ENTRIES, params: [] },
+    { sql: EVICT_NETS, params: [] },
+    { sql: EVICT_WINDOWS, params: [] },
+    { sql: EVICT_FUNDS, params: [] },
+    { sql: EVICT_LINKS, params: [] },
+];
+// How full the store is: live links, and live big links.
+const USAGE = `SELECT ${MADE} - ${ENDED} AS live, ${BIG} AS big`;
 // The count of big links goes up exactly when the statement before it wrote a big link: the new record is the only
 // one whose number is above the count of links made, which goes up after this.
 const LINK_NEW_BIG = `INSERT INTO meta (k, v)
@@ -242,9 +282,12 @@ function wasBig(rows: SqlRows): boolean {
  * A new record's version is the time of its insert in milliseconds, and each write after adds one: a name that
  * is deleted and made again does not start at a version an earlier reader may still hold.
  *
- * The number of live links has a most, and so has the number of records kept in all. A `put` of a new record
- * that finds the store at either THROWS: the guard answers busy once. (`false` means only "a record has that
- * name".) Records already kept are written, ended and deleted as before.
+ * The number of live links has a most: a `put` of a new record that finds the store there THROWS `StoreFull`. (`false`
+ * means only "a record has that name".) A link that paid the server's fee (`NewRecord.margin`) may go past it by
+ * `marginOf`. The number of records kept in all has a most too: at it, what is left of the oldest ended links is
+ * removed to make room, in the same step, and only when no such row is left is the new record refused. A record whose
+ * payments are bound to another link is refused with `FundsTaken`; its payments are bound to it in the same step as
+ * it is written. Records already kept are written, ended and deleted as before.
  *
  * The number of live big links has a most of its own: a `put` of a new big link (`big`) past it throws as well.
  *
@@ -252,7 +295,9 @@ function wasBig(rows: SqlRows): boolean {
  * links): its place is free for a new link at once. What it wrote stays a record, counted among the records kept
  * until it is removed.
  *
- * `delete` removes, in the same step, the entries of the link's windows and the marks that they are closed.
+ * `delete` removes, in the same step, the entries of the link's windows and the marks that they are closed. The
+ * payments bound to a record that was deleted are removed by the timed sweep (`sqlSweep`); until then they stay bound
+ * to a name that holds nothing.
  */
 export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
     const millis = options.millis ?? Date.now;
@@ -266,22 +311,48 @@ export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
             return row === undefined ? null : { version: numberOf(row, 'version'), data: textOf(row, 'data') };
         },
 
-        async put(lid: string, data: string, expectVersion: number | null, big?: boolean): Promise<boolean> {
+        async put(lid: string, data: string, expectVersion: number | null, big?: boolean, more?: NewRecord): Promise<boolean> {
             if (expectVersion !== null) {
                 const rows = await sql.all(LINK_PUT, [text(lid), text(data), whole(expectVersion)]);
                 return rows.length === 1;
             }
             const now = whole(options.clock.now());
             const live = big === true ? 2 : 1;
-            const write = { sql: LINK_NEW, params: [text(lid), whole(millis()), text(data), now, now + TIDY_FIRST_SEC, most, mostRows, live, mostBig] };
-            // A big link is counted among the big ones before the count of links made moves on, which that count asks.
-            const out = await batchOf(sql, [write, ...(live === 2 ? [{ sql: LINK_NEW_BIG, params: [lid] }] : []), { sql: LINK_NEW_COUNT, params: [lid] }, { sql: LINK_HERE, params: [lid] }]);
-            const [made, bigCounted] = out;
-            const [counted, here] = out.slice(-2);
-            if (made!.length !== counted!.length || (live === 2 && bigCounted!.length !== made!.length)) throw new Error('The count of links does not agree with the links');
-            if (made.length === 1) return true;
-            if (here.length === 1 && numberOf(here[0], 'here') === 1) return false;
-            throw new Error('The store keeps as many links as it may');
+            const funds = JSON.stringify((more?.funds ?? []).map(text));
+            const margin = more?.margin === true;
+            // The first look of the timed run: when the guard says, never before now, else a week from now.
+            const tidy = more?.tidy !== undefined ? Math.max(now, whole(more.tidy)) : now + TIDY_FIRST_SEC;
+            const write = { sql: LINK_NEW, params: [text(lid), whole(millis()), text(data), now, tidy, most, mostRows, live, mostBig, funds, margin ? marginOf(most) : 0, margin ? marginOf(mostBig) : 0] };
+            // Room among the records first; a big link is counted among the big ones, and its payments bound to it,
+            // before the count of links made moves on, which those two ask.
+            const head = evict(write.params);
+            const out = await batchOf(sql, [
+                ...head,
+                write,
+                ...(live === 2 ? [{ sql: LINK_NEW_BIG, params: [lid] }] : []),
+                { sql: LINK_NEW_FUNDS, params: [lid, funds] },
+                { sql: LINK_NEW_COUNT, params: [lid] },
+                { sql: LINK_HERE, params: [lid] },
+                { sql: LINK_BOUND, params: [lid, funds] },
+            ]);
+            const rest = out.slice(head.length);
+            const made = rest[0]!;
+            const bigCounted = live === 2 ? rest[1]! : null;
+            const [bound, counted, here, taken] = rest.slice(-4);
+            if (made.length !== counted!.length || (bigCounted !== null && bigCounted.length !== made.length)) throw new Error('The count of links does not agree with the links');
+            if (made.length === 1) {
+                if (bound!.length !== (more?.funds ?? []).length) throw new Error('The payments of a link were not all bound to it');
+                return true;
+            }
+            if (here!.length === 1 && numberOf(here![0]!, 'here') === 1) return false;
+            if (taken!.length === 1 && numberOf(taken![0]!, 'bound') === 1) throw new FundsTaken();
+            throw new StoreFull();
+        },
+
+        async usage(): Promise<Usage> {
+            const row = (await sql.all(USAGE, []))[0];
+            if (row === undefined) throw new Error('The database did not answer');
+            return { live: numberOf(row, 'live'), liveMost: most, big: numberOf(row, 'big'), bigMost: mostBig };
         },
 
         async end(lid: string, data: string, expectVersion: number): Promise<boolean> {
@@ -582,6 +653,9 @@ const SWEEP_LINKS_COUNT = `UPDATE meta SET v = v + (SELECT count(*) FROM (${OLD_
 const SWEEP_LINKS_ENTRIES = `DELETE FROM entries WHERE lid IN (${OLD_LINKS})`;
 const SWEEP_LINKS_NETS = `DELETE FROM nets WHERE lid IN (${OLD_LINKS})`;
 const SWEEP_LINKS_WINDOWS = `DELETE FROM windows WHERE lid IN (${OLD_LINKS})`;
+const SWEEP_LINKS_FUNDS = `DELETE FROM funds WHERE lid IN (${OLD_LINKS})`;
+// Payments bound to a name that holds no record any more (?1 at the most).
+const SWEEP_FUNDS = 'DELETE FROM funds WHERE txid IN (SELECT f.txid FROM funds f WHERE NOT EXISTS (SELECT 1 FROM links l WHERE l.lid = f.lid) LIMIT ?1)';
 const SWEEP_LINKS = `DELETE FROM links WHERE lid IN (${OLD_LINKS})`;
 // The links whose time to be looked at has come (?1 now), the longest waiting first, ?3 at the most. Each is
 // given a later time (?2) as it is named, so that the next run names others even when no answer is written back.
@@ -617,12 +691,14 @@ export async function sqlSweep(sql: Sql, now: number, options: SqlSweepOptions):
         { sql: SWEEP_NETS, params: day },
         { sql: SWEEP_WINDOWS, params: day },
         { sql: SWEEP_MARKS, params: [at, most] },
+        { sql: SWEEP_FUNDS, params: [most] },
         { sql: SWEEP_LINKS_ENDED, params: old },
         { sql: SWEEP_LINKS_BIG, params: old },
         { sql: SWEEP_LINKS_COUNT, params: old },
         { sql: SWEEP_LINKS_ENTRIES, params: old },
         { sql: SWEEP_LINKS_NETS, params: old },
         { sql: SWEEP_LINKS_WINDOWS, params: old },
+        { sql: SWEEP_LINKS_FUNDS, params: old },
         { sql: SWEEP_LINKS, params: old },
         { sql: SWEEP_DUE, params: [at, at + whole(options.tidyAgainSec ?? 3600), whole(options.due ?? 5)] },
     ]);

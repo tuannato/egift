@@ -1,10 +1,13 @@
 /** Helpers for the UI tests. Not part of the app: nothing imports this but tests. */
 import { createDemoChain, forgetSweeps, placeOfHash, setAbsentWaitForTests, setLostWaitForTests } from '../core';
 import { b64urlDecode } from '../core/link';
+import { parseEcashAddress } from '../core/address';
+import { PROJECT_ADDRESS } from '../core/project';
 import { makeGuard, type Answer } from '../../server/guard/guard';
 import { MemoryEntries, MemoryMarks, MemoryStore, type Chain as GuardChain } from '../../server/guard/ports';
 import type { GuardOp, GuardSend } from './guardClient';
 import { setSwitchJitterForTests } from './screens/switch';
+import { madeBodies } from './guardMade';
 import { forgetTakes } from './screens/takeHome';
 import { forgetPackages } from './screens/package';
 import { forgetGuarded } from './guardReceiver';
@@ -55,7 +58,12 @@ export function fakeGuard(chain: DemoChain): FakeGuard {
     const clock = { now: (): number => Math.floor(Date.now() / 1000) + fake.skew };
     /** The places of every link the guard was given, and the coins seen at them by transaction: what `spentOf` answers from. */
     const places = new Set<string>();
+    /** The places of the link a `new` on its way names: read for its payments before the guard holds it. */
+    let pending: readonly string[] = [];
     const seen = new Map<string, Map<string, string>>();
+    /** What each output seen was: its amount and whether it held a token. */
+    const held = new Map<string, { sats: bigint; token: boolean }>();
+    const projectScript = `76a914${[...parseEcashAddress(PROJECT_ADDRESS)!.hash].map(x => x.toString(16).padStart(2, '0')).join('')}88ac`;
     const addressOf = (pkh: Uint8Array): string => placeOfHash({}, pkh).address;
     const hex = (b: Uint8Array): string => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
     const unhex = (s: string): Uint8Array => new Uint8Array(s.match(/../g)!.map(x => parseInt(x, 16)));
@@ -90,8 +98,40 @@ export function fakeGuard(chain: DemoChain): FakeGuard {
                 return 'unknown';
             }
         },
+        // The same reading, whole: each output's amount and token, whether all of it is final, and what the
+        // transaction's own detail says it paid the project.
+        async tx(txid) {
+            try {
+                const now = new Set<string>();
+                let final = true;
+                for (const pkh of new Set([...places, ...pending])) {
+                    const s = await chain.read(addressOf(unhex(pkh)));
+                    for (const c of s.coins) {
+                        if (c.txid !== txid) continue;
+                        if (!c.final) final = false;
+                        const key = `${pkh}:${c.outIdx}`;
+                        now.add(key);
+                        held.set(key, { sats: c.sats, token: c.token });
+                        let of = seen.get(txid);
+                        if (!of) seen.set(txid, (of = new Map()));
+                        of.set(key, pkh);
+                    }
+                }
+                const of = seen.get(txid);
+                const d = await chain.detail?.(txid);
+                const project = (d?.outputs ?? []).filter(o => o.script === projectScript).map(o => ({ pkh: unhex(projectScript.slice(6, 46)), spent: false, sats: o.sats, token: false }));
+                if (!of && project.length === 0) return 'unknown';
+                const outputs = [...(of ?? [])].map(([key, pkh]) => ({ pkh: unhex(pkh), spent: !now.has(key), sats: held.get(key)?.sats ?? 0n, token: held.get(key)?.token ?? false }));
+                return { final, outputs: [...outputs, ...project] };
+            } catch {
+                return 'unknown';
+            }
+        },
     };
-    const guard = makeGuard({ store: new MemoryStore(), marks: new MemoryMarks(clock), entries: new MemoryEntries(), chain: guardChain, clock, random: { bytes: n => crypto.getRandomValues(new Uint8Array(n)) }, salt: new Uint8Array(32).fill(9) });
+    const guard = makeGuard({ store: new MemoryStore(), marks: new MemoryMarks(clock), entries: new MemoryEntries(), chain: guardChain, clock, random: { bytes: n => crypto.getRandomValues(new Uint8Array(n)) }, salt: new Uint8Array(32).fill(9),
+        // A receiver's test leaves a link with the guard the way a giver's page did before links were taken only
+        // once paid, and funds it afterwards; a giver's page here sends its payments with the link, as it does now.
+        unpaidNew: true });
     const fake: FakeGuard = {
         calls: [],
         down: false,
@@ -105,6 +145,13 @@ export function fakeGuard(chain: DemoChain): FakeGuard {
             if (fake.before !== null) await fake.before(op);
             if (fake.down) throw new Error('the guard cannot be reached');
             if (fake.force !== null) return fake.force;
+            if (op === 'new') {
+                try {
+                    pending = (JSON.parse(body) as { gifts: { pkh: string }[] }).gifts.map(g => hex(b64urlDecode(g.pkh)!));
+                } catch {
+                    pending = [];
+                }
+            }
             const answer = await guard.handleText(op, body, fake.net);
             if (op === 'new' && 'ok' in answer) for (const g of (JSON.parse(body) as { gifts: { pkh: string }[] }).gifts) places.add(hex(b64urlDecode(g.pkh)!));
             // As it travels: through JSON, like the real answer.
@@ -122,6 +169,7 @@ export interface Booted {
 }
 
 export function resetPage(lang: Lang = 'en'): void {
+    madeBodies(true);
     try {
         localStorage.clear();
         sessionStorage.clear();

@@ -83,6 +83,17 @@ export interface GuardedBatch {
     /** The link's name at the guard and the giver's proof, as the guard reads them: what `funded` is sent with. */
     readonly lid: string;
     readonly giverProof: string;
+    /**
+     * The text of `new`, written once on the create step and sent only after the gifts are paid, with the payments
+     * that paid them: the server takes a guarded link only then. Held in memory only, like the rest of the batch.
+     */
+    readonly body: string;
+    /** The server's fee for this link, in sats (0 when none is due), as its quote said on the create step. */
+    readonly fee: bigint;
+    /** The server took the link (`new` was answered yes): only then is the link to post shown. */
+    registered?: true;
+    /** The payment of the fee alone, when the server asked for it after the gifts were paid. */
+    feeTx?: string;
     /** The funding transactions the guard was last told of, and acknowledged. */
     told?: string;
     /** The giver's piece of the page (`guardGiver.ts`), fetched on the create step: the screen that funds draws with it. */
@@ -105,6 +116,11 @@ export interface MadeBatch {
     readonly link?: string;
     /** An `open` batch whose gifts are handed out by the guard: then `link` is the root link, kept and never sent. */
     readonly guarded?: GuardedBatch;
+    /**
+     * The gifts were paid as a guarded link and made one plain link after: the rescue line saved for them is now the
+     * very link to send.
+     */
+    readonly wasGuarded?: true;
     readonly wrapper: string;
     readonly recipe?: string;
     readonly wish?: string;

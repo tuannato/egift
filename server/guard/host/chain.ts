@@ -19,7 +19,7 @@
  */
 import { TOTAL_MS } from '../failover';
 import { judge } from '../guard';
-import type { Chain, Place, TxOutput } from '../ports';
+import type { Chain, Place, TxOutput, TxRead } from '../ports';
 
 export interface NodeChainOptions {
     /** How the node is reached: the platform's own `fetch` when left out. */
@@ -242,14 +242,16 @@ function placeReader(script: Uint8Array, most: number): { push(bytes: Uint8Array
 }
 
 /**
- * `Tx`: 1 = its id, 4 = one `TxOutput` per output, in the transaction's order; in an output, 2 = its script and
- * 4 = what spent it, there only when it is spent. The id must be there and be the one asked for, and a
- * transaction has at least one output.
+ * `Tx`: 1 = its id, 4 = one `TxOutput` per output, in the transaction's order, 16 = whether it is final (left out when
+ * it is not, as protobuf leaves out a false); in an output, 1 = its satoshis, 2 = its script, 4 = what spent it, there
+ * only when it is spent, and 5 = its token, there only when it carries one. The id must be there and be the one asked
+ * for, and a transaction has at least one output.
  */
-function outputsOf(buf: Uint8Array, id: Uint8Array): TxOutput[] | 'unknown' {
+function txOf(buf: Uint8Array, id: Uint8Array): TxRead | 'unknown' {
     let named = false;
+    let final = false;
     const outputs: TxOutput[] = [];
-    fields(buf, 0, buf.length, (no, wire, _value, from, to) => {
+    fields(buf, 0, buf.length, (no, wire, value, from, to) => {
         if (no === 1) {
             must(wire, 2);
             if (!same(buf.subarray(from, to), id)) throw new Malformed();
@@ -258,19 +260,32 @@ function outputsOf(buf: Uint8Array, id: Uint8Array): TxOutput[] | 'unknown' {
             must(wire, 2);
             let pkh: Uint8Array | null = null;
             let spent = false;
-            fields(buf, from, to, (inner, innerWire, _v, start, stop) => {
-                if (inner === 2) {
+            let sats = 0n;
+            let token = false;
+            fields(buf, from, to, (inner, innerWire, v, start, stop) => {
+                if (inner === 1) {
+                    must(innerWire, 0);
+                    // An amount is never below nought: one that reads so is not an amount.
+                    if (v > 0x7fff_ffff_ffff_ffffn) throw new Malformed();
+                    sats = v;
+                } else if (inner === 2) {
                     must(innerWire, 2);
                     pkh = pkhOf(buf.subarray(start, stop));
                 } else if (inner === 4) {
                     must(innerWire, 2);
                     spent = true;
+                } else if (inner === 5) {
+                    must(innerWire, 2);
+                    token = true;
                 }
             });
-            outputs.push({ pkh, spent });
+            outputs.push({ pkh, spent, sats, token });
+        } else if (no === 16) {
+            must(wire, 0);
+            final = value !== 0n;
         }
     });
-    return named && outputs.length > 0 ? outputs : UNKNOWN;
+    return named && outputs.length > 0 ? { final, outputs } : UNKNOWN;
 }
 
 /* ---- The asking ---- */
@@ -384,6 +399,15 @@ export function nodeChain(host: string, options: NodeChainOptions = {}): Chain {
         });
     }
 
+    /** A transaction, read whole: one question, whichever of `spentOf` and `tx` asks. */
+    function whole(txid: string): Promise<TxRead | 'unknown'> {
+        if (txid.length !== 64 || !HEX.test(txid)) return Promise.resolve(UNKNOWN);
+        return ask(host + '/tx/' + txid, async res => {
+            const body = await bodyOf(res, maxBytes);
+            return body === null ? UNKNOWN : txOf(body, idBytes(txid));
+        });
+    }
+
     return {
         async at(pkh) {
             if (pkh.length !== 20) return UNKNOWN;
@@ -391,11 +415,9 @@ export function nodeChain(host: string, options: NodeChainOptions = {}): Chain {
             return ask(host + '/script/p2pkh/' + hexOf(pkh) + '/utxos', res => placeFrom(res, scriptOf(pkh), placeMaxBytes));
         },
         async spentOf(txid) {
-            if (txid.length !== 64 || !HEX.test(txid)) return UNKNOWN;
-            return ask(host + '/tx/' + txid, async res => {
-                const body = await bodyOf(res, maxBytes);
-                return body === null ? UNKNOWN : outputsOf(body, idBytes(txid));
-            });
+            const read = await whole(txid);
+            return read === UNKNOWN ? UNKNOWN : [...read.outputs];
         },
+        tx: whole,
     };
 }

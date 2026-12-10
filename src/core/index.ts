@@ -13,7 +13,7 @@ export { fundingPlaces, sameFunding } from './funding';
 export { normaliseAnswer, riddleRoot, unlockKey } from './riddle';
 export { buildSweep, isValidDestination, takeFeeEstimate } from './tx';
 export { bigFundLinks, stampBigOpReturnRaw } from './bigFund';
-export { fundLinks, stampedFundLinks, batchFundLinks, tokenFundLinks, batchTokenFundLinks, bip21Amount } from './bip21';
+export { fundLinks, stampedFundLinks, batchFundLinks, feeFundLinks, tokenFundLinks, batchTokenFundLinks, bip21Amount } from './bip21';
 export { stampScript, stampOpReturnRaw, batchStampScript, batchOpReturnRaw, BATCH_MAX, STAMP_ALL_ACTION, STAMP_ALL_MAX_OUTPUTS, stampAllScript, stampAllOpReturnRaw, STAMP_BIG_ACTION, STAMP_BIG_MAX_OUTPUTS, isStamp, stampedIn, isValidOffer, licenceOf, isOwnedFunding, entitlement, MAX_STAMP_LOOKUPS, type WrapperOffer, type PastTerms, type Entitlement } from './stamp';
 export { formatXec, parseXec, whyNotXec, type XecRefusal, numberMarks } from './money';
 export { splitEven, splitRandom, shuffled, cryptoRandom, type Random } from './split';

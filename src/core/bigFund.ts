@@ -4,7 +4,7 @@
  */
 import { toHex } from 'ecash-lib';
 import { BIG_GIFTS_MAX, PAY_MAX } from './limits';
-import { bip21Amount, makerOf, payableGifts, roads } from './bip21';
+import { bip21Amount, feeParts, makerOf, payableGifts, roads } from './bip21';
 import { STAMP_BIG_ACTION, STAMP_BIG_MAX_OUTPUTS, stampAllScript } from './stamp';
 import type { WrapperOffer } from './stamp';
 import type { FundLinks, Place } from './types';
@@ -26,17 +26,22 @@ export function stampBigOpReturnRaw(wrapper: string): string {
  *
  * Each gift at least the floor, no address twice, the whole within the cap; with `paid`, the marker, the gifts, the
  * price and the change within `STAMP_BIG_MAX_OUTPUTS`. Without `paid`, no marker and no price.
+ *
+ * `fee`: the server's fee of the link, in sats (`feeParts`): with the price in its one output, or, with a free wrapper,
+ * one output right after the first gift, where the price would stand.
  */
-export function bigFundLinks(p: { gifts: readonly { readonly place: Place; readonly sats: bigint }[]; paid?: { readonly wrapper: string; readonly offer: WrapperOffer } }): FundLinks {
+export function bigFundLinks(p: { gifts: readonly { readonly place: Place; readonly sats: bigint }[]; paid?: { readonly wrapper: string; readonly offer: WrapperOffer }; fee?: bigint }): FundLinks {
     if (!Array.isArray(p.gifts) || p.gifts.length <= PAY_MAX || p.gifts.length > BIG_GIFTS_MAX) throw new Error('A big link is more than PAY_MAX gifts, and at most BIG_GIFTS_MAX');
     const gifts = payableGifts(p.gifts);
     const pair = (address: string, sats: bigint): string => `&addr=${address}&amount=${bip21Amount(sats)}`;
     let paid = '';
+    const maker = p.paid !== undefined ? makerOf(p.paid.offer, gifts) : null;
+    const fee = feeParts(p.fee, p.paid, maker);
     if (p.paid !== undefined) {
-        const maker = makerOf(p.paid.offer, gifts);
-        if (gifts.length + 3 > STAMP_BIG_MAX_OUTPUTS) throw new Error('Too many gifts for one stamp');
-        paid = `&op_return_raw=${stampBigOpReturnRaw(p.paid.wrapper)}${pair(maker.address, p.paid.offer.sats)}`;
+        if (gifts.length + 3 + (fee.afterFirst !== '' ? 1 : 0) > STAMP_BIG_MAX_OUTPUTS) throw new Error('Too many gifts for one stamp');
+        paid = `&op_return_raw=${stampBigOpReturnRaw(p.paid.wrapper)}${pair(maker!.address, fee.price!)}`;
     }
+    paid += fee.afterFirst;
     const [first, ...rest] = gifts;
     return roads(`${first!.address}?amount=${bip21Amount(first!.sats)}${paid}${rest.map(g => pair(g.address, g.sats)).join('')}`);
 }

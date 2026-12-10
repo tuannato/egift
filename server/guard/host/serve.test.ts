@@ -9,7 +9,7 @@ import { failoverMemory } from '../failover';
 import { CHAIN_TRIES, EMPTY_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, type Answer } from '../guard';
 import { RULE, T0, link, seat, txid, type TestLink } from '../testkit';
 import { unb64 } from '../wire';
-import { BIG_MOST_DEFAULT, FETCHES_MOST, SQL_MOST_LEAST, SWEEP_EVERY, SWEEP_EVERY_LEAST, SWEEP_NEEDS, SWEEP_ONE_IN, TIDY_MOST, TIDY_SQL_NEEDS, chainOver, countedFetch, kept, serve, settingsOf, soonOf, type Kept, type Db, type DbResult, type DbStatement, type HostEnv, type ServeOptions } from './serve';
+import { BIG_MOST_DEFAULT, FETCHES_MOST, SQL_MOST_LEAST, SWEEP_EVERY, SWEEP_EVERY_LEAST, SWEEP_NEEDS, SWEEP_ONE_IN, TIDY_MOST, TIDY_SQL_NEEDS, FEE_MOST_XEC, chainOver, countedFetch, kept, serve, settingsOf, soonOf, type Kept, type Db, type DbResult, type DbStatement, type HostEnv, type ServeOptions } from './serve';
 import { CALLS_MOST, LINKS_MOST, ROWS_MOST, SQL_CALLS_MOST, TIDY_FIRST_SEC } from './sql';
 
 /*
@@ -191,7 +191,7 @@ function world(env: Partial<HostEnv> = {}): World {
         env: { DB: db, GUARD_MODE: 'on', GUARD_HOSTS: HOST, GUARD_SALT: SALT, ...env },
         waited,
         sweeps: () => false,
-        post: (op, body, address, more = {}) => serve(request(op, body, address), w.env, { waitUntil: p => void waited.push(p) }, { fetch: nodes.fetch, clock, sweeps: () => w.sweeps(), kept: state, ...more }),
+        post: (op, body, address, more = {}) => serve(request(op, body, address), w.env, { waitUntil: p => void waited.push(p) }, { fetch: nodes.fetch, clock, sweeps: () => w.sweeps(), kept: state, unpaidNew: true, ...more }),
         async say(op, body, address) {
             const res = await w.post(op, body, address);
             expect(res.status).toBe(200);
@@ -408,10 +408,21 @@ describe('the switch, the salt and the hosts', () => {
         w.env.GUARD_MODE = 'no-new';
         const calls = w.db.calls;
         expect(await w.say('new', (await link(2)).body)).toEqual(BUSY);
+        expect(await w.say('quote', { count: 2 })).toEqual(BUSY);
         expect(w.db.calls).toBe(calls);
         expect(numberIn(w.db, 'SELECT count(*) FROM links')).toBe(1);
         expect(await w.say('look', { lid: l.lid })).toMatchObject({ look: {} });
         expect(giftOf(await w.say('ask', askBody(l, 1)))).toBeGreaterThanOrEqual(0);
+    });
+
+    it('gives no price in the mode for that, but still takes a new link and serves the links there are', async () => {
+        const w = world();
+        const l = await held(w, 2);
+        w.env.GUARD_MODE = 'no-quote';
+        expect(await w.say('quote', { count: 2 })).toEqual(BUSY);
+        expect(await w.say('new', (await link(2)).body)).toEqual({ ok: true });
+        expect(numberIn(w.db, 'SELECT count(*) FROM links')).toBe(2);
+        expect(await w.say('look', { lid: l.lid })).toMatchObject({ look: {} });
     });
 
     it('answers only on the hosts it was set up for, and touches no database on any other', async () => {
@@ -846,7 +857,7 @@ describe('room for new links', () => {
         expect(await w.say('new', (await link(2)).body, address(3))).toEqual(BUSY);
     });
 
-    it('has a second, larger limit on the records kept in all, as that setting says', async () => {
+    it('has a second, larger limit on the records kept in all, as that setting says: the oldest ended one makes room', async () => {
         const w = world({ GUARD_ROWS_MOST: '2' });
         for (let i = 0; i < 2; i++) {
             const l = await held(w, 2, RULE, undefined, address(i));
@@ -854,7 +865,11 @@ describe('room for new links', () => {
         }
         expect(live(w)).toBe(0);
         expect(rows(w)).toBe(2);
-        expect(await w.say('new', (await link(2)).body, address(5))).toEqual(BUSY);
+        expect(await w.say('new', (await link(2)).body, address(5))).toEqual({ ok: true });
+        expect(numberIn(w.db, 'SELECT count(*) FROM links')).toBe(2);
+        expect(await w.say('new', (await link(2)).body, address(6))).toEqual({ ok: true });
+        // Only live records left: a new one is refused.
+        expect(await w.say('new', (await link(2)).body, address(7))).toEqual(BUSY);
         expect(numberIn(w.db, 'SELECT count(*) FROM links')).toBe(2);
     });
 });
@@ -959,12 +974,31 @@ describe('the settings', () => {
     it('reads the switch, the hosts and the salt', () => {
         const set = settingsOf({ ...base, GUARD_MODE: ' no-new ', GUARD_HOSTS: 'Gift.Example, preview.gift.example:8443 ,,' })!;
         expect(set.mode).toBe('no-new');
+        expect(settingsOf({ ...base, GUARD_MODE: 'no-quote' })!.mode).toBe('no-quote');
         expect(set.hosts).toEqual(['gift.example', 'preview.gift.example:8443']);
         expect([...set.salt]).toEqual(new Array(32).fill(9));
         expect(settingsOf(base)!.mode).toBe('on');
         expect(settingsOf({ ...base, GUARD_HOSTS: undefined })!.hosts).toEqual([]);
         // Sixteen bytes written without their padding are still sixteen bytes.
         expect(settingsOf({ ...base, GUARD_SALT: Buffer.alloc(16, 3).toString('base64').replace(/=+$/, '') })!.salt).toHaveLength(16);
+    });
+
+    it("reads the guard's fees in XEC, never above their most, and the surge share, which may be turned off", () => {
+        const set = settingsOf(base)!;
+        expect([set.feeSmall, set.feeBig, set.surgeAt]).toEqual([10_000, 100_000, 80]);
+        const other = settingsOf({ ...base, GUARD_FEE_SMALL: '25000', GUARD_FEE_BIG: '9000000', GUARD_SURGE_AT: ' OFF ' })!;
+        expect([other.feeSmall, other.feeBig, other.surgeAt]).toEqual([25_000, FEE_MOST_XEC, null]);
+        // The page refuses to ask more than the same 1,000,000 XEC (`FEE_MOST_SATS` in `src/ui/guardGiver.ts`).
+        expect(FEE_MOST_XEC).toBe(1_000_000);
+        expect(settingsOf({ ...base, GUARD_SURGE_AT: '60' })!.surgeAt).toBe(60);
+        for (const odd of ['0', '100', 'x', '-5', '7.5']) expect(settingsOf({ ...base, GUARD_SURGE_AT: odd })!.surgeAt).toBe(80);
+    });
+
+    it("quotes a new link's fee by its settings", async () => {
+        const w = world({ GUARD_LINKS_MOST: '1', GUARD_FEE_SMALL: '123' });
+        expect(await w.say('quote', { count: 2 })).toEqual({ quote: { fee: 0, full: false } });
+        await held(w, 2);
+        expect(await w.say('quote', { count: 2 })).toEqual({ quote: { fee: 12_300, full: false } });
     });
 
     it('is off for anything it cannot read as on', () => {

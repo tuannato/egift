@@ -11,23 +11,27 @@
  * Nothing here is stored or logged: K, M, the password and the proofs live in memory, and leave the page only as
  * the body of a request to the guard, which holds no secret (`core/guard/seal.ts`).
  */
-import { BIG_GIFTS_MAX, GIFTS_MAX, decodeFragment, encodeLink, fundingPlaces, newSecret } from '../core';
-import type { PackageKey } from '../core';
+import { BIG_GIFTS_MAX, GIFTS_MAX, decodeFragment, encodeLink, feeFundLinks, formatXec, fundingPlaces, newSecret } from '../core';
+import type { FundLinks, PackageKey } from '../core';
+import { parseEcashAddress } from '../core/address';
+import { PROJECT_ADDRESS } from '../core/project';
+import type { Chain } from '../core/types';
 import { bigGuarded } from '../core/gate';
 import { guardedAgrees, makeGuarded, type Guarded } from '../core/guard/gifts';
-import { TXIDS_MAX, freeFrom, readRule, type Rule } from '../core/guard/rule';
+import { START_AHEAD_DAYS, TXIDS_MAX, freeFrom, readRule, type Rule } from '../core/guard/rule';
 import { LID_BYTES, canSeal, giftFromWire, giverProofOf, newToWire, type GuardNew } from '../core/guard/seal';
 import { b64urlDecode, b64urlEncode } from '../core/link';
 import { rescueLine } from '../core/rescue';
-import { t } from '../i18n';
-import { h } from './dom';
+import { getLang, t } from '../i18n';
+import { h, openOut } from './dom';
 import type { Child } from './dom';
-import { bigScreen } from './bigGiver';
+import { bigScreen, keepBig } from './bigGiver';
+import { noteMade } from './guardMade';
 import { guardCall, type GuardFail, type GuardResult, type GuardSend } from './guardClient';
 import { LOOK_AGAIN_MS, cannotWhy, fmtDay, forgetAtOf, honestWords, ruleWords, type GuardPick } from './guardPanel';
 import { ruleShort, withStrong } from './guardWords';
 import { track } from './busy';
-import { isInAppBrowser } from './inapp';
+import { appRoad, isInAppBrowser } from './inapp';
 import { copyText, linkButtons } from './linkBox';
 import { qrPanel } from './screens/qr';
 import type { GuardedBatch, MadeBatch } from './session';
@@ -47,11 +51,44 @@ const done = (a: Record<string, unknown>): true | undefined => (a.ok === true ? 
 export const NEW_BIG_WAIT_MS = 60_000;
 
 /**
- * Leave a new link's sealed keys and rule with the guard. `body` is the text the giver's page made once: a second
- * try sends that very text, and the guard answers a body it already holds as it did the first time. `waitMs`: how long
- * the answer is waited for, when not the usual time.
+ * Leave a new link's sealed keys and rule with the guard, with the transactions that paid its gifts: the guard takes
+ * a link only once they are paid. `body` is the text the giver's page made once; every try sends that very text with
+ * the payments seen, and the guard answers a link it already holds as it did the first time. `waitMs`: how long the
+ * answer is waited for, when not the usual time.
  */
-export const guardNew = (send: GuardSend, body: string, waitMs?: number): Promise<GuardResult<true>> => guardCall(send, 'new', body, done, waitMs);
+export const guardNew = (send: GuardSend, body: string, txids: readonly string[], waitMs?: number): Promise<GuardResult<true>> =>
+    guardCall(send, 'new', withTxids(body, txids), done, waitMs);
+
+/** The body of `new` with the payments named in it. */
+function withTxids(body: string, txids: readonly string[]): string {
+    return JSON.stringify({ ...(JSON.parse(body) as object), txids: [...txids] });
+}
+
+/**
+ * The most fee this page asks a giver to pay, in sats (1,000,000 XEC), whatever the server says: a figure above it is
+ * read as an answer this page does not understand, and nothing is asked.
+ */
+export const FEE_MOST_SATS = 100_000_000n;
+
+/** What the guard asks of a new link of this many gifts: its fee in sats (0 when none), or that it takes none now. */
+export interface GuardQuote {
+    readonly fee: bigint;
+    readonly full: boolean;
+}
+const quoted = (a: Record<string, unknown>): GuardQuote | undefined => {
+    const q = a.quote as { fee?: unknown; full?: unknown } | undefined;
+    if (q === null || typeof q !== 'object' || typeof q.full !== 'boolean') return undefined;
+    const fee = q.fee;
+    if (typeof fee !== 'number' || !Number.isSafeInteger(fee) || fee < 0 || BigInt(fee) > FEE_MOST_SATS) return undefined;
+    return { fee: BigInt(fee), full: q.full };
+};
+
+/**
+ * Ask the guard, before anything is paid, whether it would take a link of `count` gifts now, and for what fee; `start`:
+ * when a timed link starts (unix seconds), which may be too far ahead for a guarded link. Nothing is kept.
+ */
+export const guardQuote = (send: GuardSend, count: number, start?: number): Promise<GuardResult<GuardQuote>> =>
+    guardCall(send, 'quote', JSON.stringify(start === undefined ? { count } : { count, start }), quoted);
 
 /** Tell the guard which transactions paid for a link's gifts, so that it can count what is left exactly. */
 export const guardFunded = (send: GuardSend, o: { readonly lid: string; readonly giverProof: string; readonly txids: readonly string[] }): Promise<GuardResult<true>> =>
@@ -67,12 +104,15 @@ export const guardDrop = (send: GuardSend, o: { readonly lid: string; readonly g
  */
 export type MakeFail = GuardFail | { readonly ok: false; readonly why: 'seal' | 'agree' | 'count' };
 
-/** A guarded link sealed, written and checked, not yet with the guard. `send` may be called again: it sends the same body. */
+/**
+ * A guarded link sealed, written and checked, not yet with the guard. `send` asks the guard what it would ask of the
+ * link (`quote`); the link itself is left with it only after its gifts are paid (`postedStep`). `send` may be called again.
+ */
 export interface GuardAttempt {
     send(road: GuardSend): Promise<{ readonly ok: true; readonly made: GuardedBatch } | MakeFail>;
     /**
      * Ask the guard to forget this link, when the giver gives it up after a request that may have arrived. Never
-     * waited for: a guard that holds nothing refuses, and one that cannot be told forgets an unpaid link by itself.
+     * waited for: a guard that holds nothing refuses.
      */
     drop(road: GuardSend): void;
 }
@@ -151,15 +191,18 @@ export async function prepareGuarded(o: {
     }
     // Before the guard is told anything: the text for it and the link to post, read back, must open every gift.
     if (!(await textsAgree(body, posted, o.m, o.password, o.keys.length))) return { ok: false, why: 'agree' };
+    noteMade(body);
     const lid = b64urlEncode(sealed.body.lid);
     const giverProof = b64urlEncode(giverProofOf(o.m));
     const forgetAt = forgetAtOf(Date.now());
     return {
         async send(road) {
-            // A big link: the guard is given a minute for it.
-            const told = await guardNew(road, body, o.keys.length > GIFTS_MAX ? NEW_BIG_WAIT_MS : undefined);
-            if (!told.ok) return told;
-            return { ok: true, made: { posted, rule: sealed.rule, forgetAt, lid, giverProof, kit: KIT } };
+            const w = sealed.rule.when;
+            const q = await guardQuote(road, o.keys.length, w.kind === 'now' ? undefined : w.t);
+            if (!q.ok) return q;
+            // No room now: said as a busy server is, before anything is paid.
+            if (q.value.full) return { ok: false, why: 'busy' };
+            return { ok: true, made: { posted, rule: sealed.rule, forgetAt, lid, giverProof, body, fee: q.value.fee, kit: KIT } };
         },
         drop(road) {
             void guardDrop(road, { lid, giverProof });
@@ -282,6 +325,12 @@ function rescueStep(o: { batch: MadeBatch; gifts: readonly string[]; onSaved: ()
 
 /** How long to wait before telling the guard again, by itself, after it was busy or out of reach: then the giver is asked. */
 export const FUNDED_WAITS_MS: readonly number[] = [3_000, 8_000, 20_000, 60_000];
+/**
+ * After the gifts are paid, a `new` answered busy (the payment not final yet, or the server busy) is tried this many
+ * times more, at the last of the waits apart (about a quarter of an hour in all), while the page says it is waiting
+ * for the network. Then the giver is asked.
+ */
+export const NEW_BUSY_MORE = 12;
 
 /** Step 3 of that screen: the posted link, once the gifts are funded and the guard was told which payments funded them. */
 export interface PostedStep {
@@ -311,9 +360,32 @@ export function lateSays(rule: Rule, nowMs: number, gifts: number): string {
     return t(nowMs < (w.t + rule.windowSec) * 1000 ? 'guard.posted.draw' : 'guard.posted.drawn');
 }
 
-function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: GuardSend; waits?: readonly number[] }): PostedStep {
+/**
+ * What the funding screen gives the step that posts the link, beside the batch. `chain`: to find the payment of a fee
+ * asked for after the gifts were paid. `plain`: for a link of at most `GIFTS_MAX` gifts, make the gifts one plain link
+ * instead (the screen is drawn again without the guard). `registered`: the server took the link.
+ */
+export interface PostedOptions {
+    readonly batch: MadeBatch;
+    readonly gifts: readonly string[];
+    readonly send: GuardSend;
+    readonly waits?: readonly number[];
+    readonly chain?: Pick<Chain, 'read'> & Partial<Pick<Chain, 'detail'>>;
+    readonly plain?: () => void;
+    readonly registered?: () => void;
+    /** How often the chain is read for the fee's payment, in ms. */
+    readonly feeEveryMs?: number;
+    /** Called after every paint of the step: whether the link is on show may have changed (`PostedStep.shown`). */
+    readonly painted?: () => void;
+}
+
+/** How often the chain is read for the payment of a fee asked for after the gifts were paid. */
+export const FEE_LOOK_MS = 5_000;
+
+function postedStep(o: PostedOptions): PostedStep {
     const g = o.batch.guarded!;
     const waits = o.waits ?? FUNDED_WAITS_MS;
+    const big = o.batch.gifts.length > GIFTS_MAX;
     let gone = false;
     let flying = false;
     let failed = false;
@@ -324,6 +396,14 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
     /** How many times the list now in hand was sent and not taken; and the wait before the next try, when one runs. */
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    /** Before the server took the link: why the last `new` was not taken, once the page stopped trying by itself. */
+    let refusedWhy: GuardFail | null = null;
+    /** The last `new` was answered busy: the payment is not final yet, or the server is busy. */
+    let waitingBusy = false;
+    /** The fee the server asked for after the gifts were paid, in sats: null when it asked none. */
+    let feeAsked: bigint | null = null;
+    /** A big link's record was written by this step. */
+    let keptBig = false;
     // The live regions get their words as they are shown: a region is read out when its text arrives, not when it is
     // un-hidden. Set only when they change, since the same words put in again may be read out again.
     const say = (el: HTMLElement, text: string): void => {
@@ -344,6 +424,196 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
     );
     const untoldSays = h('p', { class: 'warning', role: 'status' });
     const untold = h('div', { class: 'stack guard-untold', hidden: true }, untoldSays, retry);
+
+    // ---- Before the server took the link: what to do when it did not ----
+    const refusedSays = h('p', { class: 'warning', role: 'alert' });
+    const again = h(
+        'button',
+        {
+            type: 'button',
+            class: 'btn btn-primary guard-retry',
+            onclick: () => {
+                tries = 0;
+                refusedWhy = null;
+                // Asked again without the fee: the network's hour may have turned meanwhile. A fee asked again is asked again.
+                if (feeAsked !== null) {
+                    feeAsked = null;
+                    if (feeTimer !== null) clearTimeout(feeTimer);
+                    feeTimer = null;
+                }
+                tell();
+            },
+        },
+        t('common.retry'),
+    );
+    const plainBtn =
+        !big && o.plain !== undefined
+            ? h(
+                  'button',
+                  {
+                      type: 'button',
+                      class: 'btn btn-secondary guard-plain',
+                      onclick: () => {
+                          // A request may have arrived whatever came back: the server is asked to forget the link.
+                          void guardDrop(o.send, { lid: g.lid, giverProof: g.giverProof });
+                          stopAll();
+                          // A fee asked for is not paid any more: its request goes away with the link.
+                          feeAsked = null;
+                          feeBox.hidden = true;
+                          o.plain!();
+                      },
+                  },
+                  t('guard.fail.plain'),
+              )
+            : null;
+    const backHost = h('div', { class: 'stack take-all', hidden: true });
+    const backBtn = big
+        ? h(
+              'button',
+              {
+                  type: 'button',
+                  class: 'btn btn-secondary guard-takeback',
+                  onclick: () => {
+                      backBtn!.hidden = true;
+                      backHost.hidden = false;
+                      openTakeBack();
+                  },
+              },
+              t('guard.new.takeback'),
+          )
+        : null;
+    const openTakeBack = (): void => {
+        if (o.chain === undefined) return;
+        const chain = o.chain as Chain;
+        backHost.replaceChildren(h('p', { class: 'note' }, t('sent.status.reading')));
+        void import('../heavy')
+            .then(m => m.sentTakeAll())
+            .then(
+                m => {
+                    if (gone) return;
+                    backHost.replaceChildren();
+                    m.mountTakeAll(backHost, { chain, alive: () => !gone, id: `guard-back-${g.lid}` });
+                },
+                () => {
+                    if (gone) return;
+                    backHost.replaceChildren(h('p', { class: 'note' }, t('pkg.neterr')));
+                    if (backBtn !== null) backBtn.hidden = false;
+                },
+            );
+    };
+    const refused = h(
+        'div',
+        { class: 'stack guard-new-fail', hidden: true },
+        refusedSays,
+        h('p', { class: 'note' }, t('guard.new.safe')),
+        again,
+        ...(plainBtn !== null ? [h('p', { class: 'note' }, t('guard.fail.plain.why')), plainBtn] : []),
+        ...(backBtn !== null ? [backBtn, backHost] : []),
+    );
+    const refusedWords = (f: GuardFail): string => {
+        if (f.why === 'refused' && f.reason === 'unfunded') return t('guard.new.unfunded');
+        if (f.why === 'refused' && f.reason === 'full') return t('guard.new.full');
+        if (f.why === 'refused' && f.reason === 'far') return t('guard.need.ahead', { days: START_AHEAD_DAYS });
+        if (f.why === 'busy' || f.why === 'unreachable') return t('guard.new.unreachable');
+        return t('guard.new.refused');
+    };
+
+    // ---- A fee the server asked for after the gifts were paid ----
+    // The same ways to pay as the gifts had: Cashtab Web, the app, and a QR for a wallet on another device.
+    const feeSays = h('p', { class: 'warning' });
+    const feeWait = h('p', { class: 'note', role: 'status', 'aria-live': 'polite' });
+    const feeBtns = h('div', { class: 'stack' });
+    const feeAgain = h('p', { class: 'warning guard-fee-again', hidden: true }, t('guard.fee.again'));
+    const feeQr = h('div', { class: 'qr-host' });
+    // What a closed tab costs once a fee is paid: put in only when a fee is asked.
+    const feeLost = h('div', null);
+    const feeBox = h('div', { class: 'stack guard-fee-pay', hidden: true }, feeSays, feeBtns, feeAgain, feeQr, feeWait, feeLost);
+    let feeTimer: ReturnType<typeof setTimeout> | null = null;
+    /** A wallet was opened (or the QR shown) with this fee: a second press asks first, as one more payment is one more fee. */
+    let feeOpened = false;
+    const askFee = (fee: bigint): void => {
+        const first = o.batch.gifts[0]!.place;
+        let links: FundLinks;
+        try {
+            links = feeFundLinks({ fee, place: first });
+        } catch {
+            refusedWhy = { ok: false, why: 'strange' };
+            return;
+        }
+        if (feeAsked !== fee) feeOpened = false;
+        feeAsked = fee;
+        say(feeSays, t('guard.fee.asked', { fee: formatXec(fee, getLang()) }));
+        const payBtn = (text: string, primary: boolean, go: () => void): HTMLButtonElement => {
+            let armed = false;
+            const b = h('button', { type: 'button', class: primary ? 'btn btn-primary' : 'btn btn-secondary' }, text);
+            b.addEventListener('click', () => {
+                if (feeOpened && !armed) {
+                    armed = true;
+                    feeAgain.hidden = false;
+                    b.textContent = t('batch.fund.sure');
+                    return;
+                }
+                armed = false;
+                b.textContent = text;
+                feeAgain.hidden = true;
+                feeOpened = true;
+                go();
+            });
+            return b;
+        };
+        let qrOpen = false;
+        const qrBtn = h('button', { type: 'button', class: 'btn btn-secondary', 'aria-expanded': 'false' }, t('created.fund.qr'));
+        qrBtn.addEventListener('click', () => {
+            qrOpen = !qrOpen;
+            qrBtn.setAttribute('aria-expanded', String(qrOpen));
+            // A wallet may pay from the QR: the buttons then ask before opening one again.
+            if (qrOpen) feeOpened = true;
+            feeQr.replaceChildren(...(qrOpen ? [qrPanel({ text: links.bip21 })] : []));
+        });
+        feeQr.replaceChildren();
+        feeAgain.hidden = true;
+        feeBtns.replaceChildren(
+            // Synchronous: iOS blocks window.open after an await.
+            payBtn(t('created.fund.web'), true, () => openOut(links.web)),
+            h('div', { class: 'btn-row btn-row--equal' }, payBtn(t('created.fund.app'), false, () => openOut(appRoad(links))), qrBtn),
+        );
+        say(feeWait, t('guard.fee.waiting'));
+        if (feeLost.childElementCount === 0) feeLost.append(h('p', { class: 'warning guard-fee-lost' }, t('guard.fee.lost')));
+        lookForFee();
+    };
+    /** Read the first gift's place for the payment of the fee: a few satoshis there, in a transaction that pays the project the fee. */
+    const lookForFee = (): void => {
+        if (feeTimer !== null) clearTimeout(feeTimer);
+        feeTimer = null;
+        if (gone || feeAsked === null || o.chain === undefined) return;
+        const fee = feeAsked;
+        const chain = o.chain;
+        const first = o.batch.gifts[0]!.place;
+        // The project's output script, as a transaction's detail writes it: a plain payment to its hash.
+        const project = `76a914${[...parseEcashAddress(PROJECT_ADDRESS)!.hash].map(b => b.toString(16).padStart(2, '0')).join('')}88ac`;
+        void (async (): Promise<string | null> => {
+            const s = await chain.read(first.address);
+            for (const c of s.coins) {
+                if (c.txid === undefined || txids.includes(c.txid) || c.sats >= o.batch.gifts[0]!.sats) continue;
+                const d = await chain.detail?.(c.txid);
+                if (d && d.outputs.some(x => x.script === project && x.sats >= fee)) return c.txid;
+            }
+            return null;
+        })()
+            .catch(() => null)
+            .then(found => {
+                if (gone || feeAsked === null) return;
+                if (found === null) {
+                    feeTimer = setTimeout(lookForFee, o.feeEveryMs ?? FEE_LOOK_MS);
+                    return;
+                }
+                g.feeTx = found;
+                feeAsked = null;
+                tries = 0;
+                tell();
+            });
+    };
+
     // Empty until the link is shown: the link to post is in the page only once it may be posted.
     const box = h('textarea', { class: 'linkbox guard-posted', readonly: true, rows: Math.min(9, Math.max(3, Math.ceil(g.posted.length / 34))), spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': t('guard.posted.label') });
     box.addEventListener('focus', () => box.select());
@@ -387,7 +657,7 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
     // The file of step 1 again, now with the link to post in it: storage never holds a link, so after this screen
     // the link is only where the giver put it.
     const againSaid = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
-    const again = h(
+    const fileAgain = h(
         'button',
         {
             type: 'button',
@@ -407,39 +677,94 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
         // People who open the link stop at the password: the giver is reminded to tell it (never shown here).
         g.rule.password ? h('p', { class: 'warning guard-posted-pw' }, t('guard.posted.pw')) : null,
         h('p', { class: 'note guard-note' }, ...withStrong(t(g.rule.each !== undefined || g.rule.after !== undefined ? 'guard.posted.body.rounds' : 'guard.posted.body', { rule: ruleShort(g.rule, ', ', false), date: fmtDay(g.forgetAt) }), 'server', t('guard.server'))),
-        again,
+        fileAgain,
         againSaid,
         qr,
         qrHost,
     );
+    /** The payments named to the server: the fee's own first, so that it is among those it reads. */
+    const named = (): string[] => [...new Set([...(g.feeTx !== undefined && g.registered !== true ? [g.feeTx] : []), ...txids])].slice(0, TXIDS_MAX);
     const key = (): string => txids.join(',');
     const told = (): boolean => g.told !== undefined && g.told === key();
     const waiting = (): boolean => flying || timer !== null;
-    const shown = (): boolean => ready && !waiting() && (told() || failed);
+    const taken = (): boolean => g.registered === true;
+    const shown = (): boolean => ready && taken() && !waiting() && (told() || failed);
     const paint = (): void => {
         telling.hidden = !(ready && waiting());
-        say(telling, telling.hidden ? '' : t('guard.posted.telling'));
-        untold.hidden = !(ready && !waiting() && failed && !told());
+        say(telling, telling.hidden ? '' : t(taken() ? 'guard.posted.telling' : waitingBusy ? 'guard.posted.confirming' : 'guard.sending'));
+        untold.hidden = !(ready && taken() && !waiting() && failed && !told());
         say(untoldSays, untold.hidden ? '' : t('guard.posted.untold'));
         // With no transaction seen there is nothing to send again.
         retry.hidden = txids.length === 0;
+        // The ways out stand under a fee asked for too: the giver who will not pay it is not left without one.
+        refused.hidden = !(ready && !taken() && !waiting() && (refusedWhy !== null || feeAsked !== null));
+        refusedSays.hidden = refusedWhy === null;
+        say(refusedSays, refused.hidden || refusedWhy === null ? '' : refusedWords(refusedWhy));
+        feeBox.hidden = !(ready && !taken() && feeAsked !== null);
+        // Under the fee box, whose wallet button is the one solid button, Try again is a quiet one.
+        again.classList.toggle('btn-primary', feeBox.hidden);
+        again.classList.toggle('btn-secondary', !feeBox.hidden);
         // Shown once the guard knows the payments; or, when it could not be told, with the line that says what that costs.
         if (shown()) fill();
         link.hidden = !shown();
         paintLate();
+        o.painted?.();
     };
     const rest = (): void => {
         if (timer !== null) clearTimeout(timer);
         timer = null;
     };
+    const stopAll = (): void => {
+        gone = true;
+        rest();
+        if (turn !== null) clearTimeout(turn);
+        if (feeTimer !== null) clearTimeout(feeTimer);
+    };
+    /** Try again by itself, a few times further apart, when the answer may change in a moment. True when it will. */
+    const later = (r: GuardFail): boolean => {
+        // A busy answer to the paid link goes on a while longer at the last wait: the payment may not be final yet.
+        const more = !taken() && r.why === 'busy' && tries < waits.length + NEW_BUSY_MORE ? waits[waits.length - 1] : undefined;
+        const wait = r.why === 'busy' || r.why === 'unreachable' ? (waits[tries] ?? more) : undefined;
+        tries++;
+        if (wait === undefined) return false;
+        timer = setTimeout(() => {
+            timer = null;
+            tell();
+        }, wait);
+        return true;
+    };
     function tell(): void {
-        if (gone || flying || txids.length === 0) return;
+        if (gone || flying || txids.length === 0 || feeAsked !== null) return;
         rest();
         const sent = key();
-        const list = [...txids];
         flying = true;
         failed = false;
         paint();
+        if (!taken()) {
+            // The server takes the link now, with the payments that paid its gifts.
+            void guardNew(o.send, g.body, named(), big ? NEW_BIG_WAIT_MS : undefined).then(r => {
+                flying = false;
+                if (gone) return;
+                waitingBusy = !r.ok && r.why === 'busy';
+                if (r.ok) {
+                    g.registered = true;
+                    g.told = sent;
+                    tries = 0;
+                    refusedWhy = null;
+                    // A big link's one record is written now: before, the server might never have taken it.
+                    if (big) keepBig(o.batch);
+                    o.registered?.();
+                } else if (r.why === 'refused' && r.reason === 'fee' && r.fee !== undefined && BigInt(r.fee) <= FEE_MOST_SATS && g.feeTx === undefined) {
+                    askFee(BigInt(r.fee));
+                } else if (key() === sent && !later(r)) {
+                    refusedWhy = r;
+                }
+                paint();
+                if (taken() && ready && key() !== sent && !waiting()) tell();
+            });
+            return;
+        }
+        const list = [...txids];
         void guardFunded(o.send, { lid: g.lid, giverProof: g.giverProof, txids: list }).then(r => {
             flying = false;
             if (gone) return;
@@ -449,14 +774,7 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
             } else if (key() === sent) {
                 // Busy, or out of reach: tried again by itself a few times, further apart each time. Any other
                 // answer, or the last of those tries, is put to the giver.
-                const wait = r.why === 'busy' || r.why === 'unreachable' ? waits[tries] : undefined;
-                tries++;
-                if (wait === undefined) failed = true;
-                else
-                    timer = setTimeout(() => {
-                        timer = null;
-                        tell();
-                    }, wait);
+                if (!later(r)) failed = true;
             }
             paint();
             // The payments seen changed while this was on its way (a gift left out, then paid): the new list is told.
@@ -464,10 +782,16 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
         });
     }
     return {
-        el: [telling, untold, link],
+        el: [telling, feeBox, refused, untold, link],
         shown,
         sync(s) {
             const was = key();
+            // A big link's record on "Gifts sent" is written as soon as its gifts are seen paid, so that a tab closed
+            // before the server took the link still leaves a card with the way back; once taken, with its rule.
+            if (big && s.ready && !keptBig) {
+                keptBig = true;
+                keepBig(o.batch, taken());
+            }
             ready = s.ready;
             if (!ready) readyRound = null;
             else readyRound ??= s.rounds;
@@ -476,20 +800,21 @@ function postedStep(o: { batch: MadeBatch; gifts: readonly string[]; send: Guard
             if (key() !== was) {
                 // Another list is another thing to tell: what failed for the old one says nothing about it.
                 failed = false;
-                tries = 0;
+                if (taken()) tries = 0;
                 rest();
             }
-            if (ready && !waiting() && !failed && !told()) {
+            if (ready && !waiting() && !failed && refusedWhy === null && !told()) {
                 // Funded, and no transaction of it seen even a whole round after: nothing to tell the guard with.
                 if (txids.length > 0) tell();
-                else if (s.rounds > readyRound!) failed = true;
+                else if (s.rounds > readyRound!) {
+                    if (taken()) failed = true;
+                    else refusedWhy = { ok: false, why: 'refused', reason: 'unfunded' };
+                }
             }
             paint();
         },
         stop() {
-            gone = true;
-            rest();
-            if (turn !== null) clearTimeout(turn);
+            stopAll();
         },
     };
 }
@@ -529,10 +854,10 @@ export async function guardStep(o: { attempt: Promise<GuardAttempt | MakeFail>; 
         const again = attempt !== null && (why === 'busy' || why === 'unreachable');
         const plainOk = o.plain.gifts.length <= GIFTS_MAX;
         // In the page's words, never the guard's: its reason is a word for programs.
-        const says = why === 'seal' ? cannotWhy() : t(why === 'refused' ? 'guard.fail.refused' : why === 'busy' ? 'guard.fail.busy' : why === 'unreachable' ? 'guard.fail.unreachable' : why === 'agree' ? 'guard.fail.agree' : 'guard.fail.strange');
+        const says = why === 'seal' ? cannotWhy() : f.why === 'refused' && f.reason === 'far' ? t('guard.need.ahead', { days: START_AHEAD_DAYS }) : t(why === 'refused' ? 'guard.fail.refused' : why === 'busy' ? 'guard.fail.busy' : why === 'unreachable' ? 'guard.fail.unreachable' : why === 'agree' ? 'guard.fail.agree' : 'guard.fail.strange');
         const btn = (cls: string, text: string, go: () => void): HTMLButtonElement => h('button', { type: 'button', class: cls, onclick: go }, text);
         const retry = btn('btn btn-primary guard-retry', t('common.retry'), () => {
-            o.host.replaceChildren(h('p', { class: 'btn-reason', role: 'status' }, t('guard.sending')));
+            o.host.replaceChildren(h('p', { class: 'btn-reason', role: 'status' }, t('guard.asking')));
             void send(attempt!);
         });
         const without = btn('btn btn-secondary guard-plain', t('guard.fail.plain'), () => {

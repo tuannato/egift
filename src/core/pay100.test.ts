@@ -12,7 +12,8 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_BIP143, P2PKHSignatory, Script, TxBuilder, fromHex, toHex } from 'ecash-lib';
 import type { Tx } from 'ecash-lib';
-import { batchFundLinks } from './bip21';
+import { batchFundLinks, feeFundLinks } from './bip21';
+import { PROJECT_ADDRESS } from './project';
 import { STAMP_ALL_MAX_OUTPUTS, entitlement, isStamp, stampAllOpReturnRaw } from './stamp';
 import type { WrapperOffer } from './stamp';
 import { DUST_SATS, FEE_PER_KB, FLOOR_SATS, GIFTS_MAX, PAY_MAX } from './limits';
@@ -151,5 +152,44 @@ describe('one paid payment of 100 gifts, built by ecash-lib as a wallet builds i
         expect(send(l.bip21, total(l.bip21) + fee + 100n).outputs.length).toBe(100);
         k.forEach((g, i) => expect(toHex(withChange.outputs[i]!.script.bytecode)).toBe(toHex(Script.p2pkh(g.pkh).bytecode)));
         expect(isStamp(detailOf(withChange), wrapper, k[0]!.place, offer, true)).toBe(false);
+    });
+});
+
+describe("one paid payment of 100 gifts with the guard's fee", () => {
+    const FEE = 1_000_000n;
+
+    it('pays the price and the fee in one output: still 103 outputs at the most, and every gift is stamped', () => {
+        const { wrapper, offer } = cheapest();
+        expect(offer.payTo).toBe(PROJECT_ADDRESS);
+        const k = keys(100);
+        const l = batchFundLinks({ gifts: k.map(g => ({ place: g.place, sats: FLOOR_SATS })), paid: { wrapper, offer }, fee: FEE });
+        expect(outputsOf(l.bip21)).toHaveLength(102);
+        const tx = send(l.bip21, total(l.bip21) + 100_000n);
+        expect(tx.outputs.length).toBe(103);
+        expect(tx.outputs[101]!.sats).toBe(offer.sats + FEE);
+        const d = detailOf(tx, 900_000);
+        for (const g of k) expect(isStamp(d, wrapper, g.place, offer, true), g.address).toBe(true);
+        // The same address is never asked twice.
+        expect(l.bip21.split(PROJECT_ADDRESS).length - 1).toBe(1);
+    });
+
+    it('with a free wrapper, the fee is one output right after the first gift', () => {
+        const k = keys(3);
+        const l = batchFundLinks({ gifts: k.map(g => ({ place: g.place, sats: FLOOR_SATS })), fee: FEE });
+        const outs = outputsOf(l.bip21);
+        expect(outs).toHaveLength(4);
+        expect(toHex(outs[1]!.script.bytecode)).toBe(toHex(Script.p2pkh(parseEcashAddress(PROJECT_ADDRESS)!.hash).bytecode));
+        expect(outs[1]!.sats).toBe(FEE);
+        // No fee: the request is what it always was.
+        expect(batchFundLinks({ gifts: k.map(g => ({ place: g.place, sats: FLOOR_SATS })), fee: 0n }).bip21).toBe(batchFundLinks({ gifts: k.map(g => ({ place: g.place, sats: FLOOR_SATS })) }).bip21);
+        expect(() => batchFundLinks({ gifts: k.map(g => ({ place: g.place, sats: FLOOR_SATS })), fee: DUST_SATS - 1n })).toThrow();
+        expect(() => batchFundLinks({ gifts: k.map(g => ({ place: g.place, sats: FLOOR_SATS })), fee: -1n })).toThrow();
+    });
+
+    it('the fee alone: the project its amount, in XEC with two decimals, and a few satoshis to the first gift', () => {
+        const g = keys(1)[0]!;
+        const l = feeFundLinks({ fee: FEE, place: g.place });
+        expect(l.bip21).toBe(`${PROJECT_ADDRESS}?amount=10000.00&addr=${g.address}&amount=5.46`);
+        expect(() => feeFundLinks({ fee: DUST_SATS - 1n, place: g.place })).toThrow();
     });
 });

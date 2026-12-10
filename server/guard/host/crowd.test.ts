@@ -135,6 +135,7 @@ async function crowd(people: number, waits: boolean, latency: Latency, seed = 20
             random: { bytes: n => new Uint8Array(n).map(() => Math.floor(chance() * 256)) },
             salt,
             timer,
+            unpaidNew: true,
         });
     };
     const l: TestLink = await link(people);
@@ -341,6 +342,7 @@ async function rush(o: RushOptions): Promise<Rush> {
                 random: { bytes: n => new Uint8Array(n).map(() => Math.floor(chance() * 256)) },
                 salt: new Uint8Array(32).fill(7),
                 timer: { after: (t, fn) => time.after(t, fn) },
+                unpaidNew: true,
             }),
         };
     };

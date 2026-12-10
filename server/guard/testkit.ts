@@ -1,6 +1,6 @@
 import type { Rule } from '../../src/core/guard/rule';
 import { makeGuard, type Answer, type Guard } from './guard';
-import { MemoryEntries, MemoryMarks, MemoryStore, type Chain, type GuardDeps, type Place, type TxOutput } from './ports';
+import { MemoryEntries, MemoryMarks, MemoryStore, type Chain, type GuardDeps, type Place, type TxOutput, type TxRead } from './ports';
 import { b64, hex, mac, proofHash, unb64, utf8 } from './wire';
 
 /* What the guard's tests share: a world in memory, a pretend chain, and links made of random bytes. */
@@ -59,6 +59,34 @@ export class FakeChain implements Chain {
         if (this.down || !pkhs) return 'unknown';
         return [{ pkh: null, spent: false }, ...pkhs.map(p => ({ pkh: unb64(p, 20), spent: this.spentPlaces.has(p) }))];
     }
+
+    /** Transactions written out whole (`payWhole`), and those not final yet. */
+    private readonly wholes = new Map<string, { pkh: string | null; sats: number; token?: boolean }[]>();
+    readonly notFinal = new Set<string>();
+    /** How often a transaction was read whole. */
+    wholeReads = 0;
+
+    /**
+     * A transaction with every output written out: its place (base64url; null for one that pays no plain place),
+     * satoshis and token. Each place it pays at least a gift's least amount (or a token) then holds that.
+     */
+    payWhole(txid: string, outs: readonly { pkh: string | null; sats: number; token?: boolean }[], final = true): void {
+        this.wholes.set(txid, [...outs]);
+        this.txs.set(txid, outs.filter(o => o.pkh !== null).map(o => o.pkh!));
+        for (const o of outs) if (o.pkh !== null && (o.sats >= 1000 || o.token === true)) this.fund([o.pkh], o.sats, o.token === true);
+        if (final) this.notFinal.delete(txid);
+        else this.notFinal.add(txid);
+    }
+
+    async tx(txid: string): Promise<TxRead | 'unknown'> {
+        this.wholeReads++;
+        if (this.lag) await turn();
+        if (this.down) return 'unknown';
+        const outs: { pkh: string | null; sats: number; token?: boolean }[] | undefined = this.wholes.get(txid) ?? this.txs.get(txid)?.map(p => ({ pkh: p, sats: 100_000 }));
+        if (!outs) return 'unknown';
+        const outputs = [{ pkh: null, spent: false, sats: 0n, token: false }, ...outs.map(o => ({ pkh: o.pkh === null ? null : unb64(o.pkh, 20), spent: o.pkh !== null && this.spentPlaces.has(o.pkh), sats: BigInt(o.sats), token: o.token === true }))];
+        return { final: !this.notFinal.has(txid), outputs };
+    }
 }
 
 export interface World {
@@ -76,7 +104,7 @@ export interface World {
  * compared. `more` sets what a test wants otherwise: how long the guard waits for the chain and the store, and a
  * chance of its own for a world that must differ from the others.
  */
-export function world(more: Partial<Pick<GuardDeps, 'timer' | 'chainMs' | 'storeMs' | 'random'>> = {}): World {
+export function world(more: Partial<Pick<GuardDeps, 'timer' | 'chainMs' | 'storeMs' | 'random' | 'fees' | 'surgeAt'>> & { readonly paidFirst?: true } = {}): World {
     const clock = {
         t: T0,
         now(): number {
@@ -95,7 +123,10 @@ export function world(more: Partial<Pick<GuardDeps, 'timer' | 'chainMs' | 'store
             return new Uint8Array(n).map((_, i) => (drawn * 31 + i * 7) & 0xff);
         },
     };
-    return { clock, store, marks, entries, chain, guard: makeGuard({ store, marks, entries, chain, clock, random, salt, ...more }), salt };
+    // The tests written before links were registered after their payment make their links the way they were made
+    // then; a world `paidFirst` takes only paid links, as the hosted guard does.
+    const { paidFirst, ...deps } = more;
+    return { clock, store, marks, entries, chain, guard: makeGuard({ store, marks, entries, chain, clock, random, salt, ...deps, ...(paidFirst ? {} : { unpaidNew: true as const }) }), salt };
 }
 
 export const RULE: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false };

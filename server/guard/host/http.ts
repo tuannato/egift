@@ -19,15 +19,19 @@ export interface HostDeps {
     readonly guard: () => Guard;
     /** The hosts the guard answers on, as a URL spells a host (lower case, with a port only if it is not the usual one). */
     readonly hosts: readonly string[];
-    /** The switch: `off` answers with nothing to read, `no-new` takes no new link and serves the links there are, `on`. */
-    readonly mode: 'off' | 'no-new' | 'on';
+    /**
+     * The switch: `off` answers with nothing to read; `no-new` takes no new link and serves the links there are;
+     * `no-quote` gives no price for a new link but still takes a new link already paid for, and serves the links
+     * there are; `on`.
+     */
+    readonly mode: 'off' | 'no-new' | 'no-quote' | 'on';
     /** The address the platform itself says the request came from, or null when it says none. */
     readonly addressOf: (request: Request) => string | null;
 }
 
 const PREFIX = '/api/guard/';
 /** The guard's operations, as the page names them. */
-const OPS: readonly string[] = ['new', 'look', 'ask', 'funded', 'drop'];
+const OPS: readonly string[] = ['new', 'quote', 'look', 'ask', 'funded', 'drop'];
 
 const BAD: Answer = { refused: 'bad' };
 const BUSY: Answer = { refused: 'busy' };
@@ -107,7 +111,7 @@ export async function handle(request: Request, deps: HostDeps): Promise<Response
     try {
         const url = new URL(request.url);
         // The guard is there only on the hosts it was set up for, and only while it is switched on.
-        if (deps.mode !== 'on' && deps.mode !== 'no-new') return nothing();
+        if (deps.mode !== 'on' && deps.mode !== 'no-new' && deps.mode !== 'no-quote') return nothing();
         if (!deps.hosts.includes(url.host)) return nothing();
         if (!url.pathname.startsWith(PREFIX)) return answer(404, BAD);
         const op = url.pathname.slice(PREFIX.length);
@@ -128,6 +132,10 @@ export async function handle(request: Request, deps: HostDeps): Promise<Response
         const net = networkOf(request, deps);
         if (net === null) return answer(503, BUSY);
 
+        // No word of what a new link would cost: a page then says "busy" before anything is paid. In `no-quote` a
+        // link already paid for is still taken, so that a giver who paid before the switch is not left without it;
+        // `no-new` takes none at all.
+        if (op === 'quote' && (deps.mode === 'no-new' || deps.mode === 'no-quote')) return answer(200, BUSY);
         if (op === 'new' && deps.mode === 'no-new') return answer(200, BUSY);
 
         // The operation is known from the path before a byte of the body is read, and sets how much of it is read.

@@ -13,7 +13,7 @@ import { shortId } from '../amount';
 import type { Dispose } from '../dom';
 import type { Ctx } from '../ctx';
 import { getLang, t } from '../../i18n';
-import { clearBatch, getBatch } from '../session';
+import { clearBatch, getBatch, setBatch } from '../session';
 import type { BatchGift } from '../session';
 import { copyText, linkBox, linkButtons, qrActions } from '../linkBox';
 import { qrPanel } from './qr';
@@ -116,17 +116,22 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     const many = sizes.length > 1;
     /** A paid wrapper's price, paid once in every payment (each payment carries its own marker). */
     const price = offer.kind === 'paid' ? offer.sats : 0n;
-    const total = giftSum + price * BigInt(sizes.length);
+    /** A guarded batch: the server's fee, when its quote asked one. Paid once, in the first payment, never in a top-up. */
+    const feeDue = batch.guarded?.fee ?? 0n;
+    const total = giftSum + price * BigInt(sizes.length) + feeDue;
     const label = (g: BatchGift, i: number): string => (g.name !== '' ? g.name : t('people.nth', { n: i + 1 }));
 
-    /** The one request that funds every gift, and pays the wrapper once when it has a price (`top`: a top-up). */
-    const fundAll = (gifts: readonly BatchGift[], top = false): FundLinks => {
+    /**
+     * The one request that funds every gift, and pays the wrapper once when it has a price (`top`: a top-up). `fee`:
+     * the guard's fee, in the first payment only (with the price in its one output, or right after the first gift).
+     */
+    const fundAll = (gifts: readonly BatchGift[], top = false, fee = 0n): FundLinks => {
         const list = gifts.map(g => ({ place: placeOfGift(g), sats: g.sats }));
         // A big link: only its first payment stamps the gifts; more than `GIFTS_MAX`, one request all the same (`bigFundLinks`).
         const paid = offer.kind === 'paid' && def && !(top && hb) ? { wrapper: def.id, offer } : undefined;
-        if (gifts.length > GIFTS_MAX) return hb!.links(list, paid);
+        if (gifts.length > GIFTS_MAX) return hb!.links(list, paid, fee);
         if (gifts.length === 1) return paid ? stampedFundLinks({ ...list[0]!, ...paid }) : fundLinks(list[0]!.place, list[0]!.sats);
-        return batchFundLinks({ gifts: list, ...(paid ? { paid } : {}) });
+        return batchFundLinks({ gifts: list, ...(paid ? { paid } : {}), ...(fee > 0n ? { fee } : {}) });
     };
 
     // ---- What the chain says of each gift ----
@@ -407,7 +412,7 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         const gifts = idx.map(i => batch.gifts[i]!);
         let links: FundLinks;
         try {
-            links = fundAll(gifts);
+            links = fundAll(gifts, false, at === 0 ? feeDue : 0n);
         } catch {
             // Cannot be: the create step refuses what the request cannot hold. If it ever is, the keys are let go rather than the screen stuck.
             card.destroy();
@@ -702,13 +707,50 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     const kindsIn = (s: PackageState | null | undefined): number =>
         s === null || s === undefined ? 0 : new Set(s.coins.filter(c => c.token && c.tokenInfo !== undefined && !c.tokenInfo.baton).map(c => c.tokenInfo!.tokenId)).size;
     // Funded: what is left to do is to send, said where the status is.
-    const nextStep = h('p', { class: 'strong batch-next', hidden: true }, t(guarded !== undefined ? 'guard.next' : batch.kind === 'open' ? 'batch.next.open' : one ? 'batch.next.one' : 'batch.next.links'));
+    const nextStep = h('p', { class: 'strong batch-next', hidden: true }, t(guarded !== undefined ? 'guard.next.wait' : batch.kind === 'open' ? 'batch.next.open' : one ? 'batch.next.one' : 'batch.next.links'));
+    /** A guarded batch says the link is here only once it is on show; until the server took it, that it comes here then. */
+    function paintNext(): void {
+        if (posted === null) return;
+        const text = t(posted.shown() ? 'guard.next' : 'guard.next.wait');
+        if (nextStep.textContent !== text) nextStep.textContent = text;
+    }
     // A guarded batch sends the posted link, never the root: shown once the guard knows which payments funded the gifts.
-    const posted = guarded !== undefined ? guarded.kit.postedStep({ batch, gifts: giftList(), send: ctx.guard }) : null;
+    const posted =
+        guarded !== undefined
+            ? guarded.kit.postedStep({
+                  batch,
+                  gifts: giftList(),
+                  send: ctx.guard,
+                  chain: ctx.chain,
+                  // A hundred gifts or fewer: the gifts are one plain link instead, and the screen is drawn again for it.
+                  ...(batch.gifts.length <= GIFTS_MAX
+                      ? {
+                            plain: () => {
+                                const { guarded: _, ...plainBatch } = batch;
+                                setBatch({ ...plainBatch, wasGuarded: true });
+                                resplit();
+                            },
+                        }
+                      : {}),
+                  painted: () => paintNext(),
+                  registered: () => {
+                      // The server took the link: the gifts' records say so now, with its rule and day.
+                      for (let i = 0; i < n; i++) if (recorded[i]) queued.push(sentOf(i));
+                      flush();
+                  },
+              })
+            : null;
     // Step 3, the last: send the link(s), as on the screen of one gift. Not there until every gift holds what was
     // meant for it; then it is brought to where the giver is looking, once. One link for all is sent from here; a
     // link each is in the list of gifts, as it always was.
-    const sendStep = stepRow(3, t('home.how.3.t'), nextStep, ...(posted !== null ? posted.el : [one && batch.link ? linkButtons({ link: batch.link, onSaved: unlock, primary: true }) : null]));
+    const sendStep = stepRow(
+        3,
+        t('home.how.3.t'),
+        nextStep,
+        // Made plain after it was paid as a guarded link: the rescue line saved in step 1 is this same link now.
+        posted === null && batch.wasGuarded === true && one && batch.link ? h('p', { class: 'warning guard-plain-saved' }, t('guard.plain.saved')) : null,
+        ...(posted !== null ? posted.el : [one && batch.link ? linkButtons({ link: batch.link, onSaved: unlock, primary: true }) : null]),
+    );
     sendStep.hidden = true;
     sendStep.classList.add('step--send');
     let shownSend = false;
@@ -918,6 +960,7 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
         twoKinds.hidden = mixed.length === 0;
         if (mixed.length > 0) setUserText(twoKinds, t('batch.tok.two', { who: mixed.join(', ') }));
         nextStep.hidden = !full;
+        paintNext();
         sendStep.hidden = !full;
         if (full && !shownSend) {
             shownSend = true;
@@ -949,8 +992,12 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     function record(i: number): void {
         if (recorded[i] || !autoKeep() || huge) return;
         recorded[i] = true;
+        queued.push(sentOf(i));
+    }
+    /** The record of gift `i`: a guarded batch's rule, day and name only once the server took the link. */
+    function sentOf(i: number): Sent {
         const g = batch!.gifts[i]!;
-        queued.push({
+        return {
             address: placeOfGift(g).address,
             // A timed gift's record keeps its time, so that the list can say why it is not taken yet.
             ...(placeOfGift(g).opensAt !== undefined ? { opensAt: placeOfGift(g).opensAt! } : {}),
@@ -964,8 +1011,8 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
             part: `${i + 1}/${n}`,
             // A guarded batch: its rule and the day the server forgets it, so that the sent card can say both and
             // show the way back to what nobody took (never the posted link, never the rescue line).
-            ...(guarded !== undefined ? { rule: ruleJson(guarded.rule), until: guarded.forgetAt } : {}),
-        });
+            ...(guarded !== undefined && guarded.registered === true ? { rule: ruleJson(guarded.rule), until: guarded.forgetAt } : {}),
+        };
     }
     /** Write what is queued, in one write. The queue is let go only once the write was tried. */
     function flush(): void {
@@ -1001,9 +1048,11 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
             seenFunded[i] = true;
             record(i);
         }
-        // The transaction of a plain coin; a token-only gift whose one coin is its token (read as "taken": no plain
-        // coin) by that coin's: its output pays the gift's address all the same, which is what the guard counts by.
-        if (s.kind === 'funded' || (tokenOnly && s.kind === 'taken')) fundTx[i] ??= (s.coins.find(c => !c.token) ?? s.coins.find(c => c.token))?.txid;
+        // The transaction of the largest plain coin (a small top-up beside it funds no gift alone); a token-only gift
+        // whose one coin is its token (read as "taken": no plain coin) by that coin's: its output pays the gift's
+        // address all the same, which is what the guard counts by.
+        const plain = s.coins.filter(c => !c.token).reduce<(typeof s.coins)[number] | undefined>((a, c) => (a === undefined || c.sats > a.sats ? c : a), undefined);
+        if (s.kind === 'funded' || (tokenOnly && s.kind === 'taken')) fundTx[i] ??= (plain ?? s.coins.find(c => c.token))?.txid;
         if (s.hasToken) seenToken[i] = true;
     }
     /** Read one gift; false when it could not be read. */
@@ -1245,6 +1294,10 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
                     offer.kind === 'paid'
                         ? h('p', { class: 'note' }, many ? t('batch.total.price.per', { gifts: formatXec(giftSum, lang), price: formatXec(offer.sats, lang), k: sizes.length, all: formatXec(price * BigInt(sizes.length), lang) }) : t('batch.total.price', { gifts: formatXec(giftSum, lang), price: formatXec(offer.sats, lang) }))
                         : null,
+                    // A guarded batch: the server's fee, when one is due, in the same total; and what a closed tab costs then.
+                    feeDue > 0n ? h('p', { class: 'note guard-fee-line' }, t('guard.fee.line', { fee: formatXec(feeDue, lang) })) : null,
+                    feeDue > 0n ? h('p', { class: 'warning guard-fee-lost' }, t('guard.fee.lost')) : null,
+                    guarded !== undefined ? h('p', { class: 'note guard-after' }, t('guard.posted.after')) : null,
                     gate?.note,
                     h('div', { class: 'state-block' }, h('div', { class: 'status-wrap' }, h('p', { class: 'label' }, t('created.status.label')), status), many ? null : pays[0]!.stampNote, twoKinds, tokenNext),
                     stepRow(1, t(guarded !== undefined ? 'guard.rescue.title' : one ? 'created.step1.title' : 'batch.step1.title'), ...saveStep, riddleNote),

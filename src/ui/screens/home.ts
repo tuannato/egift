@@ -1120,13 +1120,24 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
          * A big link (more than a hundred gifts): its one record, as one card. Its figures, its rule and the way back;
          * no row for each gift, and nothing is read until the rescue line is pasted (the record keeps no place).
          */
+        /**
+         * A big link's way back: with its rule and day once this page saw the server take it; else only the way
+         * back, with a line that says the page did not see it taken.
+         */
+        const bigBack = (b: BigSent): HTMLElement[] => {
+            const card = { count: b.n, n: b.n, ...(b.mark !== undefined ? { mark: b.mark } : {}) };
+            if (b.rule !== undefined) return guardPart(b, `big.${b.at}`, card);
+            const back = wayBack(t('guard.sent.sum'), `home.sent.guard.big.${b.at}`, t('guard.sent.body'), card);
+            back.classList.add('guard-sent-fold');
+            return [h('p', { class: 'note guard-sent-rule' }, t('sent.big.untaken')), back];
+        };
         const bigCard = (b: BigSent): HTMLElement => {
             const item = h('li', { class: 'kept-card sent-big' });
             const [total, min, max] = [formatXec(BigInt(b.sats), lang), formatXec(BigInt(b.min), lang), formatXec(BigInt(b.max), lang)];
             item.append(
                 h('p', { class: 'kept-line' }, t('sent.group.title', { n: b.n })),
                 h('p', { class: 'kept-line sent-big-sum' }, b.min === b.max ? t('sent.big.even', { total, each: min }) : t('sent.big.sum', { total, min, max })),
-                ...guardPart(b, `big.${b.at}`, { count: b.n, n: b.n, ...(b.mark !== undefined ? { mark: b.mark } : {}) }),
+                ...bigBack(b),
                 h('p', { class: 'note' }, [keptWhen(b, lang), nameOf(wrapperById(b.wrapper))].filter(x => x !== '').join(' · ')),
                 h(
                     'div',

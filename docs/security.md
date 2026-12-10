@@ -207,7 +207,20 @@ What it is:
   of "Create". It is the key of no gift. Each gift's private key is sealed
   (AES-256-GCM) under a key that comes from that secret, and from the
   password when the giver set one. A seal is tied to its link, the gift's
-  number and the gift's address. The sealed keys are left with the guard.
+  number and the gift's address. The sealed keys are left with the guard
+  only after the gifts are paid: before paying, the page only asks the guard
+  whether it would take such a link now, and for what fee. Then the page
+  sends the sealed keys with the transactions that paid the gifts, and the
+  guard reads those transactions on the chain; it takes the link only when
+  they pay every gift and the network has made them final. One payment funds
+  one guarded link.
+- The guard may ask a fee for a new link, paid to the project's address in
+  the same payment as the gifts (with a paid wrapper, in its price's output).
+  It is asked when the giver's network made many guarded links in the last
+  hour, or when the guard's room for links is nearly full. The fee is no part
+  of any gift. If the tab closes, or the guard is down, after the payment and
+  before the guard took the link, the gifts come back with the rescue line and
+  the fee does not; the funding screen says so.
 - The page talks to the guard by POST to `/api/guard/…` on its own origin,
   with no cookie and no referrer. The part after `#` is still never sent.
   What is sent comes from it: the link's name at the guard (16 bytes), a
@@ -274,18 +287,26 @@ What the guard sees and keeps:
 - How long. A link's record is forgotten 400 days after the link was made,
   whatever it still holds; the giver's page says the day. After that the
   posted link opens nothing, and what is left opens with the rescue line
-  only. Sooner: 30 days after the last gift is known gone; after 7 days when
-  no gift was ever seen paid (counted from the set time, when the rule has
-  one that is later); and when the giver gives a link up before paying. In
-  these sooner cases a tombstone stays until the 400 days are over: the
-  link's name and the time it was made, nothing else, so that the name is
-  not used again. A record whose time is over is no longer answered. It is
+  only. Sooner: 3 days after the last gift is known gone; at once when the
+  giver took every gift back before anyone was handed one (seen when the
+  guard next reads the link: an hour, a day and a week after it was made, or
+  when someone asks); and, while the guard's room for
+  links is more than 80% full, 7 days after a link's start when nobody
+  opened it: no gift it handed out was taken home (its posted link then
+  opens nothing; the gifts stay with the rescue line). A link made before
+  the guard took only paid links, and never seen paid, is forgotten 2 hours
+  after it was made. In these sooner cases a tombstone stays: the link's
+  name and the time it was made, nothing else. A tombstone stays until the
+  400 days are over, or until the guard's room for records is full and it
+  is among the oldest. A record whose time is over is no longer answered. It is
   erased when someone asks about it, or by a sweep that runs after some of
   the guard's answers: while nobody visits at all, erasing waits for the
   next visitor.
 - Where. The records are rows of one database at the site's host, reached
   only by the guard. The guard keeps a limit on how many links it holds; at
-  the limit it takes no new link, and the links it has go on working.
+  the limit it takes a new link only with its fee, a little past the limit,
+  and then none, and the links it has go on working. Beside each link it
+  keeps the ids of the transactions that paid it.
 - The guard reads the chain through Chronik nodes, the same list the page
   asks: the gifts' addresses, and the transactions that paid for them. Those
   nodes see what it asks. When one node does not answer the next is asked;
@@ -298,7 +319,9 @@ password itself.
 
 - When: from the moment the gifts are paid; from a set time; or in rounds
   from a set time, 1 to 1000 gifts every round, a round every minute to every
-  24 hours. Rounds are what stops all gifts going at once, and they leave
+  24 hours. The set time (the first round, with rounds) is at most 60 days
+  after the link is made; a plain timed link has no such limit. Rounds are
+  what stops all gifts going at once, and they leave
   some for people who come late. A set time is not a lock on the chain: only
   the guard waits, and the giver can take the gifts back with the rescue line
   at any time.
@@ -365,12 +388,13 @@ What the browser keeps:
   a time. The record of a
   gift made (see "What others can see") also holds the rule, with its set
   time and whether a password is asked, and the day the guard forgets the
-  link.
+  link, once the guard took the link.
 - A giver's browser, for a guarded link of more than 100 gifts: `gift.big`,
   one record for the whole link in place of a record for each gift: how many
   gifts, what they come to, the smallest and the largest, the wrapper, the
-  rule, when it was made and the day the guard forgets it. It is written when
-  the link is made, unless records are switched off.
+  rule, when it was made and the day the guard forgets it. It is written
+  once the gifts are seen paid, and again with the rule and the day when the
+  guard took the link, unless records are switched off.
 - Never a key, the posted link, the rescue line, the password or a proof.
   These live in the page's memory and are gone when the tab closes.
 

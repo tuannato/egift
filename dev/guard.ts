@@ -12,8 +12,9 @@ import { randomBytes } from 'node:crypto';
 import type { Plugin } from 'vite';
 import { makeGuard } from '../server/guard/guard';
 import { failover } from '../server/guard/failover';
-import { MemoryEntries, MemoryMarks, MemoryStore, type Chain, type Place, type TxOutput } from '../server/guard/ports';
+import { MemoryEntries, MemoryMarks, MemoryStore, type Chain, type Place, type TxOutput, type TxRead } from '../server/guard/ports';
 import { BODY_MAX, BODY_NEW_MAX } from '../server/guard/wire';
+import { FEE_BIG_SATS, PROJECT_PKH_HEX } from '../server/guard/fee';
 
 /**
  * Every place holds a gift, and any transaction asked about is one that paid every place this guard was given and
@@ -24,6 +25,15 @@ const pretendPlaces = new Set<string>();
 const pretendChain: Chain = {
     at: async () => ({ sats: 1000, token: false }),
     spentOf: async () => [...pretendPlaces].map(pkh => ({ pkh: new Uint8Array(Buffer.from(pkh, 'base64url')), spent: false })),
+    // Any transaction a page names is final and funds every place it has told of, and pays the project a whole fee,
+    // unless `GUARD_DEV_FEE_UNPAID=1` leaves the fee out (to see the page ask for it).
+    tx: async (): Promise<TxRead> => ({
+        final: true,
+        outputs: [
+            ...[...pretendPlaces].map(pkh => ({ pkh: new Uint8Array(Buffer.from(pkh, 'base64url')), spent: false, sats: 1_000_000n, token: false })),
+            ...(process.env.GUARD_DEV_FEE_UNPAID === '1' ? [] : [{ pkh: new Uint8Array(Buffer.from(PROJECT_PKH_HEX, 'hex')), spent: false, sats: BigInt(FEE_BIG_SATS), token: false }]),
+        ],
+    }),
 };
 /** The places of a new link, from its body, for the pretend chain to name. */
 function notePlaces(text: string): void {
@@ -70,6 +80,20 @@ function chronikNode(client: InstanceType<typeof import('chronik-client').Chroni
                 return 'unknown';
             }
         },
+        async tx(txid): Promise<TxRead | 'unknown'> {
+            try {
+                const tx = await client.tx(txid);
+                return {
+                    final: tx.isFinal,
+                    outputs: tx.outputs.map(o => {
+                        const m = /^76a914([0-9a-f]{40})88ac$/.exec(o.outputScript);
+                        return { pkh: m ? new Uint8Array(Buffer.from(m[1]!, 'hex')) : null, spent: o.spentBy !== undefined, sats: BigInt(o.sats), token: o.token !== undefined };
+                    }),
+                };
+            } catch {
+                return 'unknown';
+            }
+        },
     };
 }
 
@@ -102,7 +126,7 @@ export function devGuard(): Plugin {
         configureServer(server) {
             const clock = { now: (): number => Math.floor(Date.now() / 1000) };
             const real = process.env.GUARD_DEV_CHRONIK === '1' ? chronikChain() : null;
-            const chain: Chain = real === null ? pretendChain : { at: async pkh => (await real).at(pkh), spentOf: async txid => (await real).spentOf(txid) };
+            const chain: Chain = real === null ? pretendChain : { at: async pkh => (await real).at(pkh), spentOf: async txid => (await real).spentOf(txid), tx: async txid => (await real).tx?.(txid) ?? 'unknown' };
             const guard = makeGuard({ store: new MemoryStore(), marks: new MemoryMarks(clock), entries: new MemoryEntries(), chain, clock, random: { bytes: n => new Uint8Array(randomBytes(n)) }, salt: new Uint8Array(randomBytes(32)) });
             server.middlewares.use('/api/guard', (req, res) => {
                 void (async () => {

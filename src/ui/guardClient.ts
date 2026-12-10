@@ -9,7 +9,7 @@
  * address is the guard's business). Nothing is ever stored, and nothing is ever logged.
  */
 
-export type GuardOp = 'new' | 'look' | 'ask' | 'funded' | 'drop';
+export type GuardOp = 'quote' | 'new' | 'look' | 'ask' | 'funded' | 'drop';
 
 /**
  * How a request travels: the operation and its body as text, to the guard's answer as it was parsed from JSON.
@@ -19,21 +19,23 @@ export type GuardOp = 'new' | 'look' | 'ask' | 'funded' | 'drop';
 export type GuardSend = (op: GuardOp, body: string, waitMs?: number) => Promise<unknown>;
 
 /** Why the guard refused, in its own words (`server/guard/guard.ts`). */
-export type GuardRefusal = 'bad' | 'unknown' | 'exists' | 'password' | 'network' | 'unfunded' | 'full';
+export type GuardRefusal = 'bad' | 'unknown' | 'exists' | 'password' | 'network' | 'unfunded' | 'full' | 'fee' | 'far';
 
 /**
  * What did not work. `unreachable`: no answer at all. `strange`: something answered, and not in words this page
  * knows (a newer guard, or something that is not the guard): said apart, because trying again will not help.
  * `busy`: the guard asks to be tried again in a moment. `refused`: it answered no, with its reason, and `until`
- * (unix seconds) when it says how long.
+ * (unix seconds) when it says how long, and `fee` (sats) when the reason is a fee that was not paid.
  */
-export type GuardFail = { readonly ok: false; readonly why: 'unreachable' | 'busy' | 'strange' } | { readonly ok: false; readonly why: 'refused'; readonly reason: GuardRefusal; readonly until?: number };
+export type GuardFail =
+    | { readonly ok: false; readonly why: 'unreachable' | 'busy' | 'strange' }
+    | { readonly ok: false; readonly why: 'refused'; readonly reason: GuardRefusal; readonly until?: number; readonly fee?: number };
 export type GuardResult<T> = { readonly ok: true; readonly value: T } | GuardFail;
 
 /** How long an answer is waited for. */
 export const GUARD_WAIT_MS = 15_000;
 
-const REFUSALS: readonly string[] = ['bad', 'unknown', 'exists', 'password', 'network', 'unfunded', 'full'];
+const REFUSALS: readonly string[] = ['bad', 'unknown', 'exists', 'password', 'network', 'unfunded', 'full', 'fee', 'far'];
 
 /** The page's own road to the guard. */
 export const fetchSend: GuardSend = async (op, body, waitMs = GUARD_WAIT_MS) => {
@@ -73,7 +75,16 @@ export async function guardCall<T>(send: GuardSend, op: GuardOp, body: string, r
         if (typeof refused === 'string') {
             if (!REFUSALS.includes(refused)) return { ok: false, why: 'strange' };
             const until = answer.until;
-            return { ok: false, why: 'refused', reason: refused as GuardRefusal, ...(typeof until === 'number' && Number.isFinite(until) ? { until } : {}) };
+            const fee = answer.fee;
+            // A fee refusal names its amount, a whole number of sats; one that names none is not one this page reads.
+            if (refused === 'fee' && !(typeof fee === 'number' && Number.isSafeInteger(fee) && fee > 0)) return { ok: false, why: 'strange' };
+            return {
+                ok: false,
+                why: 'refused',
+                reason: refused as GuardRefusal,
+                ...(typeof until === 'number' && Number.isFinite(until) ? { until } : {}),
+                ...(refused === 'fee' ? { fee: fee as number } : {}),
+            };
         }
         const value = read(answer);
         return value === undefined ? { ok: false, why: 'strange' } : { ok: true, value };

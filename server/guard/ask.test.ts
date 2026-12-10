@@ -614,7 +614,7 @@ describe('ask: many at once', () => {
         const l = await funded(w, 3);
         const go = turns(w, l);
         // A second guard on the same store, as another process would be: it shares no turn with the first.
-        const other = makeGuard({ store: w.store, marks: w.marks, entries: w.entries, chain: w.chain, clock: w.clock, random: { bytes: n => new Uint8Array(n) }, salt: w.salt });
+        const other = makeGuard({ store: w.store, marks: w.marks, entries: w.entries, chain: w.chain, clock: w.clock, random: { bytes: n => new Uint8Array(n) }, salt: w.salt, unpaidNew: true });
         let raced = false;
         w.store.beforePut = async () => {
             if (raced) return;

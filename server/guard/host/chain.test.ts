@@ -7,6 +7,7 @@ import { CHRONIK_HOSTS as FROM_PAGE } from '../../../src/core/chain/chronik';
 import { STEP_MS, TOTAL_MS } from '../failover';
 import { judge } from '../guard';
 import { NODE_MAX_BYTES, NODE_MS, PLACE_MAX_BYTES, nodeChain } from './chain';
+import type { TxRead } from '../ports';
 
 /*
  * One node as the guard's chain. The bytes a node would send are made by the client library's own encoder (a
@@ -83,7 +84,11 @@ function answering(said: Said): { fetch: typeof fetch; urls: string[] } {
     return { fetch: fake, urls };
 }
 const place = (said: Said, pkh = PKH) => nodeChain(HOST, { fetch: answering(said).fetch }).at(pkh);
-const tx = (said: Said, txid = TXID) => nodeChain(HOST, { fetch: answering(said).fetch }).spentOf(txid);
+/** What `spentOf` says of each output: the hash it pays and whether it was spent (its amount is read by `tx`). */
+const tx = async (said: Said, txid = TXID) => {
+    const out = await nodeChain(HOST, { fetch: answering(said).fetch }).spentOf(txid);
+    return out === 'unknown' ? out : out.map(o => ({ pkh: o.pkh, spent: o.spent }));
+};
 
 const concat = (...parts: (Uint8Array | number[])[]): Uint8Array => Uint8Array.from(parts.flatMap(p => [...p]));
 
@@ -590,5 +595,72 @@ describe('a place is read as its answer arrives', () => {
         expect(await read(longer, [10])).toBe('unknown');
         // A field longer than any answer is read.
         expect(await read(concat(whole.subarray(0, 27), [0x12, 0xff, 0xff, 0x7f], new Uint8Array(40)), [10])).toBe('unknown');
+    });
+});
+
+describe('a whole transaction', () => {
+    const whole = (body: Uint8Array) => nodeChain(HOST, { fetch: answering({ body }).fetch }).tx!(TXID);
+    const encode = (outs: { sats: bigint; pkh?: Uint8Array; token?: boolean; spent?: boolean }[], isFinal?: boolean): Uint8Array =>
+        proto.Tx.encode(
+            proto.Tx.fromPartial({
+                txid: idOf(TXID),
+                outputs: outs.map(o => ({
+                    sats: o.sats,
+                    outputScript: o.pkh ? script(o.pkh) : Uint8Array.from([0x6a]),
+                    spentBy: o.spent ? { txid: idOf('cd'.repeat(32)), inputIdx: 0 } : undefined,
+                    token: o.token ? { tokenId: 'ab'.repeat(32), tokenType: { alp: 0 }, entryIdx: 0, atoms: 5n, isMintBaton: false } : undefined,
+                })),
+                isFinal,
+            }),
+        ).finish();
+
+    it('gives the amount of every output, whether it holds a token, and whether the transaction is final', async () => {
+        const body = encode([{ sats: 546n, pkh: PKH }, { sats: 1_000_000n, pkh: OTHER, spent: true }, { sats: 0n }, { sats: 546n, pkh: PKH, token: true }], true);
+        expect(await whole(body)).toEqual({
+            final: true,
+            outputs: [
+                { pkh: PKH, spent: false, sats: 546n, token: false },
+                { pkh: OTHER, spent: true, sats: 1_000_000n, token: false },
+                { pkh: null, spent: false, sats: 0n, token: false },
+                { pkh: PKH, spent: false, sats: 546n, token: true },
+            ],
+        });
+        // What the client library reads, amount for amount.
+        const theirs = proto.Tx.decode(body);
+        const ours = (await whole(body)) as TxRead;
+        expect(ours.outputs.map(o => o.sats)).toEqual(theirs.outputs.map(o => o.sats));
+    });
+
+    it('reads a transaction that does not say it is final as not final', async () => {
+        expect(await whole(encode([{ sats: 2000n, pkh: PKH }]))).toMatchObject({ final: false });
+        expect(await whole(encode([{ sats: 2000n, pkh: PKH }], false))).toMatchObject({ final: false });
+    });
+
+    it('is the same one question as spentOf', async () => {
+        const node = answering({ body: encode([{ sats: 2000n, pkh: PKH }], true) });
+        await nodeChain(HOST, { fetch: node.fetch }).tx!(TXID);
+        expect(node.urls).toEqual([`${HOST}/tx/${TXID}`]);
+    });
+
+    it("is 'unknown' when cut short anywhere", async () => {
+        const body = encode([{ sats: 2000n, pkh: PKH }, { sats: 9n, token: true }], true);
+        for (let cut = 1; cut < body.length; cut++) {
+            const said = await whole(body.subarray(0, cut));
+            if (said !== 'unknown') expect(said, `cut at ${cut}`).not.toEqual(await whole(body));
+        }
+    });
+
+    it('reads a transaction of a thousand outputs quickly', async () => {
+        const body = encode(Array.from({ length: 1000 }, (_, i) => ({ sats: 1000n + BigInt(i), pkh: PKH })), true);
+        const fetchIt = answering({ body }).fetch;
+        const chain = nodeChain(HOST, { fetch: fetchIt });
+        await chain.tx!(TXID);
+        const runs = 20;
+        const t = performance.now();
+        for (let i = 0; i < runs; i++) await chain.tx!(TXID);
+        const each = (performance.now() - t) / runs;
+        const read = (await chain.tx!(TXID)) as TxRead;
+        expect(read.outputs).toHaveLength(1000);
+        expect(each).toBeLessThan(10);
     });
 });

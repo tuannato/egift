@@ -163,5 +163,7 @@ export function failover(nodes: readonly Chain[], options: FailoverOptions = {})
     return {
         at: pkh => ask(node => node.at(pkh)),
         spentOf: txid => ask(node => node.spentOf(txid)),
+        // Passed through as each node reads it: a node that cannot read a transaction whole is not asked for one.
+        tx: txid => ask(node => (node.tx !== undefined ? node.tx(txid) : Promise.resolve(UNKNOWN))),
     };
 }

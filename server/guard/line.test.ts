@@ -27,7 +27,7 @@ function lineWorld(more: Partial<GuardDeps> = {}): LineWorld {
     const other = (than: Partial<GuardDeps> = {}): Guard => {
         let drawn = 0;
         const random = { bytes: (n: number) => new Uint8Array(n).map((_, i) => (++drawn * 37 + i) & 0xff) };
-        return makeGuard({ store: w.store, marks: w.marks, entries: w.entries, line, chain: w.chain, clock: w.clock, random, salt: w.salt, ...more, ...than });
+        return makeGuard({ store: w.store, marks: w.marks, entries: w.entries, line, chain: w.chain, clock: w.clock, random, salt: w.salt, unpaidNew: true, ...more, ...than });
     };
     return { ...w, line, other, guard: other() };
 }

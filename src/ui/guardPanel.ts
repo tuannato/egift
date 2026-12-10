@@ -18,7 +18,7 @@
  */
 import { normaliseAnswer } from '../core';
 import { chosen, type GuardChoice } from '../core/guard/gifts';
-import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX as GUARD_K_MAX, HOLD_SEC, HOLD_STEPS, KEEP_SEC, PER_NET_MAX as GUARD_PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isHoldStep, readRule, roundsOf, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
+import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX as GUARD_K_MAX, HOLD_SEC, HOLD_STEPS, KEEP_SEC, PER_NET_MAX as GUARD_PER_NET_MAX, START_AHEAD_DAYS, START_AHEAD_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isHoldStep, readRule, roundsOf, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
 import { PASSWORD_MIN, canSeal } from '../core/guard/seal';
 import { GIFTS_MAX, isLockTime } from '../core/limits';
 import { t } from '../i18n';
@@ -480,7 +480,9 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         if (x === 'gap') return t('create.timed.err.gap');
         const now = Date.now() / 1000;
         // In the future by this device's clock, and before the server forgets the link: a time it would never reach.
-        if (x === null || !isLockTime(x) || x <= now || x >= forgetAtOf(Date.now()) - 86400) return t('guard.need.time', { days: GUARD_KEEP_DAYS - 1 });
+        if (x === null || !isLockTime(x) || x <= now || x >= forgetAtOf(Date.now()) - 86400) return t('guard.need.time', { days: START_AHEAD_DAYS });
+        // A guarded link starts at most START_AHEAD_DAYS ahead; a plain timed link may start later.
+        if (x > now + START_AHEAD_SEC) return t('guard.need.ahead', { days: START_AHEAD_DAYS });
         return x;
     };
     /** The gap between rounds, in minutes: always one of the fixed steps. */
@@ -530,7 +532,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         }
         const choice: GuardPick = { when: rule, windowSec: windowNow(), perNet: net, ...(g.board !== 'count' && !big() ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { holdSec: g.hold } : {}), ...(inRounds() && g.each === 'round' ? { each: g.each } : {}), ...(inRounds() && g.after === 'free' ? { after: g.after } : {}) };
         // The server reads the rule with the same function: what it would refuse is never sent.
-        if (ruleOf(choice, password) === null) return { why: t('guard.need.time', { days: GUARD_KEEP_DAYS - 1 }), field: at };
+        if (ruleOf(choice, password) === null) return { why: t('guard.need.time', { days: START_AHEAD_DAYS }), field: at };
         return { choice, password };
     }
 

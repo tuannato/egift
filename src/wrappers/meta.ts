@@ -2,6 +2,7 @@ import type { WrapperDef } from '../stage/format';
 import { DEFAULT_WRAPPER } from '../core/limits';
 import { isValidOffer } from '../core/offer';
 import type { PastTerms, WrapperOffer } from '../core';
+import { PROJECT_ADDRESS } from '../core/project';
 
 /**
  * The price table: what it costs to send a gift in a wrapper, and who is
@@ -16,8 +17,8 @@ import type { PastTerms, WrapperOffer } from '../core';
  * one more at 10,000 XEC (beacon) and two more at 5,000 XEC (airmail, keys).
  * On 22 November 2026 one more at 10,000 XEC (pop) and one at 5,000 XEC (terminal).
  * On 8 December 2026 one more at 10,000 XEC (plushies).
+ * The address is the project's own (`core/project.ts`).
  */
-const PROJECT_ADDRESS = 'ecash:qr38yephwnwfv5pp0r6w7hxcp25607keg5uratxner';
 const XEC = 100n;
 const PRICES: Readonly<Record<string, bigint>> = {
     archmoon: 10_000n * XEC,

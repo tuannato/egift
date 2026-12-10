@@ -184,10 +184,11 @@ export function bigSummary(amounts: readonly bigint[], split: Split): HTMLElemen
 }
 
 /**
- * The record of a big link, written when its funding screen is first drawn, right after the link was made: count,
- * total, smallest, largest, rule and dates (`bigSent.ts`). Drawn again (a change of language), it is the same record.
+ * The record of a big link (`bigSent.ts`): count, total, smallest, largest and when it was made, written once its gifts
+ * are seen paid; with its rule and the day the server forgets it once the server took it (`taken`). Written again, it
+ * is the same record.
  */
-export function keepBig(batch: MadeBatch): void {
+export function keepBig(batch: MadeBatch, taken = true): void {
     const g = batch.guarded!;
     const sats = batch.gifts.map(x => x.sats);
     rememberBig({
@@ -198,8 +199,7 @@ export function keepBig(batch: MadeBatch): void {
         max: String(sats.reduce((a, b) => (b > a ? b : a))),
         wrapper: batch.wrapper,
         ...(dressOf(batch.recipe) !== undefined ? { dress: dressOf(batch.recipe)! } : {}),
-        rule: ruleJson(g.rule),
-        until: g.forgetAt,
+        ...(taken ? { rule: ruleJson(g.rule), until: g.forgetAt } : {}),
         mark: linkMark(batch.gifts[0]!.place.script),
     });
 }
@@ -316,13 +316,13 @@ const SETTLE_MS = 30_000;
 /**
  * What the batch screen (`screens/createdBatch.ts`) does differently for a big link, given by the giver's piece of the
  * page so that a receiver's page carries none of it. Null when the link does not agree with its gifts (`bigPlaces`):
- * then nothing is offered to pay. Made, it keeps the giver's one record of the link (`keepBig`).
+ * then nothing is offered to pay. Its record (`keepBig`) is written once the server took the link (`postedStep`).
  */
 export interface BigScreen {
     /** Where the gifts are, read from the root link. */
     readonly places: readonly Place[];
     /** The request for more than `GIFTS_MAX` gifts (`bigFundLinks`): one; with `paid`, the wrapper's price in it once. */
-    links(list: readonly { readonly place: Place; readonly sats: bigint }[], paid?: { readonly wrapper: string; readonly offer: WrapperOffer }): FundLinks;
+    links(list: readonly { readonly place: Place; readonly sats: bigint }[], paid?: { readonly wrapper: string; readonly offer: WrapperOffer }, fee?: bigint): FundLinks;
     /** The lines of the giver's file: how many and what they come to, not each gift. */
     file(): string[];
     /** The second way to pay: the request copied (`bigCopy`). */
@@ -340,11 +340,10 @@ export interface BigScreen {
 export function bigScreen(batch: MadeBatch): BigScreen | null {
     const places = bigPlaces(batch);
     if (places === null) return null;
-    keepBig(batch);
     let seenAt = -1;
     return {
         places,
-        links: (list, paid) => bigFundLinks({ gifts: list, ...(paid ? { paid } : {}) }),
+        links: (list, paid, fee) => bigFundLinks({ gifts: list, ...(paid ? { paid } : {}), ...(fee !== undefined && fee > 0n ? { fee } : {}) }),
         file: () => bigFileOf(batch),
         copy: bigCopy,
         async read(chain, todo, seen) {

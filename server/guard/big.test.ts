@@ -225,7 +225,7 @@ function lineWorld(more: Partial<GuardDeps> = {}): World & { line: MemoryLine; o
     let drawn = 0;
     const other = (): Guard => {
         const random = { bytes: (n: number) => new Uint8Array(n).map((_, i) => (++drawn * 37 + i) & 0xff) };
-        return makeGuard({ store: w.store, marks: w.marks, entries: w.entries, line, chain: w.chain, clock: w.clock, random, salt: w.salt, timer: soon, ...more });
+        return makeGuard({ store: w.store, marks: w.marks, entries: w.entries, line, chain: w.chain, clock: w.clock, random, salt: w.salt, timer: soon, unpaidNew: true, ...more });
     };
     return { ...w, line, other, guard: other() };
 }

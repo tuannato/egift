@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { HOLD_SEC, type Rule } from '../../src/core/guard/rule';
-import { AGAIN_ALL_MS, AGAIN_MOST_MS, AGAIN_MS, FRESH_SEC, KEEP_GONE_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, LOOK_FRESH_SEC, LOOP_MAX, NEW_PER_HOUR, TXIDS_MAX } from './guard';
+import { AGAIN_ALL_MS, AGAIN_MOST_MS, AGAIN_MS, FRESH_SEC, IDLE_LOOK_SEC, IDLE_SEC, KEEP_GONE_SEC, KEEP_LOOK_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, LOOK_FRESH_SEC, LOOP_MAX, NEW_PER_HOUR, TXIDS_MAX } from './guard';
 import { RULE, T0, ask, funded, giftOf, link, record, seat, txid, turns, world } from './testkit';
 import { BODY_MAX, b64 } from './wire';
 
@@ -566,20 +566,25 @@ describe('forgetting', () => {
         await w.guard.handle('new', l.body, 'g');
         const go = turns(w, l);
         w.chain.fund(l.pkh.slice(5));
-        // Before the rule's own time plus seven days nothing is read and nothing is forgotten.
-        w.clock.t = T0 + KEEP_UNFUNDED_SEC + 1;
+        // Before two hours nothing is read and nothing is forgotten, a timed link too.
+        w.clock.t = T0 + KEEP_UNFUNDED_SEC - 1;
         expect(await w.guard.handle('look', { lid: l.lid }, 'x')).toMatchObject({ look: { count: 10 } });
         expect(await ask(w, l, 1, 'a')).toEqual({ wait: T0 + 20 * DAY });
         expect(record(w, l).e).toBeUndefined();
         expect(w.chain.reads).toBe(0);
-        w.clock.t = T0 + 20 * DAY + KEEP_UNFUNDED_SEC;
+        w.clock.t = T0 + KEEP_UNFUNDED_SEC;
         // Five gifts read as not there is as far as one ask goes. The old link's gifts are read by their numbers
-        // (`e`), the first five; the next ask is handed the first gift in the link's own order that is paid for.
-        expect(await ask(w, l, 1, 'a')).toEqual({ refused: 'unfunded' });
+        // (`e`), the first five; the next ask reads the next five, and the link is seen paid.
+        expect(await ask(w, l, 1, 'a')).toEqual({ wait: T0 + 20 * DAY });
         expect(record(w, l).e).toBe(5);
-        expect(giftOf(await ask(w, l, 1, 'a'))).toBe(go.all.find(i => i >= 5));
-        expect(record(w, l).f).toBe(T0 + 20 * DAY + KEEP_UNFUNDED_SEC);
+        expect(await ask(w, l, 1, 'a')).toEqual({ wait: T0 + 20 * DAY });
+        expect(record(w, l).f).toBe(T0 + KEEP_UNFUNDED_SEC);
         expect(record(w, l).e).toBeUndefined();
+        // At its time it hands out a gift that is paid for.
+        w.clock.t = T0 + 20 * DAY;
+        let got = -1;
+        for (let n = 0; n < 3 && got < 0; n++) got = giftOf(await ask(w, l, 1, 'a'));
+        expect(got).toBe(go.all.find(i => i >= 5));
     });
 
     it('keeps a link the giver named the transactions of, with no look at a place', async () => {
@@ -727,9 +732,9 @@ describe('tidy: a link nobody asks about', () => {
         const go = turns(w, l);
         expect(giftOf(await ask(w, l, 1, 'a'))).toBe(go(0));
         const kept = w.store.rows.get(l.lid)!.data;
-        // The last gift is not known gone: the thirty days could begin now at the soonest.
-        expect(await w.guard.tidy(l.lid)).toBe(T0 + KEEP_GONE_SEC);
-        w.clock.t = T0 + KEEP_SEC - KEEP_GONE_SEC;
+        // The last gift is not known gone: the link is looked at again in a while.
+        expect(await w.guard.tidy(l.lid)).toBe(T0 + KEEP_LOOK_SEC);
+        w.clock.t = T0 + KEEP_SEC - KEEP_LOOK_SEC;
         expect(await w.guard.tidy(l.lid)).toBe(T0 + KEEP_SEC);
         w.clock.t = T0 + KEEP_SEC - 1;
         expect(await w.guard.tidy(l.lid)).toBe(T0 + KEEP_SEC);
@@ -742,7 +747,7 @@ describe('tidy: a link nobody asks about', () => {
         expect(await w.guard.handle('new', l.body, 'n1')).toEqual({ ok: true });
     });
 
-    it('ends a link 30 days after its last gift became known gone, and keeps its name taken until day 400', async () => {
+    it('ends a link three days after its last gift became known gone, and keeps its name taken until day 400', async () => {
         const w = world();
         const l = await funded(w, 2);
         const go = turns(w, l);
@@ -776,7 +781,7 @@ describe('tidy: a link nobody asks about', () => {
         expect(w.store.rows.has(l.lid)).toBe(false);
     });
 
-    it('ends a link nobody paid for after seven days, once every gift was read as not there, a few with each call', async () => {
+    it('ends a link nobody paid for after two hours, once every gift was read as not there, a few with each call', async () => {
         const w = world();
         const l = await link(12);
         await w.guard.handle('new', l.body, 'n1');
@@ -802,17 +807,15 @@ describe('tidy: a link nobody asks about', () => {
         expect(w.chain.reads).toBe(5 + 5 + 5 + 2);
     });
 
-    it('gives a link whose rule names a time its seven days from that time', async () => {
+    it('gives a link whose rule names a time the same two hours from when it was made', async () => {
         const w = world();
         const at = T0 + 20 * DAY;
         const l = await link(3, { ...RULE, when: { kind: 'at', t: at } });
         await w.guard.handle('new', l.body, 'g');
-        w.clock.t = T0 + KEEP_UNFUNDED_SEC + 1;
-        expect(await w.guard.tidy(l.lid)).toBe(at + KEEP_UNFUNDED_SEC);
-        w.clock.t = at + KEEP_UNFUNDED_SEC - 1;
-        expect(await w.guard.tidy(l.lid)).toBe(at + KEEP_UNFUNDED_SEC);
+        w.clock.t = T0 + KEEP_UNFUNDED_SEC - 1;
+        expect(await w.guard.tidy(l.lid)).toBe(T0 + KEEP_UNFUNDED_SEC);
         expect(w.chain.reads).toBe(0);
-        w.clock.t = at + KEEP_UNFUNDED_SEC;
+        w.clock.t = T0 + KEEP_UNFUNDED_SEC;
         expect(await w.guard.tidy(l.lid)).toBe(T0 + KEEP_SEC);
         expect(record(w, l)).toEqual({ v: 1, dead: 1, made: T0 });
     });
@@ -826,7 +829,7 @@ describe('tidy: a link nobody asks about', () => {
         const [reads, puts, bumps] = [w.chain.reads, w.store.puts, w.marks.bumps];
         for (const age of [0, DAY, KEEP_UNFUNDED_SEC, 100 * DAY, KEEP_SEC - 1]) {
             w.clock.t = T0 + age;
-            expect(await w.guard.tidy(l.lid)).toBe(Math.min(T0 + KEEP_SEC, w.clock.t + KEEP_GONE_SEC));
+            expect(await w.guard.tidy(l.lid)).toBe(Math.min(T0 + KEEP_SEC, w.clock.t + KEEP_LOOK_SEC));
             expect(w.store.rows.get(l.lid)!.data).toBe(kept);
         }
         expect([w.chain.reads, w.chain.txReads, w.store.puts, w.marks.bumps]).toEqual([reads, 0, puts, bumps]);
@@ -844,16 +847,19 @@ describe('tidy: a link nobody asks about', () => {
         // The first five are not there: there is more to read.
         expect(await w.guard.tidy(l.lid)).toBe(w.clock.t);
         expect(record(w, l).e).toBe(5);
-        expect(await w.guard.tidy(l.lid)).toBe(w.clock.t + KEEP_GONE_SEC);
+        // Seen paid, and no gift handed out yet: looked at again a week after its start.
+        expect(await w.guard.tidy(l.lid)).toBe(T0 + IDLE_SEC);
         const r = record(w, l);
         expect(r.f).toBe(T0 + KEEP_UNFUNDED_SEC);
         expect(r.e).toBeUndefined();
         expect(r.seats).toEqual([]);
         expect(r.st.some((s: { a?: number; h?: number[] }) => s.a !== undefined || s.h !== undefined)).toBe(false);
-        // From then on it is a paid link like any other.
+        // From then on it is a paid link like any other; with the store far from full, one nobody opened stays.
         const reads = w.chain.reads;
         w.clock.t = T0 + 100 * DAY;
-        expect(await w.guard.tidy(l.lid)).toBe(w.clock.t + KEEP_GONE_SEC);
+        // Looked at again a week on, not every day, while the store is far from full.
+        expect(await w.guard.tidy(l.lid)).toBe(w.clock.t + IDLE_LOOK_SEC);
+        expect(record(w, l).dead).toBeUndefined();
         expect(w.chain.reads).toBe(reads);
     });
 
@@ -911,11 +917,11 @@ describe('tidy: a link nobody asks about', () => {
         const rel = record(w, l).rel;
         // Past the window's end: no draw is made here, and nobody's entry is touched.
         w.clock.t = at + 30;
-        expect(await w.guard.tidy(l.lid)).toBe(at + KEEP_UNFUNDED_SEC);
+        expect(await w.guard.tidy(l.lid)).toBe(T0 + KEEP_UNFUNDED_SEC);
         expect(w.store.rows.get(l.lid)!.data).toBe(kept);
-        // A week on the link is read on the chain and noted as paid, and that is all that is written.
-        w.clock.t = at + KEEP_UNFUNDED_SEC;
-        expect(await w.guard.tidy(l.lid)).toBe(w.clock.t + KEEP_GONE_SEC);
+        // Two hours on the link is read on the chain and noted as paid, and that is all that is written.
+        w.clock.t = T0 + KEEP_UNFUNDED_SEC;
+        expect(await w.guard.tidy(l.lid)).toBe(at + IDLE_SEC);
         const r = record(w, l);
         expect([r.rel, r.wins, r.seats]).toEqual([rel, undefined, []]);
         expect(w.entries.size()).toEqual([1, 3]);

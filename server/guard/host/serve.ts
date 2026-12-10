@@ -23,6 +23,7 @@
 import { CHRONIK_HOSTS } from '../../../src/core/chain/hosts';
 import { failover, failoverMemory, type FailoverMemory } from '../failover';
 import { CHAIN_TRIES, KEEP_SEC, makeGuard, type Guard } from '../guard';
+import { FEE_BIG_XEC, FEE_SMALL_XEC, SURGE_AT } from '../fee';
 import type { Chain, Clock, Random } from '../ports';
 import { nodeChain } from './chain';
 import { handle, type HostDeps } from './http';
@@ -50,7 +51,7 @@ export interface Db {
 /** What the platform hands the function: the database, and the settings as text. */
 export interface HostEnv {
     readonly DB?: Db;
-    /** `off`, `no-new` or `on`. Left out, or anything else: off. */
+    /** `off`, `no-new`, `no-quote` or `on` (see `HostDeps.mode`). Left out, or anything else: off. */
     readonly GUARD_MODE?: string;
     /** The hosts the guard answers on, separated by commas. */
     readonly GUARD_HOSTS?: string;
@@ -84,6 +85,17 @@ export interface HostEnv {
      * anything else: BIG_MOST_DEFAULT. The guard answers "busy" to a new big link past it.
      */
     readonly GUARD_BIG_MOST?: string;
+    /**
+     * The server's fee for a new link where one is due, in whole XEC: for a link of 100 gifts or fewer, and for a bigger
+     * one. Left out, or not a whole number above nought: FEE_SMALL_XEC and FEE_BIG_XEC.
+     */
+    readonly GUARD_FEE_SMALL?: string;
+    readonly GUARD_FEE_BIG?: string;
+    /**
+     * From how full a cap, in percent (1 to 99), every new link of its kind pays the fee. `off`: never for that reason
+     * (a network past its free share, and a cap that is reached, still ask for it). Left out, or anything else: SURGE_AT.
+     */
+    readonly GUARD_SURGE_AT?: string;
 }
 
 /** What outlives the answer is handed to the platform here. */
@@ -103,12 +115,14 @@ export interface ServeOptions {
     readonly clock?: Clock;
     /** Whether this request tries the sweep, in place of chance. */
     readonly sweeps?: () => boolean;
+    /** Take a `new` without its payments, as before links were registered after them: for tests of such records only. */
+    readonly unpaidNew?: true;
 }
 
 /* ---- The settings ---- */
 
 export interface Settings {
-    readonly mode: 'no-new' | 'on';
+    readonly mode: 'no-new' | 'no-quote' | 'on';
     readonly hosts: readonly string[];
     readonly salt: Uint8Array;
     readonly linksMost: number;
@@ -124,6 +138,11 @@ export interface Settings {
     readonly early: number;
     /** 0: no big link is made. */
     readonly bigMost: number;
+    /** The fee where one is due, in whole XEC. */
+    readonly feeSmall: number;
+    readonly feeBig: number;
+    /** From how full a cap, in percent, every new link pays the fee; null: never for that reason. */
+    readonly surgeAt: number | null;
 }
 
 /** How many big links may be live when the setting says nothing: none, until they are turned on by the setting. */
@@ -158,7 +177,7 @@ export const SWEEP_NEEDS = 12;
  * node that hangs or fails brings in another, and a look that then runs out of questions reads 'unknown' and is
  * taken up again later.
  */
-export const TIDY_SQL_NEEDS = 6;
+export const TIDY_SQL_NEEDS = 8;
 export const TIDY_FETCH_NEEDS = CHAIN_TRIES;
 /** The most looks one sweep takes at one link that has more to be read at once. */
 export const TIDY_ROUNDS_MOST = 20;
@@ -200,7 +219,7 @@ export function settingsOf(env: HostEnv | null | undefined): Settings | null {
     try {
         if (env === null || typeof env !== 'object') return null;
         const mode = typeof env.GUARD_MODE === 'string' ? env.GUARD_MODE.trim() : '';
-        if (mode !== 'on' && mode !== 'no-new') return null;
+        if (mode !== 'on' && mode !== 'no-new' && mode !== 'no-quote') return null;
         const salt = bytesOf(env.GUARD_SALT);
         if (salt === null || salt.length < SALT_MIN) return null;
         const hosts = (typeof env.GUARD_HOSTS === 'string' ? env.GUARD_HOSTS : '')
@@ -222,10 +241,23 @@ export function settingsOf(env: HostEnv | null | undefined): Settings | null {
             light: !(typeof env.GUARD_LINE_LIGHT === 'string' && env.GUARD_LINE_LIGHT.trim().toLowerCase() === 'off'),
             early: countOf(env.GUARD_LINE_EARLY, 0),
             bigMost: typeof env.GUARD_BIG_MOST === 'string' && env.GUARD_BIG_MOST.trim() === '0' ? 0 : countOf(env.GUARD_BIG_MOST, BIG_MOST_DEFAULT),
+            feeSmall: Math.min(countOf(env.GUARD_FEE_SMALL, FEE_SMALL_XEC), FEE_MOST_XEC),
+            feeBig: Math.min(countOf(env.GUARD_FEE_BIG, FEE_BIG_XEC), FEE_MOST_XEC),
+            surgeAt: surgeOf(env.GUARD_SURGE_AT),
         };
     } catch {
         return null;
     }
+}
+
+/** The most a fee setting is taken as, in XEC: a page draws no request for more (`FEE_MOST_XEC` there too). */
+export const FEE_MOST_XEC = 1_000_000;
+
+/** The surge setting: `off`, a whole percent from 1 to 99, or SURGE_AT for anything else. */
+function surgeOf(text: unknown): number | null {
+    if (typeof text === 'string' && text.trim().toLowerCase() === 'off') return null;
+    const n = countOf(text, SURGE_AT);
+    return n >= 1 && n <= 99 ? n : SURGE_AT;
 }
 
 /* ---- The database ---- */
@@ -366,7 +398,7 @@ function meansOf(db: Db | undefined, set: Settings, more: ServeOptions, nodes: F
 }
 
 /** A guard over the means of one request. */
-function guardOver(means: Means, set: Settings, clock: Clock): Guard {
+function guardOver(means: Means, set: Settings, clock: Clock, unpaidNew = false): Guard {
     return makeGuard({
         store: sqlStore(means.sql, { clock, mostLinks: set.linksMost, mostRows: set.rowsMost, mostBig: set.bigMost }),
         marks: sqlMarks(means.sql, clock),
@@ -376,6 +408,9 @@ function guardOver(means: Means, set: Settings, clock: Clock): Guard {
         clock,
         random: RANDOM,
         salt: set.salt,
+        fees: { small: set.feeSmall * 100, big: set.feeBig * 100 },
+        surgeAt: set.surgeAt,
+        ...(unpaidNew ? { unpaidNew: true as const } : {}),
     });
 }
 
@@ -442,7 +477,7 @@ export async function serve(request: Request, env: HostEnv, ctx: HostContext, mo
         addressOf,
         guard: () => {
             means = meansOf(env.DB, set, more, state.nodes);
-            return guardOver(means, set, clock);
+            return guardOver(means, set, clock, more.unpaidNew === true);
         },
     });
     const asked = means as Means | null;

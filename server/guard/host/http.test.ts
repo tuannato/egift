@@ -170,6 +170,8 @@ describe('the door: the status of everything else', () => {
         ['an address that is not one', () => ask('ask', { headers: { 'x-test-address': '1.2.3.4, 5.6.7.8' } }), 'on', 503, BUSY],
         ['the address of all zeros', () => ask('ask', { headers: { 'x-test-address': '0.0.0.0' } }), 'on', 503, BUSY],
         ['a new link while none is taken', () => ask('new'), 'no-new', 200, BUSY],
+        ['a price while none is taken', () => ask('quote'), 'no-new', 200, BUSY],
+        ['a price while no price is given', () => ask('quote'), 'no-quote', 200, BUSY],
         ['a body that is not JSON', () => ask('ask', { body: '{"lid":' }), 'on', 200, BAD],
         ['an empty body', () => ask('ask', { body: '' }), 'on', 200, BAD],
         ['no body', () => ask('ask', { body: null }), 'on', 200, BAD],
@@ -250,6 +252,14 @@ describe('the door: the host and the switch', () => {
         expect(await read(await handle(ask('new'), paused))).toEqual({ status: 200, json: BUSY });
         for (const op of ['look', 'ask', 'funded', 'drop']) expect(await read(await handle(ask(op), paused))).toEqual({ status: 200, json: { ok: true } });
         expect(calls.map(c => c.op)).toEqual(['look', 'ask', 'funded', 'drop']);
+    });
+
+    it('gives no price but still takes a new link and serves the others while prices are paused', async () => {
+        const { deps, calls } = fake();
+        const paused: HostDeps = { ...deps, mode: 'no-quote' };
+        expect(await read(await handle(ask('quote'), paused))).toEqual({ status: 200, json: BUSY });
+        for (const op of ['new', 'look', 'ask', 'funded', 'drop']) expect(await read(await handle(ask(op), paused))).toEqual({ status: 200, json: { ok: true } });
+        expect(calls.map(c => c.op)).toEqual(['new', 'look', 'ask', 'funded', 'drop']);
     });
 
     it('takes a new link when it is on', async () => {

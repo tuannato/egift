@@ -14,6 +14,7 @@ const T = T0 + 600;
 const BUSY = { refused: 'busy' };
 const NONE = { none: true };
 const DAY = 86400;
+const HOUR = 3600;
 
 const wrongProof = (): string => b64(crypto.getRandomValues(new Uint8Array(32)));
 /** An answer, or 'hung' when none came in time: no request may wait for ever. */
@@ -26,7 +27,7 @@ const look = async (w: World, l: TestLink): Promise<{ count: number; left: numbe
 const giveList = (w: World, l: TestLink, txids: string[]): Promise<Answer> => w.guard.handle('funded', { lid: l.lid, giverProof: l.giverProof, txids }, 'giver');
 /** Another guard on the same store, counts, entries and chain: another process of the same service. */
 const another = (w: World) =>
-    makeGuard({ store: w.store, marks: w.marks, entries: w.entries, chain: w.chain, clock: w.clock, random: { bytes: n => crypto.getRandomValues(new Uint8Array(n)) }, salt: w.salt });
+    makeGuard({ store: w.store, marks: w.marks, entries: w.entries, chain: w.chain, clock: w.clock, random: { bytes: n => crypto.getRandomValues(new Uint8Array(n)) }, salt: w.salt, unpaidNew: true });
 
 describe('under pressure: shares, turns and timeouts', () => {
     it('one seat is given one gift in the stead of a lost one and no more: with a cap of one, one network takes one gift', async () => {
@@ -518,28 +519,29 @@ describe('under pressure: the chain, the windows, the counts', () => {
         expect(record(u, k).st[turns(u, k)(0)].s).toBe(T0);
     });
 
-    it('an early visitor is not the end of a link set for a later day and not paid for yet', async () => {
+    it('a link made the old way and not paid for is forgotten two hours after it was made, a timed one too; one paid meanwhile stays', async () => {
         const w = world();
         const at = T0 + 10 * DAY;
         const l = await link(4, { ...RULE, when: { kind: 'at', t: at } });
         await w.guard.handle('new', l.body, 'g');
-        w.clock.t = T0 + 7 * DAY + 5;
+        w.clock.t = T0 + HOUR;
         for (let n = 0; n < 3; n++) expect(await ask(w, l, 1, 'a')).toEqual({ wait: at });
         expect(w.chain.reads).toBe(0);
-        expect(record(w, l).dead).toBeUndefined();
-        // The giver pays on day eight and names the transaction.
+        // The giver pays within the two hours and names the transaction.
         w.chain.pay(txid(1), l.pkh);
         expect(await giveList(w, l, [txid(1)])).toEqual({ ok: true });
+        w.clock.t = T0 + 3 * HOUR;
         expect(await look(w, l)).toMatchObject({ count: 4, left: 4, exact: true });
-        // Never paid for, it is forgotten seven days after its own time.
+        // Never paid for, it is forgotten two hours after it was made, whatever its own time.
         const v = world();
         const unpaid = await link(4, { ...RULE, when: { kind: 'at', t: at } });
         await v.guard.handle('new', unpaid.body, 'g');
-        v.clock.t = at + 7 * DAY - 1;
-        expect(await ask(v, unpaid, 1, 'a')).toEqual({ refused: 'unfunded' });
-        expect(v.chain.reads).toBe(4);
-        v.clock.t = at + 7 * DAY + 60;
+        v.clock.t = T0 + 2 * HOUR - 1;
+        expect(await ask(v, unpaid, 1, 'a')).toEqual({ wait: at });
+        expect(v.chain.reads).toBe(0);
+        v.clock.t = T0 + 2 * HOUR;
         expect(await ask(v, unpaid, 1, 'a')).toEqual({ refused: 'unknown' });
+        expect(v.chain.reads).toBe(4);
         expect(record(v, unpaid)).toEqual({ v: 1, dead: 1, made: T0 });
     });
 });

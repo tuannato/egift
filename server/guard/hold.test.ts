@@ -567,7 +567,7 @@ describe('what one ask may spend', () => {
         for (let i = 0; i < n; i++) w.chain.spend(l.pkh[go(i)]!);
         w.clock.t = T0 + 80;
         // A guard that remembers nothing, as each request of the host has.
-        const fresh = makeGuard({ store: w.store, marks: w.marks, entries: w.entries, chain: w.chain, clock: w.clock, random: { bytes: k => new Uint8Array(k) }, salt: w.salt });
+        const fresh = makeGuard({ store: w.store, marks: w.marks, entries: w.entries, chain: w.chain, clock: w.clock, random: { bytes: k => new Uint8Array(k) }, salt: w.salt, unpaidNew: true });
         for (let s = 0; s < 8; s++) {
             const before = [w.store.gets + w.store.puts + w.marks.bumps, w.chain.reads + w.chain.txReads];
             await fresh.handle('ask', { lid: l.lid, kProof: l.kProof, pwProof: l.pwProof, seat: seat(200 + s) }, 'net');

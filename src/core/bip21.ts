@@ -4,6 +4,7 @@ import { BATCH_MAX, STAMP_ALL_MAX_OUTPUTS, batchOpReturnRaw, isValidOffer, stamp
 import type { WrapperOffer } from './stamp';
 import { parseEcashAddress } from './tx';
 import { isSoundPlace } from './lock';
+import { PROJECT_ADDRESS } from './project';
 
 /**
  * The address a request names for a gift, in its one spelling: `ecash:q…` for a plain gift, `ecash:p…` for a timed
@@ -93,6 +94,22 @@ export function makerOf(offer: WrapperOffer, gifts: readonly { readonly address:
 }
 
 /**
+ * The server's fee of a guarded link, where one is due, in the payment that funds its gifts: the parts of the request
+ * that pay the project (`core/project.ts`). With a paid wrapper whose price goes to the project, ONE output of the price
+ * and the fee together, where the price stands (`price`; the stamp asks only that the output pays at least the price,
+ * so it still stamps, and no output is added). Otherwise the fee is an output of its own, put right after the first
+ * gift (`afterFirst`), where a wallet that splits a long payment keeps it in its first transaction. No fee: nothing.
+ */
+export function feeParts(fee: bigint | undefined, paid: { readonly offer: WrapperOffer } | undefined, maker: { readonly address: string } | null): { price: bigint | null; afterFirst: string } {
+    if (fee !== undefined && (typeof fee !== 'bigint' || fee < 0n)) throw new Error('A fee is never below nought');
+    const due = fee !== undefined && fee > 0n ? fee : 0n;
+    const project = parseEcashAddress(PROJECT_ADDRESS)!;
+    if (paid !== undefined && maker !== null && maker.address === project.address) return { price: paid.offer.sats + due, afterFirst: '' };
+    if (due > 0n && due < DUST_SATS) throw new Error('A fee is at least the dust limit');
+    return { price: paid !== undefined ? paid.offer.sats : null, afterFirst: due > 0n ? `&addr=${project.address}&amount=${bip21Amount(due)}` : '' };
+}
+
+/**
  * The roads for funding several packages with ONE transaction, and (with `paid`) stamping all of them with one
  * payment of the wrapper's price:
  * `ecash:<package 1>?amount=<gift 1>[&op_return_raw=<batch marker>]&addr=<package 2>&amount=<gift 2>…[&addr=<maker>&amount=<price>]`.
@@ -103,21 +120,39 @@ export function makerOf(offer: WrapperOffer, gifts: readonly { readonly address:
  * names each (byte for byte what it always was); ten or more, the 0x12 stamp that names none and counts for every
  * gift the transaction funds first, in a transaction of at most `STAMP_ALL_MAX_OUTPUTS` outputs (the marker, the
  * gifts, the price and the change: never more here, or the stamp would be written where no page reads it).
+ *
+ * `fee`: the server's fee of a guarded link, in sats (`feeParts`): with the price in its one output, or, with a free
+ * wrapper, one output after the first gift. Left out or nought: the request is what it always was.
  */
-export function batchFundLinks(p: { gifts: readonly { readonly place: Place; readonly sats: bigint }[]; paid?: { readonly wrapper: string; readonly offer: WrapperOffer } }): FundLinks {
+export function batchFundLinks(p: { gifts: readonly { readonly place: Place; readonly sats: bigint }[]; paid?: { readonly wrapper: string; readonly offer: WrapperOffer }; fee?: bigint }): FundLinks {
     if (!Array.isArray(p.gifts) || p.gifts.length < 2 || p.gifts.length > PAY_MAX) throw new Error('A batch is two to PAY_MAX gifts');
     const gifts = payableGifts(p.gifts);
     const pair = (address: string, sats: bigint): string => `&addr=${address}&amount=${bip21Amount(sats)}`;
     let tail = '';
     let marker = '';
+    const maker = p.paid !== undefined ? makerOf(p.paid.offer, gifts) : null;
+    const fee = feeParts(p.fee, p.paid, maker);
     if (p.paid !== undefined) {
-        const maker = makerOf(p.paid.offer, gifts);
-        if (gifts.length + 3 > STAMP_ALL_MAX_OUTPUTS) throw new Error('Too many gifts for one stamp');
+        // A fee of its own (a price paid elsewhere than the project) is one output more.
+        if (gifts.length + 3 + (fee.afterFirst !== '' ? 1 : 0) > STAMP_ALL_MAX_OUTPUTS) throw new Error('Too many gifts for one stamp');
         marker = `&op_return_raw=${gifts.length <= BATCH_MAX ? batchOpReturnRaw(p.paid.wrapper, gifts.map(g => g.hash)) : stampAllOpReturnRaw(p.paid.wrapper)}`;
-        tail = pair(maker.address, p.paid.offer.sats);
+        tail = pair(maker!.address, fee.price!);
     }
     const [first, ...rest] = gifts;
-    return roads(`${first!.address}?amount=${bip21Amount(first!.sats)}${marker}${rest.map(g => pair(g.address, g.sats)).join('')}${tail}`);
+    return roads(`${first!.address}?amount=${bip21Amount(first!.sats)}${marker}${fee.afterFirst}${rest.map(g => pair(g.address, g.sats)).join('')}${tail}`);
+}
+
+/**
+ * The request that pays the server's fee of a guarded link alone, when it was asked for after the gifts were funded:
+ * `ecash:<project>?amount=<fee>&addr=<first gift>&amount=<dust>`. The small output to the link's first gift ties the
+ * payment to this link: the server takes only payments that pay one of the link's own gifts. What it adds to that gift
+ * goes to whoever takes the gift.
+ */
+export function feeFundLinks(p: { readonly fee: bigint; readonly place: Place }): FundLinks {
+    if (typeof p.fee !== 'bigint' || p.fee < DUST_SATS || p.fee > CAP_SATS) throw new Error('Not a fee');
+    const gift = payable(p.place);
+    const project = parseEcashAddress(PROJECT_ADDRESS)!;
+    return roads(`${project.address}?amount=${bip21Amount(p.fee)}&addr=${gift.address}&amount=${bip21Amount(DUST_SATS)}`);
 }
 
 /**
