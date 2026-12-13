@@ -142,6 +142,8 @@ export function timedPanel(o: { chain: Chain; value: string; riddleWaits: boolea
         }
         const quick = now ? quickTimes(now()) : [];
         chips.hidden = quick.length === 0;
+        // The chips are drawn again with every change: a chip that had the focus hands it to the new one of the same time.
+        const had = chips.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.quick : undefined;
         chips.replaceChildren(
             ...quick.map(q =>
                 h(
@@ -150,18 +152,20 @@ export function timedPanel(o: { chain: Chain; value: string; riddleWaits: boolea
                         type: 'button',
                         class: 'chip',
                         'data-quick': q.id,
+                        // Pressed while the field holds this chip's time: a screen reader hears that the press worked.
+                        // No focus goes to the field, so no picker or keyboard comes up.
+                        'aria-pressed': String(field.value === whenValue(q.at)),
                         onclick: () => {
                             field.value = whenValue(q.at);
                             o.onValue(field.value);
                             o.onChange();
-                            // The chips are drawn again with every change: the caret goes to the field they filled.
-                            field.focus();
                         },
                     },
                     t(`create.timed.q.${q.id}`),
                 ),
             ),
         );
+        if (had) chips.querySelector<HTMLElement>(`[data-quick="${had}"]`)?.focus({ preventScroll: true });
     }
     field.addEventListener('input', () => {
         o.onValue(field.value);

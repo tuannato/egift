@@ -49,6 +49,12 @@ export function fitLimit(need: number | null, chrome: number, rest: number, full
     return Math.max(rest, Math.min(low + FIT_GAP, full));
 }
 
+/** Whether the focus is in a field that brings up an on-screen keyboard: a text box, not a switch, a button or a date picker. */
+function typing(): boolean {
+    const a = document.activeElement;
+    return a instanceof HTMLTextAreaElement || (a instanceof HTMLInputElement && /^(text|search|email|url|tel|number|password)$/.test(a.type));
+}
+
 const live = new Set<Capsule>();
 /** Tear down every capsule on the page (the app calls this before it paints a new screen). */
 export function destroyCapsules(): void {
@@ -103,11 +109,29 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         return tall ? vh * 0.9 : fitLimit(fitNeed(), chrome, vh * 0.6, vh * 0.9);
     };
 
+    /** The page's height and width when `--room-art` was last set. */
+    let roomH = 0;
+    let roomW = 0;
+
     function measure(): void {
         raf = 0;
         // The room the gift stands in is the page's real height, measured: an app's own browser (a sheet over
         // a post, say) can report a `100svh` taller than what it shows, which would put the gift behind the capsule.
-        if (window.innerHeight > 0) root.style.setProperty('--room', `${window.innerHeight}px`);
+        // `--room` is always the real height, so the gift is always placed in the room that is left.
+        // `--room-art` sizes the gift: while a text field has focus, a page that only got shorter (a keyboard in a
+        // browser that shrinks the page) keeps the old one, so the gift does not shrink and grow back with the
+        // keyboard; it only moves. A new width (the screen turned), a taller page (Android's Back closed the keyboard)
+        // or a field left (`focusout` below) takes the new height.
+        const ih = window.innerHeight;
+        const iw = window.innerWidth;
+        if (ih > 0) {
+            root.style.setProperty('--room', `${ih}px`);
+            if (!(ih < roomH && iw === roomW && typing())) {
+                root.style.setProperty('--room-art', `${ih}px`);
+                roomH = ih;
+                roomW = iw;
+            }
+        }
         if (low) {
             // A strip: one line of what the card holds, and the way back to all of it.
             if (grab.isConnected) grab.remove();
@@ -223,9 +247,39 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
 
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
     ro?.observe(inner);
+    /** The timer that ends `data-kb-move` once the visible height has stopped changing. */
+    let still: ReturnType<typeof setTimeout> | undefined;
+    /** The timer that measures again a while after a field is left. */
+    let left: ReturnType<typeof setTimeout> | undefined;
+    /** When a field in the capsule was last left (a keyboard closes just after). */
+    let leftAt = -1e9;
+    /** The visible height and the page's width at the last viewport event. */
+    let seenH = window.visualViewport?.height ?? window.innerHeight;
+    let seenW = window.innerWidth;
+    // A field left: measured again once its keyboard has had time to close, so a room kept while typing is let go
+    // even when no resize follows.
+    const onLeave = (): void => {
+        leftAt = performance.now();
+        clearTimeout(left);
+        left = setTimeout(schedule, 500);
+    };
+    el.addEventListener('focusout', onLeave);
     const onViewport = (): void => {
-        // Stay above an on-screen keyboard: the visual viewport is what is really visible.
         const vv = window.visualViewport;
+        // What a keyboard does: the visible height changes, the width does not, nothing is zoomed, and a text field has
+        // the focus or has just lost it. While that goes on, the stylesheet moves the capsule and the gift on a short
+        // curve that never passes its mark, not the bounce kept for changes of content. Turning the screen, dragging
+        // a window or zooming keep their usual motion.
+        const vh = vv ? vv.height : window.innerHeight;
+        if (vh !== seenH && window.innerWidth === seenW && (vv?.scale ?? 1) === 1 && (typing() || performance.now() - leftAt < 1000)) {
+            root.dataset.kbMove = 'yes';
+            clearTimeout(still);
+            still = setTimeout(() => delete root.dataset.kbMove, 400);
+        }
+        seenH = vh;
+        seenW = window.innerWidth;
+        // Stay above an on-screen keyboard: the visual viewport is what is really visible. Set after the mark, and
+        // after the reads above (which can make the browser lay out the page), so the move starts under the mark.
         if (vv) root.style.setProperty('--kb', `${Math.max(0, (window.innerHeight || vv.height) - vv.height - vv.offsetTop)}px`);
         schedule();
     };
@@ -242,6 +296,9 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         destroy() {
             live.delete(cap);
             delete root.dataset.capLow;
+            clearTimeout(still);
+            clearTimeout(left);
+            delete root.dataset.kbMove;
             ro?.disconnect();
             offBusy();
             window.removeEventListener('resize', onViewport);

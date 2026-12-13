@@ -143,6 +143,19 @@ describe('the support page', () => {
         }
     });
 
+    it('a preset, tapped or pressed from a keyboard, fills the field and keeps the focus on itself, shown pressed: no focus goes to the field, so no keyboard comes up', async () => {
+        const m = await openSupport();
+        const chips = [...m.querySelectorAll('.chip--support')] as HTMLButtonElement[];
+        for (const how of [new MouseEvent('click', { bubbles: true, detail: 1 }), new MouseEvent('click', { bubbles: true, detail: 0 })]) {
+            chips[0]!.focus();
+            chips[0]!.dispatchEvent(how);
+            expect(amountOf(m).value).toBe('1000');
+            expect(document.activeElement).toBe(chips[0]);
+            expect(chips[0]!.getAttribute('aria-pressed')).toBe('true');
+            type(amountOf(m), '');
+        }
+    });
+
     it('1,000 XEC: the web road is exactly the one request, opened in the same press (iOS opens nothing after a wait)', async () => {
         const m = await openSupport();
         const open = vi.spyOn(window, 'open').mockImplementation(() => null);

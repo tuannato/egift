@@ -138,6 +138,12 @@ body > .footer, .shell > .footer { display: none; }
     .capsule.layout-body, .wordmark, .topbar-tools, .banner { background: var(--surface); }
 }
 .capsule.no-morph { transition: none; }
+/* While the visible height changes (an on-screen keyboard opens or closes, `data-kb-move` from capsule.ts), the capsule,
+   the gift and the button above the capsule follow it on one short curve that never passes its mark: no bounce. */
+@media (prefers-reduced-motion: no-preference) {
+    /* Same weight as the wrapper-switch rule (`data-wrap-moving`) further down, which comes later and so still wins. */
+    :root[data-kb-move] :is(.capsule.layout-body:not(.no-morph), .plate, .look-btn) { transition-duration: 240ms; transition-timing-function: cubic-bezier(0.2, 0, 0, 1); }
+}
 /* Light on the glass: it moves with the hand. */
 .capsule.layout-body::before {
     content: ""; position: absolute; inset: 0; height: auto; left: 0; border-radius: inherit; pointer-events: none; z-index: 2;
@@ -524,7 +530,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .plate {
     /* Never wider than the screen allows, never taller than the screen, and — once the capsule has grown tall —
        small enough that the opened gift stands whole in the room left above it instead of behind the glass. */
-    --art-w: max(64vw, min(112vw, calc(var(--room, 100svh) * 0.84 * var(--ar)), calc((var(--room, 100svh) - var(--cap-h) - var(--kb) - 96px) * 1.45 * var(--ar))));
+    --art-w: max(64vw, min(112vw, calc(var(--room-art, 100svh) * 0.84 * var(--ar)), calc((var(--room, 100svh) - var(--cap-h) - var(--kb) - 96px) * 1.45 * var(--ar))));
     --plate-x: calc((100vw - var(--art-w)) / 2);
     --plate-y: calc(30px + (var(--room, 100svh) - var(--cap-h) - var(--kb)) / 2 - var(--focus-y, 0.5) * var(--art-w) / var(--ar));
     margin: 0 0 0 var(--plate-x); transform: translateY(var(--plate-y));
@@ -533,7 +539,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 /* On the receiver's screen the gift keeps its size whatever the capsule's height: it only moves, so that its focus
    stays in the room above the capsule (owner, 2026-12-05). Its top may leave the screen; its middle never hides. */
 @media (max-width: 959px) {
-    :is(.layout--package, .layout--locked) .plate { --art-w: min(112vw, calc(var(--room, 100svh) * 0.84 * var(--ar))); }
+    :is(.layout--package, .layout--locked) .plate { --art-w: min(112vw, calc(var(--room-art, 100svh) * 0.84 * var(--ar))); }
 }
 @media (prefers-reduced-motion: reduce) { .plate { transition: none; } }
 /* The scene has no edges: it fades in at the top as it fades out at the bottom. */

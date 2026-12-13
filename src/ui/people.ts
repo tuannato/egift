@@ -491,7 +491,8 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         totalSays();
         paintRows();
         opts.onChange();
-        if (draft.peopleOpen) (list.querySelector('.people-name') as HTMLInputElement | null)?.focus();
+        // The panel is brought into view by the capsule (`cap:show`): the focus moves without a scroll of its own.
+        if (draft.peopleOpen) (list.querySelector('.people-name') as HTMLInputElement | null)?.focus({ preventScroll: true });
     });
     // ---- The count ----
     /** The number the box shows while the question about dropping rows waits; null when nothing is asked. */
@@ -561,7 +562,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             // The safe choice has the focus when the question comes up: Enter or Space by habit keeps the rows. A step
             // pressed while it waits keeps the focus where it is (the question changes under it).
             if (opening || stay === null) keepBtn.focus();
-            else if (stay.disabled) count.focus();
+            else if (stay.disabled) count.focus({ preventScroll: true });
             return;
         }
         if (pending !== null) closeAsk(false);
@@ -605,7 +606,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         pending = null;
         ask.hidden = true;
         count.value = String(draft.people.length);
-        if (refocus) count.focus();
+        if (refocus) count.focus({ preventScroll: true });
     }
     /** What was typed in the count box, taken: empty is the number there was; out of the limits is brought into them. */
     function takeTyped(): void {
@@ -702,7 +703,8 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         ask.hidden = true;
         setRows(target);
         count.value = String(draft.people.length);
-        count.focus();
+        // The question's buttons are gone: the focus goes back to the count, without scrolling.
+        count.focus({ preventScroll: true });
     });
     keepBtn.addEventListener('click', () => {
         closeAsk(true);
@@ -721,7 +723,10 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         active: () => draft.peopleOpen && draft.people.length > 0,
         rows: () => draft.people,
         focusLast() {
-            rowParts[rowParts.length - 1]?.name.focus();
+            // The capsule brings the row into view (`cap:show`); the focus moves without a scroll of its own.
+            const last = rowParts[rowParts.length - 1]?.name;
+            last?.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+            last?.focus({ preventScroll: true });
         },
         one: () => draft.peopleOpen && (draft.oneLink || draft.guarded) && draft.people.length >= 2,
         guarded: () => guardedLinks() && draft.peopleOpen && draft.guarded && draft.people.length >= 2,

@@ -117,12 +117,15 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 {
                     type: 'button',
                     class: 'chip',
+                    // Pressed while the amount is this chip's figure (set in `validate`): a screen reader hears that the
+                    // press worked, and the focus stays on the chip. No focus goes to the field, so no keyboard comes up.
+                    'aria-pressed': 'false',
+                    'data-sats': String(sats),
                     onclick: () => {
                         // Plain digits: a typed `8.888` would be ambiguous, the figure itself is not.
                         amount.value = String(sats / 100n);
                         draft.amount = amount.value;
                         validate();
-                        amount.focus();
                     },
                 },
                 formatXec(sats, lang),
@@ -308,7 +311,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const reveal = (panel: HTMLElement, focus?: HTMLElement | null): void => {
         validate();
         panel.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
-        focus?.focus();
+        // The capsule brings the panel into view itself: the focus moves without a scroll of its own.
+        focus?.focus({ preventScroll: true });
     };
     const peoplePanel = optPanel('people', t('people.title'), () => {
         people.clear();
@@ -563,6 +567,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             } else if (p < FLOOR_SATS) msg = t('create.err.floor', { min: formatXec(FLOOR_SATS, lang), fee: formatXec(takeFeeEstimate(false, draft.timedOn), lang) });
             else sats = p;
         }
+        for (const c of chips.children) c.setAttribute('aria-pressed', String((c as HTMLElement).dataset.sats === String(sats)));
         // "Token only" holds while the amount is the least one; any other figure is an ordinary gift again.
         if (sats !== FLOOR_SATS) draft.tokenOnly = false;
         // The amount that stood before is kept only for as long as the switch is on.

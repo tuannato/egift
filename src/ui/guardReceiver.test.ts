@@ -736,6 +736,46 @@ describe('a password', () => {
         expect([...main().querySelectorAll('.below .note')].map(x => x.textContent)).not.toContain(t('gd.server'));
     }, 90_000);
 
+    it('a wrong password is said in the same form: the field is the same element, keeps its text and its focus, and the button works again', async () => {
+        const w = await world({ password: 'tet2027' });
+        open(w);
+        await until(() => title() === t('gd.pw.title'));
+        const field = $('#gd-pw') as HTMLInputElement;
+        const form = $('form.riddle-form')!;
+        const go = form.querySelector('button[type="submit"]') as HTMLButtonElement;
+        field.focus();
+        const send = (value: string): void => {
+            type(field, value);
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        };
+        // Too short: wrong without a question to the guard.
+        const firstLine = $('#gd-pw-wrong');
+        send('abc');
+        await until(() => $('.riddle-wrong')?.textContent === t('gd.pw.wrong'));
+        expect($('#gd-pw')).toBe(field);
+        expect($('form.riddle-form')).toBe(form);
+        expect(document.activeElement).toBe(field);
+        expect(field.classList.contains('input--bad')).toBe(true);
+        // The red line is a new alert, so that it is read out again.
+        expect($('#gd-pw-wrong')).not.toBe(firstLine);
+        expect(go.disabled).toBe(false);
+        expect(go.textContent).toBe(t('pkg.riddle.submit'));
+        // Wrong, as the guard says, sent with the button (the focus left the field): still the same field, with what
+        // was typed, and the focus back in it; the red line is a new alert again.
+        const secondLine = $('#gd-pw-wrong');
+        type(field, 'tet2028');
+        go.focus();
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        (document.activeElement as HTMLElement).blur();
+        await until(() => w.sent('ask').length === 1);
+        await until(() => !go.disabled);
+        expect($('#gd-pw')).toBe(field);
+        expect(field.value).toBe('tet2028');
+        expect(document.activeElement).toBe(field);
+        expect($('#gd-pw-wrong')).not.toBe(secondLine);
+        expect($('.riddle-wrong')!.textContent).toBe(t('gd.pw.wrong'));
+    }, 60_000);
+
     it('before the time, the password screen says when the gifts are handed out', async () => {
         const w = await world({ password: 'tet2027', when: { kind: 'at', t: T }, at: T - 600 });
         open(w);
@@ -1925,13 +1965,16 @@ describe('the password, after too many wrong tries', () => {
         w.guard.before = op => {
             w.guard.force = op === 'ask' ? { refused: 'password', until: until0 } : null;
         };
-        type($('#gd-pw') as HTMLInputElement, 'tet2027');
+        const first = $('#gd-pw') as HTMLInputElement;
+        type(first, 'tet2027');
         $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         await until(() => title() === t('gd.lock.title'), 30_000);
         expect(w.sent('ask').length).toBe(1);
         w.guard.before = null;
         w.guard.force = null;
         await until(() => title() === t('gd.pw.title'), 10_000);
+        // The form had left the screen: it is drawn anew, not the old one put back.
+        expect($('#gd-pw')).not.toBe(first);
         expect(($('#gd-pw') as HTMLInputElement).value).toBe('tet2027');
         expect($('.riddle-wrong')!.textContent).toBe('');
         expect(dim()).toBe(false);

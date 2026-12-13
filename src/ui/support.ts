@@ -90,11 +90,11 @@ export function supportView(ua: string = typeof navigator === 'undefined' ? '' :
                 // The figure alone fits three to a row on a narrow phone; the field beside it shows the unit, and a
                 // screen reader hears it here.
                 'aria-label': `${formatXec(sats, lang)} XEC`,
+                // The focus stays on the chip, which says it is pressed: no focus goes to the field, so no keyboard comes up.
                 onclick: () => {
                     // Plain digits: a written `10.000` is refused as ambiguous, the figure itself is not.
                     input.value = String(sats / 100n);
                     changed();
-                    input.focus();
                 },
             },
             formatXec(sats, lang),

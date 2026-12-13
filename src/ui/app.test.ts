@@ -568,6 +568,28 @@ describe('take home', () => {
         expect(localStorage.getItem('gift.dest')).toBe('off');
     });
 
+    it('"use this address", tapped or pressed from a keyboard, fills the field and hands the focus to "Paste" beside it (its own box is gone); never to the field, so no keyboard comes up', async () => {
+        const home = dest();
+        for (const how of [new MouseEvent('click', { bubbles: true, detail: 1 }), new MouseEvent('click', { bubbles: true, detail: 0 })]) {
+            resetPage('en');
+            localStorage.setItem('gift.dest', home);
+            const a = await openTake(linkFor());
+            const input = main(a).querySelector('#th-addr') as HTMLInputElement;
+            const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+            const use = buttonByText(main(a).querySelector('.saved-dest') as HTMLElement, t('take.saved.use'));
+            use.focus();
+            use.dispatchEvent(how);
+            expect(input.value).toBe(home);
+            expect(document.activeElement).toBe(buttonByText(main(a), t('take.paste')));
+            expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+            // Where the gift goes is said in a line that is read out.
+            expect(main(a).querySelector('.confirm')!.getAttribute('aria-live')).toBe('polite');
+            focus.mockRestore();
+            a.stop();
+            app = null;
+        }
+    });
+
     it('a kept address of the right shape that is not a real address cannot be sent to', async () => {
         const home = dest();
         // One character changed: the checksum no longer holds.

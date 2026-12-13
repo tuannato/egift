@@ -28,6 +28,33 @@ async function toCreate(): Promise<void> {
     type($<HTMLTextAreaElement>('#f-wish'), 'For you');
 }
 
+describe('the amount chips on the create step', () => {
+    it('a chip, tapped or pressed from a keyboard, fills the amount, keeps the focus and says it is pressed; no focus goes to the field, so no keyboard comes up', async () => {
+        await toCreate();
+        const chips = all<HTMLButtonElement>('.chips .chip:not(.chip--token)');
+        expect(chips.map(c => c.getAttribute('aria-pressed'))).toEqual(chips.map(() => 'false'));
+        for (const how of [new MouseEvent('click', { bubbles: true, detail: 1 }), new MouseEvent('click', { bubbles: true, detail: 0 })]) {
+            type($<HTMLInputElement>('#f-amount'), '50');
+            chips[1]!.focus();
+            chips[1]!.dispatchEvent(how);
+            expect($<HTMLInputElement>('#f-amount').value).toBe('888');
+            expect(document.activeElement).toBe(chips[1]);
+            expect(chips.map(c => c.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false', 'false']);
+        }
+        // Typed by hand to another figure: no chip is pressed any more.
+        type($<HTMLInputElement>('#f-amount'), '889');
+        expect(chips.map(c => c.getAttribute('aria-pressed'))).toEqual(chips.map(() => 'false'));
+    });
+
+    it('an option panel that is opened moves the focus without a scroll of its own (the capsule brings the panel into view)', async () => {
+        await toCreate();
+        const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+        btn('riddle').click();
+        expect(focus).toHaveBeenCalled();
+        for (const c of focus.mock.calls) expect(c).toEqual([{ preventScroll: true }]);
+    });
+});
+
 describe('the three options on the create step', () => {
     it('are buttons, each closed (a fourth sets a time); a press opens its panel in the button\'s place, and the others stay below', async () => {
         await toCreate();

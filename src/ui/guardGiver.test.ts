@@ -280,6 +280,20 @@ describe('several people: a link each, one link, or one guarded link', () => {
         for (const [lang, table] of Object.entries(tables_forTest())) for (const k of ['people.guard', 'guard.when.at', 'guard.when.label'] as const) expect(table['create.opt.guard'].includes(table[k]), `${lang} ${k}`).toBe(true);
     });
 
+    it('a password wanted: the capsule brings its boxes into view, and the focus goes to the first without a scroll of its own', async () => {
+        await guarded(3);
+        const shows: EventTarget[] = [];
+        const on = (e: Event): number => shows.push(e.target!);
+        document.addEventListener('cap:show', on);
+        const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+        pick('f-guard-pw-on', 'yes');
+        document.removeEventListener('cap:show', on);
+        expect(shows).toContain($('#f-guard-pw').closest('.guard-row-more'));
+        expect(document.activeElement).toBe($('#f-guard-pw'));
+        expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+        focus.mockRestore();
+    });
+
     it('needs its choices to be whole: a count per network of 1..100, a password of six typed twice when one is wanted', async () => {
         await guarded(3);
         expect(createBtn().disabled).toBe(false);

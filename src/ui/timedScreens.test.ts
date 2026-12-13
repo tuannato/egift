@@ -1316,6 +1316,21 @@ describe('the create step: open at a set time', () => {
         expect(shown(panel)).toContain(t('timed.blocks', { at: (900_000 + blocks).toLocaleString('en-GB'), now: '900,000', n: blocks.toLocaleString('en-GB') }));
     });
 
+    it('a quick choice, tapped or pressed from a keyboard, fills the field; the focus goes to the same choice drawn anew, shown pressed, never to the field (no picker comes up)', async () => {
+        await openPanel();
+        for (const how of [new MouseEvent('click', { bubbles: true, detail: 1 }), new MouseEvent('click', { bubbles: true, detail: 0 })]) {
+            const chip = $('.timed-chips .chip[data-quick="2h"]');
+            chip.focus();
+            chip.dispatchEvent(how);
+            expect($<HTMLInputElement>('#f-when').value).not.toBe('');
+            const again = $('.timed-chips .chip[data-quick="2h"]');
+            expect(again).not.toBe(chip);
+            expect(document.activeElement).toBe(again);
+            expect(again.getAttribute('aria-pressed')).toBe('true');
+            expect($('.timed-chips .chip[data-quick="newyear"]').getAttribute('aria-pressed')).toBe('false');
+        }
+    });
+
     it('a quick choice fills the field; the gift is always read back, with the two lines, and made with the lock time in its link and at the address of its lock', async () => {
         await openPanel();
         const chip = $('.timed-chips .chip[data-quick="2h"]');

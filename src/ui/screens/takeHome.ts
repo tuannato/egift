@@ -466,7 +466,8 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
                 keptBox.hidden = true;
                 keptWarn.hidden = true;
                 forget.hidden = true;
-                input.focus();
+                // The pressed button is gone: the focus goes on to the field, without scrolling the page under the finger.
+                input.focus({ preventScroll: true });
             },
         },
         t('take.saved.forget'),
@@ -482,7 +483,9 @@ export function takeHomePanel(o: TakeHomeOpts): HTMLElement {
                     if (s.phase !== 'form' && s.phase !== 'error') return;
                     input.value = mine;
                     validate();
-                    input.focus();
+                    // This button's box is now hidden: the focus goes to "Paste" beside the field, which opens no
+                    // keyboard. The confirm line under the field says where the gift goes, and is read out.
+                    paste.focus({ preventScroll: true });
                 },
             },
             t('take.saved.use'),

@@ -497,7 +497,12 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
                 pw2.value = '';
             }
             changed();
-            if (g.pwOn) pw.focus();
+            // The two boxes appear under the choice: the capsule brings them into view (`cap:show`), and the focus
+            // moves to the first without a scroll of its own.
+            if (g.pwOn) {
+                pwMore.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+                pw.focus({ preventScroll: true });
+            }
         },
         { describedBy: 'f-guard-pw-on-hint', row: true },
     );

@@ -2,6 +2,8 @@
  * The receiver's side of a link: how far the capsule rises for a locked gift, how a wrong answer is said, and a
  * link that holds several gifts without a question.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** How many times a wrapper's opening scene was played. */
@@ -172,6 +174,128 @@ describe('the capsule rises just far enough for one element', () => {
         expect(parts.at(-1)).toBe(slot.querySelector('button[type=submit]'));
         expect(parts.at(-2)?.textContent).toBe(t('pkg.empty.scam'));
         expect(slot.closest('.capsule')).not.toBeNull();
+    });
+});
+
+describe('the capsule and an on-screen keyboard', () => {
+    const root = document.documentElement;
+    const settle = async (): Promise<void> => {
+        for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 20));
+    };
+    function capsuleOn(vh: number, vw = 375) {
+        vi.stubGlobal('innerHeight', vh);
+        vi.stubGlobal('innerWidth', vw);
+        vi.stubGlobal('visualViewport', undefined);
+        vi.stubGlobal('matchMedia', () => ({ matches: false }));
+        const field = h('input', { type: 'text' });
+        const cap = makeCapsule([h('p', null, 'words'), field]);
+        document.body.append(cap.el);
+        Object.defineProperty(cap.inner, 'offsetHeight', { configurable: true, get: () => 700 });
+        return { cap, field };
+    }
+    const resize = (vh: number, vw = 375): void => {
+        vi.stubGlobal('innerHeight', vh);
+        vi.stubGlobal('innerWidth', vw);
+        window.dispatchEvent(new Event('resize'));
+    };
+
+    const art = (): string => root.style.getPropertyValue('--room-art');
+    const real = (): string => root.style.getPropertyValue('--room');
+
+    it('while a field has focus, a page made shorter keeps the size of the gift (`--room-art`) and places it in the real room (`--room`); a taller page, a new width or the field left takes the new size', async () => {
+        const c = capsuleOn(812);
+        await settle();
+        expect([real(), art()]).toEqual(['812px', '812px']);
+        c.field.focus();
+        resize(480);
+        await settle();
+        expect([real(), art()]).toEqual(['480px', '812px']);
+        // Android's Back: the keyboard closes and the focus stays. The page is taller again: taken.
+        resize(900);
+        await settle();
+        expect(art()).toBe('900px');
+        resize(480);
+        await settle();
+        expect([real(), art()]).toEqual(['480px', '900px']);
+        // The field is left and no resize follows: let go a moment later all the same.
+        c.field.blur();
+        await settle();
+        expect(art()).toBe('900px');
+        await new Promise(r => setTimeout(r, 560));
+        expect(art()).toBe('480px');
+        // The screen turned with the focus in the field: a new width is always taken.
+        c.field.focus();
+        resize(375, 812);
+        await settle();
+        expect(art()).toBe('375px');
+        c.cap.destroy();
+        c.cap.el.remove();
+    });
+
+    it('a new screen takes the page as it is, even while a field has the focus', async () => {
+        const other = h('input', { type: 'text' });
+        document.body.append(other);
+        other.focus();
+        const c = capsuleOn(400);
+        await settle();
+        expect(art()).toBe('400px');
+        c.cap.destroy();
+        other.remove();
+    });
+
+    it('a field that is not typed in (a switch, a date picker) does not keep the size', async () => {
+        const c = capsuleOn(812);
+        const box = h('input', { type: 'checkbox' });
+        c.cap.inner.append(box);
+        await settle();
+        box.focus();
+        resize(480);
+        await settle();
+        expect(art()).toBe('480px');
+        c.cap.destroy();
+    });
+
+    it('only what looks like a keyboard marks the page for a move with no bounce: the height changes, the width does not, and a field has or just had the focus', async () => {
+        const c = capsuleOn(600);
+        await settle();
+        // The grabber and a panel opened: never.
+        c.cap.el.querySelector<HTMLButtonElement>('.cap-grab')?.click();
+        c.field.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+        await settle();
+        expect(root.dataset.kbMove).toBeUndefined();
+        // No field has the focus (a window dragged shorter): no mark.
+        resize(500);
+        expect(root.dataset.kbMove).toBeUndefined();
+        // A keyboard opens.
+        c.field.focus();
+        resize(400);
+        expect(root.dataset.kbMove).toBe('yes');
+        await new Promise(r => setTimeout(r, 450));
+        expect(root.dataset.kbMove).toBeUndefined();
+        // The screen turns with the focus in the field: no mark.
+        resize(375, 400);
+        expect(root.dataset.kbMove).toBeUndefined();
+        // The field is left and its keyboard closes just after: marked.
+        c.field.blur();
+        resize(812, 400);
+        expect(root.dataset.kbMove).toBe('yes');
+        c.cap.destroy();
+        expect(root.dataset.kbMove).toBeUndefined();
+    });
+
+    it('the stylesheet: under that mark the capsule, the gift and the button above them move on one curve that never passes its mark, and not where less motion is asked for', () => {
+        const css = readFileSync(join(__dirname, '../styles/capsule.css'), 'utf8');
+        const at = css.indexOf(':root[data-kb-move]');
+        expect(at).toBeGreaterThan(0);
+        const block = css.slice(css.lastIndexOf('@media', at), css.indexOf('}', at) + 1);
+        expect(block.startsWith('@media (prefers-reduced-motion: no-preference)')).toBe(true);
+        for (const sel of ['.capsule.layout-body', '.plate', '.look-btn']) expect(block).toContain(sel);
+        expect(block).not.toMatch(/--bounce|--spring|linear\(/);
+        const curve = /transition-timing-function: cubic-bezier\(([^)]+)\)/.exec(block);
+        expect(curve).not.toBeNull();
+        const [, y1, , y2] = curve![1]!.split(',').map(Number);
+        // Both handles inside 0..1: the curve never goes past where it ends, nor back before where it starts.
+        for (const y of [y1!, y2!]) expect(y >= 0 && y <= 1).toBe(true);
     });
 });
 

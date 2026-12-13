@@ -399,6 +399,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     let stillTries = 0;
     /** What was typed as the password, while the form is on screen: put back after a wrong try, and nowhere else. */
     let typed = '';
+    /** The password form on screen and how it says "wrong" in place; null before the first is drawn. */
+    let pwLive: { readonly form: HTMLElement; wrong(): void } | null = null;
 
     let plain: { readonly card: StageCard; readonly plateEl: HTMLElement; readonly below: HTMLElement } | null = null;
     /** The id of the wrapper the plain screen wears. */
@@ -717,9 +719,27 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             'aria-describedby': 'gd-pw-wrong',
         });
         input.value = typed;
-        const said = h('p', { id: 'gd-pw-wrong', class: 'field-msg field-msg--bad riddle-wrong', role: 'alert' }, wrong ? t('gd.pw.wrong') : '');
+        const line = (bad: boolean): HTMLElement => h('p', { id: 'gd-pw-wrong', class: 'field-msg field-msg--bad riddle-wrong', role: 'alert' }, bad ? t('gd.pw.wrong') : '');
+        let said = line(wrong);
         const go = h('button', { type: 'submit', class: 'btn btn-primary' }, t('pkg.riddle.submit'));
         const form = h('form', { class: 'riddle-form', novalidate: '' }, h('div', { class: 'field' }, h('label', { class: 'label', for: 'gd-pw' }, t('guard.pw.label')), input, said), scam(), go);
+        pwLive = {
+            form,
+            // Wrong again: the same field stays, with what was typed, its caret and its keyboard. The red line is put anew
+            // (a new alert is read out each time), and the button can be pressed again.
+            wrong() {
+                input.className = 'input input--bad';
+                const fresh = line(true);
+                said.replaceWith(fresh);
+                said = fresh;
+                go.disabled = false;
+                go.textContent = t('pkg.riddle.submit');
+                // The focus goes back to the field wherever it went (some browsers drop it when the pressed button is
+                // put out of use, some keep it there), as when the form was drawn anew. The line above the form is
+                // not drawn again: if it named a time that has passed, it is put right at the next screen.
+                if (document.activeElement !== input) input.focus({ preventScroll: true });
+            },
+        };
         input.addEventListener('input', () => {
             typed = input.value;
         });
@@ -851,6 +871,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         if (timed(sc)) m.due = sc;
         else if (sc.s !== 'load' && sc.s !== 'down') delete m.due;
         if (same) return paintBar();
+        // A wrong password while its form is still on screen: told in that form, which is not drawn again.
+        if (sc.s === 'pw' && sc.wrong && pwLive !== null && plain?.below.contains(pwLive.form)) return pwLive.wrong();
         const p = ensurePlain();
         clearInterval(ticker);
         endScreen();
