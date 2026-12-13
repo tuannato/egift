@@ -45,7 +45,8 @@
   that the giver chose to show a gift's amount before it is opened.
   Guarded links add three entries, `gift.seat`, `gift.guard` and
   `gift.big`, described under "Guarded links".
-- A paid wrapper is shown only when the chain holds its stamp: a funding
+- A paid wrapper is shown only when the chain holds its stamp (before a
+  guarded link's gift is handed out, see "Guarded links"): a funding
   transaction with a marker `EGIF 00 10` (one gift), `EGIF 00 11` (two to
   nine gifts named) or `EGIF 00 12` (every gift the transaction funds with
   at least 10 XEC, in a transaction of at most 103 outputs, when it is the
@@ -257,6 +258,11 @@ What the guard holds, and what protects the gifts:
   domain: the guard adds data kept on a server to what that operator is
   trusted with, not a second party. The server is trusted to hand the gifts
   out fairly, by the giver's rule; it can never take a gift by itself.
+- When the transactions that paid a link carry a paid wrapper's stamp for
+  every gift, the guard keeps that wrapper's name with the link and tells it
+  with the link's counts. The screen before a gift is handed out then shows
+  the paid wrapper on the guard's word; the gift's own screen still reads its
+  stamp on the chain.
 
 What the guard sees and keeps:
 
@@ -274,8 +280,9 @@ What the guard sees and keeps:
   itself, the round of its last gift (and, where a browser may have several,
   how many it had in that round); gifts promised by a draw, with seat
   and network hash, until the promise ends; the transactions the giver's
-  page named as the ones that paid for the gifts; and the secret order the
-  gifts go out in. A seat that was handed nothing is not in the record. Those
+  page named as the ones that paid for the gifts; the secret order the
+  gifts go out in; and, where the payment was stamped for it, the paid
+  wrapper's name. A seat that was handed nothing is not in the record. Those
   who wait in a draw are listed, seat and network hash, until the draw is
   made. While many ask at once, those who wait for their turn are listed the
   same way; that list is erased by the next sweeps.

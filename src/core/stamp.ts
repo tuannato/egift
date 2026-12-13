@@ -2,6 +2,7 @@ import { OP_RETURN, Script, pushBytesOp, strToBytes, toHex } from 'ecash-lib';
 import { FLOOR_SATS, PAST_MAX } from './limits';
 import { parseEcashAddress } from './tx';
 import type { Chain, Coin, Place, TxDetail } from './types';
+import type { PastTerms } from '../wrappers/prices';
 
 /*
  * The stamp: how a wrapper is paid for.
@@ -55,12 +56,8 @@ export interface WrapperOffer {
     readonly earlier?: readonly PastTerms[];
 }
 
-/** A price that is no longer asked: what was paid, to whom, and the last block height at which paying it counted. */
-export interface PastTerms {
-    readonly sats: bigint;
-    readonly payTo: string;
-    readonly until: number;
-}
+/** A price that is no longer asked (`PastTerms`): defined beside the price table, which imports nothing. */
+export type { PastTerms };
 
 const TOKEN_ID_RE = /^[0-9a-f]{64}$/;
 

@@ -919,7 +919,7 @@ function wornBy(def: WrapperDef, link: PackageLink, key: PackageKey, m?: Member)
  * `m.carry.def`: another gift of the same link takes the place of one on screen and is shown in the same wrapper: the
  * first look (a paid wrapper's included) stands for the link, and is not asked for again (nor noted as paid for here).
  */
-function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part?: SharedPart, net?: readonly PackageKey[], m?: Member): Dispose {
+function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part?: SharedPart, net?: readonly PackageKey[], m?: Member, paid?: boolean): Dispose {
     // Already open, its picture has been seen: the gift that takes its place keeps it. Still closed, it wears its own.
     if (m?.carry?.def !== undefined) return openPackage(root, ctx, link, key, m.carry.opened === true ? m.carry.def : wornBy(m.carry.def, link, key, m), part, net, m);
     const wanted = wrapperById(link.wrapper);
@@ -933,12 +933,14 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
     const place = placeOf(link, key);
     if (ENTITLED.has(paidFor(place.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part, net, m);
     const fallback = wrapperById(DEFAULT_WRAPPER);
-    const card = stageCard(fallback);
+    // While the chain is asked: the wrapper the guard read as paid for (`paid`), else the default one. The chain decides.
+    const first = paid === true ? worn : fallback;
+    const card = stageCard(first);
     root.append(
         h(
             'section',
             { class: 'screen screen-package' },
-            layout({ kind: 'package', plate: plate(card, fallback), body: [h('p', { class: 'loading' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', null, t('pkg.loading')))] }),
+            layout({ kind: 'package', plate: plate(card, first), body: [h('p', { class: 'loading' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', null, t('pkg.loading')))] }),
         ),
     );
     let gone = false;
@@ -1082,12 +1084,18 @@ function mountPackageInner(root: HTMLElement, ctx: Ctx, link: PackageLink | null
 
 /** What the guarded link's piece (`guardReceiver.ts`) is handed of this file: the gift's own screen, and what stands around it. */
 export interface GuardKit {
-    /** The screen of one gift, as a gift of any shared link has it: `key` at its plain place, with the link's wrapper, wish and look. */
-    gift(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part: SharedPart, m: Member): Dispose;
+    /**
+     * The screen of one gift, as a gift of any shared link has it: `key` at its plain place, with the link's wrapper,
+     * wish and look. `paid`: the guard read the link's wrapper as paid for, so it is worn while the chain is asked.
+     */
+    gift(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part: SharedPart, m: Member, paid?: boolean): Dispose;
     /** The screen of a link this page cannot read (`newer`: made by a later page). */
     invalid(root: HTMLElement, ctx: Ctx, newer: boolean): Dispose;
-    /** The wrapper shown before any gift is on screen: the link's own when it is free, else the default one. */
-    cover(link: PackageLink): WrapperDef | undefined;
+    /**
+     * The wrapper shown before any gift is on screen: the link's own when it is free, or when `paid` (what the guard
+     * read as paid for, `look`) is the link's own; else the default one.
+     */
+    cover(link: PackageLink, paid?: string): WrapperDef | undefined;
     /**
      * The places of the link, as addresses: never a destination of its gifts (`notePlaces`). `own`: the place of the
      * gift about to be shown. False: the list does not hold it, and the gift must not be shown.
@@ -1095,11 +1103,11 @@ export interface GuardKit {
     avoid(addresses: readonly string[], own: string): boolean;
 }
 const guardKit: GuardKit = {
-    gift: (root, ctx, link, key, part, m) => entitledPackage(root, ctx, link, key, part, undefined, m),
+    gift: (root, ctx, link, key, part, m, paid) => entitledPackage(root, ctx, link, key, part, undefined, m, paid),
     invalid: (root, ctx, newer) => invalidPage(root, ctx, newer),
-    cover(link) {
+    cover(link, paid) {
         const wanted = wrapperById(link.wrapper);
-        return wanted && offerOf(wanted).kind === 'free' ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+        return wanted && (paid === wanted.id || offerOf(wanted).kind === 'free') ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
     },
     avoid: notePlaces,
 };

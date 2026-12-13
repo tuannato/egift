@@ -83,6 +83,18 @@ function pkhOf(script: Uint8Array): Uint8Array | null {
     return plain ? script.slice(3, 23) : null;
 }
 
+/** The longest data script that is kept whole: more than the 223 bytes a data output may have. */
+const DATA_MOST = 256;
+
+/**
+ * The script of a data output (its first byte OP_RETURN, 0x6a), copied; undefined for any other script. One longer
+ * than `DATA_MOST` is given as the one byte 0x6a: still a data output, and no stamp.
+ */
+function dataOf(script: Uint8Array): Uint8Array | undefined {
+    if (script.length === 0 || script[0] !== 0x6a) return undefined;
+    return script.length > DATA_MOST ? Uint8Array.of(0x6a) : script.slice();
+}
+
 /** A transaction's id as the node writes it: the bytes of its hex name, in the opposite order. */
 function idBytes(txid: string): Uint8Array {
     const out = new Uint8Array(32);
@@ -243,9 +255,9 @@ function placeReader(script: Uint8Array, most: number): { push(bytes: Uint8Array
 
 /**
  * `Tx`: 1 = its id, 4 = one `TxOutput` per output, in the transaction's order, 16 = whether it is final (left out when
- * it is not, as protobuf leaves out a false); in an output, 1 = its satoshis, 2 = its script, 4 = what spent it, there
- * only when it is spent, and 5 = its token, there only when it carries one. The id must be there and be the one asked
- * for, and a transaction has at least one output.
+ * it is not, as protobuf leaves out a false); in an output, 1 = its satoshis, 2 = its script (the hash of a plain
+ * place, and the bytes of a data output), 4 = what spent it, there only when it is spent, and 5 = its token, there
+ * only when it carries one. The id must be there and be the one asked for, and a transaction has at least one output.
  */
 function txOf(buf: Uint8Array, id: Uint8Array): TxRead | 'unknown' {
     let named = false;
@@ -262,6 +274,7 @@ function txOf(buf: Uint8Array, id: Uint8Array): TxRead | 'unknown' {
             let spent = false;
             let sats = 0n;
             let token = false;
+            let data: Uint8Array | undefined;
             fields(buf, from, to, (inner, innerWire, v, start, stop) => {
                 if (inner === 1) {
                     must(innerWire, 0);
@@ -271,6 +284,7 @@ function txOf(buf: Uint8Array, id: Uint8Array): TxRead | 'unknown' {
                 } else if (inner === 2) {
                     must(innerWire, 2);
                     pkh = pkhOf(buf.subarray(start, stop));
+                    data = dataOf(buf.subarray(start, stop));
                 } else if (inner === 4) {
                     must(innerWire, 2);
                     spent = true;
@@ -279,7 +293,7 @@ function txOf(buf: Uint8Array, id: Uint8Array): TxRead | 'unknown' {
                     token = true;
                 }
             });
-            outputs.push({ pkh, spent, sats, token });
+            outputs.push({ pkh, spent, sats, token, ...(data !== undefined ? { data } : {}) });
         } else if (no === 16) {
             must(wire, 0);
             final = value !== 0n;

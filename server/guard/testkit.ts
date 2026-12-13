@@ -11,6 +11,14 @@ export const T0 = 1_800_000_000;
 /** A turn of the event loop: what the chain, far away, takes at the least. */
 const turn = (): Promise<void> => new Promise(done => setTimeout(done, 0));
 
+/** One output of a transaction a test writes out whole (`payWhole`). */
+export interface WholeOut {
+    readonly pkh: string | null;
+    readonly sats: number;
+    readonly token?: boolean;
+    readonly data?: Uint8Array;
+}
+
 /**
  * The chain as a test sets it: what each place holds, which transactions paid which places, and whether it
  * answers at all. `lag` makes every answer take a turn, so that asks made at once are all waiting on it together.
@@ -61,16 +69,17 @@ export class FakeChain implements Chain {
     }
 
     /** Transactions written out whole (`payWhole`), and those not final yet. */
-    private readonly wholes = new Map<string, { pkh: string | null; sats: number; token?: boolean }[]>();
+    private readonly wholes = new Map<string, WholeOut[]>();
     readonly notFinal = new Set<string>();
     /** How often a transaction was read whole. */
     wholeReads = 0;
 
     /**
      * A transaction with every output written out: its place (base64url; null for one that pays no plain place),
-     * satoshis and token. Each place it pays at least a gift's least amount (or a token) then holds that.
+     * satoshis, token, and the bytes of a data output. Each place it pays at least a gift's least amount (or a token)
+     * then holds that.
      */
-    payWhole(txid: string, outs: readonly { pkh: string | null; sats: number; token?: boolean }[], final = true): void {
+    payWhole(txid: string, outs: readonly WholeOut[], final = true): void {
         this.wholes.set(txid, [...outs]);
         this.txs.set(txid, outs.filter(o => o.pkh !== null).map(o => o.pkh!));
         for (const o of outs) if (o.pkh !== null && (o.sats >= 1000 || o.token === true)) this.fund([o.pkh], o.sats, o.token === true);
@@ -82,9 +91,12 @@ export class FakeChain implements Chain {
         this.wholeReads++;
         if (this.lag) await turn();
         if (this.down) return 'unknown';
-        const outs: { pkh: string | null; sats: number; token?: boolean }[] | undefined = this.wholes.get(txid) ?? this.txs.get(txid)?.map(p => ({ pkh: p, sats: 100_000 }));
+        const outs: WholeOut[] | undefined = this.wholes.get(txid) ?? this.txs.get(txid)?.map(p => ({ pkh: p, sats: 100_000 }));
         if (!outs) return 'unknown';
-        const outputs = [{ pkh: null, spent: false, sats: 0n, token: false }, ...outs.map(o => ({ pkh: o.pkh === null ? null : unb64(o.pkh, 20), spent: o.pkh !== null && this.spentPlaces.has(o.pkh), sats: BigInt(o.sats), token: o.token === true }))];
+        const outputs = [
+            { pkh: null, spent: false, sats: 0n, token: false },
+            ...outs.map(o => ({ pkh: o.pkh === null ? null : unb64(o.pkh, 20), spent: o.pkh !== null && this.spentPlaces.has(o.pkh), sats: BigInt(o.sats), token: o.token === true, ...(o.data !== undefined ? { data: o.data } : {}) })),
+        ];
         return { final: !this.notFinal.has(txid), outputs };
     }
 }

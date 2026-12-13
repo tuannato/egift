@@ -621,7 +621,7 @@ describe('a whole transaction', () => {
             outputs: [
                 { pkh: PKH, spent: false, sats: 546n, token: false },
                 { pkh: OTHER, spent: true, sats: 1_000_000n, token: false },
-                { pkh: null, spent: false, sats: 0n, token: false },
+                { pkh: null, spent: false, sats: 0n, token: false, data: Uint8Array.of(0x6a) },
                 { pkh: PKH, spent: false, sats: 546n, token: true },
             ],
         });
@@ -629,6 +629,25 @@ describe('a whole transaction', () => {
         const theirs = proto.Tx.decode(body);
         const ours = (await whole(body)) as TxRead;
         expect(ours.outputs.map(o => o.sats)).toEqual(theirs.outputs.map(o => o.sats));
+    });
+
+    it('gives the bytes of a data output, and of no other output', async () => {
+        const stamp = Uint8Array.from([0x6a, 0x04, 0x45, 0x47, 0x49, 0x46, 0x02, 0x00, 0x12, 0x08, ...Buffer.from('archmoon')]);
+        const long = Uint8Array.from({ length: 300 }, (_, i) => (i === 0 ? 0x6a : 0x01));
+        const p2sh = Uint8Array.from([0xa9, 0x14, ...PKH, 0x87]);
+        const body = proto.Tx.encode(
+            proto.Tx.fromPartial({
+                txid: idOf(TXID),
+                outputs: [stamp, script(PKH), long, p2sh, new Uint8Array(0)].map((outputScript, i) => ({ sats: BigInt(i), outputScript })),
+                isFinal: true,
+            }),
+        ).finish();
+        const read = (await whole(body)) as TxRead;
+        expect(read.outputs.map(o => o.data)).toEqual([stamp, undefined, Uint8Array.of(0x6a), undefined, undefined]);
+        expect(read.outputs.map(o => 'data' in o)).toEqual([true, false, true, false, false]);
+        expect(read.outputs.map(o => o.pkh)).toEqual([null, PKH, null, null, null]);
+        // spentOf answers as before.
+        expect(await tx({ body })).toEqual([null, PKH, null, null, null].map(pkh => ({ pkh, spent: false })));
     });
 
     it('reads a transaction that does not say it is final as not final', async () => {

@@ -6,6 +6,10 @@
  *
  * Its chain is a pretend one that says every gift holds a plain 1000 sats, which is what the `?demo` page needs, and
  * it reaches no network. Only with `GUARD_DEV_CHRONIK=1` in the environment does it ask the real chain instead.
+ *
+ * The pretend payment of a new link carries the stamp of one paid wrapper and pays its price, so that a guarded link
+ * made in that wrapper shows it while its receivers wait: `archmoon`, or the id in `GUARD_DEV_PAID`
+ * (`GUARD_DEV_PAID=none`: no stamp).
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -15,6 +19,7 @@ import { failover } from '../server/guard/failover';
 import { MemoryEntries, MemoryMarks, MemoryStore, type Chain, type Place, type TxOutput, type TxRead } from '../server/guard/ports';
 import { BODY_MAX, BODY_NEW_MAX } from '../server/guard/wire';
 import { FEE_BIG_SATS, PROJECT_PKH_HEX } from '../server/guard/fee';
+import { ALL, BATCH, BIG, markerBytes, priceOf } from '../server/guard/stamp';
 
 /**
  * Every place holds a gift, and any transaction asked about is one that paid every place this guard was given and
@@ -39,25 +44,57 @@ function noteHanded(answer: unknown): void {
     const pkh = (answer as { gift?: { pkh?: unknown } }).gift?.pkh;
     if (typeof pkh === 'string' && !handedAt.has(pkh)) handedAt.set(pkh, Date.now());
 }
+/** The paid wrapper the pretend payment is stamped for, and its price; null for none. */
+const pretendPaid = ((id: string): { id: string; price: bigint } | null => {
+    const price = /^[a-z0-9-]{1,24}$/.test(id) ? priceOf(id) : null;
+    return price === null ? null : { id, price };
+})(process.env.GUARD_DEV_PAID ?? 'archmoon');
+/**
+ * The transactions a new link named, by txid: the places of its gifts, and whether it is the first named. The demo
+ * page funds each gift with a transaction of its own and names them all; the first is read as the one payment of
+ * every gift, stamped as the page stamps a payment of that many (`createdBatch.ts`), and each other as a few
+ * satoshis to the link's first gift, which funds nothing.
+ */
+const pretendTxs = new Map<string, { readonly places: readonly string[]; readonly first: boolean }>();
+const bytesOf = (pkh: string): Uint8Array => new Uint8Array(Buffer.from(pkh, 'base64url'));
+/** The stamp of a payment of these gifts: the places named (two to nine), or every gift it funds (ten or more; a big link's stamp past a hundred). */
+function pretendStamp(places: readonly string[]): TxOutput[] {
+    if (pretendPaid === null || places.length < 2 || places.length > 1000) return [];
+    const data = places.length <= 9 ? markerBytes(pretendPaid.id, BATCH, places.map(bytesOf)) : markerBytes(pretendPaid.id, places.length <= 100 ? ALL : BIG);
+    return [{ pkh: null, spent: false, sats: 0n, token: false, data }];
+}
+const toProject = (sats: bigint): TxOutput[] =>
+    process.env.GUARD_DEV_FEE_UNPAID === '1' ? [] : [{ pkh: new Uint8Array(Buffer.from(PROJECT_PKH_HEX, 'hex')), spent: false, sats, token: false }];
 const pretendChain: Chain = {
     at: async pkh => ({ sats: pretendGone(Buffer.from(pkh).toString('base64url')) ? 0 : 1000, token: false }),
     spentOf: async () => [...pretendPlaces].map(pkh => ({ pkh: new Uint8Array(Buffer.from(pkh, 'base64url')), spent: pretendGone(pkh) })),
-    // Any transaction a page names is final and funds every place it has told of, and pays the project a whole fee,
-    // unless `GUARD_DEV_FEE_UNPAID=1` leaves the fee out (to see the page ask for it).
-    tx: async (): Promise<TxRead> => ({
-        final: true,
-        outputs: [
-            ...[...pretendPlaces].map(pkh => ({ pkh: new Uint8Array(Buffer.from(pkh, 'base64url')), spent: false, sats: 1_000_000n, token: false })),
-            ...(process.env.GUARD_DEV_FEE_UNPAID === '1' ? [] : [{ pkh: new Uint8Array(Buffer.from(PROJECT_PKH_HEX, 'hex')), spent: false, sats: BigInt(FEE_BIG_SATS), token: false }]),
-        ],
-    }),
+    // Any transaction a page names is final. The first a new link names funds its gifts with the stamp and pays the
+    // project a whole fee and the stamped wrapper's price, unless `GUARD_DEV_FEE_UNPAID=1` leaves the project out (to
+    // see the page ask for the fee); any other it names sends a few satoshis to its first gift. One no link named
+    // funds every place told of and pays the project a whole fee.
+    tx: async (txid): Promise<TxRead> => {
+        const named = pretendTxs.get(txid);
+        if (named !== undefined && !named.first) return { final: true, outputs: [{ pkh: bytesOf(named.places[0]!), spent: false, sats: 546n, token: false }] };
+        const places = named?.places ?? [...pretendPlaces];
+        return {
+            final: true,
+            outputs: [
+                ...(named !== undefined ? pretendStamp(places) : []),
+                ...places.map(pkh => ({ pkh: bytesOf(pkh), spent: false, sats: 1_000_000n, token: false })),
+                ...toProject(BigInt(FEE_BIG_SATS) + (named !== undefined ? (pretendPaid?.price ?? 0n) : 0n)),
+            ],
+        };
+    },
 };
-/** The places of a new link, from its body, for the pretend chain to name. */
+/** The places of a new link, from its body, for the pretend chain to name; and the transactions it names (`pretendTxs`). */
 function notePlaces(text: string): void {
     try {
-        const gifts = (JSON.parse(text) as { gifts?: unknown }).gifts;
+        const { gifts, txids } = JSON.parse(text) as { gifts?: unknown; txids?: unknown };
         if (!Array.isArray(gifts)) return;
-        for (const g of gifts as { pkh?: unknown }[]) if (typeof g?.pkh === 'string' && /^[A-Za-z0-9_-]{27}$/.test(g.pkh)) pretendPlaces.add(g.pkh);
+        const places: string[] = [];
+        for (const g of gifts as { pkh?: unknown }[]) if (typeof g?.pkh === 'string' && /^[A-Za-z0-9_-]{27}$/.test(g.pkh)) places.push(g.pkh);
+        for (const p of places) pretendPlaces.add(p);
+        if (Array.isArray(txids) && places.length === gifts.length) txids.forEach((t, i) => typeof t === 'string' && /^[0-9a-f]{64}$/.test(t) && pretendTxs.set(t, { places, first: i === 0 }));
     } catch {
         /* not a body: the guard says so */
     }
@@ -104,7 +141,9 @@ function chronikNode(client: InstanceType<typeof import('chronik-client').Chroni
                     final: tx.isFinal,
                     outputs: tx.outputs.map(o => {
                         const m = /^76a914([0-9a-f]{40})88ac$/.exec(o.outputScript);
-                        return { pkh: m ? new Uint8Array(Buffer.from(m[1]!, 'hex')) : null, spent: o.spentBy !== undefined, sats: BigInt(o.sats), token: o.token !== undefined };
+                        // A data output's script, as the hosted adapter gives it.
+                        const data = /^6a([0-9a-f]{2})*$/.test(o.outputScript) ? { data: o.outputScript.length <= 512 ? new Uint8Array(Buffer.from(o.outputScript, 'hex')) : Uint8Array.of(0x6a) } : {};
+                        return { pkh: m ? new Uint8Array(Buffer.from(m[1]!, 'hex')) : null, spent: o.spentBy !== undefined, sats: BigInt(o.sats), token: o.token !== undefined, ...data };
                     }),
                 };
             } catch {

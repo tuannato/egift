@@ -25,7 +25,8 @@ vi.mock('./boardEntry', async orig => {
     return { ...real, boardEntryFor };
 });
 
-import { createDemoChain, deriveKey, encodeLink, formatXec, newSecret, plainPlace, setGuardedLinksForTests } from '../core';
+import { DEFAULT_WRAPPER, createDemoChain, deriveKey, encodeLink, formatXec, newSecret, plainPlace, setGuardedLinksForTests } from '../core';
+import { inLang, wrapperById } from '../wrappers';
 import type { DemoChain, PackageKey } from '../core';
 import { makeGuarded, guardKeys } from '../core/guard/gifts';
 import { HOLD_SEC } from '../core/guard/rule';
@@ -135,7 +136,7 @@ interface World {
 const SATS = (i: number): bigint => BigInt(100_000 + i * 1000);
 
 /** A guarded link left with the guard as its giver's page leaves it, its gifts paid for (unless `fund` says which, or none). */
-async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNet?: number; password?: string; board?: Board; holdSec?: 60 | 180 | 1800; fund?: readonly number[]; told?: boolean; known?: boolean; at?: number } = {}): Promise<World> {
+async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNet?: number; password?: string; board?: Board; holdSec?: 60 | 180 | 1800; fund?: readonly number[]; told?: boolean; known?: boolean; at?: number; wrapper?: string } = {}): Promise<World> {
     const chain = createDemoChain();
     const guard = fakeGuard(chain);
     const clock = (sec: number): void => {
@@ -157,7 +158,7 @@ async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNe
     };
     if (o.told === true) await tell();
     guard.calls.length = 0;
-    const url = encodeLink({ version: 1, secret: k, wrapper: 'signal', many: true, guarded: g.guarded }, location.origin);
+    const url = encodeLink({ version: 1, secret: k, wrapper: o.wrapper ?? 'signal', many: true, guarded: g.guarded }, location.origin);
     return {
         chain,
         guard,
@@ -2043,6 +2044,128 @@ describe('the board of a guarded link', () => {
         expect([...list].sort()).toEqual([t('pkg.bar.list.given'), t('pkg.bar.list.there'), t('sent.row.empty')].sort());
         expect(list).not.toContain(t('pkg.bar.list.unknown'));
     }, 30_000);
+});
+
+describe('the wrapper while the link waits', () => {
+    const ARCH = 'archmoon';
+    const nameOf = (id: string): string => inLang(wrapperById(id)!.name, 'en');
+    const worn = (): string => $('.plate-name')?.textContent ?? '';
+    /** Every look the guard sends names `wrapper` (left out when undefined). */
+    const naming = (w: World, wrapper: unknown): void =>
+        w.tamper((op, a) => (op === 'look' && a.look !== undefined && wrapper !== undefined ? { look: { ...(a.look as object), wrapper } } : a));
+
+    it('is the paid wrapper when the guard names the link\'s own, and the default one otherwise; a free wrapper as ever', async () => {
+        const cases: [link: string, said: unknown, shown: string][] = [
+            [ARCH, ARCH, ARCH],
+            [ARCH, 'basket', DEFAULT_WRAPPER],
+            [ARCH, undefined, DEFAULT_WRAPPER],
+            [ARCH, 'Archmoon', DEFAULT_WRAPPER],
+            [ARCH, 42, DEFAULT_WRAPPER],
+            [ARCH, '<b>archmoon</b>', DEFAULT_WRAPPER],
+            ['signal', ARCH, 'signal'],
+            ['signal', undefined, 'signal'],
+            ['signal', 'signal', 'signal'],
+        ];
+        for (const [linkWrapper, said, shown] of cases) {
+            const w = await world({ when: { kind: 'at', t: T }, at: T - 600, wrapper: linkWrapper });
+            naming(w, said);
+            open(w);
+            await until(() => title() !== '');
+            expect(worn(), `${linkWrapper} told ${String(said)}`).toBe(nameOf(shown));
+            // A look that names something odd is still a look: the screen is the waiting one.
+            expect(title()).toBe(t('gd.wait.title', { time: at(T) }));
+            app!.stop();
+            app = null;
+            document.body.replaceChildren();
+            destroyCapsules();
+            forgetGuarded();
+            forgetPackages();
+        }
+    }, 60_000);
+
+    it('changes in place when the first look names it after the screen was drawn, once, and the whole frame wears it', async () => {
+        const w = await world({ when: { kind: 'at', t: T }, at: T - 600, wrapper: ARCH });
+        naming(w, ARCH);
+        let release = (): void => {};
+        const held = new Promise<void>(done => (release = done));
+        w.guard.before = op => (op === 'look' ? held : undefined);
+        open(w);
+        // The guarded piece's own screen, before any look came back.
+        await until(() => $('.below') !== null);
+        expect(worn()).toBe(nameOf(DEFAULT_WRAPPER));
+        expect(w.sent('look')).toHaveLength(1);
+        const below = $('.below');
+        release();
+        await until(() => title() !== '');
+        expect(worn()).toBe(nameOf(ARCH));
+        // What is under the wrapper is the same node: only the wrapper changed.
+        expect($('.below')).toBe(below);
+        expect(main().querySelectorAll('.plate')).toHaveLength(1);
+        expect(document.documentElement.dataset.wears).toBe(ARCH);
+        // Looks after it change nothing more.
+        const plate = $('.plate');
+        w.guard.before = null;
+        show('hidden');
+        await flush(5);
+        show('visible');
+        await until(() => w.sent('look').length >= 2);
+        await flush(10);
+        expect($('.plate')).toBe(plate);
+        expect(worn()).toBe(nameOf(ARCH));
+    }, 30_000);
+
+    it('keeps the plate dimmed and the focus where it was when the wrapper changes in place', async () => {
+        // Nothing is paid in yet: the screen says so, dimmed, with a button to look again.
+        const w = await world({ fund: [], wrapper: ARCH });
+        let named = false;
+        w.tamper((op, a) => (op === 'look' && named && a.look !== undefined ? { look: { ...(a.look as object), wrapper: ARCH } } : a));
+        open(w);
+        await until(() => title() === t('pkg.empty'));
+        expect(worn()).toBe(nameOf(DEFAULT_WRAPPER));
+        expect(dim()).toBe(true);
+        const check = buttonByText(main(), t('take.check'));
+        check.focus();
+        const below = $('.below');
+        const looks = w.sent('look').length;
+        // Back on the screen, the page looks again, and this look names the wrapper.
+        named = true;
+        show('hidden');
+        show('visible');
+        await until(() => worn() === nameOf(ARCH));
+        await until(() => w.sent('ask').length > 1 && w.sent('look').length > looks);
+        await flush(10);
+        expect(dim()).toBe(true);
+        expect($('.below')).toBe(below);
+        expect(document.activeElement).toBe(check);
+        expect(main().querySelectorAll('.plate')).toHaveLength(1);
+    }, 30_000);
+
+    it("is worn by the gift's own screen while the chain is asked, and the chain has the last word", async () => {
+        for (const said of [ARCH, undefined]) {
+            const w = await world({ wrapper: ARCH });
+            naming(w, said);
+            // The chain is slow to say how the gift was paid for: the screen waits on it.
+            let release = (): void => {};
+            const held = new Promise<void>(done => (release = done));
+            const detail = w.chain.detail!.bind(w.chain);
+            (w.chain as { detail: typeof detail }).detail = async (txid: string) => (await held, detail(txid));
+            open(w);
+            // The gift was handed: its own screen, still asking the chain.
+            await until(() => w.sent('ask').length > 0 && $('.below') === null && $('.screen-package .loading') !== null);
+            expect(worn(), String(said)).toBe(nameOf(said === ARCH ? ARCH : DEFAULT_WRAPPER));
+            // The chain holds no stamp for this gift: it is the default wrapper.
+            release();
+            await until(invited);
+            await flush(10);
+            expect(worn(), String(said)).toBe(nameOf(DEFAULT_WRAPPER));
+            app!.stop();
+            app = null;
+            document.body.replaceChildren();
+            destroyCapsules();
+            forgetGuarded();
+            forgetPackages();
+        }
+    }, 60_000);
 });
 
 describe('what is shipped', () => {

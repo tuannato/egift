@@ -202,13 +202,16 @@ export interface Place {
 
 /**
  * One output of a transaction: the hash it pays when it is a plain pay-to-public-key-hash, and whether it is spent;
- * where the chain says so, its satoshis and whether it carries a token.
+ * where the chain says so, its satoshis and whether it carries a token. `data`: the whole script of a data output
+ * (its first byte 0x6a, OP_RETURN), where the adapter reads it; left out for every other output. An adapter that
+ * never gives it only leaves new links without a paid wrapper on their waiting screen (`Look.wrapper`).
  */
 export interface TxOutput {
     readonly pkh: Uint8Array | null;
     readonly spent: boolean;
     readonly sats?: bigint;
     readonly token?: boolean;
+    readonly data?: Uint8Array;
 }
 
 /** A whole transaction as the guard reads it to take a new link: whether the network holds it final, and every output. */

@@ -81,7 +81,12 @@ interface Look {
     readonly stop: boolean;
     /** A browser may have one gift after another, within the number per network. */
     readonly seat: boolean;
+    /** The wrapper the guard read as paid for in the link's own payment, where it says one: what the plain screen may wear. */
+    readonly wrapper?: string;
 }
+
+/** A wrapper's id, as a link spells one. */
+const WRAPPER_ID = /^[a-z0-9-]{1,24}$/;
 
 /** What `ask` answers with when it does not refuse. */
 type Asked =
@@ -128,7 +133,9 @@ function readLook(a: Record<string, unknown>): Look | undefined {
     // Said only when the giver chose another length than the usual one. Words on a screen hang on it and nothing else,
     // so one that cannot be right is passed over: it is no reason to refuse the link.
     const holdSec = isCount(l.holdSec) && l.holdSec >= 60 && l.holdSec <= HOLD_MOST_SEC ? l.holdSec : HOLD_SEC;
-    return { when, windowSec: l.windowSec, perNet: l.perNet, password: l.password, count: l.count, left: l.left, exact: l.exact, now: l.now, holdSec, each: l.each === 'round', after: l.after === 'free', stop: l.after === 'stop', seat: l.seat === 'any', ...(isCount(l.free) ? { free: l.free } : {}), ...(board !== undefined ? { board } : {}) };
+    // Only a picture hangs on the wrapper: one that is not an id is passed over, never a reason to refuse the look.
+    const wrapper = typeof l.wrapper === 'string' && WRAPPER_ID.test(l.wrapper) ? l.wrapper : undefined;
+    return { when, windowSec: l.windowSec, perNet: l.perNet, password: l.password, count: l.count, left: l.left, exact: l.exact, now: l.now, holdSec, each: l.each === 'round', after: l.after === 'free', stop: l.after === 'stop', seat: l.seat === 'any', ...(isCount(l.free) ? { free: l.free } : {}), ...(board !== undefined ? { board } : {}), ...(wrapper !== undefined ? { wrapper } : {}) };
 }
 
 function readAsk(a: Record<string, unknown>): Asked | undefined {
@@ -387,6 +394,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     let typed = '';
 
     let plain: { readonly card: StageCard; readonly plateEl: HTMLElement; readonly below: HTMLElement } | null = null;
+    /** The id of the wrapper the plain screen wears. */
+    let worn: string | undefined;
     let scene: Scene | null = null;
     let giftOff: Dispose | null = null;
     let grp: Group | null = null;
@@ -526,13 +535,32 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     function ensurePlain(): NonNullable<typeof plain> {
         if (plain !== null) return plain;
         leaveAll();
-        const def = kit.cover(link);
+        const def = kit.cover(link, m.look?.look.wrapper);
+        worn = def?.id;
         const card = stageCard(def);
         const plateEl = plate(card, def);
         const below = h('div', { class: 'below', 'aria-live': 'polite' });
         root.append(h('section', { class: 'screen screen-package' }, layout({ kind: 'package', plate: plateEl, body: [below] })));
         plain = { card, plateEl, below };
         return plain;
+    }
+    /**
+     * A look that names the link's paid wrapper, after the plain screen was drawn without it: the wrapper is changed in
+     * place, and what is under it (and the focus) stays as it is. The guard names it from the link's making on, so this
+     * happens once at the most.
+     */
+    function redress(): void {
+        const p = plain;
+        if (p === null) return;
+        const def = kit.cover(link, m.look?.look.wrapper);
+        if (def?.id === worn) return;
+        worn = def?.id;
+        const card = stageCard(def);
+        const plateEl = plate(card, def);
+        plateEl.classList.toggle('plate--dim', p.plateEl.classList.contains('plate--dim'));
+        p.plateEl.replaceWith(plateEl);
+        p.card.destroy();
+        plain = { card, plateEl, below: p.below };
     }
     function stopTimer(): void {
         clearTimeout(timer);
@@ -1090,6 +1118,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const r = await guardCall(ctx.guard, 'look', JSON.stringify({ lid: lidText }), readLook);
         if (gone || !r.ok || !fits(r.value)) return;
         m.look = { look: r.value, at: performance.now(), wall: Date.now() };
+        redress();
         noteBoard();
         // The gifts became known as paid for (or no longer are) while the page waits for the time: the bar follows.
         if (scene?.s === 'before' && scene.bar !== r.value.exact) put({ ...scene, bar: r.value.exact });
@@ -1243,6 +1272,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             if (!fits(r.value)) return invalid();
             m.look = { look: r.value, at: performance.now(), wall: Date.now() };
             m.seen ??= r.value.now;
+            redress();
             noteBoard();
         }
         const look = m.look!.look;
@@ -1456,7 +1486,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         // One gift, so nothing ever takes its place from here: another gift comes only from the guard (`askLost`).
         group.view = { moveTo() {}, ended: () => showGift(), none() {} };
         grp = group;
-        giftOff = kit.gift(root, ctx, link, g.key, part, { grp: group, gi: 0, all: g.places });
+        giftOff = kit.gift(root, ctx, link, g.key, part, { grp: group, gi: 0, all: g.places }, m.look?.look.wrapper === link.wrapper);
     }
 
     /**

@@ -2,6 +2,7 @@ import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, START_AHEAD_SEC, 
 import { FLOOR_SATS, GIFTS_MAX } from '../../src/core/limits';
 import { FundsTaken, StoreFull, marginOf, type Entry, type GuardDeps, type Place, type Stored, type Timer, type TxOutput, type TxRead, type Usage } from './ports';
 import { FEE_BIG_SATS, FEE_SMALL_SATS, IDLE_AT, SURGE_AT, isProject } from './fee';
+import { paidWrapper } from './stamp';
 import { HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, b64, bodyMaxOf, fields, hex, isB64, isTxid, mac, proofHash, unb64, utf8 } from './wire';
 
 /*
@@ -212,6 +213,12 @@ export interface Look {
     readonly each?: 'round';
     readonly after?: 'free' | 'stop';
     readonly seat?: 'any';
+    /**
+     * Only when the guard read it: the priced wrapper whose stamp it read in the link's own payment when the link was
+     * made (`stamp.ts`). The page shows it before a gift is handed out when it is the link's wrapper; the gift's own
+     * screen still reads the chain.
+     */
+    readonly wrapper?: string;
 }
 
 /**
@@ -357,6 +364,8 @@ interface Rec {
      * link (`orderOf`). Never shown.
      */
     ord?: number[];
+    /** The priced wrapper the link's payment was read as stamped for when the link was made (`paidWrapper`). Never changed after. */
+    w?: string;
 }
 /** What is left of a link that was dropped or forgotten: its name stays taken until the link would have ended. */
 interface Dead {
@@ -1216,13 +1225,27 @@ export function judge(p: Place | 'unknown'): Fact {
     }
 }
 
-/** One output as the guard uses it: the place it pays, as text, whether it is spent, and where the chain said so its satoshis and token. */
+/**
+ * One output as the guard uses it: the place it pays, as text, whether it is spent, and where the chain said so its
+ * satoshis and token; the bytes of a data output where the chain gave them.
+ */
 interface Out {
     readonly pkh: string | null;
     readonly spent: boolean;
     readonly sats?: bigint;
     readonly token?: boolean;
+    readonly data?: Uint8Array;
 }
+
+/** The bytes of a data output, when they are that: anything else is left out, and the output is read as before. */
+const dataOf = (x: TxOutput): { data?: Uint8Array } => {
+    try {
+        const d = x.data;
+        return d instanceof Uint8Array && d.length > 0 && d[0] === 0x6a ? { data: d } : {};
+    } catch {
+        return {};
+    }
+};
 
 /** A transaction's outputs as the guard uses them; or null. */
 function outputs(o: readonly TxOutput[] | 'unknown'): Out[] | null {
@@ -1234,7 +1257,7 @@ function outputs(o: readonly TxOutput[] | 'unknown'): Out[] | null {
             if (x.pkh !== null && !(x.pkh instanceof Uint8Array && x.pkh.length === PKH_BYTES)) return null;
             if (x.sats !== undefined && (typeof x.sats !== 'bigint' || x.sats < 0n)) return null;
             if (x.token !== undefined && typeof x.token !== 'boolean') return null;
-            out.push({ pkh: x.pkh === null ? null : b64(x.pkh), spent: x.spent, ...(x.sats !== undefined ? { sats: x.sats } : {}), ...(x.token !== undefined ? { token: x.token } : {}) });
+            out.push({ pkh: x.pkh === null ? null : b64(x.pkh), spent: x.spent, ...(x.sats !== undefined ? { sats: x.sats } : {}), ...(x.token !== undefined ? { token: x.token } : {}), ...dataOf(x) });
         }
         return out;
     } catch {
@@ -1895,6 +1918,9 @@ export function makeGuard(deps: GuardDeps): Guard {
 
         // The record is born paid: what the transactions say is in it, and what was read place by place.
         const c: Ctx = { rec: { ...fresh, tx: kept, f: now }, now, dirty: false, kill: false };
+        // The wrapper the payment was stamped for, when every gift is: shown while the link's receivers wait.
+        const w = paidWrapper({ txs: keptTxs.map(r => r.outs), gifts: pkh, fee: quote.fee, project });
+        if (w !== null) c.rec.w = w;
         applyReading(c, kept, keptTxs.map(r => r.outs));
         absorb(c, new Map(rest.map((p, at) => [pkh.indexOf(p), seen[at]!] as const)));
         // Every link hands its gifts out in an order of its own (`orderOf`), made here once. A big link keeps the order itself.
@@ -1985,6 +2011,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 ...(rec.rule.each !== undefined ? { each: rec.rule.each } : {}),
                 ...(rec.rule.after !== undefined ? { after: rec.rule.after } : {}),
                 ...(rec.rule.seat !== undefined ? { seat: rec.rule.seat } : {}),
+                ...(typeof rec.w === 'string' ? { wrapper: rec.w } : {}),
             },
         };
     }
