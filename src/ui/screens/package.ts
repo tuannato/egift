@@ -10,7 +10,7 @@ import { clear, h, svg } from '../dom';
 import type { Dispose } from '../dom';
 import type { Ctx } from '../ctx';
 import { getLang, localeOf, t } from '../../i18n';
-import { setUserText } from '../text';
+import { cleanUserText, setUserText } from '../text';
 import { ribbon } from '../ribbon';
 import type { RibbonShape } from '../ribbon';
 import { qrPanel } from './qr';
@@ -2808,8 +2808,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         if (!link.wish) return null;
         const text = h('blockquote', { class: 'wish-text' });
         setUserText(text, link.wish);
-        // Words that name money, an address or a site get the scam line right under them.
-        const asks = /ecash:|etoken:|https?:|www\.|\bxec\b|usdt|usdc|\bbtc\b|[qp][a-z0-9]{41}|\.(com|net|org|io|cash|xyz|app|vn)\b|chuyển\s*khoản|số\s*tài\s*khoản|\bstk\b|bank|@\w{3,}|\d{9,}/i.test(link.wish);
+        // Words that name money, an address or a site get the scam line right under them. The words are judged as
+        // they are shown (`cleanUserText`), so what draws nothing on the screen changes nothing here either.
+        const asks = /ecash:|etoken:|https?:|www\.|\bxec\b|usdt|usdc|\bbtc\b|[qp][a-z0-9]{41}|\.(com|net|org|io|cash|xyz|app|vn)\b|chuyển\s*khoản|số\s*tài\s*khoản|\bstk\b|bank|@\w{3,}|\d{9,}/i.test(cleanUserText(link.wish));
         return h('div', { class: 'wish' }, h('h2', { class: 'label wish-title' }, t('pkg.note.title')), text, asks ? h('p', { class: 'warning danger scam' }, t('pkg.empty.scam')) : null);
     }
     /** What stays readable once the gift is gone: the words, and the package's reference. */

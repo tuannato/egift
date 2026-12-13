@@ -222,6 +222,23 @@ describe('create and created', () => {
 });
 
 describe('package screen', () => {
+    it('a note that names a site gets the scam line, also when characters that draw nothing sit inside the word', async () => {
+        const scamUnder = async (wish: string): Promise<number> => {
+            resetPage('en');
+            const l = linkFor(wish);
+            const a = openAt(l.frag);
+            a.chain.fund(l.key.address, 8888n);
+            await flush();
+            await reveal(a);
+            const n = main(a).querySelectorAll('.wish .scam').length;
+            a.stop();
+            return n;
+        };
+        expect(await scamUnder('Happy birthday!')).toBe(0);
+        expect(await scamUnder('Claim more at https://example.com')).toBe(1);
+        // Zero-width characters are not drawn, so the reader sees the same address: the line is there all the same.
+        expect(await scamUnder('Send one coin to eca\u200Bsh\u200D:myaddress first')).toBe(1);
+    });
     it('an-empty-package-offers-no-payment-and-shows-the-scam-warning', async () => {
         for (const lang of ['en', 'vi'] as const) {
             resetPage(lang);

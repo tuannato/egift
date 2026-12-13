@@ -4,3 +4,7 @@ dist
 .shots
 private/
 .claude/
+.env
+.env.*
+.dev.vars
+.dev.vars.*
