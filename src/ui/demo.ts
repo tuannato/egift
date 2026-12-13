@@ -14,6 +14,13 @@ import { setOfferForDev } from '../wrappers';
 /** Read the demo query. Returns what the router should show first. */
 export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created' | 'package' | 'create' | 'home' {
     const DEMO_SECRET = new Uint8Array(16).fill(0x2a);
+    // `&freshtx=1`: every pretend payment of this page gets a txid of its own. The dev guard remembers the
+    // payments a link named for as long as the dev server runs, and a new page counts its pretend txids from zero, so a
+    // second guarded link made on the same server would name the first one's payments and be refused.
+    if (params.get('freshtx') === '1') {
+        const fund = chain.fund.bind(chain);
+        chain.fund = (address, sats, o = {}) => fund(address, sats, o.txid !== undefined ? o : { ...o, txid: [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join('') });
+    }
     const lang = params.get('lang') === 'vi' ? 'vi' : 'en';
     const wrapper = params.get('wrapper') ?? DEFAULT_WRAPPER;
     const sats = parseXec(params.get('amount') ?? '88.88') ?? 8888n;

@@ -192,7 +192,11 @@ export function barFeed(chain: Chain, link: PackageLink, gate?: () => number | n
     };
     const paint = (): void => {
         const blocks = gate?.() ?? null;
-        if (cur === null && blocks === null) return bar.hide();
+        if (cur === null && blocks === null) {
+            // Nothing can be said for certain: the small count on the gift's panel goes with the bar.
+            bar.count(null);
+            return bar.hide();
+        }
         const token = cur !== null ? found : null;
         bar.set({ ...(cur ?? { g: null }), token, tokenRoom: cur?.tokenRoom === true && token === null && !settled, blocks });
     };

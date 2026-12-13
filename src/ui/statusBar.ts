@@ -23,6 +23,8 @@ import { tokenIcon } from './tokens';
 import { LIST_ROOM, LIST_SIDE_ROOM, type ListSide, barList, listFloor, listIcon, listRooms, listViewBottom, pickSide } from './barList';
 import type { BarList, BarRow, CardTab } from './barList';
 import { setUserText } from './text';
+import { nxBadge } from './nxBadge';
+import type { NxFigure } from './nxBadge';
 import '../styles/bar.css';
 
 /**
@@ -84,7 +86,25 @@ export interface StatusBar {
     readonly open: boolean;
     /** A second tab for the list's card (the receivers' board of a link of several gifts); null: none. */
     setTab(tab: CardTab | null): void;
+    /**
+     * The bar's count in small, for the gift's panel (`nxBadge.ts`): shown while the bar itself is not on the page, or
+     * is hidden there, to say how many are left.
+     */
+    readonly badge: HTMLElement;
+    /**
+     * What the badge says while the bar is not drawn (`set` tells it too); a state still "checking" leaves it as it was.
+     * Called with nothing: the figure stays, and only whether it shows is decided again (after the page moved the bar
+     * on or off the panel).
+     */
+    count(s?: BarState | null): void;
     destroy(): void;
+}
+
+/** The count a state says for the badge: one it is sure of (a guarded link's "about" too), or none. */
+export function nxFigure(s: BarState | null): NxFigure | null {
+    if (s?.n === undefined) return null;
+    if (s.g === 'none') return { k: 0, n: s.n };
+    return s.g === 'left' && s.least !== true && s.k !== undefined ? { k: s.k, n: s.n, ...(s.about === true ? { about: true } : {}) } : null;
 }
 
 const FITS = ['a', 'a-short', 'a-small', 'b'] as const;
@@ -256,6 +276,14 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
     let tab: CardTab | null = null;
     /** What the bar shows now (null: hidden). */
     let shown: BarState | null = null;
+    const badge = nxBadge();
+    /** What the badge says. */
+    let figure: NxFigure | null = null;
+    /** The badge shows only while the bar is not on the page, or is hidden there: never the same count twice. */
+    const count = (s?: BarState | null): void => {
+        if (s !== undefined && s?.g !== 'reading' && s?.g !== 'readingMany') figure = nxFigure(s);
+        badge.say(figure, !el.isConnected || el.hidden);
+    };
 
     let said = '';
     const hideTray = (): void => (own ? tray.removeAttribute('aria-hidden') : tray.setAttribute('aria-hidden', 'true'));
@@ -360,6 +388,7 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
         el.hidden = zone.hidden && !g && (rowsOf(s)?.length ?? 0) === 0;
         shown = s;
         setRows(rowsOf(s));
+        count(s);
     };
     /**
      * The rows the button opens, or null (no button). While some gift is still there; and, with every gift gone, where
@@ -670,6 +699,8 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
             el.hidden = true;
             shown = null;
             setRows(null);
+            // Stepping aside says nothing of how many are left: the badge keeps its count, and may show it now.
+            count();
         },
         get open() {
             return isOpen;
@@ -680,6 +711,8 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
             // Whether a bar with no gift left has its button depends on the tab.
             if (shown !== null) setRows(rowsOf(shown));
         },
+        badge: badge.el,
+        count,
         destroy() {
             gone = true;
             close(false);

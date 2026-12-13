@@ -1132,9 +1132,10 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 .capsule.is-low .cap-peek { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 100%; padding: 0 14px 0 22px; box-sizing: border-box; }
 .cap-peek-text { min-width: 0; font: 700 22px / 1 var(--display); letter-spacing: -0.02em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cap-peek .cap-peek-go { flex: none; width: auto; min-height: 48px; padding: 0 20px; }
-/* The button that does it: a small dark glass disc on the wrapper, just above the card's corner. */
+/* The button that does it: a small dark glass disc on the wrapper, just above the card's corner. It stands on the card as
+   the card stands on the screen's bottom edge (a phone's safe area too), so it never covers the card's rim or its count. */
 .look-btn {
-    position: fixed; z-index: 5; right: calc(var(--edge) + 8px); bottom: calc(var(--cap-h) + var(--kb, 0px) + var(--edge) + 14px);
+    position: fixed; z-index: 5; right: calc(var(--edge) + 8px); bottom: calc(var(--cap-h) + var(--kb, 0px) + max(var(--edge), env(safe-area-inset-bottom)) + 14px);
     width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; cursor: pointer; display: grid; place-items: center;
     color: #f4f1ea; background: rgba(8, 9, 12, 0.58); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 8px 20px -8px rgba(0, 0, 0, 0.8);
     transition: bottom 640ms var(--bounce), background-color 160ms linear, transform 180ms var(--spring);

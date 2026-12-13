@@ -449,6 +449,9 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             bar.setTab(entry?.tab ?? null);
             bar.fit();
         }
+        // The bar is not drawn while the gift is on screen: its small count on the gift's panel still says how many are
+        // left, as the guard counts them (the gift handed here among them).
+        else if (l !== undefined && scene === null) bar.count(barState(l));
         for (const paint of counted) paint();
     }
     /**
@@ -1487,6 +1490,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         group.view = { moveTo() {}, ended: () => showGift(), none() {} };
         grp = group;
         giftOff = kit.gift(root, ctx, link, g.key, part, { grp: group, gi: 0, all: g.places }, m.look?.look.wrapper === link.wrapper);
+        if (m.look !== undefined) bar.count(barState(m.look.look));
     }
 
     /**

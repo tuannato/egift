@@ -1691,6 +1691,8 @@ export interface SharedPart {
     check(): void;
     /** The person began to open the gift on screen (its slide moved, or it opened): it is theirs to keep on screen. */
     hold(): void;
+    /** The gift on screen was taken home from here: its own place is read again, and the count with it. */
+    took?(): void;
     /** A guarded link: its own receivers' board (what its server shows), in place of one made from the gifts of this page. */
     board?(): HTMLButtonElement | null;
     /**
@@ -2303,6 +2305,11 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             held = true;
             settle();
         },
+        took() {
+            // The gift's own place alone, as the board's "Read again" reads it: one or two asks, never every gift. Not
+            // held back by a switch under way (an automatic take after a lost race ends here before the switch does).
+            if (!gone && flight === null) void look(false, undefined, new Set([mem.slot]), true).catch(() => void (flight = null));
+        },
     };
     /**
      * The way on from a gift that is gone: the slide that opens a gift, for the next one. Slid (or its knob
@@ -2720,6 +2727,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                     // Only this gift's own link, and only while this screen is the one on the page.
                     if (left === 0 && !tokenLeft && !disposed && part?.keeps?.() !== true && location.hash === mountedHash) history.replaceState(null, '', location.pathname + location.search);
                     renderBelow();
+                    // One of several gifts: the count on the panel's edge says one fewer (`took`). A guarded link's has
+                    // no such read: its count is the guard's, which may still count this gift (see `renderBelow`).
+                    part?.took?.();
                 },
             });
         } else {
@@ -2887,8 +2897,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             // One of several gifts behind the link: said, with how many are left, between the invitation and the slide.
             if (!opened) {
                 below.append(h('div', { class: 'invite' }, guide('bow', t('pkg.invite')), part ? h('div', { class: 'many-head' }, part.lead, (part.bar.live(false), part.bar.el)) : null, openBtn()));
-                // Moved into a new box: fitted again to the width it has there.
+                // Moved into a new box: fitted again to the width it has there. It says the count: the badge steps aside.
                 part?.bar.fit();
+                part?.bar.count();
                 const under = part?.note?.(false);
                 if (under) below.append(under);
             } else if (card.handle) below.append(h('div', { class: 'invite' }, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => {
@@ -3067,6 +3078,10 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         // A slide torn down mid-drag never hears the thumb leave: stop its note here.
         cue.scrubEnd();
         clear(below);
+        // The status bar is off the panel now: its small count on the panel's edge may show (put back below, it goes).
+        part?.bar.count();
+        // A guarded link's gift taken home: the guard may still count it as left, so its count is not shown here.
+        if (finished && link.guarded !== undefined) part?.bar.badge.remove();
         syncLook();
         // An empty or taken package: the wrapper steps back, dimmed by the frame around the stage.
         plateEl.classList.toggle('plate--dim', !loading && !!state && state.kind !== 'funded' && !locked && !finished);
@@ -3114,6 +3129,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             if (part) {
                 below.append((part.bar.live(false), part.bar.el), part.more);
                 part.bar.fit();
+                part.bar.count();
             }
             // One link with several gifts: this one went to someone quicker, another may be left for the same answer.
             else if (link.many === true)
@@ -3288,6 +3304,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     lookHost = section;
     syncLook();
     const capEl = section.querySelector('.capsule');
+    // A gift of a shared link: how many are left, small on the panel's top edge, where the bar is not there to say it.
+    // First in the capsule, so a screen reader reaches it before the card (it stands over the panel, absolute).
+    if (part) capEl?.prepend(part.bar.badge);
     lookBtn.addEventListener('click', () => {
         part?.hold();
         if (turn) turn.began = true;
