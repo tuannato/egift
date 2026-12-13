@@ -38,7 +38,7 @@ import { qrPanel } from './screens/qr';
 import type { GuardedBatch, MadeBatch } from './session';
 
 export { bigBox, bigCount, bigFileLines, bigLow, bigPace, bigSummary, bigToken } from './bigGiver';
-export { guardPanel, ruleOf, ruleWords, honestWords, fmtDay, forgetAtOf, cannotWhy, GUARD_KEEP_DAYS, WINDOW_STEPS, EVERY_STEPS } from './guardPanel';
+export { guardPanel, guardTruths, ruleOf, ruleWords, honestWords, fmtDay, forgetAtOf, cannotWhy, GUARD_KEEP_DAYS, WINDOW_STEPS, EVERY_STEPS } from './guardPanel';
 export type { GuardPanel, GuardPick, GuardState } from './guardPanel';
 
 /** A proof's hash is a SHA-256: this many bytes. */

@@ -206,7 +206,7 @@ describe('the two choices about rounds, in the panel', () => {
         a.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
         expect(chosen('f-guard-each')).toEqual(['round']);
         expect([a.tabIndex, b.tabIndex]).toEqual([-1, 0]);
-        expect($('#f-guard-each').getAttribute('aria-labelledby')).toBe('f-guard-pernet-name');
+        expect($('#f-guard-each').getAttribute('aria-labelledby')).toBe('f-guard-pernet-name f-guard-each-name');
     }, 60_000);
 
     it('the fold that explains a guarded link says another thing on those points', async () => {

@@ -24,6 +24,7 @@ import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX as GUARD_K_MAX, END_AHEAD_DAYS, END_AHEA
 import { PASSWORD_MIN, canSeal } from '../core/guard/seal';
 import { GIFTS_MAX, isLockTime } from '../core/limits';
 import { t } from '../i18n';
+import { guardFooter } from './guardFooter';
 import { h } from './dom';
 import { draft, freshGuard, type EndChoice } from './draft';
 import { fmtDraw, fmtSpan, withStrong } from './guardWords';
@@ -478,7 +479,10 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             changed();
         },
     );
-    const perNetMore = h('div', { class: 'guard-row-more', hidden: true }, each.box, each.says, perNetWarn);
+    // The choice is named, as every row is: under the stepper it would otherwise read as a row of its own without a name.
+    const eachName = h('span', { id: 'f-guard-each-name', class: 'guard-sub-name' }, t('guard.each.label'));
+    each.box.setAttribute('aria-labelledby', 'f-guard-pernet-name f-guard-each-name');
+    const perNetMore = h('div', { class: 'guard-row-more', hidden: true }, eachName, each.box, each.says, perNetWarn);
     const perNetRow = h(
         'div',
         { class: 'guard-row' },
@@ -814,7 +818,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         perNetWarn.hidden = !loud;
         // Empty when not said: a field that names it as its description would read it out though it is hidden.
         perNetWarn.textContent = loud ? t('guard.pernet.warn', { n: gifts }) : '';
-        each.box.hidden = !two;
+        each.box.hidden = eachName.hidden = !two;
         const any = seatNow(net);
         each.paint(g.each, perRound && most !== null ? t(any ? 'guard.each.hint.any' : 'guard.each.hint', { rounds: turns!, most, n: gifts }) : '', working);
         // With one per network, "no limit" is greyed out: it would be the same as one gift.
@@ -869,6 +873,23 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             paint();
         },
     };
+}
+
+/**
+ * The first two lines of "before you create" on the create step: what a link is, or for a guarded link its rule and
+ * its rescue line. Each set only when it changes, as the rest of the form's words are. The footer's first line
+ * follows the same choice (`guardFooter`).
+ */
+export function guardTruths(first: HTMLElement, second: HTMLElement, guarded: boolean): void {
+    for (const [el, key] of [
+        [first, guarded ? 'create.truth.1.guard' : 'create.truth.1'],
+        [second, guarded ? 'create.truth.2.guard' : 'create.truth.2'],
+    ] as const) {
+        const text = t(key);
+        if (el.textContent !== text) el.textContent = text;
+    }
+    // The footer's first line follows the same choice.
+    guardFooter(guarded);
 }
 
 /**

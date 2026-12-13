@@ -728,8 +728,6 @@ html { touch-action: pan-x pan-y; }
 .people-ask-btns .btn { flex: 1 1 auto; width: auto; min-height: 46px; padding: 6px 14px; font-size: 14px; }
 .people-ask .people-drop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
 .people .input--bad { box-shadow: inset 0 0 0 2px var(--danger); }
-/* Plain help under the switch, not a warning: the warning has its own box. */
-.people-one .check-why { display: block; color: var(--dim); font-size: 13px; }
 /* The rows read back before several gifts are made. */
 .confirm-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; }
 .confirm-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 9px 0; border-top: 1px solid var(--line); }

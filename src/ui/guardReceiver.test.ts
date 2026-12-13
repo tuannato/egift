@@ -305,6 +305,17 @@ describe('a guarded link that hands out at once', () => {
         expect($('.state-title')).toBeNull();
     }, 60_000);
 
+    it('a guarded link\'s screen carries no footer that says no server keeps data; once it is left, the page\'s usual footer is back', async () => {
+        const w = await world();
+        open(w);
+        await until(invited);
+        expect(app!.root.textContent).not.toContain(t('app.footer.1'));
+        history.replaceState(null, '', '/');
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        await until(() => app!.root.querySelector('.screen-home') !== null);
+        expect(app!.root.querySelector('.footer p')!.textContent).toBe(t('app.footer.1'));
+    });
+
     it('keeps nothing but the seat: sixteen random bytes, and no part of the link, the key or the address', async () => {
         const w = await world();
         open(w);

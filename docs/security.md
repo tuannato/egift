@@ -421,8 +421,8 @@ What the browser keeps:
   guard.
 - A giver's browser: `gift.guard`, the choices last made, so that the next
   link starts the same way: the kind of "when", the draw's length, the number
-  for one network, a round's size and gap, whether a password is wanted, and
-  what receivers may see. Never the two choices about rounds, the end, the
+  for one network, a round's size and gap, whether a password is wanted, how
+  long a handed gift is kept for its receiver, and what receivers may see. Never the two choices about rounds, the end, the
   password or a time. The record of a
   gift made (see "What others can see") also holds the rule, with its set
   time and whether a password is asked, and the day the guard forgets the

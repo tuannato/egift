@@ -554,6 +554,11 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             normaliseAnswer(answer.value),
             people.rows().map(r => [r.name.trim(), r.amount.trim(), normaliseAnswer(r.answer)]),
         ]);
+    // The first two say what a link is. A guarded link is no key in itself: while it is chosen, the giver's piece says
+    // the rule and the rescue line in their place (`guardTruths`), and the plain lines again when another answer is.
+    const truth1 = h('li', null, t('create.truth.1'));
+    const truth2 = h('li', null, t('create.truth.2'));
+    const truths = h('div', { class: 'truths-wrap' }, h('p', { class: 'label' }, t('create.truth.label')), h('ul', { class: 'truths' }, truth1, truth2, h('li', null, t('create.truth.3'))));
     function validate(): { sats: bigint | null; wishOk: boolean; riddleOk: boolean; rowSats: bigint[] | null; multi: boolean; opensAt: number | undefined | null; guardOk: boolean } {
         const raw = amount.value.trim();
         let sats: bigint | null = null;
@@ -669,6 +674,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         // A guarded link needs its choices whole (a time, a number, a password typed the same twice).
         const guard = people.guardState();
         const guardOk = guard === null || 'choice' in guard;
+        people.guardKit()?.guardTruths(truth1, truth2, people.guarded());
         paintOptions(working);
         // The choice is the giver's remembered one: it shows wherever something offers it, and is sent only there
         // and only when not blocked by a hidden status (then it shows greyed). The read-back always says it.
@@ -1161,13 +1167,6 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     );
     // The chosen case is brought into view once the strip is on the page (it was chosen before the strip existed).
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(centreChosen);
-
-    const truths = h(
-        'div',
-        { class: 'truths-wrap' },
-        h('p', { class: 'label' }, t('create.truth.label')),
-        h('ul', { class: 'truths' }, h('li', null, t('create.truth.1')), h('li', null, t('create.truth.2')), h('li', null, t('create.truth.3'))),
-    );
 
     /** What a timed gift's link says beside its time: that its riddle waits for the time, when the giver chose so. */
     const timedBody = (opensAt: number | undefined, riddle: string | undefined): { opensAt: number | undefined; riddleWaits?: true } => ({ opensAt, ...(opensAt !== undefined && riddle !== undefined && draft.riddleWaits ? { riddleWaits: true as const } : {}) });

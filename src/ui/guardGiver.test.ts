@@ -2660,3 +2660,67 @@ describe('one source for the rule, and the way to a missing field', () => {
         expect(() => pick('f-guard-after', 'none')).toThrow();
     });
 });
+
+describe('the fixed words of the create step, by kind of link', () => {
+    it('the footer keeps the page\'s usual first line, and says a small server hands the gifts out only while the guarded link is chosen', async () => {
+        const first = (): string => $('.footer p')!.textContent!;
+        app = boot();
+        await flush();
+        expect(first()).toBe(t('app.footer.1'));
+        const all = tables_forTest();
+        expect(all.en['app.footer.1']).toBe('No account, and no server keeps your data.');
+        expect(all.en['app.footer.1.guard']).toBe("No account needed. A small server on this site hands out this link's gifts.");
+        app.stop();
+        document.body.replaceChildren();
+        await guarded(3);
+        expect(first()).toBe(t('app.footer.1.guard'));
+        mode('one').click();
+        expect(first()).toBe(t('app.footer.1'));
+        mode('guard').click();
+        expect(first()).toBe(t('app.footer.1.guard'));
+        // The page drawn again in another language keeps the guarded line, in that language.
+        setLang('vi');
+        await until(() => first() === all.vi['app.footer.1.guard']);
+        setLang('en');
+        await until(() => first() === t('app.footer.1.guard'));
+        // Back to the shop: the usual line.
+        history.replaceState(null, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await until(() => app!.root.querySelector('.screen-home') !== null);
+        expect(first()).toBe(t('app.footer.1'));
+    });
+
+    it('"before you create" speaks of the rule and the rescue line while the guarded link is chosen, and of the link otherwise', async () => {
+        await guarded(3);
+        const items = (): string[] => all('.truths li').map(x => x.textContent!);
+        expect(items()).toEqual([t('create.truth.1.guard'), t('create.truth.2.guard'), t('create.truth.3')]);
+        mode('one').click();
+        expect(items()).toEqual([t('create.truth.1'), t('create.truth.2'), t('create.truth.3')]);
+        mode('guard').click();
+        expect(items()[1]).toBe(t('create.truth.2.guard'));
+        for (const [lang, table] of Object.entries(tables_forTest())) for (const k of ['create.truth.1.guard', 'create.truth.2.guard'] as const) expect(table[k].trim() !== '' && table[k] !== table['create.truth.2'], `${lang} ${k}`).toBe(true);
+    });
+
+    it('with rounds, the network\'s choice of "whole link | each round" has a name of its own; without, neither shows', async () => {
+        await guarded(6);
+        expect($('#f-guard-each-name').hidden).toBe(true);
+        pick('f-guard-when', 'drip');
+        type(box('f-guard-k'), '2');
+        expect($('#f-guard-each-name').hidden).toBe(false);
+        expect($('#f-guard-each-name').textContent).toBe(t('guard.each.label'));
+        expect($('#f-guard-each').getAttribute('aria-labelledby')).toBe('f-guard-pernet-name f-guard-each-name');
+        // Right above the two answers, inside the network's row.
+        expect($('#f-guard-each-name').nextElementSibling).toBe($('#f-guard-each'));
+        pick('f-guard-when', 'now');
+        expect($('#f-guard-each-name').hidden).toBe(true);
+    });
+
+    it('"stop" after the rounds is said with the end\'s own name, in every language', () => {
+        for (const [lang, table] of Object.entries(tables_forTest())) expect(table['guard.after.stop.hint'], lang).toContain(table['guard.end.label']);
+    });
+
+    it('a switch\'s reason stands on a line of its own under its name', () => {
+        const css = readFileSync(resolve(dirname(new URL(import.meta.url).pathname), '../styles/theatre.css'), 'utf8');
+        expect(css).toMatch(/^\.check-why \{[^}]*display: block;/m);
+    });
+});
