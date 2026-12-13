@@ -7,10 +7,11 @@
  * lengths and "a date and time", only without rounds; a line under it says the moment and what happens then), the draw at the start
  * (a menu of fixed lengths, only where there is a moment everybody knows beforehand), how long a handed gift is kept
  * for the one it went to (four lengths side by side, the full width), how many gifts one network may have (the app's
- * own stepper), a password (a menu of two; the two boxes unfold under it), and what receivers may see
+ * own stepper), a password (two answers side by side; the two boxes unfold under it), and what receivers may see
  * of the gifts (a menu of three; a line under it says who sees the amounts). With more than one round there are two
- * choices more, answers side by side: whether a network's number is for the whole link or for each round, and whether
- * what is left after the rounds keeps its limits, is free for all, or is handed to nobody new. Where the page offers it
+ * choices more: whether a network's number is for the whole link or for each round (answers side by side, under a name
+ * of their own), and whether what is left after the rounds keeps its limits, is free for all, or is handed to nobody
+ * new (three answers, one above another). Where the page offers it
  * (`core/gate.ts`), one more row: one gift for a browser, or no limit beside the network's number. Under the card, one
  * note on what the link needs, and a fold that says what a row cannot.
  *
@@ -33,6 +34,7 @@ import { fold } from './layout';
 import { guardedLinks, seatStopChoices } from '../core/gate';
 import { fmtEnd, fmtWhen } from './timed';
 import { parseWhen, whenValue } from './timedPanel';
+import '../styles/guardpanel.css';
 
 /** What the panel offers for a link of up to `GIFTS_MAX` gifts. A big link's own count is its most (`capOf`). */
 const DRIP_K_MAX = Math.min(GUARD_K_MAX, GIFTS_MAX);
@@ -227,7 +229,7 @@ function stepper(id: string, value: () => string, set: (v: string) => void, most
 }
 
 /** Answers side by side, one of them chosen: one stop of the Tab key, and the arrow keys go round. */
-function radios(values: readonly (string | number)[], say: (v: string | number) => string, data: string, onPick: (v: string | number) => void): { parts: HTMLButtonElement[]; paint(value: string | number, working: boolean, off?: string | number): void } {
+function radios(values: readonly (string | number)[], say: (v: string | number) => string, data: string, onPick: (v: string | number, e?: MouseEvent) => void): { parts: HTMLButtonElement[]; paint(value: string | number, working: boolean, off?: string | number): void } {
     const parts: HTMLButtonElement[] = values.map((v, at) =>
         h(
             'button',
@@ -237,7 +239,8 @@ function radios(values: readonly (string | number)[], say: (v: string | number) 
                 role: 'radio',
                 [data]: String(v),
                 'aria-checked': 'false',
-                onclick: () => onPick(v),
+                // The press is passed on: a click with no count of presses (`detail` 0) came from a key, not a tap.
+                onclick: (e: MouseEvent) => onPick(v, e),
                 onkeydown: (e: KeyboardEvent) => {
                     const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
                     if (!d) return;
@@ -485,10 +488,11 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const perNetMore = h('div', { class: 'guard-row-more', hidden: true }, eachName, each.box, each.says, perNetWarn);
     const perNetRow = h(
         'div',
-        { class: 'guard-row' },
+        { class: 'guard-row guard-row--hint-wide' },
         h('label', { id: 'f-guard-pernet-name', class: 'guard-row-name', for: 'f-guard-pernet' }, t('guard.pernet.label')),
         perNet.box,
-        h('p', { id: 'f-guard-pernet-hint', class: 'guard-row-hint' }, t('guard.pernet.hint')),
+        // What a network is, then what to do about it: a group on one wifi counts as one network.
+        h('p', { id: 'f-guard-pernet-hint', class: 'guard-row-hint' }, h('span', null, t('guard.pernet.hint')), ' ', h('span', { class: 'guard-row-hint-more' }, t('guard.pernet.group'))),
         perNetMore,
     );
 
@@ -522,6 +526,8 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             changed();
         },
     );
+    // Three answers, each a few words long: side by side they break inside their words, so they stand one above another.
+    after.box.classList.add('seg--stack');
     const afterRow = h('div', { class: 'guard-row guard-row--bare' }, h('span', { id: 'f-guard-after-name', class: 'guard-row-name' }, t('guard.after.label')), h('div', { class: 'guard-row-more' }, after.box, after.says));
 
     // ---- A password: two boxes under the menu when it is on ----
@@ -536,13 +542,12 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const pw2 = h('input', { id: 'f-guard-pw2', ...pwProps, placeholder: t('guard.pw2.label'), 'aria-label': t('guard.pw2.label'), 'aria-describedby': 'f-guard-pw-hint' });
     pw2.addEventListener('input', typed);
     const pwHint = h('p', { id: 'f-guard-pw-hint', class: 'field-msg', role: 'status', 'aria-live': 'polite' });
-    const pwOn = pick(
-        'f-guard-pw-on',
-        [
-            ['no', t('guard.pw.no')],
-            ['yes', t('guard.pw.yes')],
-        ],
-        v => {
+    // Two answers side by side, "no" and "yes": each one press, and both in view.
+    const pwOn = radios(
+        ['no', 'yes'],
+        v => t(v === 'yes' ? 'guard.pw.yes' : 'guard.pw.no'),
+        'data-v',
+        (v, e) => {
             g.pwOn = v === 'yes';
             // Back to "no": both boxes are emptied, or the old text would silently make a password later.
             if (!g.pwOn) {
@@ -550,21 +555,34 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
                 pw2.value = '';
             }
             changed();
-            // The two boxes appear under the choice: the capsule brings them into view (`cap:show`), and the focus
-            // moves to the first without a scroll of its own.
+            // Said to a screen reader, since the focus stays where it is: the two boxes are open under the answers.
+            const says = g.pwOn ? t('guard.pw.open') : '';
+            if (pwSays.textContent !== says) pwSays.textContent = says;
             if (g.pwOn) {
-                pwMore.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
-                pw.focus({ preventScroll: true });
+                // The answer just pressed stays where it is. Only where the boxes end below what the capsule shows does
+                // the capsule bring the whole row into view (`cap:show`): its name and answers at the top, the boxes
+                // under them.
+                const scroller = pwRow.closest<HTMLElement>('.cap-scroll');
+                if (scroller !== null && pwMore.getBoundingClientRect().bottom > scroller.getBoundingClientRect().bottom) pwRow.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+                // A click that counts no press (`detail` 0) came from Enter or Space on "yes" already chosen, or from an
+                // assistive tool: it carries the focus on to the first box, without a scroll of its own. A tap leaves the
+                // focus on the answer, so that no keyboard opens unasked; an arrow key leaves it there too (it calls this
+                // with no click at all), to go round the answers.
+                if (e?.detail === 0) pw.focus({ preventScroll: true });
             }
         },
-        { describedBy: 'f-guard-pw-on-hint', row: true },
     );
-    const pwMore = h('div', { class: 'guard-row-more' }, pw, pw2, pwHint);
+    const pwOnBox = h('div', { id: 'f-guard-pw-on', class: 'seg guard-pw-on', role: 'radiogroup', 'aria-labelledby': 'f-guard-pw-name', 'aria-describedby': 'f-guard-pw-on-hint' }, ...pwOn.parts);
+    // "Yes" names the two boxes it opens.
+    pwOn.parts[1]!.setAttribute('aria-controls', 'f-guard-pw-more');
+    // A polite line, for a screen reader only, as the other rows' lines under their answers are polite.
+    const pwSays = h('p', { id: 'f-guard-pw-on-says', class: 'sr-only', role: 'status', 'aria-live': 'polite' });
+    const pwMore = h('div', { id: 'f-guard-pw-more', class: 'guard-row-more' }, pw, pw2, pwHint);
     const pwRow = h(
         'div',
         { class: 'guard-row' },
-        h('label', { class: 'guard-row-name', for: 'f-guard-pw-on' }, t('guard.pw.label')),
-        pwOn.box,
+        h('span', { id: 'f-guard-pw-name', class: 'guard-row-name' }, t('guard.pw.label')),
+        h('div', { class: 'guard-row-ctl' }, pwOnBox, pwSays),
         h('p', { id: 'f-guard-pw-on-hint', class: 'guard-row-hint' }, t('guard.pw.why')),
         pwMore,
     );
@@ -836,7 +854,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         const roundsChosen = two && (g.each === 'round' || afterIs !== 'stay');
         points.paint(any || roundsChosen, roundsChosen, two, g.when !== 'drip', g.when !== 'drip' && g.end !== 'none');
         hold.paint({ hold: g.hold, draw: windowNow() > 0, working });
-        pwOn.select.value = g.pwOn ? 'yes' : 'no';
+        pwOn.paint(g.pwOn ? 'yes' : 'no', working);
         pwMore.hidden = !g.pwOn;
         // The rule's own hint, until the two boxes differ: then that is what is said, in its place.
         const differ = pw2.value.trim() !== '' && normaliseAnswer(pw2.value) !== normaliseAnswer(g.password);
@@ -848,7 +866,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         const says = big() ? t('guard.big.board', { max: GIFTS_MAX }) : boardHint(g.board, g.pwOn);
         boardMore.hidden = says === '';
         if (boardSays.textContent !== says) boardSays.textContent = says;
-        for (const f of [when.select, at, endPick.select, endAt, every.select, pwOn.select, pw, pw2, boardPick.select]) f.disabled = working;
+        for (const f of [when.select, at, endPick.select, endAt, every.select, pw, pw2, boardPick.select]) f.disabled = working;
         if (big()) boardPick.select.disabled = true;
         k.paint(working);
         perNet.paint(working);

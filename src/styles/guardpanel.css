@@ -1,0 +1,22 @@
+/* What only the giver's panel for a guarded link draws (`ui/guardPanel.ts`): fetched with that piece, never by a receiver. */
+
+/* Three answers one above another, each the whole width; the words start at the left, as in a list. */
+.seg--stack { flex-direction: column; }
+.seg--stack .seg-part { flex: none; min-height: 44px; padding: 8px 14px; text-align: start; font-size: 14px; }
+
+/* "No | Yes" for a password: two short answers, each as wide as its word, with room for a thumb. */
+.guard-pw-on .seg-part { min-width: max-content; min-height: 44px; padding: 0 18px; font-size: 14px; }
+
+/* A second line of a row's hint: what to do, under what it is. */
+.guard-row-hint-more { display: block; }
+
+/* A row whose hint is two sentences: beside the stepper it was squeezed into a narrow column, so the name sits beside
+   the stepper and the hint runs the whole width under both. Under 380 px every row is one column already (frame.css). */
+@media (min-width: 380px) {
+    .guard-row--hint-wide > .guard-row-name { align-self: center; }
+    .guard-row--hint-wide > .guard-row-ctl { grid-row: 1; }
+    .guard-row--hint-wide > .guard-row-hint { grid-column: 1 / -1; padding-top: 6px; }
+}
+
+/* Words for a screen reader only: kept in the page, out of sight. */
+.guard-row .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }

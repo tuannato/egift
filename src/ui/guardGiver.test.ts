@@ -297,7 +297,7 @@ describe('several people: a link each, one link, or one guarded link', () => {
         for (const [lang, table] of Object.entries(tables_forTest())) for (const k of ['people.guard', 'guard.when.at', 'guard.when.label'] as const) expect(table['create.opt.guard'].includes(table[k]), `${lang} ${k}`).toBe(true);
     });
 
-    it('a password wanted: the capsule brings its boxes into view, and the focus goes to the first without a scroll of its own', async () => {
+    it('a password wanted by Enter or Space (a click that counts no press): the boxes open where they are, and the focus goes to the first without a scroll of its own', async () => {
         await guarded(3);
         const shows: EventTarget[] = [];
         const on = (e: Event): number => shows.push(e.target!);
@@ -305,7 +305,8 @@ describe('several people: a link each, one link, or one guarded link', () => {
         const focus = vi.spyOn(HTMLElement.prototype, 'focus');
         pick('f-guard-pw-on', 'yes');
         document.removeEventListener('cap:show', on);
-        expect(shows).toContain($('#f-guard-pw').closest('.guard-row-more'));
+        // Inside what the capsule shows, so nothing is scrolled.
+        expect(shows).toEqual([]);
         expect(document.activeElement).toBe($('#f-guard-pw'));
         expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
         focus.mockRestore();
@@ -378,7 +379,7 @@ describe('the panel of a guarded link', () => {
         row('f-guard-pernet').querySelectorAll<HTMLButtonElement>('.people-step')[0]!.click();
         expect(box('f-guard-pernet').value).toBe('3');
         // No password: the menu says no, and its two boxes are not in view.
-        expect(menu('f-guard-pw-on').value).toBe('no');
+        expect(picked('f-guard-pw-on')).toBe('no');
         expect(box('f-guard-pw').closest('.guard-row-more')!.hasAttribute('hidden')).toBe(true);
         expect(createBtn().disabled).toBe(false);
         // Until when: three days, with the moment and what it does under it; no field for a date and time.
@@ -582,7 +583,7 @@ describe('the panel of a guarded link', () => {
         expect(menu('f-guard-every').value).toBe('30');
         expect(menu('f-guard-window').value).toBe('60');
         expect(box('f-guard-pernet').value).toBe('7');
-        expect(menu('f-guard-pw-on').value).toBe('yes');
+        expect(picked('f-guard-pw-on')).toBe('yes');
         expect(box('f-guard-pw').value).toBe('');
         const at = new Date(box('f-guard-at').value).getTime() / 1000;
         expect(at).toBeGreaterThan(Date.now() / 1000);
@@ -600,7 +601,7 @@ describe('the panel of a guarded link', () => {
             localStorage.setItem('gift.guard', bad);
             await guarded(3);
             expect([menu('f-guard-when').value, menu('f-guard-window').value, box('f-guard-pernet').value, box('f-guard-k').value], bad).toEqual([want.when, want.window, want.perNet, want.k]);
-            expect(menu('f-guard-pw-on').value, bad).toBe('no');
+            expect(picked('f-guard-pw-on'), bad).toBe('no');
         }
     }, 60_000);
 
@@ -1846,7 +1847,8 @@ describe('how long a gift is kept for the one it went to', () => {
         expect(i).toBeGreaterThanOrEqual(0);
         expect(how.querySelectorAll('dd')[i]!.textContent).toBe(t('guard.how.hold'));
         for (const [lang, table] of Object.entries(tables_forTest())) expect(table['guard.how.hold'], lang).not.toMatch(/\d/);
-        expect(tables_forTest().vi!['guard.hold.label']).toBe('Giữ quà cho mỗi người');
+        // Named by what the time is for: taking the gift to a wallet.
+        expect(tables_forTest().vi!['guard.hold.label']).toBe('Thời gian để mang về ví');
     }, 40_000);
 });
 
@@ -2722,5 +2724,121 @@ describe('the fixed words of the create step, by kind of link', () => {
     it('a switch\'s reason stands on a line of its own under its name', () => {
         const css = readFileSync(resolve(dirname(new URL(import.meta.url).pathname), '../styles/theatre.css'), 'utf8');
         expect(css).toMatch(/^\.check-why \{[^}]*display: block;/m);
+    });
+});
+
+describe('the panel\'s rows, easier to read', () => {
+    it('what is left after the rounds: three answers one above another, each a whole line, and the arrow keys go down and up', async () => {
+        await guarded(6);
+        pick('f-guard-when', 'drip');
+        type(box('f-guard-k'), '2');
+        const group = $('#f-guard-after');
+        expect(group.classList.contains('seg--stack')).toBe(true);
+        const parts = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+        expect(parts.map(p => p.dataset.v)).toEqual(['stay', 'free', 'stop']);
+        parts[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        expect(picked('f-guard-after')).toBe('free');
+        parts[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+        expect(picked('f-guard-after')).toBe('stay');
+        // Only this row stands so: the rows of two answers stay side by side.
+        for (const id of ['f-guard-each', 'f-guard-seat']) expect($(`#${id}`).classList.contains('seg--stack'), id).toBe(false);
+        const css = readFileSync(resolve(dirname(new URL(import.meta.url).pathname), '../styles/guardpanel.css'), 'utf8');
+        expect(css).toMatch(/^\.seg--stack \{ flex-direction: column; \}/m);
+        // The panel's own styles come with its piece, not with the page every receiver loads.
+        expect(readFileSync(resolve(dirname(new URL(import.meta.url).pathname), 'guardPanel.ts'), 'utf8')).toContain("import '../styles/guardpanel.css';");
+    });
+
+    it('the time a gift is kept is named by what it is for, in every place that names it', async () => {
+        await guarded(3);
+        expect($('#f-guard-hold-name').textContent).toBe(t('guard.hold.label'));
+        expect($('#f-guard-hold-hint').textContent).toBe(t('guard.hold.why'));
+        const all = tables_forTest();
+        expect(all.vi['guard.hold.label']).toBe('Thời gian để mang về ví');
+        expect(all.en['guard.hold.label']).toBe('Time to take a gift home');
+        // The fold names the time as the row does, in every language: no longer "kept for them".
+        expect(all.en['guard.how.stop']).toContain('their time to take it home');
+        expect(all.en['guard.how.end']).toContain('their time to take it home');
+        // The Vietnamese no longer says "giữ quà" for it anywhere the giver reads about it.
+        for (const k of ['guard.hold.label', 'guard.hold.why', 'guard.rule.hold', 'guard.short.hold', 'guard.how.stop', 'guard.how.end'] as const) expect(all.vi[k], k).not.toMatch(/giữ quà/i);
+        // The hint keeps "may": the gift is handed on only if nobody else's is free.
+        expect(all.vi['guard.hold.why']).toContain('có thể');
+        expect(all.en['guard.hold.why']).toContain('may');
+    });
+
+    it('the network\'s row says, under what a network is, what a group on one wifi should do; the row keeps its name', async () => {
+        await guarded(3);
+        expect($('#f-guard-pernet-name').textContent).toBe(t('guard.pernet.label'));
+        expect(tables_forTest().vi['guard.pernet.label']).toContain('mạng');
+        expect($('#f-guard-pernet-hint .guard-row-hint-more').textContent).toBe(t('guard.pernet.group'));
+        expect(tables_forTest().vi['guard.pernet.group']).toBe('Cả nhóm ngồi chung một wifi? Đặt số cao hơn.');
+        expect(box('f-guard-pernet').getAttribute('aria-describedby')).toContain('f-guard-pernet-hint');
+        // From 380 px up the hint runs the whole width under the name and the stepper, not in a column beside it.
+        expect($('#f-guard-pernet-hint').parentElement!.classList.contains('guard-row--hint-wide')).toBe(true);
+        const css = readFileSync(resolve(dirname(new URL(import.meta.url).pathname), '../styles/guardpanel.css'), 'utf8');
+        const wide = css.slice(css.indexOf('@media (min-width: 380px)'));
+        expect(wide).toContain('.guard-row--hint-wide > .guard-row-ctl { grid-row: 1; }');
+        expect(wide).toContain('.guard-row--hint-wide > .guard-row-hint { grid-column: 1 / -1;');
+    });
+
+    it('a password is "no | yes", two answers side by side, named by the row; a tap on "yes" opens the boxes in place and leaves the focus on it', async () => {
+        await guarded(3);
+        const group = $('#f-guard-pw-on');
+        expect(group.getAttribute('role')).toBe('radiogroup');
+        expect(group.getAttribute('aria-labelledby')).toBe('f-guard-pw-name');
+        expect($('#f-guard-pw-name').textContent).toBe(t('guard.pw.label'));
+        expect([...group.querySelectorAll('[role="radio"]')].map(x => x.textContent)).toEqual([t('guard.pw.no'), t('guard.pw.yes')]);
+        expect(picked('f-guard-pw-on')).toBe('no');
+        const more = box('f-guard-pw').closest<HTMLElement>('.guard-row-more')!;
+        expect(more.hidden).toBe(true);
+        const yes = group.querySelector<HTMLButtonElement>('[data-v="yes"]')!;
+        expect(yes.getAttribute('aria-controls')).toBe(more.id);
+        yes.focus();
+        const shows: EventTarget[] = [];
+        const on = (e: Event): number => shows.push(e.target!);
+        document.addEventListener('cap:show', on);
+        // A tap (a click that counts one press), with the boxes inside what the capsule shows: nothing moves.
+        yes.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        expect(picked('f-guard-pw-on')).toBe('yes');
+        expect(more.hidden).toBe(false);
+        expect(shows).toEqual([]);
+        expect(document.activeElement).toBe(yes);
+        // A screen reader hears that the boxes are open, the focus staying where it is.
+        expect($('#f-guard-pw-on-says').textContent).toBe(t('guard.pw.open'));
+        expect($('#f-guard-pw-on-says').getAttribute('aria-live')).toBe('polite');
+        // Arrow keys go round the two and keep the focus on the answers; "no" empties the boxes and the line.
+        type(box('f-guard-pw'), 'Open Sesame');
+        yes.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+        expect(picked('f-guard-pw-on')).toBe('no');
+        expect(document.activeElement).toBe(group.querySelector('[data-v="no"]'));
+        expect(box('f-guard-pw').value).toBe('');
+        expect($('#f-guard-pw-on-says').textContent).toBe('');
+        // The boxes would end below what the capsule shows: the capsule brings the whole row into view, name and
+        // answers at its top, and the answer pressed stays in sight.
+        const scroller = yes.closest<HTMLElement>('.cap-scroll')!;
+        expect(scroller).not.toBeNull();
+        const rect = (bottom: number): DOMRect => ({ top: bottom - 100, bottom, left: 0, right: 300, width: 300, height: 100, x: 0, y: bottom - 100, toJSON: () => ({}) }) as DOMRect;
+        vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(rect(500));
+        vi.spyOn(more, 'getBoundingClientRect').mockReturnValue(rect(700));
+        yes.focus();
+        yes.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        document.removeEventListener('cap:show', on);
+        expect(shows).toEqual([group.closest('.guard-row')]);
+        expect(document.activeElement).toBe(yes);
+    });
+
+    it('a password chosen by the arrow keys, as a keyboard reaches "yes": the boxes open, the focus stays on "yes", and the first box is the next stop of the Tab key', async () => {
+        await guarded(3);
+        const group = $('#f-guard-pw-on');
+        const [no, yes] = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+        expect([no!.tabIndex, yes!.tabIndex]).toEqual([0, -1]);
+        no!.focus();
+        no!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        expect(picked('f-guard-pw-on')).toBe('yes');
+        expect(document.activeElement).toBe(yes);
+        expect(box('f-guard-pw').closest<HTMLElement>('.guard-row-more')!.hidden).toBe(false);
+        expect($('#f-guard-pw-on-says').textContent).toBe(t('guard.pw.open'));
+        // Next in the row, past "yes" (the only stop of the group now), the first box, then the second.
+        const stops = [...group.closest('.guard-row')!.querySelectorAll<HTMLElement>('button, input')].filter(x => x.tabIndex >= 0 && !x.hidden && !(x as HTMLButtonElement).disabled);
+        expect(stops).toEqual([yes, box('f-guard-pw'), box('f-guard-pw2')]);
     });
 });

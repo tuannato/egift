@@ -111,7 +111,8 @@ describe('the two choices about rounds, in the panel', () => {
         expect(box('f-guard-pernet').closest('.guard-row')!.nextElementSibling).toBe($('#f-guard-seat').closest('.guard-row'));
         expect($('#f-guard-seat').closest('.guard-row')!.nextElementSibling).toBe($('#f-guard-after').closest('.guard-row'));
         expect(chosen('f-guard-seat')).toEqual(['one']);
-        expect($('#f-guard-pernet-hint').textContent).toBe(t('guard.pernet.hint'));
+        // What a network is, then, on a line of its own, what a group on one wifi should do.
+        expect([...$('#f-guard-pernet-hint').children].map(x => x.textContent)).toEqual([t('guard.pernet.hint'), t('guard.pernet.group')]);
         for (const when of ['now', 'at']) {
             pick('f-guard-when', when);
             expect(seen('#f-guard-each') || seen('#f-guard-after'), when).toBe(false);
