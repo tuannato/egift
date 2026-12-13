@@ -141,8 +141,19 @@ describe('several people: a link each, one link, or one guarded link', () => {
         const how = $<HTMLDetailsElement>('details.fold.guard-how');
         expect(how.open).toBe(false);
         expect(how.querySelector('summary')!.textContent).toBe(t('guard.how.sum'));
-        expect(how.querySelectorAll('dt').length).toBe(9);
-        expect(how.querySelectorAll('dd').length).toBe(9);
+        // Nine points, and two on the choices for a browser and "stop" after the rounds; that last one out of view, with
+        // its row, while there are no rounds.
+        expect(how.querySelectorAll('dt').length).toBe(11);
+        expect(how.querySelectorAll('dd').length).toBe(11);
+        const titles = [...how.querySelectorAll('dt')].map(d => d.textContent);
+        const seatAt = titles.indexOf(t('guard.seat.label'));
+        expect(seatAt).toBe(titles.indexOf(t('guard.pernet.label')) + 1);
+        expect(how.querySelectorAll('dd')[seatAt]!.textContent).toBe(t('guard.how.seat'));
+        expect((how.querySelectorAll('dt')[seatAt] as HTMLElement).hidden).toBe(false);
+        const stopAt = titles.indexOf(t('guard.after.label'));
+        expect(stopAt).toBe(seatAt + 1);
+        expect(how.querySelectorAll('dd')[stopAt]!.textContent).toBe(t('guard.how.stop'));
+        expect((how.querySelectorAll('dt')[stopAt] as HTMLElement).hidden).toBe(true);
         // Nothing in the fold is a warning.
         expect(how.querySelector('.warning')).toBeNull();
         // From "one link": the guarded answer writes nothing, and what was remembered stays.
@@ -313,7 +324,10 @@ describe('the panel of a guarded link', () => {
         expect(menu('f-guard-when').value).toBe('now');
         expect([...menu('f-guard-when').options].map(o => o.textContent)).toEqual([t('guard.when.now'), t('guard.when.at'), t('guard.when.drip')]);
         // Every row is a name and its control in one card; the first has no hint, so its name takes the row's height.
-        expect(all('.guard-card > .guard-row').length).toBe(6);
+        // When, the draw, the hold, the network's number, then the browser's right after it, the password, the board.
+        expect(all('.guard-card > .guard-row').length).toBe(7);
+        expect(row('f-guard-pernet').nextElementSibling).toBe($('#f-guard-seat').closest('.guard-row'));
+        expect($('#f-guard-seat').closest('.guard-row')!.nextElementSibling).toBe(row('f-guard-pw-on'));
         expect(row('f-guard-when').classList.contains('guard-row--bare')).toBe(true);
         expect(row('f-guard-when').querySelector('.guard-row-more')!.hasAttribute('hidden')).toBe(true);
         // The draw: in view, off, greyed, and why.
@@ -1779,9 +1793,10 @@ describe('what receivers may see of the gifts (the board)', () => {
     it('is a row of the card after the password, built as the other menus, starting at the counts only with no line under it', async () => {
         await guarded(3);
         const rows = all('.guard-card > .guard-row');
-        expect(rows.length).toBe(6);
-        expect(rows[5]).toBe(row());
-        expect(rows[4]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
+        expect(rows.length).toBe(7);
+        expect(rows[6]).toBe(row());
+        expect(rows[5]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
+        expect(rows[4]).toBe($('#f-guard-seat').closest('.guard-row'));
         expect(row().className).toBe('guard-row guard-row--bare');
         expect(row().querySelector('label.guard-row-name')!.textContent).toBe(t('guard.board.label'));
         expect(row().querySelector('label.guard-row-name')!.getAttribute('for')).toBe('f-guard-board');

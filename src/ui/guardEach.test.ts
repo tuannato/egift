@@ -34,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
     vi.useRealTimers();
     setGuardedLinksForTests(null);
+    setSeatStopChoicesForTests(null);
     app?.stop();
     app = null;
     clearBatch();
@@ -104,9 +105,12 @@ describe('the two choices about rounds, in the panel', () => {
         expect(seen('#f-guard-each') && seen('#f-guard-after')).toBe(true);
         expect([chosen('f-guard-each'), chosen('f-guard-after')]).toEqual([['link'], ['stay']]);
         expect([said('f-guard-each'), said('f-guard-after')]).toEqual(['', '']);
-        // The row of what is left comes after the network's, and the share inside the network's row.
+        // The row for a browser comes right after the network's, the row of what is left after it, and the share inside
+        // the network's row.
         expect($('#f-guard-each').closest('.guard-row')).toBe(box('f-guard-pernet').closest('.guard-row'));
-        expect(box('f-guard-pernet').closest('.guard-row')!.nextElementSibling).toBe($('#f-guard-after').closest('.guard-row'));
+        expect(box('f-guard-pernet').closest('.guard-row')!.nextElementSibling).toBe($('#f-guard-seat').closest('.guard-row'));
+        expect($('#f-guard-seat').closest('.guard-row')!.nextElementSibling).toBe($('#f-guard-after').closest('.guard-row'));
+        expect(chosen('f-guard-seat')).toEqual(['one']);
         expect($('#f-guard-pernet-hint').textContent).toBe(t('guard.pernet.hint'));
         for (const when of ['now', 'at']) {
             pick('f-guard-when', when);
@@ -211,7 +215,28 @@ describe('the two choices about rounds, in the panel', () => {
         part('f-guard-after', 'free').click();
         for (const k of ['guard.how.one.t.rounds', 'guard.how.one.rounds', 'guard.how.pernet.rounds'] as const) expect(points()).toContain(t(k));
         expect(points()).not.toContain(t('guard.how.one'));
-        expect(all('.guard-how dt').length).toBe(9);
+        // Nine points, and two more on the choices for a browser and "stop": in view, as rounds are chosen.
+        expect(all('.guard-how dt').length).toBe(11);
+        expect(all('.guard-how dd').length).toBe(11);
+        const titles = all('.guard-how dt').map(d => d.textContent);
+        for (const [title, body] of [
+            ['guard.seat.label', 'guard.how.seat'],
+            ['guard.after.label', 'guard.how.stop'],
+        ] as const) {
+            const i = titles.indexOf(t(title));
+            expect(i, title).toBeGreaterThanOrEqual(0);
+            expect(all('.guard-how dd')[i]!.textContent).toBe(t(body));
+            expect(all('.guard-how dt')[i]!.hidden || all('.guard-how dd')[i]!.hidden, title).toBe(false);
+        }
+        // Right after the network's point, as their rows.
+        expect(titles.indexOf(t('guard.seat.label'))).toBe(titles.indexOf(t('guard.pernet.label')) + 1);
+        expect(titles.indexOf(t('guard.after.label'))).toBe(titles.indexOf(t('guard.pernet.label')) + 2);
+        // One round: the point on "stop" is out of view with its row.
+        type(box('f-guard-k'), '6');
+        expect(seen('#f-guard-after')).toBe(false);
+        const stop = titles.indexOf(t('guard.after.label'));
+        expect([all('.guard-how dt')[stop]!.hidden, all('.guard-how dd')[stop]!.hidden]).toEqual([true, true]);
+        type(box('f-guard-k'), '2');
         part('f-guard-after', 'stay').click();
         expect(points()).toContain(t('guard.how.one'));
         expect(points()).toContain(t('guard.how.pernet'));
@@ -297,6 +322,13 @@ describe('one gift per browser or no limit, and stop after the rounds', () => {
         await inRounds(30, 5);
         expect(app!.root.querySelector('#f-guard-seat')).toBeNull();
         expect(app!.root.querySelector('#f-guard-after [data-v="stop"]')).toBeNull();
+        // The older panel: what is left comes right after the network's row, and the fold has nine points, none on them.
+        expect(box('f-guard-pernet').closest('.guard-row')!.nextElementSibling).toBe($('#f-guard-after').closest('.guard-row'));
+        expect(all('.guard-card > .guard-row').length).toBe(7);
+        expect(all('.guard-how dt').length).toBe(9);
+        expect(all('.guard-how dd').length).toBe(9);
+        expect($('.guard-how dl').textContent).not.toContain(t('guard.how.seat'));
+        expect($('.guard-how dl').textContent).not.toContain(t('guard.how.stop'));
         expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false });
     }, 60_000);
 
