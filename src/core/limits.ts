@@ -41,8 +41,12 @@ export const RIDDLE_MAX_BYTES = 120;
  */
 export const RIDDLE_ROUNDS = 600_000;
 
-/** The wrapper a link falls back to when it names one this build does not have. */
-export const DEFAULT_WRAPPER = 'signal';
+/**
+ * The wrapper a link falls back to when it names one this build does not have. It also stands in for a paid
+ * wrapper until its payment is read, as on a shared link's screen before a gift is chosen. It is always free
+ * (`offerOf` in `wrappers/meta.ts`). `signal`, then `bauhaus` (the wrapper named "eCash") from 2026-12-13 (owner).
+ */
+export const DEFAULT_WRAPPER = 'bauhaus';
 
 /**
  * The wrapper a new gift starts in, until the giver picks another. Unlike `DEFAULT_WRAPPER` it may change:

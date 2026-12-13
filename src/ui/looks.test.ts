@@ -11,7 +11,7 @@ vi.mock('../stage', async orig => {
     return { ...real, mountStage: fakeMountStage };
 });
 
-import { createDemoChain, decodeFragment, encodeLink, newSecret, stampOpReturnRaw, unlockKey } from '../core';
+import { DEFAULT_WRAPPER, createDemoChain, decodeFragment, encodeLink, newSecret, stampOpReturnRaw, unlockKey } from '../core';
 import type { DemoChain } from '../core';
 import { SAFETY_KEYS, t } from '../i18n';
 import { LOCK_WRAPPER, WRAPPERS, setOfferForDev, wrapperById } from '../wrappers';
@@ -63,7 +63,8 @@ function open(link: Parameters<typeof encodeLink>[0], chain: DemoChain = createD
 const snowbox = wrapperById('snowbox')!;
 const lixi = wrapperById('lixi')!;
 const mecha = wrapperById('mecha')!;
-const signal = wrapperById('signal')!;
+// The wrapper an unpaid gift falls back to.
+const fallback = wrapperById(DEFAULT_WRAPPER)!;
 
 describe('the giver dresses the wrapper', () => {
     it('the fold is closed until asked for, and holds no warning and no safety line', () => {
@@ -383,14 +384,14 @@ describe('the gift opens dressed', () => {
         setOfferForDev('mecha', offer);
         // Funded without paying for the wrapper.
         app = open({ version: 1, secret: newSecret(), wrapper: 'mecha', recipe: '1cdfmsq' });
-        expect(page().dataset.wears).toBe('signal');
-        expect(token('--th-accent')).toBe(signal.theme!.accent);
+        expect(page().dataset.wears).toBe(DEFAULT_WRAPPER);
+        expect(token('--th-accent')).toBe(fallback.theme!.accent);
         await flush(12);
-        expect(page().dataset.wears).toBe('signal');
-        expect(token('--th-accent')).toBe(signal.theme!.accent);
-        expect(token('--th-on-accent')).toBe(signal.theme!.onAccent);
-        expect(page().dataset.face).toBe(signal.theme!.face);
-        expect(getSound()).toBe(signal.sound);
+        expect(page().dataset.wears).toBe(DEFAULT_WRAPPER);
+        expect(token('--th-accent')).toBe(fallback.theme!.accent);
+        expect(token('--th-on-accent')).toBe(fallback.theme!.onAccent);
+        expect(page().dataset.face).toBe(fallback.theme!.face);
+        expect(getSound()).toBe(fallback.sound);
         app.stop();
 
         // Paid for: the stand-in first, plain; then the wrapper the link names, in its look.
@@ -401,8 +402,8 @@ describe('the gift opens dressed', () => {
         app = open({ version: 1, secret, wrapper: 'mecha', recipe: '1cdfmsq' }, createDemoChain(), {
             tx: { inputs: ['76a914' + '11'.repeat(20) + '88ac'], outputs: [{ sats: 0n, script: '6a' + stampOpReturnRaw('mecha', pkh) }, { sats: 8888n, script: p2pkh(pkh) }, { sats: offer.sats, script: p2pkh(maker.pkh) }] },
         });
-        expect(page().dataset.wears).toBe('signal');
-        expect(token('--th-accent')).toBe(signal.theme!.accent);
+        expect(page().dataset.wears).toBe(DEFAULT_WRAPPER);
+        expect(token('--th-accent')).toBe(fallback.theme!.accent);
         await flush(12);
         expect(page().dataset.wears).toBe('mecha');
         expect(token('--th-accent')).toBe('#0074C2');

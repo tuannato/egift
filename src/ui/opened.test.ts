@@ -25,7 +25,7 @@ vi.mock('../core', async orig => {
     return { ...real, takeHome: vi.fn(real.takeHome) };
 });
 
-import { BATCH_MAX, createDemoChain, encodeLink, formatXec, newSecret, stampOpReturnRaw, takeHome, unlockKey } from '../core';
+import { BATCH_MAX, DEFAULT_WRAPPER, createDemoChain, encodeLink, formatXec, newSecret, stampOpReturnRaw, takeHome, unlockKey } from '../core';
 import type { DemoChain, PackageState, TakeResult } from '../core';
 import { setLang, t } from '../i18n';
 import { WRAPPERS, setOfferForDev } from '../wrappers';
@@ -878,9 +878,9 @@ describe('a link with several gifts and no question', () => {
         chain.fund(l.keys[1]!.address, 8888n, stamped(l.keys[1]!.pkh));
         let a = openAt(l.frag, chain);
         // Before anything is known, and for a gift that did not pay: the default wrapper.
-        expect(document.documentElement.dataset.wears).toBe('signal');
+        expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
         await until(() => main(a).querySelector('.tap') !== null);
-        expect(document.documentElement.dataset.wears).toBe('signal');
+        expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
         expect(pillSays(a)).toBe(left(2, 2));
         a.stop();
         resetPage('en');

@@ -15,7 +15,7 @@ vi.mock('../wrappers/shelf', async orig => {
     return { ...real, fullWrapper: vi.fn(real.fullWrapper) };
 });
 
-import { createDemoChain, decodeFragment, deriveKey, encodeLink, newSecret, unlockKey } from '../core';
+import { DEFAULT_WRAPPER, createDemoChain, decodeFragment, deriveKey, encodeLink, newSecret, unlockKey } from '../core';
 import { fullWrapper } from '../wrappers/shelf';
 import { getSound } from './sound';
 import type { DemoChain } from '../core';
@@ -731,8 +731,8 @@ describe('buying a wrapper', () => {
         // What the shipped table holds is pinned in src/wrappers/prices.test.ts.
         for (const w of WRAPPERS) expect(offerOf(w)).toEqual({ kind: 'free' });
         // The default wrapper can never carry a price: it is what an unpaid gift falls back to.
-        setOfferForDev('signal', offer);
-        expect(offerOf(WRAPPERS.find(w => w.id === 'signal')!)).toEqual({ kind: 'free' });
+        setOfferForDev(DEFAULT_WRAPPER, offer);
+        expect(offerOf(WRAPPERS.find(w => w.id === DEFAULT_WRAPPER)!)).toEqual({ kind: 'free' });
         // A price that no wallet would send, or an address that is not one, is no offer.
         setOfferForDev('mecha', { sats: 100n, payTo: maker.address });
         expect(offerOf({ id: 'mecha' }).kind).toBe('free');
@@ -752,7 +752,7 @@ describe('buying a wrapper', () => {
         app = boot(chain);
         await flush(12);
         // The default wrapper stands in, and the gift opens and can be taken as always.
-        expect(document.documentElement.dataset.wears).toBe('signal');
+        expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
         (app.root.querySelector('.tap') as HTMLButtonElement).click();
         await flush();
         expect(main(app).textContent).toContain('88.88');
@@ -779,7 +779,7 @@ describe('buying a wrapper', () => {
         app = boot(chain);
         await flush(12);
         // Not known yet: the default wrapper stands in, and the gift is there to open.
-        expect(document.documentElement.dataset.wears).toBe('signal');
+        expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
         expect(main(app).querySelector('.slide')).not.toBeNull();
         // The node answers again; the page's next quiet look (two seconds on) finds the payment.
         down = false;
@@ -952,7 +952,7 @@ describe('buying a wrapper', () => {
         history.replaceState(null, '', '/' + unpaid.frag);
         app = boot(chain);
         await flush(12);
-        expect(document.documentElement.dataset.wears).toBe('signal');
+        expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
         expect(main(app).textContent).toContain(t('pkg.taken'));
     });
 
@@ -999,9 +999,9 @@ describe('buying a wrapper', () => {
         const topped = mechaLink();
         chain.fund(topped.key.address, 8888n, plainAt(topped.key.pkh, 900_000));
         chain.fund(topped.key.address, 8888n, all(topped.key.pkh, 900_001));
-        expect(await open(chain, topped.frag)).toBe('signal');
+        expect(await open(chain, topped.frag)).toBe(DEFAULT_WRAPPER);
         chain.steal(topped.key.address);
-        expect(await open(chain, topped.frag)).toBe('signal');
+        expect(await open(chain, topped.frag)).toBe(DEFAULT_WRAPPER);
     });
 
     it('a-paid-wrapper-is-never-shown-before-its-stamp-is-read', async () => {
@@ -1012,7 +1012,7 @@ describe('buying a wrapper', () => {
         history.replaceState(null, '', '/' + frag);
         app = boot(chain);
         // At once, before the chain has answered: the free wrapper.
-        expect(document.documentElement.dataset.wears).toBe('signal');
+        expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
         await flush(12);
         // The stamp was read: now the paid wrapper, and the gift is there.
         expect(document.documentElement.dataset.wears).toBe('mecha');
@@ -1025,7 +1025,7 @@ describe('buying a wrapper', () => {
         history.replaceState(null, '', '/' + empty.frag);
         app = boot(createDemoChain());
         await flush(12);
-        expect(document.documentElement.dataset.wears).toBe('signal');
+        expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
         expect(main(app).textContent).toContain(t('pkg.empty.scam'));
     });
 

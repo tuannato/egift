@@ -10,7 +10,7 @@ import { LOCK_WRAPPER } from '../wrappers';
  *   again at every press.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDemoChain, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace, setTimedGiftsForTests, stampOpReturnRaw, takeHome, unlockKey, riddleRoot, takeFeeEstimate, formatXec } from '../core';
+import { DEFAULT_WRAPPER, createDemoChain, decodeFragment, deriveKey, encodeLink, lockedPlace, plainPlace, setTimedGiftsForTests, stampOpReturnRaw, takeHome, unlockKey, riddleRoot, takeFeeEstimate, formatXec } from '../core';
 import { setOfferForDev } from '../wrappers';
 import type { DemoChain, PackageLink } from '../core';
 import { T_2027 } from '../core/testkit';
@@ -761,7 +761,7 @@ describe('a paid wrapper while a timed gift waits', () => {
         const a = openAt(fragOf({ version: 1, secret: one.secret, wrapper: 'mecha', opensAt: T }), chain);
         await until(() => details.mock.calls.length > 0 && text(a).includes('3 days'));
         await flush(12);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
         expect(a.root.querySelector('.screen-timed')).not.toBeNull();
         a.stop();
         resetPage('en');
@@ -773,7 +773,7 @@ describe('a paid wrapper while a timed gift waits', () => {
         const b = openAt(fragOf({ version: 1, secret: two.secret, wrapper: 'mecha', opensAt: T }), down);
         await until(() => failed.mock.calls.length > 0 && text(b).includes('3 days'));
         await flush(20);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
         expect(b.root.querySelector('.screen-timed')).not.toBeNull();
         expect(shown(main(b))).toContain(t('pkg.timed.safety'));
     });

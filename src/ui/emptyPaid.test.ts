@@ -21,7 +21,7 @@ vi.mock('../stage', async orig => {
     return { ...real, mountStage: fakeMountStage };
 });
 
-import { batchOpReturnRaw, createChronikChain, encodeLink, newSecret, stampAllOpReturnRaw, stampOpReturnRaw } from '../core';
+import { DEFAULT_WRAPPER, batchOpReturnRaw, createChronikChain, encodeLink, newSecret, stampAllOpReturnRaw, stampOpReturnRaw } from '../core';
 import type { Chain, DemoChain } from '../core';
 import type { ChronikLike, ChronikTxLike, ChronikUtxoLike, ChronikWsConfigLike } from '../core/chain/chronik';
 import { t } from '../i18n';
@@ -146,7 +146,7 @@ describe('a paid wrapper on a link opened while its gift is empty, funded while 
         await until(() => shown(a).includes(t('pkg.empty')));
         await vi.advanceTimersByTimeAsync(2_000);
         // While nothing is there the default wrapper stands in: the paid one is never shown unpaid for.
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
         return { a, n, keys };
     }
     const tap = (a: Booted): HTMLButtonElement | null => main(a).querySelector('.tap');
@@ -180,7 +180,7 @@ describe('a paid wrapper on a link opened while its gift is empty, funded while 
         n.tell(n.fund([0], [], [price]));
         await until(() => tap(a) !== null);
         await vi.advanceTimersByTimeAsync(30_000);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
         // "Unpaid" of a funded gift is a verdict: one question, no retries.
         expect(n.count.tx).toBe(1);
         await vi.advanceTimersByTimeAsync(120_000);
@@ -192,7 +192,7 @@ describe('a paid wrapper on a link opened while its gift is empty, funded while 
         n.tell(n.fund([0], [single(keys[0]!)], [{ ...price, sats: PRICE - 1n }]));
         await until(() => tap(a) !== null);
         await vi.advanceTimersByTimeAsync(30_000);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
     }, 60_000);
 
     it('one gift: the slide was moved (and let go) before the answer came: no swap under the person', async () => {
@@ -208,7 +208,7 @@ describe('a paid wrapper on a link opened while its gift is empty, funded while 
         knob.dispatchEvent(at('pointercancel', 10));
         await vi.advanceTimersByTimeAsync(30_000);
         expect(n.count.tx).toBe(1);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
         expect(tap(a)!.closest('section')).toBe(screen);
     }, 60_000);
 
@@ -219,7 +219,7 @@ describe('a paid wrapper on a link opened while its gift is empty, funded while 
         n.tell(n.fund([0], [single(keys[0]!)], [price]));
         await until(() => tap(a) !== null);
         await vi.advanceTimersByTimeAsync(500);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
         // The first retry is 2 s after the answer: it reads the gift and its funding.
         await until(() => wears() === 'mecha', 5_000);
         expect(n.count.tx).toBe(2);
@@ -263,7 +263,7 @@ describe('a paid wrapper on a link opened while its gift is empty, funded while 
         knob.dispatchEvent(at('pointerdown', 10));
         await vi.advanceTimersByTimeAsync(3_000);
         expect(n.count.tx).toBe(1);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
         expect(tap(a)!.closest('section')).toBe(screen);
         knob.dispatchEvent(at('pointercancel', 10));
     }, 60_000);
@@ -276,7 +276,7 @@ describe('a paid wrapper on a link opened while its gift is empty, funded while 
         const screen = tap(a)!.closest('section');
         force.switching = true;
         await vi.advanceTimersByTimeAsync(3_000);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
         expect(tap(a)!.closest('section')).toBe(screen);
     }, 60_000);
 
@@ -298,7 +298,7 @@ describe('a paid wrapper on a link opened while its gift is empty, funded while 
         n.tell(n.fund(keys.map((_, i) => i), [], [price]));
         await until(() => tap(a) !== null);
         await vi.advanceTimersByTimeAsync(30_000);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
     }, 60_000);
 
     it('100 gifts shared, only the gift on screen funded with a stamp for all (the choice settles on it): the paid wrapper', async () => {
@@ -329,6 +329,6 @@ describe('a paid wrapper on a link opened while its gift is empty, funded while 
         n.tell(n.fund(Array.from({ length: 100 }, (_, i) => i), [], [price]));
         await until(() => tap(a) !== null);
         await vi.advanceTimersByTimeAsync(30_000);
-        expect(wears()).toBe('signal');
+        expect(wears()).toBe(DEFAULT_WRAPPER);
     }, 60_000);
 });
