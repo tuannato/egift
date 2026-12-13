@@ -66,3 +66,26 @@ export function bigGuarded(): boolean {
 export function setBigGuardedForTests(value: boolean | null): void {
     bigOn = value ?? BIG_GUARDED;
 }
+
+/*
+ * The switch for two choices of a guarded link's create step: "no limit per browser" (the rule's `seat`), and "stop"
+ * after the rounds (`after` 'stop'). Every page reads and shows both already, whatever the switch: the receiver's
+ * screens, the rule in words, "Gifts sent", and the guard itself. Off, the create step does not offer them, so no
+ * page writes them yet. On once a deploy with the readers has been live for a day, so that a tab opened before it
+ * (which would not read such a rule, and would drop it from its kept records) is unlikely to still be open.
+ */
+
+/** True: the create step offers "no limit per browser" and "stop" after the rounds. False: only the older choices. */
+export const SEAT_STOP_CHOICES = false;
+
+let seatStopOn: boolean = SEAT_STOP_CHOICES;
+
+/** Whether the create step offers "no limit per browser" and "stop" after the rounds. */
+export function seatStopChoices(): boolean {
+    return seatStopOn;
+}
+
+/** For tests: switch the two choices on or off; `null` puts the shipped value back. */
+export function setSeatStopChoicesForTests(value: boolean | null): void {
+    seatStopOn = value ?? SEAT_STOP_CHOICES;
+}

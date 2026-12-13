@@ -29,7 +29,12 @@ import { BIG_GIFTS_MAX, GIFTS_MAX, isLockTime } from '../limits';
  * - `each`, 'round': one gift for a browser and `perNet` for a network in EACH round, counted anew when the next one
  *   begins (the last round goes on being the last). Left out: one and `perNet` for the whole link.
  * - `after`, 'free': from one gap after the last round began (`freeFrom`), whoever took a gift home may be handed
- *   another that nobody had, one at a time, and `perNet` is not asked. Left out: the limits stay.
+ *   another that nobody had, one at a time, and `perNet` is not asked. 'stop': from that same moment nobody new is
+ *   handed a gift, and what is left stays with the giver. Left out: the limits stay.
+ * WITH ANY `when` (`seat`, 'any'): a browser is not held to one gift. It may be handed another once the last one it
+ * was handed is read as gone, one at a time, and only the number per network (over the whole link, or each round with
+ * `each`) limits it. Left out: one gift for a browser (in each round with `each`). Written only with a `perNet` of 2 or
+ * more: with 1 it would say nothing more, and a rule keeps one spelling.
  *
  * The cap per network is what shares the gifts out among those who come: it is a number for each network, the
  * giver's own choice.
@@ -100,8 +105,13 @@ export interface Rule {
     readonly holdSec?: HoldStep;
     /** With rounds: `perNet`, and one gift for a browser, are for each round; left out: for the whole link. */
     readonly each?: 'round';
-    /** With rounds: what is left once they are over is free for all, one at a time; left out: the limits stay. */
-    readonly after?: 'free';
+    /**
+     * With rounds: what is left once they are over is free for all, one at a time ('free'), or is handed to nobody new
+     * ('stop'); left out: the limits stay.
+     */
+    readonly after?: 'free' | 'stop';
+    /** A browser may have one gift after another, within the number per network; left out: one gift for a browser. */
+    readonly seat?: 'any';
 }
 
 /** With rounds: how many there are, and when one gap after the last one began is. */
@@ -162,7 +172,7 @@ function readWhen(w: unknown): RuleWhen | null {
  */
 export function readRule(x: unknown): Rule | null {
     try {
-        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board', 'holdSec', 'each', 'after'])) return null;
+        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board', 'holdSec', 'each', 'after', 'seat'])) return null;
         if (x.v !== 1 || typeof x.password !== 'boolean') return null;
         const when = readWhen(x.when);
         if (when === null) return null;
@@ -187,12 +197,16 @@ export function readRule(x: unknown): Rule | null {
         const holdSec = Object.prototype.hasOwnProperty.call(x, 'holdSec') ? x.holdSec : undefined;
         if (holdSec !== undefined && !isHoldStep(holdSec)) return null;
         const rule: Rule = holdSec === undefined ? boarded : { ...boarded, holdSec };
-        // And the same for the two choices about rounds, which come last.
+        // And the same for the two choices about rounds, which come after it.
         const each = Object.prototype.hasOwnProperty.call(x, 'each') ? x.each : undefined;
         const after = Object.prototype.hasOwnProperty.call(x, 'after') ? x.after : undefined;
-        if (each === undefined && after === undefined) return rule;
-        if (when.kind !== 'drip' || (each !== undefined && each !== 'round') || (after !== undefined && after !== 'free')) return null;
-        return { ...rule, ...(each !== undefined ? { each } : {}), ...(after !== undefined ? { after } : {}) };
+        if ((each !== undefined || after !== undefined) && (when.kind !== 'drip' || (each !== undefined && each !== 'round') || (after !== undefined && after !== 'free' && after !== 'stop'))) return null;
+        const rounds: Rule = { ...rule, ...(each !== undefined ? { each } : {}), ...(after !== undefined ? { after } : {}) };
+        // Last of all, the choice for a browser: with any `when`, and only where a network may have more than one.
+        const seat = Object.prototype.hasOwnProperty.call(x, 'seat') ? x.seat : undefined;
+        if (seat === undefined) return rounds;
+        if (seat !== 'any' || perNet < 2) return null;
+        return { ...rounds, seat };
     } catch {
         return null;
     }
@@ -223,10 +237,20 @@ export function ruleJson(rule: Rule): string {
     return JSON.stringify(r);
 }
 
+/** The longest spelling of a rule that is read: the longest a rule can be today is well under it. */
+export const RULE_TEXT_MAX = 300;
+
+/**
+ * Does a rule use a choice that a server from before it would not know (`seat`, or `after` 'stop')? A page then
+ * shows the rule to the server before anything is paid (`quote`), so that an older server says no while nothing is
+ * lost.
+ */
+export const newerRule = (rule: Rule): boolean => rule.seat !== undefined || rule.after === 'stop';
+
 /** A rule from its one spelling: null for a string that is not a rule, or is one spelled another way. Never throws. */
 export function parseRule(text: string): Rule | null {
     try {
-        if (typeof text !== 'string' || text.length > 200) return null;
+        if (typeof text !== 'string' || text.length > RULE_TEXT_MAX) return null;
         const r = readRule(JSON.parse(text));
         return r !== null && ruleJson(r) === text ? r : null;
     } catch {

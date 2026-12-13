@@ -8,10 +8,11 @@ import { coversFee, oneLinkPref, showAmountPref } from './prefs';
  * none), how many gifts one network may have, how long a handed gift is kept for its receiver (`hold` seconds; the
  * usual 900 is the rule's field left out), the password (asked for when `pwOn`), and what anyone with the posted
  * link may see of the gifts (`board`: `count` is the counts only, the rule's field left out). Texts are kept as typed.
- * `each`, `after`: with rounds, the number for a network counted for each round, and what is left after them free for all.
+ * `each`, `after`: with rounds, the number for a network counted for each round, and what is left after them free for
+ * all, or handed to nobody new. `seat`: one gift for a browser, or no limit beside the number per network.
  * `fresh`: nothing chosen yet for this gift, so the panel may start from the choices the giver kept last time.
  */
-export const freshGuard = (): { when: 'now' | 'at' | 'drip'; at: string; k: string; every: string; window: number; perNet: string; hold: 60 | 180 | 900 | 1800; pwOn: boolean; password: string; board: 'count' | 'given' | 'all'; each: 'link' | 'round'; after: 'stay' | 'free'; fresh: boolean } => ({ when: 'now', at: '', k: '3', every: '10', window: 0, perNet: '3', hold: 900, pwOn: false, password: '', board: 'count', each: 'link', after: 'stay', fresh: true });
+export const freshGuard = (): { when: 'now' | 'at' | 'drip'; at: string; k: string; every: string; window: number; perNet: string; hold: 60 | 180 | 900 | 1800; pwOn: boolean; password: string; board: 'count' | 'given' | 'all'; each: 'link' | 'round'; after: 'stay' | 'free' | 'stop'; seat: 'one' | 'any'; fresh: boolean } => ({ when: 'now', at: '', k: '3', every: '10', window: 0, perNet: '3', hold: 900, pwOn: false, password: '', board: 'count', each: 'link', after: 'stay', seat: 'one', fresh: true });
 
 /**
  * What the person has typed on the create step, kept so a language switch does not empty the form. Never the secret.

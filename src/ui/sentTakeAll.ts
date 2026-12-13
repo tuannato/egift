@@ -22,6 +22,7 @@ import { explorerRef } from './explorer';
 import { shortDest, shortId } from './amount';
 import { linkMark } from '../core/linkMark';
 import { fmtDay } from './guardWords';
+import { fmtWhen } from './timedText';
 import { fold } from './layout';
 import { recoveryGet } from './timedFund';
 
@@ -37,6 +38,11 @@ export interface CardOfLink {
     readonly n: number;
     /** The day the server forgets the link, unix seconds: until then it may still hand gifts out. */
     readonly until?: number;
+    /**
+     * Where the giver chose to stop after the rounds: when the server stops handing gifts to anybody new, and from
+     * when no gift handed before (or promised by the last round's draw) is kept for its receiver any more (unix seconds).
+     */
+    readonly stops?: { readonly at: number; readonly safe: number };
 }
 
 export interface TakeAllOpts {
@@ -125,10 +131,23 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     const addr = h('input', { id: `${o.id}-addr`, class: 'input mono', type: 'text', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', placeholder: 'ecash:…', 'aria-describedby': `${o.id}-addr-msg` });
     const addrMsg = h('p', { id: `${o.id}-addr-msg`, class: 'field-msg', role: 'alert' });
     const go = h('button', { type: 'button', class: 'btn btn-primary take-all-go' }, t('sent.all.go'));
-    const until = o.card?.until;
+    const stops = o.card?.stops;
+    // A link that stops after its rounds hands out nothing new from then on: it is live only until then.
+    const until = stops !== undefined ? Math.min(stops.at, o.card?.until ?? stops.at) : o.card?.until;
     const isLive = (): boolean => until !== undefined && until * 1000 > Date.now();
+    const liveSays = (): string => (stops !== undefined ? t('sent.all.stops', { time: fmtWhen(stops.at) }) : t('sent.all.live', { date: fmtDay(until!) }));
+    /**
+     * After the stop, a note and no question: whoever was handed a gift in the last round may still take it home for
+     * as long as it is kept for them, and taking everything back before then would take theirs too.
+     */
+    const stopped = (): HTMLElement | null => {
+        if (stops === undefined || isLive()) return null;
+        const end = stops.safe;
+        const words = end * 1000 > Date.now() ? t('sent.all.stopped.wait', { time: fmtWhen(stops.at), until: fmtWhen(end) }) : t('sent.all.stopped', { time: fmtWhen(stops.at) });
+        return h('p', { class: end * 1000 > Date.now() ? 'warning take-all-live' : 'note take-all-live' }, words);
+    };
     // A card knows the day its server forgets the link; the box at the top does not, and says what may be so.
-    const live = isLive() ? h('p', { class: 'warning take-all-live' }, t('sent.all.live', { date: fmtDay(until!) })) : o.card === undefined ? h('p', { class: 'note take-all-live' }, t('sent.all.live.maybe')) : null;
+    const live = isLive() ? h('p', { class: 'warning take-all-live' }, liveSays()) : o.card === undefined ? h('p', { class: 'note take-all-live' }, t('sent.all.live.maybe')) : stopped();
     const form = h('div', { class: 'stack take-all-form' }, h('div', { class: 'field' }, h('label', { class: 'label', for: `${o.id}-addr` }, t('take.addr.label')), addr, addrMsg), net, go, live);
     const txList = h('ul', { class: 'take-all-txs' });
     const after = h('div', { class: 'stack take-all-after' });
@@ -295,7 +314,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
             return;
         }
         // Everything, while the server may still hand gifts out: asked once more, in words, before anything goes.
-        if (only === undefined && isLive() && !window.confirm(t('sent.all.live', { date: fmtDay(until!) }))) return;
+        if (only === undefined && isLive() && !window.confirm(liveSays())) return;
         const mine = ++takeNo;
         setBusy(true);
         ++gen;

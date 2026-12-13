@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIFTS_MAX, LOCK_MAX_TIME, LOCK_MIN_TIME } from '../limits';
 import { T_2027 } from '../testkit';
-import { DRIP_K_MAX, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, PER_NET_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isRule, parseRule, readRule, roundsOf, ruleJson, type Rule } from './rule';
+import { DRIP_K_MAX, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, PER_NET_MAX, RULE_TEXT_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isRule, newerRule, parseRule, readRule, roundsOf, ruleJson, type Rule } from './rule';
 
 const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false };
 
@@ -280,6 +280,45 @@ describe('the rule of a guarded link', () => {
         // The longest rule there is still reads back.
         const most: Rule = { v: 1, when: { kind: 'drip', t: T_2027, k: GIFTS_MAX, everySec: 86400 }, windowSec: 600, perNet: 100, password: false, board: 'given', holdSec: 1800, each: 'round', after: 'free' };
         expect(parseRule(ruleJson(most))).toEqual(most);
+    });
+
+    it('"stop" after the rounds goes with rounds only, in the same place as "free"', () => {
+        const drip: Rule = { ...base, when: { kind: 'drip', t: T_2027, k: 5, everySec: 600 } };
+        const plain = ruleJson(drip);
+        expect(ruleJson({ ...drip, after: 'stop' })).toBe(plain.slice(0, -1) + ',"after":"stop"}');
+        expect(parseRule(ruleJson({ ...drip, each: 'round', after: 'stop' }))).toEqual({ ...drip, each: 'round', after: 'stop' });
+        for (const when of [{ kind: 'now' }, { kind: 'at', t: T_2027 }]) expect(readRule({ ...base, when, after: 'stop' })).toBeNull();
+        for (const after of ['STOP', 'stopped', 'end']) expect(readRule({ ...drip, after }), after).toBeNull();
+    });
+
+    it('no limit per browser goes with any "when", is written last, and only where a network may have more than one', () => {
+        const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: 5, everySec: 600 }];
+        for (const when of whens) {
+            const rule: Rule = { ...base, when, perNet: 3 };
+            const plain = ruleJson(rule);
+            expect(ruleJson({ ...rule, seat: 'any' })).toBe(plain.slice(0, -1) + ',"seat":"any"}');
+            expect(parseRule(plain.slice(0, -1) + ',"seat":"any"}')).toEqual({ ...rule, seat: 'any' });
+            // With one per network it would say nothing more: one rule, one spelling.
+            expect(readRule({ ...rule, perNet: 1, seat: 'any' })).toBeNull();
+            for (const seat of ['one', 'ANY', '', null, true, 2]) expect(readRule({ ...rule, seat }), String(seat)).toBeNull();
+        }
+        const drip: Rule = { ...base, perNet: 3, when: { kind: 'drip', t: T_2027, k: 5, everySec: 600 } };
+        expect(ruleJson({ ...drip, seat: 'any', after: 'stop', each: 'round', holdSec: 60 })).toBe(ruleJson(drip).slice(0, -1) + ',"holdSec":60,"each":"round","after":"stop","seat":"any"}');
+        // One spelling: written before the rounds' choices, it is not the rule.
+        expect(parseRule(ruleJson(drip).slice(0, -1) + ',"seat":"any","each":"round"}')).toBeNull();
+        // Rules made before these choices keep their text, and need no new question of an older server.
+        expect(newerRule(drip)).toBe(false);
+        expect(newerRule({ ...drip, after: 'free', each: 'round' })).toBe(false);
+        expect(newerRule({ ...drip, after: 'stop' })).toBe(true);
+        expect(newerRule({ ...drip, seat: 'any' })).toBe(true);
+    });
+
+    it('the longest rule there can be reads back, within what is read', () => {
+        const most: Rule = { v: 1, when: { kind: 'drip', t: LOCK_MAX_TIME - 7, k: GUARD_GIFTS_MAX, everySec: 86400 }, windowSec: 600, perNet: PER_NET_MAX, password: false, board: 'given', holdSec: 1800, each: 'round', after: 'stop', seat: 'any' };
+        const text = ruleJson(most);
+        expect(text.length).toBeLessThanOrEqual(RULE_TEXT_MAX - 50);
+        expect(parseRule(text)).toEqual(most);
+        expect(parseRule(text + ' '.repeat(RULE_TEXT_MAX))).toBeNull();
     });
 
     it('how many rounds there are, and when the time after them begins', () => {

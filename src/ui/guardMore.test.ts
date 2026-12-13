@@ -80,7 +80,7 @@ interface World {
     asks(): Record<string, unknown>[];
     tamper(change: (op: GuardOp, answer: Record<string, unknown>) => unknown): void;
 }
-async function world(o: { n?: number; k?: number; perNet?: number; windowSec?: number; each?: 'round'; after?: 'free'; at: number }): Promise<World> {
+async function world(o: { n?: number; k?: number; perNet?: number; windowSec?: number; each?: 'round'; after?: 'free' | 'stop'; seat?: 'any'; at: number }): Promise<World> {
     const chain = createDemoChain();
     const guard = fakeGuard(chain);
     const clock = (sec: number): void => {
@@ -91,7 +91,7 @@ async function world(o: { n?: number; k?: number; perNet?: number; windowSec?: n
     const m = newSecret();
     const keys = Array.from({ length: o.n ?? 3 }, (_, i) => deriveKey(m, i));
     const places = keys.map(key => plainPlace(key).address);
-    const g = await makeGuarded(k, m, undefined, keys, { when: { kind: 'drip', t: T, k: o.k ?? 1, everySec: EVERY }, windowSec: o.windowSec ?? 0, perNet: o.perNet ?? 3, each: o.each, after: o.after });
+    const g = await makeGuarded(k, m, undefined, keys, { when: { kind: 'drip', t: T, k: o.k ?? 1, everySec: EVERY }, windowSec: o.windowSec ?? 0, perNet: o.perNet ?? 3, each: o.each, after: o.after, seat: o.seat });
     expect(await guard.send('new', JSON.stringify({ ...newToWire(g.body), rule: g.rule }))).toEqual({ ok: true });
     places.forEach((p, i) => chain.fund(p, SATS(i), { txid: 'ab'.repeat(32), outIdx: i }));
     guard.calls.length = 0;
@@ -458,5 +458,107 @@ describe('what the guard says about it', () => {
         expect($('.timed-count')!.textContent).toMatch(/^00:\d\d$/);
         expect(back()).toBeNull();
         await until(invited, 30_000);
+    }, 60_000);
+});
+
+describe('no limit per browser', () => {
+    it('taken home: the next gift with a press, and loaded again, the page asks for it by itself', async () => {
+        const w = await world({ n: 4, k: 4, perNet: 3, seat: 'any', at: T + 5 });
+        open(w);
+        const first = await takeHome(w);
+        await until(() => more() !== null);
+        expect(more()!.says).toBe(t('gd.seat.more'));
+        expect(more()!.go.textContent).toBe(t('gd.more.next'));
+        more()!.go.click();
+        await until(invited);
+        expect(askedMore(w)).toEqual([first]);
+        const second = await takeHome(w);
+        expect(second).not.toBe(first);
+        // A while later, when the guard reads the chain afresh.
+        w.clock(T + 600);
+        reload(w);
+        await until(invited);
+        expect(askedMore(w)).toEqual([first, second]);
+        expect([first, second]).not.toContain(await reveal(w));
+    }, 90_000);
+});
+
+describe('the last round, with nothing after it', () => {
+    /** The box under a gift that is gone, hidden or not. */
+    const boxShown = (): boolean => $('.guard-more') !== null && $('.guard-more')!.closest('[hidden]') === null;
+
+    it('each round, a gift taken home in the last round: no box, though gifts are left', async () => {
+        const w = await world({ n: 4, k: 2, each: 'round', at: T + EVERY + 5 });
+        open(w);
+        await takeHome(w);
+        // Opened again a little later in the same round: the gift taken, and under it what may come.
+        w.clock(T + EVERY + 40);
+        reload(w);
+        await until(() => text().includes(t('pkg.taken')) && $('.guard-more') !== null);
+        await flush(80);
+        expect(boxShown()).toBe(false);
+        expect(askedMore(w)).toEqual([]);
+    }, 60_000);
+
+    it('each round with a stop: the box says nothing more comes after the last round, with no press', async () => {
+        const w = await world({ n: 4, k: 2, each: 'round', after: 'stop', at: T + EVERY + 5 });
+        open(w);
+        await takeHome(w);
+        await until(() => boxShown() && ($('.guard-more')!.textContent ?? '').includes(t('gd.rounds.stop')));
+        expect($('.guard-more button')!.hidden).toBe(true);
+    }, 60_000);
+});
+
+describe('no limit per browser, once the network has had its number', () => {
+    it('loaded again after the last gift its network may have: no press', async () => {
+        const w = await world({ n: 4, k: 4, perNet: 2, seat: 'any', at: T + 5 });
+        open(w);
+        const first = await takeHome(w);
+        await until(() => more() !== null);
+        more()!.go.click();
+        await until(invited);
+        await takeHome(w);
+        w.clock(T + 600);
+        reload(w);
+        await until(() => $('.guard-more') !== null);
+        await flush(80);
+        expect(more()).toBeNull();
+        expect(askedMore(w)).toEqual([first]);
+    }, 90_000);
+
+    it('in rounds, loaded again after this round\'s share: a wait for the next round, not a press', async () => {
+        const w = await world({ n: 8, k: 4, perNet: 2, each: 'round', seat: 'any', at: T + 5 });
+        open(w);
+        await takeHome(w);
+        await until(() => more() !== null);
+        expect(more()!.says).toBe(t('gd.more.on', { n: 1, total: 2 }));
+        more()!.go.click();
+        await until(invited);
+        await takeHome(w);
+        w.clock(T + 30);
+        reload(w);
+        await until(() => title() === t('gd.net.title'));
+        back()!.click();
+        await until(() => more() !== null);
+        expect(more()!.says).toBe(t('gd.more.round', { n: 2, total: 2 }));
+    }, 90_000);
+});
+
+describe('stopped after the rounds', () => {
+    it('one who comes after the stop is told the link stopped, and that the rest stays with the sender', async () => {
+        const w = await world({ n: 3, after: 'stop', at: T + 3 * EVERY + 5 });
+        open(w);
+        await until(() => title() === t('gd.stop.title'));
+        expect(text()).toContain(t('gd.stop.body'));
+        expect(invited()).toBe(false);
+    }, 60_000);
+
+    it('one who may have more is told, once it stopped, that nothing more comes, with no press', async () => {
+        const w = await world({ n: 3, perNet: 1, each: 'round', after: 'stop', at: T + 3 * EVERY - 30 });
+        open(w);
+        await takeHome(w, T + 3 * EVERY + 5);
+        await until(() => $('.guard-more') !== null && $('.guard-more')!.closest('[hidden]') === null && ($('.guard-more')!.textContent ?? '').includes(t('gd.stop.had')));
+        expect($('.guard-more button')!.hidden).toBe(true);
+        expect(askedMore(w)).toEqual([]);
     }, 60_000);
 });

@@ -18,7 +18,7 @@ import { PROJECT_ADDRESS } from '../core/project';
 import type { Chain } from '../core/types';
 import { bigGuarded } from '../core/gate';
 import { guardedAgrees, makeGuarded, type Guarded } from '../core/guard/gifts';
-import { START_AHEAD_DAYS, TXIDS_MAX, freeFrom, readRule, type Rule } from '../core/guard/rule';
+import { START_AHEAD_DAYS, TXIDS_MAX, freeFrom, newerRule, readRule, type Rule } from '../core/guard/rule';
 import { LID_BYTES, canSeal, giftFromWire, giverProofOf, newToWire, type GuardNew } from '../core/guard/seal';
 import { b64urlDecode, b64urlEncode } from '../core/link';
 import { rescueLine } from '../core/rescue';
@@ -85,10 +85,12 @@ const quoted = (a: Record<string, unknown>): GuardQuote | undefined => {
 
 /**
  * Ask the guard, before anything is paid, whether it would take a link of `count` gifts now, and for what fee; `start`:
- * when a timed link starts (unix seconds), which may be too far ahead for a guarded link. Nothing is kept.
+ * when a timed link starts (unix seconds), which may be too far ahead for a guarded link. Nothing is kept. `rule`: the
+ * rule, shown only where it uses a choice an older guard would not know (`newerRule`): such a guard then says no now,
+ * before anything is paid, and every other rule is asked about as it always was.
  */
-export const guardQuote = (send: GuardSend, count: number, start?: number): Promise<GuardResult<GuardQuote>> =>
-    guardCall(send, 'quote', JSON.stringify(start === undefined ? { count } : { count, start }), quoted);
+export const guardQuote = (send: GuardSend, count: number, start?: number, rule?: Rule): Promise<GuardResult<GuardQuote>> =>
+    guardCall(send, 'quote', JSON.stringify({ count, ...(start === undefined ? {} : { start }), ...(rule !== undefined && newerRule(rule) ? { rule } : {}) }), quoted);
 
 /** Tell the guard which transactions paid for a link's gifts, so that it can count what is left exactly. */
 export const guardFunded = (send: GuardSend, o: { readonly lid: string; readonly giverProof: string; readonly txids: readonly string[] }): Promise<GuardResult<true>> =>
@@ -198,7 +200,7 @@ export async function prepareGuarded(o: {
     return {
         async send(road) {
             const w = sealed.rule.when;
-            const q = await guardQuote(road, o.keys.length, w.kind === 'now' ? undefined : w.t);
+            const q = await guardQuote(road, o.keys.length, w.kind === 'now' ? undefined : w.t, sealed.rule);
             if (!q.ok) return q;
             // No room now: said as a busy server is, before anything is paid.
             if (q.value.full) return { ok: false, why: 'busy' };
@@ -350,12 +352,13 @@ export interface PostedStep {
  * What to say beside the link to post once the time the giver set is past, at `nowMs`; nothing before it, or with no
  * time. It says what the server then does (`server/guard`). At a set time: a gift to each who comes; but while the draw
  * lasts nothing is handed out, and who comes is put in it. In rounds: every round due and not yet handed out goes as one,
- * whether a draw is on or not; and once what is left is free for all (`gifts`: how many the link has), that it is.
+ * whether a draw is on or not; and once what is left is free for all (`gifts`: how many the link has), that it is, or
+ * that nothing more is handed out where the giver chose to stop.
  */
 export function lateSays(rule: Rule, nowMs: number, gifts: number): string {
     const w = rule.when;
     if (w.kind === 'now' || nowMs < w.t * 1000) return '';
-    if (w.kind === 'drip') return t(rule.after !== undefined && nowMs >= freeFrom(w, gifts) * 1000 ? 'guard.posted.free' : 'guard.posted.drip');
+    if (w.kind === 'drip') return t(rule.after !== undefined && nowMs >= freeFrom(w, gifts) * 1000 ? (rule.after === 'stop' ? 'guard.posted.stop' : 'guard.posted.free') : 'guard.posted.drip');
     if (rule.windowSec === 0) return t('guard.posted.at');
     return t(nowMs < (w.t + rule.windowSec) * 1000 ? 'guard.posted.draw' : 'guard.posted.drawn');
 }
@@ -676,7 +679,8 @@ function postedStep(o: PostedOptions): PostedStep {
         late,
         // People who open the link stop at the password: the giver is reminded to tell it (never shown here).
         g.rule.password ? h('p', { class: 'warning guard-posted-pw' }, t('guard.posted.pw')) : null,
-        h('p', { class: 'note guard-note' }, ...withStrong(t(g.rule.each !== undefined || g.rule.after !== undefined ? 'guard.posted.body.rounds' : 'guard.posted.body', { rule: ruleShort(g.rule, ', ', false), date: fmtDay(g.forgetAt) }), 'server', t('guard.server'))),
+        // One gift at a time where a choice about rounds is made, or a browser may have several.
+        h('p', { class: 'note guard-note' }, ...withStrong(t(g.rule.each !== undefined || g.rule.after !== undefined || g.rule.seat !== undefined ? 'guard.posted.body.rounds' : 'guard.posted.body', { rule: ruleShort(g.rule, ', ', false), date: fmtDay(g.forgetAt) }), 'server', t('guard.server'))),
         fileAgain,
         againSaid,
         qr,

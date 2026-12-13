@@ -188,7 +188,10 @@ export interface Look {
     /** Gifts that are still there. `exact`: read from the transactions that paid for them; else as far as the guard has learned. */
     readonly left: number;
     readonly exact: boolean;
-    /** Gifts nobody was handed yet (and that are not known gone); with `each` or `after`, less those a draw promised. */
+    /**
+     * Gifts nobody was handed yet (and that are not known gone); with `each` or `after`, less those a draw promised. 0
+     * once the link hands out nothing more (`after` 'stop'): what is left is the giver's.
+     */
     readonly free: number;
     /** The next moment something happens (the set time, the next round, the end of a window), or null. */
     readonly next: number | null;
@@ -205,9 +208,10 @@ export interface Look {
      * receiver, and a draw's winner has to come. A length of the rule and no moment: it says nothing of any gift.
      */
     readonly holdSec?: number;
-    /** The rule's two choices about rounds, each only when the rule has it. */
+    /** The rule's two choices about rounds, and its choice for a browser, each only when the rule has it. */
     readonly each?: 'round';
-    readonly after?: 'free';
+    readonly after?: 'free' | 'stop';
+    readonly seat?: 'any';
 }
 
 /**
@@ -236,7 +240,7 @@ export interface BoardGift {
  * kept for this seat alone (the moment it was first handed out and the link's hold, `holdOf`), told only to the
  * seat it was first handed to and only while the gift is not read as gone; a second holder, who was never promised
  * it, is told none. The moment may be past: the hold is then over. `more`, only on a link whose rule has `each` or
- * `after` and only with `gone`: from when this seat may be handed another (now: at once); left out, never.
+ * `after`, or `seat`, and only with `gone`: from when this seat may be handed another (now: at once); left out, never.
  * `wait`: ask again at that moment; with `draw` when the seat was entered in the draw of the window that ends then;
  * with `kept` when every gift is handed out and the moment is the first at which one of them, still there, is no
  * longer kept for its receiver alone (always a moment after this answer; it promises nothing: the receiver may take
@@ -244,6 +248,7 @@ export interface BoardGift {
  * `lost`: 'taken' the gift is gone and there is no other for this seat (nobody else was offered it: the seat itself
  * took it or the giver took it back; or the one other gift there is for it, or for this seat, was given); 'there' it
  * is not lost at all; 'unheld' this seat was never handed that gift.
+ * `none` comes with `over` once the link hands out nothing more to anybody new (`after` 'stop').
  */
 export type Answer =
     | { readonly ok: true }
@@ -252,7 +257,7 @@ export type Answer =
     | { readonly look: Look }
     | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number; readonly more?: number }
     | { readonly wait: number; readonly draw?: true; readonly kept?: true }
-    | { readonly none: true }
+    | { readonly none: true; readonly over?: true }
     | { readonly lost: 'taken' | 'there' | 'unheld' };
 
 export interface Guard {
@@ -287,7 +292,9 @@ export interface Guard {
  * A seat: its name, its network (a number into `nets`: the one it was first handed a gift on, the only one it is
  * ever counted against), the gift it holds now, how many gifts count against its network, and a mark once it was
  * given a gift in the stead of one it lost. Where the rule counts each round for itself (`each`), also the round of
- * the last gift it was handed (a draw's winner: the round of the draw); no other row has that field.
+ * the last gift it was handed (a draw's winner: the round of the draw); no other row has that field. Where a browser
+ * may have one gift after another as well (`seat`), also how many gifts counted against its network it had in that
+ * round; a row without it had one.
  */
 interface GiftState {
     a?: number;
@@ -301,7 +308,7 @@ interface GiftState {
     u?: 1;
     r?: 1;
 }
-type SeatRow = [id: string, net: number, gift: number, counted: number, replaced?: 0 | 1, round?: number];
+type SeatRow = [id: string, net: number, gift: number, counted: number, replaced?: 0 | 1, round?: number, inRound?: number];
 type Slot = [seat: string, net: string];
 /** What a draw promised: gifts kept for `s` until `u`, and counted against their networks until `d`. */
 interface Win {
@@ -411,6 +418,7 @@ const BAD: Answer = { refused: 'bad' };
 const BUSY: Answer = { refused: 'busy' };
 const UNKNOWN: Answer = { refused: 'unknown' };
 const NONE: Answer = { none: true };
+const OVER: Answer = { none: true, over: true };
 const NETWORK: Answer = { refused: 'network' };
 const OK: Answer = { ok: true };
 
@@ -566,8 +574,22 @@ function roundAt(rec: Rec, s: number): number | null {
 /** From when what is left is free for all, or null when the rule says no such thing. */
 function freeAt(rec: Rec): number | null {
     const w = chosenRounds(rec);
-    return w === null || rec.rule.after === undefined ? null : freeFrom(w, rec.sealed.length);
+    return w === null || rec.rule.after !== 'free' ? null : freeFrom(w, rec.sealed.length);
 }
+/**
+ * From when nobody new is handed a gift, or null when the rule says no such thing: one gap after the last round
+ * began, the moment "free" would be, so that the last round lasts as long as every other.
+ */
+function stopAt(rec: Rec): number | null {
+    const w = chosenRounds(rec);
+    return w === null || rec.rule.after !== 'stop' ? null : freeFrom(w, rec.sealed.length);
+}
+const isStopped = (rec: Rec, now: number): boolean => {
+    const at = stopAt(rec);
+    return at !== null && now >= at;
+};
+/** A seat that has had a gift may ask for another: the rule makes a choice about rounds, or lets a browser have several. */
+const canMore = (rec: Rec): boolean => chosenRounds(rec) !== null || rec.rule.seat !== undefined;
 const isFree = (rec: Rec, now: number): boolean => {
     const at = freeAt(rec);
     return at !== null && now >= at;
@@ -584,12 +606,16 @@ function nextShare(rec: Rec, now: number): number | null {
 
 /**
  * From when a seat whose gift is gone may be handed another (`now`: at once), or null for never. It is only ever
- * handed a gift nobody was handed: with none of those left there is nothing to come for.
+ * handed a gift nobody was handed: with none of those left there is nothing to come for, nor once the link hands out
+ * nothing more. Where a browser may have several (`seat`), it is its network's number that says whether it may have
+ * one now: other seats on the same network share it.
  */
 function moreAt(rec: Rec, row: SeatRow, now: number): number | null {
-    if (chosenRounds(rec) === null || freeCount(rec) === 0) return null;
+    if (!canMore(rec) || freeCount(rec) === 0 || isStopped(rec, now)) return null;
+    if (isFree(rec, now)) return now;
+    if (rec.rule.seat !== undefined) return netCount(rec, rec.nets[row[1]]!, now) < rec.rule.perNet ? now : nextShare(rec, now);
     const round = roundAt(rec, now);
-    return isFree(rec, now) || (round !== null && row[5] !== round) ? now : nextShare(rec, now);
+    return round !== null && row[5] !== round ? now : nextShare(rec, now);
 }
 
 /** The moment of the draw a promise came from. */
@@ -597,14 +623,15 @@ const drawOf = (rec: Rec, w: Win): number => w.u - rec.rule.windowSec - holdOf(r
 
 /**
  * How many gifts a network has been handed, and has been promised by a draw (a promise let lapse counts a while
- * longer). Where each round is counted for itself, those of the round of the moment `s`: a seat has one gift in a
- * round, and a promise not called for counts in the round of its draw and in one more.
+ * longer). Where each round is counted for itself, those of the round of the moment `s`: a seat counts the gifts it
+ * had in that round (one, unless the rule lets a browser have several), and a promise not called for counts in the
+ * round of its draw and in one more.
  */
 function netCount(rec: Rec, tag: string, s: number): number {
     const at = rec.nets.indexOf(tag);
     const round = roundAt(rec, s);
     let n = 0;
-    if (at >= 0) for (const x of rec.seats) if (x[1] === at) n += round === null ? x[3] : x[5] === round ? 1 : 0;
+    if (at >= 0) for (const x of rec.seats) if (x[1] === at) n += round === null ? x[3] : x[5] === round ? (x[6] ?? 1) : 0;
     for (const w of rec.wins ?? []) {
         if (round !== null && round - roundAt(rec, drawOf(rec, w))! > 1) continue;
         for (const e of w.s) if (e[1] === tag) n++;
@@ -923,6 +950,8 @@ function give(c: Ctx, i: number, seat: string, tag: string, counted: boolean, ro
         row[3]++;
         if (round !== null) {
             row[4] ??= 0;
+            // How many this seat had in the gift's round, counted before the round is written over (`netCount`).
+            if (rec.rule.seat !== undefined) row[6] = row[5] === round ? (row[6] ?? 1) + 1 : 1;
             row[5] = round;
         }
     }
@@ -1027,6 +1056,10 @@ function grant(c: Ctx, q: Query, tag: string, instead: number | null, again = fa
         return { answer: NONE };
     }
 
+    // The rounds are over and the giver chose to stop: nobody new is handed a gift. What a draw promised (above), and
+    // the one gift owed in the stead of one the guard itself offered twice, are still handed: the latter for one hold
+    // after the stop, and not later.
+    if (isStopped(rec, now) && (instead === null || now >= stopAt(rec)! + holdOf(rec.rule))) return { answer: OVER };
     if (w.kind !== 'now' && now < w.t) return { answer: { wait: w.t } };
     const open = openWindow(rec, now);
     if (open) {
@@ -1109,11 +1142,15 @@ function decide(c: Ctx, q: Query): Step {
         if (f === 'unknown') return { answer: BUSY };
         if (f === 'funded') return { answer: giftAnswer(rec, q.more, false, q.seat) };
         const at = winOf(rec, q.seat, now) ? now : moreAt(rec, row, now);
-        return at === null ? { answer: NONE } : at > now ? { answer: { wait: at } } : grant(c, q, net, null, true);
+        if (at !== null && at > now) return { answer: { wait: at } };
+        // Where a browser may have several, the rule of every other ask says why not (its network's share, the end,
+        // nothing left): `grant` answers it.
+        if (at === null && rec.rule.seat === undefined) return { answer: isStopped(rec, now) ? OVER : NONE };
+        return grant(c, q, net, null, true);
     }
     if (row) {
         // A seat that won a draw after its gift was gone is handed what it won, before anything else is said.
-        if (chosenRounds(rec) !== null && winOf(rec, q.seat, now)) {
+        if (canMore(rec) && winOf(rec, q.seat, now)) {
             const f = factNow(c, q, row[2]);
             if (f === undefined) return { read: [row[2]], real: true };
             const step = f === 'empty' ? grant(c, q, net, null, true) : null;
@@ -1736,9 +1773,12 @@ export function makeGuard(deps: GuardDeps): Guard {
         return { fee: due ? (big ? fees.big : fees.small) : 0, full: false };
     }
 
-    /** Would a new link of `count` gifts be taken now, and for what fee? Read only: nothing is counted or written. */
+    /**
+     * Would a new link of `count` gifts be taken now, and for what fee? Read only: nothing is counted or written. A page
+     * may show the rule too (`rule`): one this guard would not take is refused here, before anything is paid.
+     */
     async function opQuote(body: unknown, net: string): Promise<Answer> {
-        const f = fields(body, ['count'], ['start']);
+        const f = fields(body, ['count'], ['start', 'rule']);
         if (!f) return BAD;
         const count = f.count;
         if (typeof count !== 'number' || !Number.isInteger(count) || count < GUARD_GIFTS_MIN || count > GUARD_GIFTS_MAX) return BAD;
@@ -1747,6 +1787,10 @@ export function makeGuard(deps: GuardDeps): Guard {
             const start = f.start;
             if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0) return BAD;
             if (tooFar(start, deps.clock.now())) return { refused: 'far' };
+        }
+        if (own(f, 'rule')) {
+            const rule = readRule(f.rule);
+            if (rule === null || !fitsCount(rule, count)) return BAD;
         }
         const usage = await store.usage();
         return { quote: await quoteOf(tagOf(net), isBig(count), usage) };
@@ -1931,7 +1975,8 @@ export function makeGuard(deps: GuardDeps): Guard {
                 // A gift nobody was handed and whose paying output is spent is taken for gone until its place says otherwise.
                 left: rec.st.filter(s => !s.x && !s.t).length,
                 exact: rec.rt !== undefined && rec.st.every(s => s.c),
-                free: Math.max(0, rec.st.filter(s => unhanded(s) && !s.t).length - (chosenRounds(rec) !== null ? reserved(rec, now) : 0)),
+                // Once the link hands out nothing more, nothing is free: what is left is the giver's.
+                free: isStopped(rec, now) ? 0 : Math.max(0, rec.st.filter(s => unhanded(s) && !s.t).length - (chosenRounds(rec) !== null ? reserved(rec, now) : 0)),
                 next: windowEnd ?? (w.kind !== 'now' && now < w.t ? w.t : nextRound(w, rec.sealed.length, now)),
                 now,
                 ...(board !== undefined ? { board } : {}),
@@ -1939,6 +1984,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 ...(hold !== HOLD_SEC ? { holdSec: hold } : {}),
                 ...(rec.rule.each !== undefined ? { each: rec.rule.each } : {}),
                 ...(rec.rule.after !== undefined ? { after: rec.rule.after } : {}),
+                ...(rec.rule.seat !== undefined ? { seat: rec.rule.seat } : {}),
             },
         };
     }
@@ -2000,8 +2046,8 @@ export function makeGuard(deps: GuardDeps): Guard {
         // The record holds the hash of each proof: what is compared is two hashes, which tell nothing by how long it takes.
         if (held === null || held === 'dead' || held.rec.k !== b64(proofHash(kProof))) return wrong(tagOf(net));
         const first = held.rec;
-        // A link whose rule makes neither choice about rounds knows no such question.
-        if (more !== null && chosenRounds(first) === null) return BAD;
+        // A link whose rule makes no choice about rounds, and holds a browser to one gift, knows no such question.
+        if (more !== null && !canMore(first)) return BAD;
         if (!first.rule.password) {
             if (pwProof) return BAD;
         } else {

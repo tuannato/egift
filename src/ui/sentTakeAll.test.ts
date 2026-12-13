@@ -12,12 +12,14 @@ import { forgetTakes, guardedRootGifts, type RootGift } from '../core/takeAll';
 import { plainGift } from '../core/testkit';
 import type { PackageLink, TxDetail } from '../core/types';
 import { t } from '../i18n';
+const t_ = t;
 import { rememberBig } from './bigSent';
 import { rememberSentMany } from './kept';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
 import { shortDest } from './amount';
 import { linkMark } from '../core/linkMark';
 import { fmtDay } from './guardWords';
+import { fmtWhen } from './timedText';
 
 const O = 'https://egift.cash';
 const RULE = JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
@@ -65,10 +67,10 @@ const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => root.quer
 const texts = (root: ParentNode, sel: string): string[] => [...root.querySelectorAll(sel)].map(x => x.textContent ?? '');
 
 /** The three records of a guarded batch of three gifts, as the giver's page keeps them. */
-function rememberThree(until = Math.floor(Date.now() / 1000) + 30 * 86400): void {
+function rememberThree(until = Math.floor(Date.now() / 1000) + 30 * 86400, rule = RULE): void {
     const at = Date.now() - 60_000;
     const g = giftsOf(secret, 3);
-    expect(rememberSentMany([0, 1, 2].map(i => ({ address: g[i]!.place.address, at: at + i, wrapper: 'lixi', sats: '100000', part: `${i + 1}/3`, rule: RULE, until })))).toBe(true);
+    expect(rememberSentMany([0, 1, 2].map(i => ({ address: g[i]!.place.address, at: at + i, wrapper: 'lixi', sats: '100000', part: `${i + 1}/3`, rule, until })))).toBe(true);
 }
 
 /** Open "Gifts sent" and the way back of the card (or the box at the top), and wait for its box. */
@@ -429,4 +431,54 @@ describe('what is shipped', () => {
         expect(/from\s+['"][^'"]*\/sentTakeAll['"]/.test(heavySrc)).toBe(false);
         expect(heavySrc).toContain("import('./ui/sentTakeAll')");
     });
+});
+
+describe('the way back of a link that stops after its rounds', () => {
+    /** Three gifts in one round of ten minutes from `t`: nothing new is handed out from ten minutes after it. */
+    const stopRule = (t: number, windowSec = 0): string => JSON.stringify({ v: 1, when: { kind: 'drip', t, k: 3, everySec: 600 }, windowSec, perNet: 3, password: false, after: 'stop' });
+    const now = (): number => Math.floor(Date.now() / 1000);
+
+    async function box(t: number, windowSec = 0): Promise<HTMLDetailsElement> {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        rememberThree(now() + 30 * 86400, stopRule(t, windowSec));
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        return fold;
+    }
+
+    it('before the stop: when it is, and asked once before everything is taken', async () => {
+        const t = Math.floor(now() / 60) * 60 + 3600;
+        const fold = await box(t);
+        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.stops', { time: fmtWhen(t + 600) }));
+        answer = false;
+        await takeTo(fold, home.address);
+        expect(asked).toEqual([t_('sent.all.stops', { time: fmtWhen(t + 600) })]);
+    }, 40_000);
+
+    it('just after it: a note to wait until the last gifts handed out are no longer kept, and no question', async () => {
+        const t = Math.floor(now() / 60) * 60 - 660;
+        const fold = await box(t);
+        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.stopped.wait', { time: fmtWhen(t + 600), until: fmtWhen(t + 600 + 900) }));
+        await takeTo(fold, home.address);
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
+        expect(asked).toEqual([]);
+    }, 40_000);
+
+    it('with a draw in the last round: until one hold after its promise ends, whichever is later', async () => {
+        const t = Math.floor(now() / 60) * 60 - 660;
+        const fold = await box(t, 300);
+        // The draw's winner may come until five minutes and one hold after the round began, and is kept one hold more.
+        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.stopped.wait', { time: fmtWhen(t + 600), until: fmtWhen(t + 300 + 900 + 900) }));
+    }, 40_000);
+
+    it('long after it: that it stopped, and no question', async () => {
+        const t = Math.floor(now() / 60) * 60 - 7200;
+        const fold = await box(t);
+        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.stopped', { time: fmtWhen(t + 600) }));
+        await takeTo(fold, home.address);
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
+        expect(asked).toEqual([]);
+    }, 40_000);
 });

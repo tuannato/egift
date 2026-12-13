@@ -22,9 +22,26 @@ import { FEE_BIG_SATS, PROJECT_PKH_HEX } from '../server/guard/fee';
  * request leaves the machine.
  */
 const pretendPlaces = new Set<string>();
+/**
+ * With `GUARD_DEV_GONE_SEC=N` in the environment, a gift reads as taken home N seconds after the guard first handed
+ * it out: so that the screens for a gift after another can be seen on `?demo`, whose takes happen in no chain.
+ * Without it, every place holds its gift for ever.
+ */
+const goneSec = Number(process.env.GUARD_DEV_GONE_SEC ?? '');
+/** When each gift was first handed out, by its place (base64url), as the guard's answers said. */
+const handedAt = new Map<string, number>();
+const pretendGone = (pkh: string): boolean => {
+    const first = handedAt.get(pkh);
+    return goneSec > 0 && first !== undefined && Date.now() - first >= goneSec * 1000;
+};
+function noteHanded(answer: unknown): void {
+    if (!(goneSec > 0) || answer === null || typeof answer !== 'object' || !('gift' in answer)) return;
+    const pkh = (answer as { gift?: { pkh?: unknown } }).gift?.pkh;
+    if (typeof pkh === 'string' && !handedAt.has(pkh)) handedAt.set(pkh, Date.now());
+}
 const pretendChain: Chain = {
-    at: async () => ({ sats: 1000, token: false }),
-    spentOf: async () => [...pretendPlaces].map(pkh => ({ pkh: new Uint8Array(Buffer.from(pkh, 'base64url')), spent: false })),
+    at: async pkh => ({ sats: pretendGone(Buffer.from(pkh).toString('base64url')) ? 0 : 1000, token: false }),
+    spentOf: async () => [...pretendPlaces].map(pkh => ({ pkh: new Uint8Array(Buffer.from(pkh, 'base64url')), spent: pretendGone(pkh) })),
     // Any transaction a page names is final and funds every place it has told of, and pays the project a whole fee,
     // unless `GUARD_DEV_FEE_UNPAID=1` leaves the fee out (to see the page ask for it).
     tx: async (): Promise<TxRead> => ({
@@ -141,7 +158,9 @@ export function devGuard(): Plugin {
                         const text = await bodyOf(req, op === 'new' ? BODY_NEW_MAX : BODY_MAX);
                         if (text === null) return answer(res, 200, { refused: 'bad' });
                         if (op === 'new' && real === null) notePlaces(text);
-                        answer(res, 200, await guard.handleText(op, text, req.socket.remoteAddress ?? 'dev'));
+                        const said = await guard.handleText(op, text, req.socket.remoteAddress ?? 'dev');
+                        if (real === null) noteHanded(said);
+                        answer(res, 200, said);
                     } catch {
                         answer(res, 200, { refused: 'busy' });
                     }

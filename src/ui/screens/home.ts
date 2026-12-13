@@ -27,7 +27,7 @@ import { applyTheme, themeTokens } from '../theme';
 import { setAmbient } from '../ambient';
 import { setUserText } from '../text';
 import { fold } from '../layout';
-import { parseRule } from '../../core/guard/rule';
+import { freeFrom, holdOf, parseRule } from '../../core/guard/rule';
 import { capFirst, fmtDay, ruleShort } from '../guardWords';
 import { isFav, loadFavs, toggleFav } from '../fav';
 import { ribbon } from '../ribbon';
@@ -777,11 +777,18 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             if (back.open) get();
             return back;
         };
+        /** When a link stops, and from when nothing handed before it is still kept for anybody. */
+        const stopsOf = (at: number, every: number, windowSec: number, hold: number): { at: number; safe: number } => ({ at, safe: Math.max(at, at - every + (windowSec > 0 ? windowSec + hold : 0)) + hold });
         /** A batch behind a guarded link: its rule in one line, and, folded away, the way back to what nobody took home. */
         const guardPart = (k: { readonly rule?: string | undefined; readonly until?: number | undefined }, key: string, card: CardOfLink): HTMLElement[] => {
             const rule = k.rule !== undefined ? parseRule(k.rule) : null;
             if (rule === null || k.until === undefined) return [];
-            const back = wayBack(t('guard.sent.sum'), `home.sent.guard.${key}`, t('guard.sent.body'), { ...card, until: k.until });
+            // Where the giver chose to stop after the rounds, the box says when that is (one gap after the last round
+            // began, as the server counts it), and until when a gift handed in the last round may still be taken home:
+            // one hold after the stop, or after the last draw's promise is claimed, whichever is later.
+            const w = rule.when;
+            const stops = w.kind === 'drip' && rule.after === 'stop' ? stopsOf(freeFrom(w, card.n), w.everySec, rule.windowSec, holdOf(rule)) : undefined;
+            const back = wayBack(t('guard.sent.sum'), `home.sent.guard.${key}`, t('guard.sent.body'), { ...card, until: k.until, ...(stops !== undefined ? { stops } : {}) });
             back.classList.add('guard-sent-fold');
             return [h('p', { class: 'note guard-sent-rule' }, t('guard.sent.rule', { rule: capFirst(ruleShort(rule, ' · ', true)), date: fmtDay(k.until) })), back];
         };

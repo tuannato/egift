@@ -149,12 +149,14 @@ export interface GuardChoice {
     readonly holdSec?: HoldStep | undefined;
     /** With rounds: the numbers are for each round; left out for the whole link. */
     readonly each?: 'round' | undefined;
-    /** With rounds: what is left after them is free for all; left out for the limits to stay. */
-    readonly after?: 'free' | undefined;
+    /** With rounds: what is left after them is free for all, or handed to nobody new; left out for the limits to stay. */
+    readonly after?: 'free' | 'stop' | undefined;
+    /** A browser may have one gift after another, within the number per network; left out for one gift a browser. */
+    readonly seat?: 'any' | undefined;
 }
 
 /** The fields of a rule that a choice may leave out: each there only when it was chosen. */
-export const chosen = (c: GuardChoice): object => ({ ...(c?.board !== undefined ? { board: c.board } : {}), ...(c?.holdSec !== undefined ? { holdSec: c.holdSec } : {}), ...(c?.each !== undefined ? { each: c.each } : {}), ...(c?.after !== undefined ? { after: c.after } : {}) });
+export const chosen = (c: GuardChoice): object => ({ ...(c?.board !== undefined ? { board: c.board } : {}), ...(c?.holdSec !== undefined ? { holdSec: c.holdSec } : {}), ...(c?.each !== undefined ? { each: c.each } : {}), ...(c?.after !== undefined ? { after: c.after } : {}), ...(c?.seat !== undefined ? { seat: c.seat } : {}) });
 
 /** Everything a guarded link is made of, from one password: no part can say another thing than the others. */
 export interface Guarded {

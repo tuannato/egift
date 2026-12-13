@@ -8,9 +8,10 @@
  * for the one it went to (four lengths side by side, the full width), how many gifts one network may have (the app's
  * own stepper), a password (a menu of two; the two boxes unfold under it), and what receivers may see
  * of the gifts (a menu of three; a line under it says who sees the amounts). With more than one round there are two
- * choices more, each two answers side by side: whether a network's number is for the whole link or for each round, and
- * whether what is left after the rounds keeps its limits or is free for all. Under the card, one note on what the link
- * needs, and a fold that says what a row cannot.
+ * choices more, answers side by side: whether a network's number is for the whole link or for each round, and whether
+ * what is left after the rounds keeps its limits, is free for all, or is handed to nobody new. Where the page offers it
+ * (`core/gate.ts`), one more row: one gift for a browser, or no limit beside the network's number. Under the card, one
+ * note on what the link needs, and a fold that says what a row cannot.
  *
  * What is chosen here becomes the rule the server is given (`core/guard/rule.ts`) and, for the password, what the
  * keys are sealed with. Nothing here makes a key or talks to the server. What is typed lives in `draft.guard`, so
@@ -27,7 +28,7 @@ import { draft } from './draft';
 import { fmtDraw, fmtSpan, withStrong } from './guardWords';
 import { loadGuardPrefs, saveGuardPrefs } from './guardPrefs';
 import { fold } from './layout';
-import { guardedLinks } from '../core/gate';
+import { guardedLinks, seatStopChoices } from '../core/gate';
 import { fmtWhen } from './timed';
 import { parseWhen, whenValue } from './timedPanel';
 
@@ -66,8 +67,11 @@ export function ruleWords(rule: Rule): string[] {
     const w = rule.when;
     const out = [w.kind === 'now' ? t('guard.rule.now') : w.kind === 'at' ? t('guard.rule.at', { time: fmtWhen(w.t) }) : t('guard.rule.drip', { k: w.k, every: fmtSpan(w.everySec), time: fmtWhen(w.t) })];
     if (rule.windowSec > 0) out.push(t('guard.rule.window', { len: fmtDraw(rule.windowSec) }));
-    out.push(t(rule.each !== undefined ? 'guard.rule.pernet.each' : 'guard.rule.pernet', { n: rule.perNet }));
-    if (w.kind === 'drip' && rule.after !== undefined) out.push(t('guard.rule.free', { every: fmtSpan(w.everySec) }));
+    // Where a browser may have several, the network's number is the only one, and nothing is said of one each.
+    const seat = rule.seat !== undefined;
+    out.push(t(rule.each !== undefined ? (seat ? 'guard.rule.pernet.each.any' : 'guard.rule.pernet.each') : 'guard.rule.pernet', { n: rule.perNet }));
+    if (seat) out.push(t('guard.rule.seat.any'));
+    if (w.kind === 'drip' && rule.after !== undefined) out.push(t(rule.after === 'stop' ? 'guard.rule.stop' : 'guard.rule.free', { every: fmtSpan(w.everySec) }));
     out.push(t('guard.rule.hold', { len: fmtSpan(holdOf(rule)) }));
     if (rule.password) out.push(t('guard.rule.pw'));
     if (rule.board !== undefined) out.push(t(rule.board === 'all' ? 'guard.rule.board.all' : 'guard.rule.board.given'));
@@ -81,8 +85,15 @@ export type GuardPick = GuardChoice;
 export const ruleOf = (choice: GuardPick, password: string | undefined): Rule | null =>
     readRule({ v: 1, when: choice.when, windowSec: choice.windowSec, perNet: choice.perNet, password: password !== undefined, ...chosen(choice) });
 
-/** What the read-back warns of. While a rule makes a choice about rounds, its limits are those of the rounds. */
-export const honestWords = (rule: Rule, date: string): string => t(rule.each !== undefined || rule.after !== undefined ? 'guard.honest.rounds' : 'guard.honest', { date });
+/**
+ * What the read-back warns of. While a rule makes a choice about rounds, its limits are those of the rounds. Where a
+ * browser may have several, nothing is promised of one person: only the network's number.
+ */
+export function honestWords(rule: Rule, date: string): string {
+    const rounds = rule.each !== undefined || rule.after !== undefined;
+    if (rule.seat !== undefined) return t(rounds ? 'guard.honest.any.rounds' : 'guard.honest.any', { date });
+    return t(rounds ? 'guard.honest.rounds' : 'guard.honest', { date });
+}
 
 /** What the panel gives right now: the choice and the password (undefined: none), or the first thing missing and its field. */
 export type GuardState = { readonly choice: GuardPick; readonly password: string | undefined } | { readonly why: string; readonly field: HTMLElement | null };
@@ -153,7 +164,7 @@ function stepper(id: string, value: () => string, set: (v: string) => void, most
 }
 
 /** Answers side by side, one of them chosen: one stop of the Tab key, and the arrow keys go round. */
-function radios(values: readonly (string | number)[], say: (v: string | number) => string, data: string, onPick: (v: string | number) => void): { parts: HTMLButtonElement[]; paint(value: string | number, working: boolean): void } {
+function radios(values: readonly (string | number)[], say: (v: string | number) => string, data: string, onPick: (v: string | number) => void): { parts: HTMLButtonElement[]; paint(value: string | number, working: boolean, off?: string | number): void } {
     const parts: HTMLButtonElement[] = values.map((v, at) =>
         h(
             'button',
@@ -168,7 +179,10 @@ function radios(values: readonly (string | number)[], say: (v: string | number) 
                     const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
                     if (!d) return;
                     e.preventDefault();
-                    const to = (at + d + values.length) % values.length;
+                    // Round the answers, past one that is greyed out.
+                    let to = (at + d + values.length) % values.length;
+                    if (parts[to]!.disabled) to = (to + d + values.length) % values.length;
+                    if (to === at || parts[to]!.disabled) return;
                     onPick(values[to]!);
                     parts[to]!.focus();
                 },
@@ -178,26 +192,26 @@ function radios(values: readonly (string | number)[], say: (v: string | number) 
     );
     return {
         parts,
-        paint(value, working) {
+        paint(value, working, off) {
             parts.forEach((x, i) => {
                 const on = values[i] === value;
                 x.setAttribute('aria-checked', String(on));
                 x.tabIndex = on ? 0 : -1;
-                x.disabled = working;
+                x.disabled = working || (off !== undefined && values[i] === off);
             });
         },
     };
 }
 
-/** Two answers side by side under a row's name (`by`: its id), and what is said of the one chosen. */
-function either(id: string, by: string, answers: readonly (readonly [string, string])[], onPick: (v: string) => void): { box: HTMLElement; says: HTMLElement; paint(value: string, says: string, working: boolean): void } {
+/** Answers side by side under a row's name (`by`: its id), and what is said of the one chosen. `off`: an answer greyed out. */
+function either(id: string, by: string, answers: readonly (readonly [string, string])[], onPick: (v: string) => void): { box: HTMLElement; says: HTMLElement; paint(value: string, says: string, working: boolean, off?: string): void } {
     const r = radios(answers.map(a => a[0]), v => answers.find(a => a[0] === v)![1], 'data-v', v => onPick(String(v)));
     const says = h('p', { id: `${id}-says`, class: 'field-msg', role: 'status', 'aria-live': 'polite' });
     return {
         box: h('div', { id, class: 'seg', role: 'radiogroup', 'aria-labelledby': by, 'aria-describedby': `${id}-says` }, ...r.parts),
         says,
-        paint(value, text, working) {
-            r.paint(value, working);
+        paint(value, text, working, off) {
+            r.paint(value, working, off);
             says.hidden = text === '';
             // Set only when it changes: the same words put in again may be read out again.
             if (says.textContent !== text) says.textContent = text;
@@ -385,6 +399,22 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         perNetMore,
     );
 
+    // ---- WHO, once more: one gift for a browser, or no limit beside the network's number (where the page offers it) ----
+    const offers = seatStopChoices();
+    const seat = either(
+        'f-guard-seat',
+        'f-guard-seat-name',
+        [
+            ['one', t('guard.seat.one')],
+            ['any', t('guard.seat.any')],
+        ],
+        v => {
+            g.seat = v === 'any' ? v : 'one';
+            changed();
+        },
+    );
+    const seatRow = h('div', { class: 'guard-row guard-row--bare' }, h('span', { id: 'f-guard-seat-name', class: 'guard-row-name' }, t('guard.seat.label')), h('div', { class: 'guard-row-more' }, seat.box, seat.says));
+
     // ---- What is left once the rounds are over: a row of the card only while there is more than one round ----
     const after = either(
         'f-guard-after',
@@ -392,9 +422,10 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         [
             ['stay', t('guard.after.stay')],
             ['free', t('guard.after.free')],
+            ...(offers ? ([['stop', t('guard.after.stop')]] as const) : []),
         ],
         v => {
-            g.after = v === 'free' ? v : 'stay';
+            g.after = v === 'free' || (v === 'stop' && offers) ? v : 'stay';
             changed();
         },
     );
@@ -460,13 +491,13 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const boardRow = h('div', { class: 'guard-row guard-row--bare' }, h('label', { class: 'guard-row-name', for: 'f-guard-board' }, t('guard.board.label')), boardPick.box, boardMore);
 
     // What the link needs, said in view while it is chosen; what each part does, in a fold under it.
-    const points = howList();
+    const points = howList(offers);
     const how = fold(t('guard.how.sum'), null, points.el);
     how.classList.add('guard-how');
     const choices = h(
         'div',
         { class: 'stack guard-choices' },
-        h('div', { class: 'guard-card' }, whenRow, windowRow, hold.el, perNetRow, pwRow, boardRow),
+        h('div', { class: 'guard-card' }, whenRow, windowRow, hold.el, perNetRow, ...(offers ? [seatRow] : []), pwRow, boardRow),
         h('p', { class: 'note guard-note' }, ...withStrong(t('guard.note'), 'server', t('guard.server'))),
         how,
     );
@@ -496,6 +527,10 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     };
     /** The two choices about rounds are offered: in rounds, and not all in one (which is a set time). */
     const inRounds = (): boolean => g.when === 'drip' && rounds() !== 1;
+    /** What is left after the rounds, as it will be sent: "stop" only where the page offers it. */
+    const afterNow = (): 'stay' | 'free' | 'stop' => (g.after === 'stop' && !offers ? 'stay' : g.after);
+    /** No limit for a browser, as it will be sent: only where offered, and with more than one per network. */
+    const seatNow = (net: number | null): boolean => offers && g.seat === 'any' && net !== null && net > 1;
     /** The draw as it will be sent: none with "now", and only a length that fits. */
     const windowNow = (): number => (g.when !== 'now' && g.window > 0 && fits(g.window) && !big() ? g.window : 0);
 
@@ -515,8 +550,8 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
                 // fields, and is what is kept for next time: more gifts may be added.)
                 rule = kk >= gifts ? { kind: 'at', t: at0 } : { kind: 'drip', t: at0, k: kk, everySec: ee * 60 };
                 // The last round opens this long after the first: it too must come before the server forgets the link,
-                // and so must the time after it, where what is left is then free for all.
-                const last = at0 + (Math.ceil(gifts / kk) - (inRounds() && g.after === 'free' ? 0 : 1)) * ee * 60;
+                // and so must the time after it, where what is left is then free for all, or handed to nobody new.
+                const last = at0 + (Math.ceil(gifts / kk) - (inRounds() && afterNow() !== 'stay' ? 0 : 1)) * ee * 60;
                 if (last >= forgetAtOf(Date.now()) - 86400) return { why: t('guard.need.drip.end', { days: GUARD_KEEP_DAYS - 1 }), field: every.select };
             }
         }
@@ -530,7 +565,18 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             if (normaliseAnswer(pw2.value) !== norm) return { why: t(pw2.value.trim() === '' ? 'guard.need.pw2' : 'guard.need.pw.same'), field: pw2 };
             password = g.password;
         }
-        const choice: GuardPick = { when: rule, windowSec: windowNow(), perNet: net, ...(g.board !== 'count' && !big() ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { holdSec: g.hold } : {}), ...(inRounds() && g.each === 'round' ? { each: g.each } : {}), ...(inRounds() && g.after === 'free' ? { after: g.after } : {}) };
+        const afterIs = inRounds() ? afterNow() : 'stay';
+        const choice: GuardPick = {
+            when: rule,
+            windowSec: windowNow(),
+            perNet: net,
+            ...(g.board !== 'count' && !big() ? { board: g.board } : {}),
+            ...(g.hold !== HOLD_SEC ? { holdSec: g.hold } : {}),
+            ...(inRounds() && g.each === 'round' ? { each: g.each } : {}),
+            ...(afterIs !== 'stay' ? { after: afterIs } : {}),
+            // With one per network, no limit for a browser says nothing more: the field is left out (`readRule`).
+            ...(seatNow(net) ? { seat: 'any' as const } : {}),
+        };
         // The server reads the rule with the same function: what it would refuse is never sent.
         if (ruleOf(choice, password) === null) return { why: t('guard.need.time', { days: START_AHEAD_DAYS }), field: at };
         return { choice, password };
@@ -612,14 +658,22 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         // Empty when not said: a field that names it as its description would read it out though it is hidden.
         perNetWarn.textContent = loud ? t('guard.pernet.warn', { n: gifts }) : '';
         each.box.hidden = !two;
-        each.paint(g.each, perRound && most !== null ? t('guard.each.hint', { rounds: turns!, most, n: gifts }) : '', working);
+        const any = seatNow(net);
+        each.paint(g.each, perRound && most !== null ? t(any ? 'guard.each.hint.any' : 'guard.each.hint', { rounds: turns!, most, n: gifts }) : '', working);
+        // With one per network, "no limit" is greyed out: it would be the same as one gift.
+        seat.paint(any ? 'any' : 'one', net === 1 ? t('guard.seat.neednet') : any ? t('guard.seat.any.hint') : '', working, net === 1 ? 'any' : undefined);
         // Put into the card and taken out again: a row that is not offered is no row of the card.
-        if (two && afterRow.parentElement === null) perNetRow.after(afterRow);
+        // Under the network's row, and under the browser's where the page offers it: who first, then what is left.
+        if (two && afterRow.parentElement === null) (offers ? seatRow : perNetRow).after(afterRow);
         else if (!two) afterRow.remove();
-        const at0 = two && g.after === 'free' ? time() : null;
+        const afterIs = afterNow();
+        const at0 = two && afterIs !== 'stay' ? time() : null;
         const kk = whole(g.k, 1, kMax());
-        after.paint(g.after, typeof at0 === 'number' && kk !== null ? t('guard.after.hint', { time: fmtWhen(freeFrom({ t: at0, k: kk, everySec: everyMin() * 60 }, gifts)), every: fmtSpan(everyMin() * 60) }) : '', working);
-        points.paint(two && (g.each === 'round' || g.after === 'free'));
+        // "Free" and "stop" begin at the same moment: one gap after the last round began, as the guard counts it.
+        const afterVars = typeof at0 === 'number' && kk !== null ? { time: fmtWhen(freeFrom({ t: at0, k: kk, everySec: everyMin() * 60 }, gifts)), every: fmtSpan(everyMin() * 60) } : null;
+        after.paint(afterIs, afterVars === null ? '' : t(afterIs === 'stop' ? 'guard.after.stop.hint' : 'guard.after.hint', afterVars), working);
+        const roundsChosen = two && (g.each === 'round' || afterIs !== 'stay');
+        points.paint(any || roundsChosen, roundsChosen, two);
         hold.paint({ hold: g.hold, draw: windowNow() > 0, working });
         pwOn.select.value = g.pwOn ? 'yes' : 'no';
         pwMore.hidden = !g.pwOn;
@@ -670,9 +724,14 @@ export function boardHint(board: 'count' | Board, pwOn: boolean): string {
     return t(pwOn ? 'guard.board.given.hint.pw' : 'guard.board.given.hint');
 }
 
-/** What a guarded link does, point by point: what a row's hint cannot say. Nothing in it is a warning. */
-function howList(): { el: HTMLElement; paint(rounds: boolean): void } {
+/**
+ * What a guarded link does, point by point: what a row's hint cannot say. Nothing in it is a warning. `offers`: the
+ * page offers the choice for a browser and "stop" after the rounds, and says what they do.
+ */
+function howList(offers: boolean): { el: HTMLElement; paint(oneByOne: boolean, rounds: boolean, two: boolean): void } {
     const point = (title: string, body: string): HTMLElement[] => [h('dt', null, title), h('dd', null, body)];
+    // Said only while there is more than one round, as the row it speaks of.
+    const stop = offers ? point(t('guard.after.label'), t('guard.how.stop')) : [];
     // Two points that say another thing where a choice about rounds is made.
     const one = point(t('guard.how.one.t'), t('guard.how.one'));
     const net = point(t('guard.pernet.label'), t('guard.how.pernet'));
@@ -683,6 +742,8 @@ function howList(): { el: HTMLElement; paint(rounds: boolean): void } {
         ...point(t('guard.when.label'), t('guard.how.when')),
         ...point(t('guard.window.label'), t('guard.how.window', { from: fmtDraw(WINDOW_STEPS[0]), to: fmtDraw(WINDOW_STEPS[WINDOW_STEPS.length - 1]!) })),
         ...net,
+        ...(offers ? point(t('guard.seat.label'), t('guard.how.seat')) : []),
+        ...stop,
         ...point(t('guard.hold.label'), t('guard.how.hold')),
         ...point(t('guard.pw.label'), t('guard.how.pw')),
         ...point(t('guard.board.label'), t('guard.how.board')),
@@ -691,9 +752,11 @@ function howList(): { el: HTMLElement; paint(rounds: boolean): void } {
     );
     return {
         el,
-        paint(rounds) {
-            one[0]!.textContent = t(rounds ? 'guard.how.one.t.rounds' : 'guard.how.one.t');
-            one[1]!.textContent = t(rounds ? 'guard.how.one.rounds' : 'guard.how.one');
+        paint(oneByOne, rounds, two) {
+            for (const x of stop) x.hidden = !two;
+            // One gift after another: by a choice about rounds, or where a browser may have several.
+            one[0]!.textContent = t(oneByOne ? 'guard.how.one.t.rounds' : 'guard.how.one.t');
+            one[1]!.textContent = t(oneByOne ? 'guard.how.one.rounds' : 'guard.how.one');
             net[1]!.textContent = t(rounds ? 'guard.how.pernet.rounds' : 'guard.how.pernet');
         },
     };

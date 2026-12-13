@@ -7,6 +7,7 @@ vi.mock('../stage', async orig => {
 });
 
 import { setGuardedLinksForTests } from '../core';
+import { setSeatStopChoicesForTests } from '../core/gate';
 import { START_AHEAD_DAYS, readRule, ruleJson, type Rule } from '../core/guard/rule';
 import { plainGift } from '../core/testkit';
 import { t } from '../i18n';
@@ -286,4 +287,72 @@ describe('what the giver reads of them', () => {
         expect(late.textContent).toBe(t('guard.posted.free'));
         s.stop();
     }, 60_000);
+});
+
+describe('one gift per browser or no limit, and stop after the rounds', () => {
+    afterEach(() => setSeatStopChoicesForTests(null));
+
+    it('not offered while the page holds them back: no row, no third answer, and the rule as before', async () => {
+        setSeatStopChoicesForTests(false);
+        await inRounds(30, 5);
+        expect(app!.root.querySelector('#f-guard-seat')).toBeNull();
+        expect(app!.root.querySelector('#f-guard-after [data-v="stop"]')).toBeNull();
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false });
+    }, 60_000);
+
+    it('offered: one gift per browser at first; no limit is greyed out with one per network', async () => {
+        setSeatStopChoicesForTests(true);
+        await inRounds(30, 5);
+        expect(chosen('f-guard-seat')).toEqual(['one']);
+        expect(said('f-guard-seat')).toBe('');
+        expect(box('f-guard-pernet').closest('.guard-row')!.nextElementSibling).toBe($('#f-guard-seat').closest('.guard-row'));
+        part('f-guard-seat', 'any').click();
+        expect(said('f-guard-seat')).toBe(t('guard.seat.any.hint'));
+        part('f-guard-each', 'round').click();
+        expect(said('f-guard-each')).toBe(t('guard.each.hint.any', { rounds: 6, most: 18, n: 30 }));
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, each: 'round', seat: 'any' });
+        type(box('f-guard-pernet'), '1');
+        expect(part('f-guard-seat', 'any').disabled).toBe(true);
+        expect(chosen('f-guard-seat')).toEqual(['one']);
+        expect(said('f-guard-seat')).toBe(t('guard.seat.neednet'));
+        expect('seat' in (await sends())).toBe(false);
+        // Back to more than one: as it was chosen.
+        type(box('f-guard-pernet'), '3');
+        expect(chosen('f-guard-seat')).toEqual(['any']);
+    }, 90_000);
+
+    it('offered: no limit with any "when"; the quote names a rule an older guard would not know', async () => {
+        setSeatStopChoicesForTests(true);
+        await inRounds(6, 2);
+        pick('f-guard-when', 'now');
+        part('f-guard-seat', 'any').click();
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, seat: 'any' });
+        const quote = app!.guard.calls.filter(c => c.op === 'quote').at(-1)!;
+        expect(JSON.parse(quote.body)).toMatchObject({ count: 6, rule: { seat: 'any' } });
+        part('f-guard-seat', 'one').click();
+        await sends();
+        expect('rule' in JSON.parse(app!.guard.calls.filter(c => c.op === 'quote').at(-1)!.body)).toBe(false);
+    }, 90_000);
+
+    it('offered: stop after the rounds, with when that is; the rule and its words have it', async () => {
+        setSeatStopChoicesForTests(true);
+        await inRounds(30, 5);
+        part('f-guard-after', 'stop').click();
+        expect(said('f-guard-after')).toBe(t('guard.after.stop.hint', { time: fmtWhen(AT + 3600), every: fmtSpan(600) }));
+        const r = await sends();
+        expect(r).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, after: 'stop' });
+        expect(ruleWords(r)).toContain(t('guard.rule.stop', { every: fmtSpan(600) }));
+        expect(ruleShort(r, ', ', false)).toContain(t('guard.short.stop'));
+        expect(ruleShort(r, ', ', false)).not.toContain(t('guard.short.free'));
+    }, 60_000);
+
+    it('the giver reads what no limit means, long and short, and in the honest line', () => {
+        const any = readRule({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, seat: 'any' })!;
+        expect(ruleWords(any)).toContain(t('guard.rule.seat.any'));
+        expect(ruleShort(any, ', ', false)).toContain(t('guard.short.seat.any'));
+        expect(honestWords(any, 'D')).toBe(t('guard.honest.any', { date: 'D' }));
+        const each = readRule({ v: 1, when: { kind: 'drip', t: AT, k: 2, everySec: 600 }, windowSec: 0, perNet: 3, password: false, each: 'round', seat: 'any' })!;
+        expect(ruleWords(each)).toContain(t('guard.rule.pernet.each.any', { n: 3 }));
+        expect(honestWords(each, 'D')).toBe(t('guard.honest.any.rounds', { date: 'D' }));
+    });
 });
