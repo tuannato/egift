@@ -192,6 +192,11 @@
 .home-brief li::before { content: counter(brief); flex: none; width: 20px; font: 600 12px / 1 var(--mono); color: var(--mute); }
 .home-card--soon { background: transparent; border-style: dashed; }
 .home-card--soon .home-tab { color: var(--dim); }
+/* The support page: the donation address is printed whole, broken anywhere on a narrow screen. */
+.support-addr { margin: 0; overflow-wrap: anywhere; word-break: break-all; color: var(--ink); }
+/* Its three amounts: one row of equal thirds down to 320 px, each still a full finger tall. */
+.chips--support { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.chips--support .chip { min-width: 0; min-height: 44px; padding: 0 6px; white-space: nowrap; }
 
 /* ---------- Walking the shelf with a mouse: an arrow at each end, where there is a pointer that hovers ---------- */
 /* The arrows are the brightest thing on the shelf after the main button: the same light face, a dark chevron. */
@@ -242,9 +247,9 @@
 /* The filter: one closed line; opened, two rows of switches. A switch that is on wears the accent. */
 .home-filter-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .home-filter-fav { display: inline-flex; align-items: center; gap: 8px; }
-.home-filter-chip[aria-pressed="true"], .chip--token[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.home-filter-chip[aria-pressed="true"], .chip--token[aria-pressed="true"], .chip--support[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 /* The plate frame repaints every chip; a switch that is on keeps the accent there too. Its heart takes the chip's own ink. */
-:root[data-material="plate"] :is(.home-filter-chip, .chip--token)[aria-pressed="true"], :root[data-material="plate"] :is(.home-filter-chip, .chip--token)[aria-pressed="true"]:hover { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+:root[data-material="plate"] :is(.home-filter-chip, .chip--token, .chip--support)[aria-pressed="true"], :root[data-material="plate"] :is(.home-filter-chip, .chip--token, .chip--support)[aria-pressed="true"]:hover { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 .home-filter-chip[aria-pressed="true"] .heart { color: currentColor; }
 .home-filter-chip:disabled { opacity: 0.4; }
 /* The line that opens the filter: in the ink, a little heavier than a folded note, with its mark. */

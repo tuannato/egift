@@ -5,6 +5,7 @@ import type { WrapperOffer } from './stamp';
 import { parseEcashAddress } from './tx';
 import { isSoundPlace } from './lock';
 import { PROJECT_ADDRESS } from './project';
+import { bip21Amount, roads } from './roads';
 
 /**
  * The address a request names for a gift, in its one spelling: `ecash:q…` for a plain gift, `ecash:p…` for a timed
@@ -17,23 +18,8 @@ function payable(place: Place): { address: string; hash: Uint8Array } {
     return { address: parsed.address, hash: place.hash };
 }
 
-/**
- * `sats` as a BIP21 amount: XEC, exactly two decimals, no grouping, no
- * exponent. `1000n` -> `"10.00"`. Cashtab reads BIP21 `amount` in XEC with a
- * `.` decimal mark; a wrong unit here is a factor of 10^6.
- */
-export function bip21Amount(sats: bigint): string {
-    if (typeof sats !== 'bigint' || sats <= 0n) throw new Error('The amount must be positive');
-    const whole = sats / 100n;
-    const cents = sats % 100n;
-    return `${whole.toString()}.${cents.toString().padStart(2, '0')}`;
-}
-
-/** The roads into Cashtab for one BIP21 URI. `b=1` (go back to the browser afterwards) is a separate road: see `FundLinks`. */
-export function roads(bip21: string): FundLinks {
-    const app = `https://pay.e.cash/?bip21=${bip21}`;
-    return { bip21, web: `https://cashtab.com/#/send?bip21=${bip21}`, app, appBack: `${app}&b=1` };
-}
+// The amount and the roads live in a file of their own (`roads.ts`), read here as they always were.
+export { bip21Amount, roads };
 
 /**
  * The Cashtab roads for paying `sats` to the gift at `place`.

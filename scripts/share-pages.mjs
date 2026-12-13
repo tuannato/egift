@@ -28,9 +28,11 @@ const swap = (page, prop, value) => {
 };
 // A wrapper's page is where a gift link lands, and a gift needs the heavy piece and the wrappers' scenes: the page
 // asks for those files
-// while it is still being read, before the entry script has run. The shop's own page does not.
+// while it is still being read, before the entry script has run. The shop's own page does not. The heavy piece
+// imports the small file it shares with the support page (the QR, copying, the shape of a payment request), so that
+// file is asked for early too, as it was when it was part of the heavy piece.
 const built = readdirSync('dist/assets');
-const ahead = [/^heavy-.*\.js$/, /^signing-.*\.js$/, /^wrappers-.*\.js$/].map(re => {
+const ahead = [/^heavy-.*\.js$/, /^signing-.*\.js$/, /^wrappers-.*\.js$/, /^request-.*\.js$/].map(re => {
     const found = built.filter(f => re.test(f));
     if (found.length !== 1) throw new Error(`share-pages: expected one file for ${re}, found ${found.length}`);
     return `      <link rel="modulepreload" crossorigin href="/assets/${found[0]}">\n`;

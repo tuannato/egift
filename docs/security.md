@@ -53,6 +53,11 @@
   wrapper's price to its maker. These readings are forever: a page to come
   never reads a stamp already sent more loosely. A higher cap, or any other
   meaning, gets a new action byte.
+- A voluntary donation, from "Support eGift" on the home page, goes to
+  `ecash:qpx5prg4egjlzyke989u3n8vj46996y59cavnw7vzp` only: never the
+  address that receives wrapper prices and fees. A donation unlocks nothing,
+  and the page sends the amount to no server of its own and keeps no record
+  of it.
 - The chain is read through the public Chronik nodes listed in
   `src/core/chain/chronik.ts`; the Content-Security-Policy allows the page's
   own origin (where a guarded link's guard answers, see "Guarded links"),

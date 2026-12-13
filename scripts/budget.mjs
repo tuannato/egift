@@ -11,6 +11,7 @@
  *   - the rules in `_headers` (the host reads at most 100)
  *   - each wrapper's pictures: its small still, its share card, its art
  *   - the characters beside a countdown, fetched only where one has room, gzipped
+ *   - the support page, fetched only when it is opened, gzipped
  *   - the number of files the host is given
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -49,6 +50,10 @@ const LIMITS = {
     // The characters that stand beside a countdown (`ui/waitCast.ts`), fetched only on a screen that waits and only where
     // one has room: never by the shop. It stood at 6 kB, its styles with it, when the limit was set (2026-12-07).
     castGzip: 10 * KB,
+    // The support page on the shop (`ui/support.ts`), fetched only when its page is opened: never by the shop before it
+    // draws, never by a gift's recipient. Weighed with the small file it shares with the heavy piece (the QR, copying and
+    // the shape of a payment request). It stood at 11 kB when the limit was set (2026-12-13).
+    supportGzip: 14 * KB,
     // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
     // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
     wrappersGzip: 150 * KB,
@@ -87,7 +92,23 @@ const gzFile = f => gzipSync(readFileSync(`dist/assets/${f}`)).length;
 // own code, where it was before the board shared it, so that the split hides no growth.
 const takesFiles = named(/^takes-.*\.js$/);
 if (takesFiles.length > 1) fail.push(`takes: expected at most one file, found ${takesFiles.length}`);
-const heavyOwn = heavyFiles.reduce((s, f) => s + gzFile(f), 0) + takesFiles.reduce((s, f) => s + gzFile(f), 0);
+// The QR, copying and the shape of a payment request are shared with the support page (`vite.config.ts` names the
+// file): the heavy piece fetches it too, so it is weighed with the heavy piece's own code as well, and hides no growth.
+const requestFiles = named(/^request-.*\.js$/);
+if (requestFiles.length !== 1) fail.push(`payment request pieces: expected one file, found ${requestFiles.length}`);
+const requestGz = requestFiles.reduce((s, f) => s + gzFile(f), 0);
+const heavyOwn = heavyFiles.reduce((s, f) => s + gzFile(f), 0) + takesFiles.reduce((s, f) => s + gzFile(f), 0) + requestGz;
+const supportFiles = named(/^support-.*\.js$/);
+if (supportFiles.length !== 1) fail.push(`support page: expected one file, found ${supportFiles.length}`);
+if (eager.some(f => /\/(?:support|request)-/.test(f))) fail.push('the shop fetches the support page at once');
+const supportGz = supportFiles.reduce((s, f) => s + gzFile(f), 0) + requestGz;
+// What the support page and its shared file load at once must stay within the shop's entry, the shared file and
+// nothing else: one stray import of the whole core would make "Support" fetch the heavy piece, and its weight above
+// would not show it. A new shared file fails here until it is named.
+const importsOf = f => [...readFileSync(`dist/assets/${f}`, 'utf8').matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map(m => m[1]);
+for (const [files, allowed] of [[supportFiles, /^(?:index|link|request)-/], [requestFiles, /^(?:index|link)-/]]) {
+    for (const f of files) for (const n of importsOf(f)) if (!allowed.test(n)) fail.push(`${f} loads ${n}, which it must not`);
+}
 // The receivers' boards: the giver's (one file of its own, fetched only with a batch's card on "Gifts sent") and the
 // receiver's (fetched only when its button is pressed). What the two share (the rule behind them) the bundler puts in a
 // file of their own, named after one of its parts: found as what either board imports that is none of the page's known
@@ -98,7 +119,7 @@ const nickFiles = named(/^nick-.*\.js$/);
 if (boardFiles.length !== 1) fail.push(`receivers' board: expected one file, found ${boardFiles.length}`);
 if (receiverFiles.length !== 1) fail.push(`receivers' board on a gift's screen: expected one file, found ${receiverFiles.length}`);
 if (nickFiles.length !== 13) fail.push(`nicknames: expected one file per language (13), found ${nickFiles.length}`);
-const KNOWN = /^(?:heavy|signing|takes|wrappers|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick|waitCast)-/;
+const KNOWN = /^(?:heavy|signing|takes|request|support|wrappers|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick|waitCast)-/;
 const sharedOf = f => [...readFileSync(`dist/assets/${f}`, 'utf8').matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map(m => m[1]).filter(n => !KNOWN.test(n));
 const shared = [...new Set([...boardFiles, ...receiverFiles].flatMap(sharedOf))];
 if (shared.length > 1) fail.push(`receivers' boards: expected at most one file shared by them, found ${shared.join(', ')}`);
@@ -158,6 +179,7 @@ const lines = [
     `receivers' board on a gift's screen, gzipped: ${check("receivers' board on a gift's screen (gzip)", receiverGz, LIMITS.receiverBoardGzip)}`,
     `nicknames, largest language, gzipped: ${check('nicknames of one language (gzip)', nickMax, LIMITS.nickGzip)}`,
     `characters beside a countdown, gzipped: ${check('characters beside a countdown (gzip)', castGz, LIMITS.castGzip)}`,
+    `support page, gzipped: ${check('support page (gzip)', supportGz, LIMITS.supportGzip)}`,
     `_headers rules: ${check('_headers rules', rules, LIMITS.headerRules, 'n')}`, `files: ${check('files in dist', files.length, LIMITS.files, 'n')}`,
 ];
 for (const id of readdirSync('dist/wrappers')) {

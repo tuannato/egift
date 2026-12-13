@@ -35,7 +35,7 @@ import { cue, score } from '../sound';
 import { DEFAULT_CREDIT } from '../plate';
 import { chooseWrapper, chosenWrapper } from '../draft';
 
-type View = 'shelf' | 'how' | 'about' | 'workshop' | 'market' | 'kept' | 'sent';
+type View = 'shelf' | 'how' | 'about' | 'workshop' | 'market' | 'kept' | 'sent' | 'support';
 
 /**
  * What the shop remembers for the visit, in memory only: the wrapper being
@@ -98,16 +98,18 @@ const nameOf = (def: { readonly name: Readonly<Record<'vi' | 'en', string>> } | 
 const anySent = (): boolean => loadSent().length > 0 || anyBigKept();
 /** The giver's file that reads a big link's record (`bigSent.ts`): fetched the first time "Gifts sent" has one to show. */
 let bigKept: typeof import('../bigSent') | null = null;
+/** The support page's file (`support.ts`): fetched the first time its page is opened, never with the shop. */
+let supportFile: typeof import('../support') | null = null;
 
 export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     const lang = getLang();
     if (worn !== null && !wrapperById(worn)) worn = null;
-    // Development stills: `?demo&wear=<id>&view=how|about|workshop|market`.
+    // Development stills: `?demo&wear=<id>&view=how|about|workshop|market|support`.
     if (import.meta.env.DEV && ctx.demo) {
         const w = ctx.demo.params.get('wear');
         const v = ctx.demo.params.get('view');
         if (w && wrapperById(w)) worn = w;
-        if (v === 'how' || v === 'about' || v === 'workshop' || v === 'market') view = v;
+        if (v === 'how' || v === 'about' || v === 'workshop' || v === 'market' || v === 'support') view = v;
     }
     let previewing = false;
     /** The "watch it open" button on the counter, while it is in view: shown once the worn door's scene is mounted. */
@@ -396,6 +398,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 h('ul', { class: 'home-points' }, h('li', null, t('create.truth.1')), h('li', null, t('create.truth.2')), h('li', null, t('home.about.4'))),
                 h('div', { class: 'home-card-row' }, open('about', 'home.nav.about')),
             ),
+            // A voluntary donation, low on the page: never above the shelf or the way to wrap a gift.
+            card(t('support.title'), h('p', { class: 'note' }, t('support.card.line')), h('div', { class: 'home-card-row' }, open('support', 'support.open'))),
             h('section', { class: 'home-card home-card--soon' }, h('h2', { class: 'label home-card-title' }, t('home.soon')), h('div', { class: 'home-card-row' }, open('workshop', 'home.nav.workshop'))),
         );
     }
@@ -614,6 +618,32 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             h('ul', { class: 'home-points' }, h('li', null, t('home.market.1')), h('li', null, t('home.market.2')), h('li', null, t('home.market.3'))),
             h('p', { class: 'note' }, t('home.market.status')),
         );
+    }
+
+    /**
+     * The support page. Its file is fetched when the page is first opened: until it is here the page says it is on
+     * its way, and if it cannot be fetched (no connection) it says so, with a way to try again.
+     */
+    function support(): Node[] {
+        if (supportFile !== null) return page(t('support.title'), ...supportFile.supportView());
+        // The status line goes in empty and is filled a moment later: a screen reader announces a change to a live
+        // region, not one that arrives already written.
+        const loading = h('p', { class: 'note', role: 'status', 'aria-live': 'polite' });
+        setTimeout(() => (loading.textContent = t('support.loading')), 0);
+        const host = h('div', { class: 'stack' }, loading);
+        const gen = sentGen;
+        const here = (): boolean => !disposed && gen === sentGen && view === 'support';
+        void import('../support').then(
+            m => {
+                supportFile = m;
+                if (here()) renderBody();
+            },
+            () => {
+                if (!here()) return;
+                host.replaceChildren(h('p', { class: 'field-msg field-msg--bad', role: 'alert' }, t('support.loadfail')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => renderBody() }, t('common.retry')));
+            },
+        );
+        return page(t('support.title'), host);
     }
 
     /** The page in view of each list, kept in range: removing the last card of the last page steps back one. */
@@ -1217,7 +1247,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         sentGen++;
         dropUnstarted();
         boxesUsed.clear();
-        const nodes = view === 'kept' ? kept() : view === 'sent' ? sent() : view === 'how' ? how() : view === 'about' ? about() : view === 'workshop' ? workshop() : view === 'market' ? market() : shelf();
+        const nodes = view === 'kept' ? kept() : view === 'sent' ? sent() : view === 'how' ? how() : view === 'about' ? about() : view === 'workshop' ? workshop() : view === 'market' ? market() : view === 'support' ? support() : shelf();
         // A box whose card is not drawn any more is let go, with whatever it held.
         for (const k of [...takeBoxes.keys()]) if (!boxesUsed.has(k)) takeBoxes.delete(k);
         body.replaceChildren(...nodes);

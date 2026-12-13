@@ -20,7 +20,16 @@ export default defineConfig({
                 // Every wrapper's full definition (layers, opening, tune) is fetched when a scene is first needed: its
                 // file is named so `scripts/budget.mjs` can weigh it and fail the build if the shop ever fetches it at
                 // once. Only the name is set here: what goes into the file is left to the bundler.
-                chunkFileNames: info => (info.facadeModuleId?.endsWith('/src/wrappers/index.ts') ? 'assets/wrappers-[hash].js' : 'assets/[name]-[hash].js'),
+                //
+                // What the heavy piece and the support page (`src/ui/support.ts`) both use (drawing a QR, copying, the
+                // shape of a payment request) the bundler puts in a file of its own: it is named here too, so the budget
+                // weighs it with each of the two. Only the name: the bundler still decides what goes in it.
+                chunkFileNames: info =>
+                    info.facadeModuleId?.endsWith('/src/wrappers/index.ts')
+                        ? 'assets/wrappers-[hash].js'
+                        : info.moduleIds.some(id => id.endsWith('/src/core/roads.ts'))
+                          ? 'assets/request-[hash].js'
+                          : 'assets/[name]-[hash].js',
                 // The signing library's compiled core (one long block that does not compress, most of what a gift's
                 // recipient fetches) goes into a file of its own: it changes only when the library does, so a release
                 // that changes the page's own code does not make a visitor fetch it again. Only that one module is
