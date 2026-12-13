@@ -40,6 +40,7 @@ import { FEE_MOST_SATS, FUNDED_WAITS_MS, GUARD_KEEP_DAYS, honestWords, lateSays,
 import { resetCreate } from './screens/create';
 import { clearBatch, getBatch } from './session';
 import { whenValue } from './timedPanel';
+import { factWords, ruleFacts } from './guardPanel';
 import { boot, buttonByText, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
 
 let app: Booted | null = null;
@@ -75,11 +76,27 @@ const createBtn = (): HTMLButtonElement => $<HTMLButtonElement>('button[type=sub
 const submit = (): void => void $<HTMLFormElement>('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 const box = (id: string): HTMLInputElement => $<HTMLInputElement>(`#${id}`);
 const menu = (id: string): HTMLSelectElement => $<HTMLSelectElement>(`#${id}`);
-/** Choose an answer of one of the panel's menus, as a person does: the menu says so with `change`. */
+/**
+ * Choose an answer of one of the panel's choices, as a person does: a menu says so with `change`; answers side by side
+ * (a group of radios) by a press on the one answer.
+ */
 const pick = (id: string, value: string): void => {
-    const m = menu(id);
-    m.value = value;
-    m.dispatchEvent(new Event('change', { bubbles: true }));
+    const m = $<HTMLElement>(`#${id}`);
+    if (m instanceof HTMLSelectElement) {
+        m.value = value;
+        m.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+    }
+    if (m.getAttribute('role') !== 'radiogroup') throw new Error(`#${id} is neither a menu nor a group of answers`);
+    const part = m.querySelector<HTMLButtonElement>(`[role="radio"][data-v="${value}"]`);
+    if (part === null) throw new Error(`#${id} has no answer ${value}`);
+    part.click();
+};
+/** The answer chosen in one of the panel's choices: a menu's value, or the checked answer of a group. */
+const picked = (id: string): string => {
+    const m = $<HTMLElement>(`#${id}`);
+    if (m instanceof HTMLSelectElement) return m.value;
+    return m.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.dataset.v ?? '';
 };
 /** A password wanted, typed twice. */
 const password = (text: string, again = text): void => {
@@ -2570,5 +2587,76 @@ describe('an end for the hand-out ("hand out until")', () => {
         expect(lateSays(stop, (from - 1) * 1000, 4)).toBe(t('guard.posted.drip'));
         expect(lateSays(stop, from * 1000, 4)).toBe(t('sent.all.stopped.wait', { time: fmtWhen(from), until: fmtWhen(from + 2 * HOLD_SEC) }));
         expect(lateSays(stop, (from + 2 * HOLD_SEC) * 1000, 4)).toBe(t('guard.posted.stop'));
+    });
+});
+
+describe('one source for the rule, and the way to a missing field', () => {
+    // A whole minute, as a lock time is.
+    const at = Math.floor(Date.now() / 60_000) * 60 + 86400;
+    it('the read-back is the rule part by part: each line is one of its facts, in the same order, with the rule\'s own values', () => {
+        const drip = readRule({ v: 1, when: { kind: 'drip', t: at, k: 3, everySec: 600 }, windowSec: 30, perNet: 4, password: true, board: 'all', holdSec: 1800, each: 'round', after: 'stop', seat: 'any' })!;
+        const facts = ruleFacts(drip);
+        expect(facts.map(f => f.key)).toEqual(['when', 'window', 'pernet', 'seat', 'after', 'hold', 'pw', 'board']);
+        expect(facts).toContainEqual({ key: 'pernet', n: 4, each: true, seat: true });
+        expect(facts).toContainEqual({ key: 'hold', sec: 1800 });
+        expect(facts).toContainEqual({ key: 'after', after: 'stop', everySec: 600 });
+        expect(ruleWords(drip)).toEqual(facts.map(factWords));
+        // Said word for word, in the read-back's order.
+        expect(ruleWords(drip)).toEqual([
+            t('guard.rule.drip', { k: 3, every: fmtSpan(600), time: fmtWhen(at) }),
+            t('guard.rule.window', { len: fmtDraw(30) }),
+            t('guard.rule.pernet.each.any', { n: 4 }),
+            t('guard.rule.seat.any'),
+            t('guard.rule.stop', { every: fmtSpan(600) }),
+            t('guard.rule.hold', { len: fmtSpan(1800) }),
+            t('guard.rule.pw'),
+            t('guard.rule.board.all'),
+        ]);
+        // Without rounds: an end, no draw where it is 0, the usual hold said as it is.
+        const now = readRule({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: at + 3600 })!;
+        expect(ruleFacts(now)).toEqual([{ key: 'when', when: { kind: 'now' } }, { key: 'pernet', n: 3, each: false, seat: false }, { key: 'end', at: at + 3600 }, { key: 'hold', sec: HOLD_SEC }]);
+        expect(ruleWords(now)).toEqual([t('guard.rule.now'), t('guard.rule.pernet', { n: 3 }), t('guard.rule.end', { time: fmtEnd(at + 3600) }), t('guard.rule.hold', { len: fmtSpan(HOLD_SEC) })]);
+    });
+
+    it('the reason under Create that points into the panel goes there by the panel\'s own way: into view, then the caret, without a scroll of its own', async () => {
+        await guarded(3);
+        type(box('f-guard-pernet'), '');
+        const why = $<HTMLButtonElement>('#f-why');
+        expect(why.hidden).toBe(false);
+        expect(why.textContent).toContain(t('guard.need.pernet', { max: 100 }));
+        const shows: EventTarget[] = [];
+        const on = (e: Event): number => shows.push(e.target!);
+        document.addEventListener('cap:show', on);
+        const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+        why.click();
+        document.removeEventListener('cap:show', on);
+        expect(shows).toEqual([box('f-guard-pernet')]);
+        expect(document.activeElement).toBe(box('f-guard-pernet'));
+        expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+        focus.mockRestore();
+    });
+
+    it('a password remembered but not typed: the reason under Create takes the caret to the first box, then to the second', async () => {
+        saveGuardPrefs({ pwOn: true });
+        await guarded(3);
+        const why = $<HTMLButtonElement>('#f-why');
+        expect(why.textContent).toContain(t('guard.need.pw', { min: 6 }));
+        why.click();
+        expect(document.activeElement).toBe(box('f-guard-pw'));
+        type(box('f-guard-pw'), 'Open Sesame');
+        expect(why.textContent).toContain(t('guard.need.pw2'));
+        why.click();
+        expect(document.activeElement).toBe(box('f-guard-pw2'));
+    });
+
+    it('the tests choose a menu\'s answer and an answer side by side alike', async () => {
+        await guarded(6);
+        pick('f-guard-when', 'drip');
+        type(box('f-guard-k'), '2');
+        expect(picked('f-guard-when')).toBe('drip');
+        expect(picked('f-guard-after')).toBe('stay');
+        pick('f-guard-after', 'free');
+        expect(picked('f-guard-after')).toBe('free');
+        expect(() => pick('f-guard-after', 'none')).toThrow();
     });
 });

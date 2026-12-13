@@ -12,6 +12,7 @@
  *   - each wrapper's pictures: its small still, its share card, its art
  *   - the characters beside a countdown, fetched only where one has room, gzipped
  *   - the support page, fetched only when it is opened, gzipped
+ *   - the giver's piece for a guarded link, fetched only when it is chosen, gzipped
  *   - the number of files the host is given
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -54,6 +55,11 @@ const LIMITS = {
     // draws, never by a gift's recipient. Weighed with the small file it shares with the heavy piece (the QR, copying and
     // the shape of a payment request). It stood at 11 kB when the limit was set (2026-12-13).
     supportGzip: 14 * KB,
+    // The giver's piece for a guarded link (`ui/guardGiver.ts` with the panel, the big link's parts and their styles),
+    // fetched only when a giver chooses "one guarded link": never by the shop before it draws, never by a gift's
+    // recipient. It stood at 15 kB when the limit was set (2026-12-13); the room above that is for the create screen's
+    // planned rule cards, summary and sheet.
+    guardGiverGzip: 20 * KB,
     // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
     // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
     wrappersGzip: 150 * KB,
@@ -132,6 +138,11 @@ if (castFiles.length !== 1) fail.push(`characters beside a countdown: expected o
 if (eager.some(f => /\/waitCast-/.test(f))) fail.push('the shop fetches the characters beside a countdown at once');
 // Their motion is in a style file that comes with them.
 const castGz = [...castFiles, ...named(/^waitCast-.*\.css$/)].reduce((s, f) => s + gzFile(f), 0);
+// The giver's guarded piece: one script, with the style file that comes with it.
+const giverFiles = named(/^guardGiver-.*\.js$/);
+if (giverFiles.length !== 1) fail.push(`giver's guarded piece: expected one file, found ${giverFiles.length}`);
+if (eager.some(f => /\/guardGiver-/.test(f))) fail.push("the shop fetches the giver's guarded piece at once");
+const giverGz = [...giverFiles, ...named(/^guardGiver-.*\.css$/)].reduce((s, f) => s + gzFile(f), 0);
 const nickMax = Math.max(0, ...nickFiles.map(gzFile));
 const heavyAll = heavyOwn + signingFiles.reduce((s, f) => s + gzFile(f), 0);
 // The signing core must stay out of what the shop fetches, and must not lean on a file that changes with the page.
@@ -180,6 +191,7 @@ const lines = [
     `nicknames, largest language, gzipped: ${check('nicknames of one language (gzip)', nickMax, LIMITS.nickGzip)}`,
     `characters beside a countdown, gzipped: ${check('characters beside a countdown (gzip)', castGz, LIMITS.castGzip)}`,
     `support page, gzipped: ${check('support page (gzip)', supportGz, LIMITS.supportGzip)}`,
+    `giver's guarded piece, gzipped: ${check("giver's guarded piece (gzip)", giverGz, LIMITS.guardGiverGzip)}`,
     `_headers rules: ${check('_headers rules', rules, LIMITS.headerRules, 'n')}`, `files: ${check('files in dist', files.length, LIMITS.files, 'n')}`,
 ];
 for (const id of readdirSync('dist/wrappers')) {

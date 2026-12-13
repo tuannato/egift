@@ -489,7 +489,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     // What a busy button is doing, said under it.
     const submitWhy = h('p', { class: 'btn-reason' });
     // Why the button cannot be pressed: the one thing still missing, named, as a quiet line that goes to it when pressed.
-    type Why = { readonly text: string; readonly field: () => HTMLElement | null };
+    // `show`: the field's own way into view, where its panel holds it somewhere this screen does not know.
+    type Why = { readonly text: string; readonly field: () => HTMLElement | null; readonly show?: () => void };
     let why: Why | null = null;
     const whyText = h('span', { class: 'reason-text' });
     const whyBtn = h(
@@ -500,6 +501,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             class: 'reason-go',
             hidden: true,
             onclick: () => {
+                if (why?.show) return why.show();
                 const field = why?.field();
                 if (!field) return;
                 // The capsule makes room and brings the field's own block into view; the field takes the caret.
@@ -703,7 +705,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 const refused = whyNotXec(raw);
                 return { text: t(raw === '' ? 'create.need.amount' : refused === 'too-large' ? 'create.need.large' : refused !== null ? 'create.need.fix' : 'create.need.floor', { min }), field: () => amount };
             }
-            if (guard !== null && 'why' in guard) return { text: guard.why, field: () => guard.field };
+            if (guard !== null && 'why' in guard) return { text: guard.why, field: () => guard.field, show: guard.show };
             if (!wishOk) return { text: t('create.need.wish'), field: () => wish };
             if (riddleOk) return opensAt === null ? { text: timed?.state().why ?? t('create.timed.checking'), field: () => timed?.field ?? null } : null;
             if (riddleRows) return { text: t('people.riddle.remove', { max: REQUEST_MAX, k: people.rows().length - REQUEST_MAX }), field: () => people.field('amount', people.rows().length - 1) };

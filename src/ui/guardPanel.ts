@@ -72,22 +72,67 @@ export const LOOK_AGAIN_MS = 3_600_000;
 /** When the server forgets a link made at `nowMs`, in unix seconds. */
 export const forgetAtOf = (nowMs: number): number => Math.floor(nowMs / 1000) + KEEP_SEC;
 
-/** A rule in words, one sentence to a line: for the read-back and the giver's file. */
-export function ruleWords(rule: Rule): string[] {
+/**
+ * One part of a rule, as the rule itself holds it: what the read-back says one line of, and what any other place that
+ * shows the rule must take its values from, so that what is shown is what is posted. Each part carries its values and
+ * no words; `factWords` says it.
+ */
+export type Fact =
+    | { readonly key: 'when'; readonly when: RuleWhen }
+    | { readonly key: 'window'; readonly sec: number }
+    | { readonly key: 'pernet'; readonly n: number; readonly each: boolean; readonly seat: boolean }
+    | { readonly key: 'seat' }
+    | { readonly key: 'after'; readonly after: 'stop' | 'free'; readonly everySec: number }
+    | { readonly key: 'end'; readonly at: number }
+    | { readonly key: 'hold'; readonly sec: number }
+    | { readonly key: 'pw' }
+    | { readonly key: 'board'; readonly board: Board };
+
+/** The parts of a rule, in the order the read-back says them: only those the rule has (a draw of 0 is none). */
+export function ruleFacts(rule: Rule): Fact[] {
     const w = rule.when;
-    const out = [w.kind === 'now' ? t('guard.rule.now') : w.kind === 'at' ? t('guard.rule.at', { time: fmtWhen(w.t) }) : t('guard.rule.drip', { k: w.k, every: fmtSpan(w.everySec), time: fmtWhen(w.t) })];
-    if (rule.windowSec > 0) out.push(t('guard.rule.window', { len: fmtDraw(rule.windowSec) }));
-    // Where a browser may have several, the network's number is the only one, and nothing is said of one each.
+    const out: Fact[] = [{ key: 'when', when: w }];
+    if (rule.windowSec > 0) out.push({ key: 'window', sec: rule.windowSec });
     const seat = rule.seat !== undefined;
-    out.push(t(rule.each !== undefined ? (seat ? 'guard.rule.pernet.each.any' : 'guard.rule.pernet.each') : 'guard.rule.pernet', { n: rule.perNet }));
-    if (seat) out.push(t('guard.rule.seat.any'));
-    if (w.kind === 'drip' && rule.after !== undefined) out.push(t(rule.after === 'stop' ? 'guard.rule.stop' : 'guard.rule.free', { every: fmtSpan(w.everySec) }));
-    if (rule.end !== undefined) out.push(t('guard.rule.end', { time: fmtEnd(rule.end) }));
-    out.push(t('guard.rule.hold', { len: fmtSpan(holdOf(rule)) }));
-    if (rule.password) out.push(t('guard.rule.pw'));
-    if (rule.board !== undefined) out.push(t(rule.board === 'all' ? 'guard.rule.board.all' : 'guard.rule.board.given'));
+    out.push({ key: 'pernet', n: rule.perNet, each: rule.each !== undefined, seat });
+    if (seat) out.push({ key: 'seat' });
+    if (w.kind === 'drip' && rule.after !== undefined) out.push({ key: 'after', after: rule.after, everySec: w.everySec });
+    if (rule.end !== undefined) out.push({ key: 'end', at: rule.end });
+    out.push({ key: 'hold', sec: holdOf(rule) });
+    if (rule.password) out.push({ key: 'pw' });
+    if (rule.board !== undefined) out.push({ key: 'board', board: rule.board });
     return out;
 }
+
+/** One part of a rule in a sentence, as the read-back and the giver's file say it. */
+export function factWords(f: Fact): string {
+    switch (f.key) {
+        case 'when': {
+            const w = f.when;
+            return w.kind === 'now' ? t('guard.rule.now') : w.kind === 'at' ? t('guard.rule.at', { time: fmtWhen(w.t) }) : t('guard.rule.drip', { k: w.k, every: fmtSpan(w.everySec), time: fmtWhen(w.t) });
+        }
+        case 'window':
+            return t('guard.rule.window', { len: fmtDraw(f.sec) });
+        // Where a browser may have several, the network's number is the only one, and nothing is said of one each.
+        case 'pernet':
+            return t(f.each ? (f.seat ? 'guard.rule.pernet.each.any' : 'guard.rule.pernet.each') : 'guard.rule.pernet', { n: f.n });
+        case 'seat':
+            return t('guard.rule.seat.any');
+        case 'after':
+            return t(f.after === 'stop' ? 'guard.rule.stop' : 'guard.rule.free', { every: fmtSpan(f.everySec) });
+        case 'end':
+            return t('guard.rule.end', { time: fmtEnd(f.at) });
+        case 'hold':
+            return t('guard.rule.hold', { len: fmtSpan(f.sec) });
+        case 'pw':
+            return t('guard.rule.pw');
+        case 'board':
+            return t(f.board === 'all' ? 'guard.rule.board.all' : 'guard.rule.board.given');
+    }
+}
+
+/** A rule in words, one sentence to a line: for the read-back and the giver's file. Each line is one of `ruleFacts`. */
+export const ruleWords = (rule: Rule): string[] => ruleFacts(rule).map(factWords);
 
 /** What the giver chose beside the password: the name this screen has always had for the core's choice. */
 export type GuardPick = GuardChoice;
@@ -108,8 +153,12 @@ export function honestWords(rule: Rule, date: string): string {
     return t(rounds ? 'guard.honest.rounds' : 'guard.honest', { date });
 }
 
-/** What the panel gives right now: the choice and the password (undefined: none), or the first thing missing and its field. */
-export type GuardState = { readonly choice: GuardPick; readonly password: string | undefined } | { readonly why: string; readonly field: HTMLElement | null };
+/**
+ * What the panel gives right now: the choice and the password (undefined: none), or the first thing missing and its
+ * field. `show`, where the panel has a field to point at: brings that field into view and gives it the caret, however
+ * the panel holds it; the create step calls it rather than reaching for the field itself.
+ */
+export type GuardState = { readonly choice: GuardPick; readonly password: string | undefined } | { readonly why: string; readonly field: HTMLElement | null; readonly show?: () => void };
 
 export interface GuardPanel {
     readonly el: HTMLElement;
@@ -601,17 +650,30 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     /** The draw as it will be sent: none with "now", and only a length that fits. */
     const windowNow = (): number => (g.when !== 'now' && g.window > 0 && fits(g.window) && !big() ? g.window : 0);
 
+    /**
+     * What is missing, said with its field and the way to it: the capsule brings the field into view (`cap:show`), and
+     * the field takes the caret without a scroll of its own.
+     */
+    const lacks = (why: string, field: HTMLElement): GuardState => ({
+        why,
+        field,
+        show() {
+            field.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+            field.focus({ preventScroll: true });
+        },
+    });
+
     function state(): GuardState {
         // Asked first: where the browser cannot seal a key there is nothing to choose.
         if (!canSeal()) return { why: cannotWhy(), field: null };
         let rule: RuleWhen = { kind: 'now' };
         if (g.when !== 'now') {
             const at0 = time();
-            if (typeof at0 === 'string') return { why: at0, field: at };
+            if (typeof at0 === 'string') return lacks(at0, at);
             if (g.when === 'at') rule = { kind: 'at', t: at0 };
             else {
                 const kk = whole(g.k, 1, kMax());
-                if (kk === null) return { why: t('guard.need.k', { max: kMax() }), field: k.input };
+                if (kk === null) return lacks(t('guard.need.k', { max: kMax() }), k.input);
                 const ee = everyMin();
                 // One round for all of them is a set time, and is read back and kept as one. (What was chosen stays in the
                 // fields, and is what is kept for next time: more gifts may be added.)
@@ -619,20 +681,20 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
                 // The last round opens this long after the first: it too must come before the server forgets the link,
                 // and so must the time after it, where what is left is then free for all, or handed to nobody new.
                 const last = at0 + (Math.ceil(gifts / kk) - (inRounds() && afterNow() !== 'stay' ? 0 : 1)) * ee * 60;
-                if (last >= forgetAtOf(Date.now()) - 86400) return { why: t('guard.need.drip.end', { days: GUARD_KEEP_DAYS - 1 }), field: every.select };
+                if (last >= forgetAtOf(Date.now()) - 86400) return lacks(t('guard.need.drip.end', { days: GUARD_KEEP_DAYS - 1 }), every.select);
             }
         }
         // Only without rounds: a hidden row sends nothing (a rule in one round is a set time, and has none either).
         const end = endNow();
-        if (typeof end === 'string') return { why: end, field: endAt };
+        if (typeof end === 'string') return lacks(end, endAt);
         const net = whole(g.perNet, 1, netMax());
-        if (net === null) return { why: t('guard.need.pernet', { max: netMax() }), field: perNet.input };
+        if (net === null) return lacks(t('guard.need.pernet', { max: netMax() }), perNet.input);
         // "No": no password, whatever was typed once. "Yes": long enough, and typed the same twice.
         let password: string | undefined;
         if (g.pwOn) {
             const norm = normaliseAnswer(g.password);
-            if ([...norm].length < PASSWORD_MIN) return { why: t('guard.need.pw', { min: PASSWORD_MIN }), field: pw };
-            if (normaliseAnswer(pw2.value) !== norm) return { why: t(pw2.value.trim() === '' ? 'guard.need.pw2' : 'guard.need.pw.same'), field: pw2 };
+            if ([...norm].length < PASSWORD_MIN) return lacks(t('guard.need.pw', { min: PASSWORD_MIN }), pw);
+            if (normaliseAnswer(pw2.value) !== norm) return lacks(t(pw2.value.trim() === '' ? 'guard.need.pw2' : 'guard.need.pw.same'), pw2);
             password = g.password;
         }
         const afterIs = inRounds() ? afterNow() : 'stay';
@@ -649,7 +711,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             ...(end !== null ? { end } : {}),
         };
         // The server reads the rule with the same function: what it would refuse is never sent.
-        if (ruleOf(choice, password) === null) return { why: t('guard.need.time', { days: START_AHEAD_DAYS }), field: at };
+        if (ruleOf(choice, password) === null) return lacks(t('guard.need.time', { days: START_AHEAD_DAYS }), at);
         return { choice, password };
     }
 
