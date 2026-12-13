@@ -35,6 +35,9 @@ import { BIG_GIFTS_MAX, GIFTS_MAX, isLockTime } from '../limits';
  * was handed is read as gone, one at a time, and only the number per network (over the whole link, or each round with
  * `each`) limits it. Left out: one gift for a browser (in each round with `each`). Written only with a `perNet` of 2 or
  * more: with 1 it would say nothing more, and a rule keeps one spelling.
+ * WITHOUT ROUNDS ONLY (`now`, `at`), an end (`end`): a moment, a whole minute in unix seconds, from which nobody new is
+ * handed a gift, and what is left stays with the giver. It does not lock the gifts: the giver may still take them back
+ * before it. With `at` it comes after the set time. Left out: no end. Rounds have their own way to stop (`after`).
  *
  * The cap per network is what shares the gifts out among those who come: it is a number for each network, the
  * giver's own choice.
@@ -77,6 +80,18 @@ export const KEEP_SEC = 400 * 86400;
 export const START_AHEAD_DAYS = 60;
 export const START_AHEAD_SEC = START_AHEAD_DAYS * 86400;
 
+/**
+ * The end a giver may set (`end`): at least this long after the hand-out starts (longer than the longest draw and the
+ * longest hold together, so that every promise of a draw is called for before it), and at most this many days after.
+ * `readRule` does not hold a rule to them: a rule kept by a page is read again later, and must not be dropped if they
+ * change. The giver's page holds the choice to them, and the guard asks again before anything is paid.
+ */
+export const END_MIN_SEC = 3600;
+export const END_AHEAD_DAYS = 60;
+export const END_AHEAD_SEC = END_AHEAD_DAYS * 86400;
+/** A link with an end is forgotten by the guard this long after the end and one hold: far sooner than KEEP_SEC. */
+export const KEEP_ENDED_SEC = 7 * 86400;
+
 /** The most transactions a giver names as the ones that paid for the gifts: the page sends no more, the guard reads no more. */
 export const TXIDS_MAX = 12;
 
@@ -112,6 +127,8 @@ export interface Rule {
     readonly after?: 'free' | 'stop';
     /** A browser may have one gift after another, within the number per network; left out: one gift for a browser. */
     readonly seat?: 'any';
+    /** Without rounds: from this moment (unix seconds) nobody new is handed a gift; left out: no end. */
+    readonly end?: number;
 }
 
 /** With rounds: how many there are, and when one gap after the last one began is. */
@@ -172,7 +189,7 @@ function readWhen(w: unknown): RuleWhen | null {
  */
 export function readRule(x: unknown): Rule | null {
     try {
-        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board', 'holdSec', 'each', 'after', 'seat'])) return null;
+        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board', 'holdSec', 'each', 'after', 'seat', 'end'])) return null;
         if (x.v !== 1 || typeof x.password !== 'boolean') return null;
         const when = readWhen(x.when);
         if (when === null) return null;
@@ -202,11 +219,15 @@ export function readRule(x: unknown): Rule | null {
         const after = Object.prototype.hasOwnProperty.call(x, 'after') ? x.after : undefined;
         if ((each !== undefined || after !== undefined) && (when.kind !== 'drip' || (each !== undefined && each !== 'round') || (after !== undefined && after !== 'free' && after !== 'stop'))) return null;
         const rounds: Rule = { ...rule, ...(each !== undefined ? { each } : {}), ...(after !== undefined ? { after } : {}) };
-        // Last of all, the choice for a browser: with any `when`, and only where a network may have more than one.
+        // Then the choice for a browser: with any `when`, and only where a network may have more than one.
         const seat = Object.prototype.hasOwnProperty.call(x, 'seat') ? x.seat : undefined;
-        if (seat === undefined) return rounds;
-        if (seat !== 'any' || perNet < 2) return null;
-        return { ...rounds, seat };
+        if (seat !== undefined && (seat !== 'any' || perNet < 2)) return null;
+        const seated: Rule = seat === undefined ? rounds : { ...rounds, seat };
+        // Last of all, the end: without rounds only, a whole minute, and after the set time. Never held against a clock.
+        const end = Object.prototype.hasOwnProperty.call(x, 'end') ? x.end : undefined;
+        if (end === undefined) return seated;
+        if (when.kind === 'drip' || !isLockTime(end) || (when.kind === 'at' && end <= when.t)) return null;
+        return { ...seated, end };
     } catch {
         return null;
     }
@@ -241,11 +262,38 @@ export function ruleJson(rule: Rule): string {
 export const RULE_TEXT_MAX = 300;
 
 /**
- * Does a rule use a choice that a server from before it would not know (`seat`, or `after` 'stop')? A page then
+ * Does a rule use a choice that a server from before it would not know (`seat`, `after` 'stop', or an end)? A page then
  * shows the rule to the server before anything is paid (`quote`), so that an older server says no while nothing is
  * lost.
  */
-export const newerRule = (rule: Rule): boolean => rule.seat !== undefined || rule.after === 'stop';
+export const newerRule = (rule: Rule): boolean => rule.seat !== undefined || rule.after === 'stop' || rule.end !== undefined;
+
+/** From when a link hands out nothing to anybody new: its end, or one gap after the last round began with "stop"; null for never. */
+export const stopAtOf = (rule: Rule, count: number): number | null =>
+    rule.end ?? (rule.when.kind === 'drip' && rule.after === 'stop' ? freeFrom(rule.when, count) : null);
+
+/**
+ * From when nothing handed out before the stop (`stopAtOf`) is still kept for anybody, so that taking back what is left
+ * takes no gift a receiver was handed: one hold after the stop the guard may still hand the one gift it owes in the
+ * stead of one it offered twice, kept a hold for its receiver; and a draw's winner may come until the draw's end and a
+ * hold, and its gift is kept a hold too. With the limits on an end and on rounds the draw's part is never the later
+ * one; it stays as a rail. Null with no stop.
+ */
+export function safeAfterStop(rule: Rule, count: number): number | null {
+    const at = stopAtOf(rule, count);
+    if (at === null) return null;
+    const w = rule.when;
+    const hold = holdOf(rule);
+    const start = w.kind === 'drip' ? freeFrom(w, count) - w.everySec : w.kind === 'at' ? w.t : 0;
+    return Math.max(at + hold, rule.windowSec > 0 ? start + rule.windowSec + hold : 0) + hold;
+}
+
+/**
+ * When the guard forgets a link made at `nowMs` with this rule, in unix seconds: KEEP_SEC after it is made, or, with an
+ * end, KEEP_ENDED_SEC after the end and one hold, whichever comes first. A link that stops after its rounds is kept as
+ * long as any other.
+ */
+export const forgetOf = (rule: Rule, nowMs: number): number => Math.min(Math.floor(nowMs / 1000) + KEEP_SEC, rule.end !== undefined ? rule.end + holdOf(rule) + KEEP_ENDED_SEC : Infinity);
 
 /** A rule from its one spelling: null for a string that is not a rule, or is one spelled another way. Never throws. */
 export function parseRule(text: string): Rule | null {

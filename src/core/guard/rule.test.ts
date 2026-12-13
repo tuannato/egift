@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIFTS_MAX, LOCK_MAX_TIME, LOCK_MIN_TIME } from '../limits';
 import { T_2027 } from '../testkit';
-import { DRIP_K_MAX, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, PER_NET_MAX, RULE_TEXT_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isRule, newerRule, parseRule, readRule, roundsOf, ruleJson, type Rule } from './rule';
+import { DRIP_K_MAX, END_AHEAD_DAYS, END_MIN_SEC, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, KEEP_ENDED_SEC, KEEP_SEC, PER_NET_MAX, RULE_TEXT_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, forgetOf, freeFrom, holdOf, isRule, newerRule, parseRule, readRule, roundsOf, ruleJson, safeAfterStop, stopAtOf, type Rule } from './rule';
 
 const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false };
 
@@ -335,5 +335,95 @@ describe('the rule of a guarded link', () => {
         expect(r).toEqual(given);
         expect(r).not.toBe(given);
         expect(r.when).not.toBe(given.when);
+    });
+
+    describe('an end', () => {
+        const at: Rule = { v: 1, when: { kind: 'at', t: T_2027 }, windowSec: 30, perNet: 2, password: false };
+        const drip: Rule = { v: 1, when: { kind: 'drip', t: T_2027, k: 2, everySec: 600 }, windowSec: 0, perNet: 2, password: false };
+
+        it('the numbers the page and the guard share', () => {
+            expect(END_MIN_SEC).toBe(3600);
+            expect(END_AHEAD_DAYS).toBe(60);
+            expect(KEEP_ENDED_SEC).toBe(7 * 86400);
+        });
+
+        it('goes with "now" and "at", is written last, and reads back', () => {
+            for (const rule of [{ ...base, end: T_2027 }, { ...at, end: T_2027 + 3600 }, { ...base, seat: 'any', end: T_2027 } as Rule, { ...at, board: 'all', holdSec: 60, seat: 'any', end: T_2027 + 86400 } as Rule]) {
+                const text = ruleJson(rule);
+                expect(text.endsWith(`,"end":${rule.end}}`)).toBe(true);
+                expect(parseRule(text)).toEqual(rule);
+            }
+            expect(ruleJson({ ...base, seat: 'any', end: T_2027 })).toBe(`{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"seat":"any","end":${T_2027}}`);
+        });
+
+        it('a rule without one is spelled as it always was', () => {
+            expect(ruleJson(at)).toBe(`{"v":1,"when":{"kind":"at","t":${T_2027}},"windowSec":30,"perNet":2,"password":false}`);
+            // A screen's state may hold the field with no value: no end.
+            expect(readRule({ ...at, end: undefined })).toEqual(at);
+        });
+
+        it('is refused with rounds, off a whole minute, at or before the set time, or of another kind', () => {
+            expect(isRule({ ...drip, end: T_2027 + 86400 })).toBe(false);
+            expect(isRule({ ...drip, after: 'stop', end: T_2027 + 86400 })).toBe(false);
+            expect(isRule({ ...base, end: T_2027 + 30 })).toBe(false);
+            expect(isRule({ ...at, end: T_2027 })).toBe(false);
+            expect(isRule({ ...at, end: T_2027 - 60 })).toBe(false);
+            for (const end of ['1', null, 1.5, -60, LOCK_MAX_TIME + 60, true]) expect(isRule({ ...base, end }), String(end)).toBe(false);
+        });
+
+        it('is never held to the least or the most length: a rule kept by a page keeps reading', () => {
+            // One minute after the set time: the page and the guard's quote refuse it, the rule does not.
+            expect(isRule({ ...at, end: T_2027 + 60 })).toBe(true);
+            expect(isRule({ ...at, end: T_2027 + 400 * 86400 })).toBe(true);
+        });
+
+        it('makes the rule a newer one, shown to the guard before anything is paid', () => {
+            expect(newerRule(at)).toBe(false);
+            expect(newerRule({ ...at, end: T_2027 + 3600 })).toBe(true);
+            expect(newerRule({ ...base, end: T_2027 })).toBe(true);
+        });
+
+        it('the longest rule with an end reads back, within what is read', () => {
+            const most: Rule = { v: 1, when: { kind: 'at', t: LOCK_MAX_TIME - 3600 * 2 - 7 }, windowSec: 600, perNet: PER_NET_MAX, password: true, board: 'given', holdSec: 1800, seat: 'any', end: LOCK_MAX_TIME - 7 };
+            const text = ruleJson(most);
+            expect(text.length).toBeLessThanOrEqual(200);
+            expect(parseRule(text)).toEqual(most);
+        });
+
+        it('when the link stops handing out: the end, the end of the rounds with "stop", or never', () => {
+            expect(stopAtOf({ ...at, end: T_2027 + 3600 }, 5)).toBe(T_2027 + 3600);
+            expect(stopAtOf(at, 5)).toBeNull();
+            expect(stopAtOf({ ...drip, after: 'stop' }, 5)).toBe(freeFrom({ t: T_2027, k: 2, everySec: 600 }, 5));
+            expect(stopAtOf({ ...drip, after: 'free' }, 5)).toBeNull();
+        });
+
+        it('from when taking back is safe: two holds after the stop, or a draw\'s winner and its hold, whichever is later', () => {
+            expect(safeAfterStop({ ...at, end: T_2027 + 3600 }, 5)).toBe(T_2027 + 3600 + 2 * HOLD_SEC);
+            expect(safeAfterStop({ ...at, holdSec: 60, end: T_2027 + 3600 }, 5)).toBe(T_2027 + 3600 + 120);
+            // A set time with a draw and the least end: the draw's winner has come and gone before the end.
+            expect(safeAfterStop({ ...at, windowSec: 600, holdSec: 1800, end: T_2027 + END_MIN_SEC }, 5)).toBe(T_2027 + END_MIN_SEC + 3600);
+            const stop = freeFrom({ t: T_2027, k: 2, everySec: 600 }, 5);
+            expect(safeAfterStop({ ...drip, after: 'stop' }, 5)).toBe(stop + 2 * HOLD_SEC);
+            expect(safeAfterStop({ ...drip, windowSec: 300, after: 'stop' }, 5)).toBe(stop + 2 * HOLD_SEC);
+            expect(safeAfterStop(at, 5)).toBeNull();
+            expect(safeAfterStop({ ...drip, after: 'free' }, 5)).toBeNull();
+        });
+
+        it('an older reader takes no rule with an end: its fields were these, and an end is not among them', () => {
+            // The fields a rule might have before the end came (the reader of 03b5118), kept here as they were.
+            const OLD = new Set(['v', 'when', 'windowSec', 'perNet', 'password', 'board', 'holdSec', 'each', 'after', 'seat']);
+            const withEnd = JSON.parse(ruleJson({ ...at, end: T_2027 + 3600 })) as Record<string, unknown>;
+            expect(Object.keys(withEnd).filter(k => !OLD.has(k))).toEqual(['end']);
+            expect(Object.keys(JSON.parse(ruleJson(at)) as object).every(k => OLD.has(k))).toBe(true);
+        });
+
+        it('a link with an end is forgotten a week and one hold after it; any other, KEEP_SEC after it is made', () => {
+            const made = (T_2027 - 86400) * 1000;
+            expect(forgetOf({ ...at, end: T_2027 + 3600 }, made)).toBe(T_2027 + 3600 + HOLD_SEC + KEEP_ENDED_SEC);
+            expect(forgetOf({ ...at, holdSec: 1800, end: T_2027 + 3600 }, made)).toBe(T_2027 + 3600 + 1800 + KEEP_ENDED_SEC);
+            expect(forgetOf(at, made)).toBe(T_2027 - 86400 + KEEP_SEC);
+            // "Stop" after the rounds keeps the link as long as any other.
+            expect(forgetOf({ ...drip, after: 'stop' }, made)).toBe(T_2027 - 86400 + KEEP_SEC);
+        });
     });
 });

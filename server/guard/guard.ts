@@ -1,4 +1,4 @@
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_SEC, START_AHEAD_SEC, TXIDS_MAX, fitsCount, freeFrom, holdOf, isBig, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
+import { END_AHEAD_SEC, END_MIN_SEC, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_ENDED_SEC, KEEP_SEC, START_AHEAD_SEC, TXIDS_MAX, fitsCount, freeFrom, holdOf, isBig, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
 import { FLOOR_SATS, GIFTS_MAX } from '../../src/core/limits';
 import { FundsTaken, StoreFull, marginOf, type Entry, type GuardDeps, type Place, type Stored, type Timer, type TxOutput, type TxRead, type Usage } from './ports';
 import { FEE_BIG_SATS, FEE_SMALL_SATS, IDLE_AT, SURGE_AT, isProject } from './fee';
@@ -55,8 +55,9 @@ const HOUR = 3600;
 export const KEEP_GONE_SEC = 3 * DAY;
 /** How often the timed run looks at a link whose gifts are not all known gone, to forget it once they are. */
 export const KEEP_LOOK_SEC = 30 * DAY;
-// How long any link is kept, and how many transactions a giver may name: shared with the page (`core/guard/rule.ts`).
-export { KEEP_SEC, TXIDS_MAX };
+// How long any link is kept, how long one with an end is kept after it, and how many transactions a giver may name:
+// shared with the page (`core/guard/rule.ts`).
+export { KEEP_ENDED_SEC, KEEP_SEC, TXIDS_MAX };
 /**
  * A link nobody paid for (one made before links were registered after their payment) is forgotten once it is this
  * old and every gift was read as not there.
@@ -191,7 +192,7 @@ export interface Look {
     readonly exact: boolean;
     /**
      * Gifts nobody was handed yet (and that are not known gone); with `each` or `after`, less those a draw promised. 0
-     * once the link hands out nothing more (`after` 'stop'): what is left is the giver's.
+     * once the link hands out nothing more (`after` 'stop', or past its end): what is left is the giver's.
      */
     readonly free: number;
     /** The next moment something happens (the set time, the next round, the end of a window), or null. */
@@ -213,6 +214,11 @@ export interface Look {
     readonly each?: 'round';
     readonly after?: 'free' | 'stop';
     readonly seat?: 'any';
+    /**
+     * Only when the rule has one: its end, from which nobody new is handed a gift. A moment of its own: `next` never
+     * counts down to it, so that a page that does not know the field reads the look as it always did.
+     */
+    readonly end?: number;
     /**
      * Only when the guard read it: the priced wrapper whose stamp it read in the link's own payment when the link was
      * made (`stamp.ts`). The page shows it before a gift is handed out when it is the link's wrapper; the gift's own
@@ -255,7 +261,7 @@ export interface BoardGift {
  * `lost`: 'taken' the gift is gone and there is no other for this seat (nobody else was offered it: the seat itself
  * took it or the giver took it back; or the one other gift there is for it, or for this seat, was given); 'there' it
  * is not lost at all; 'unheld' this seat was never handed that gift.
- * `none` comes with `over` once the link hands out nothing more to anybody new (`after` 'stop').
+ * `none` comes with `over` once the link hands out nothing more to anybody new (`after` 'stop', or past the rule's `end`).
  */
 export type Answer =
     | { readonly ok: true }
@@ -586,13 +592,17 @@ function freeAt(rec: Rec): number | null {
     return w === null || rec.rule.after !== 'free' ? null : freeFrom(w, rec.sealed.length);
 }
 /**
- * From when nobody new is handed a gift, or null when the rule says no such thing: one gap after the last round
- * began, the moment "free" would be, so that the last round lasts as long as every other.
+ * From when nobody new is handed a gift, or null when the rule says no such thing: the end the giver set, or, with
+ * "stop" after the rounds, one gap after the last round began, the moment "free" would be, so that the last round
+ * lasts as long as every other. A rule has at most one of the two (`readRule`).
  */
 function stopAt(rec: Rec): number | null {
+    if (rec.rule.end !== undefined) return rec.rule.end;
     const w = chosenRounds(rec);
     return w === null || rec.rule.after !== 'stop' ? null : freeFrom(w, rec.sealed.length);
 }
+/** When a link with an end is forgotten: one hold and KEEP_ENDED_SEC after the end; null for a link without one. */
+const forgetEndedAt = (rec: Rec): number | null => (rec.rule.end !== undefined ? rec.rule.end + holdOf(rec.rule) + KEEP_ENDED_SEC : null);
 const isStopped = (rec: Rec, now: number): boolean => {
     const at = stopAt(rec);
     return at !== null && now >= at;
@@ -1065,7 +1075,7 @@ function grant(c: Ctx, q: Query, tag: string, instead: number | null, again = fa
         return { answer: NONE };
     }
 
-    // The rounds are over and the giver chose to stop: nobody new is handed a gift. What a draw promised (above), and
+    // The link's end has passed, or the rounds are over and the giver chose to stop: nobody new is handed a gift. What a draw promised (above), and
     // the one gift owed in the stead of one the guard itself offered twice, are still handed: the latter for one hold
     // after the stop, and not later.
     if (isStopped(rec, now) && (instead === null || now >= stopAt(rec)! + holdOf(rec.rule))) return { answer: OVER };
@@ -1563,7 +1573,9 @@ export function makeGuard(deps: GuardDeps): Guard {
             return (await store.delete(lid, cur.version)) ? null : { dead: rec.made, sure: false };
         }
         if ('dead' in rec) return { dead: rec.made, sure: true };
-        if (rec.z > 0 && now >= rec.z + KEEP_GONE_SEC) {
+        // Forgotten sooner: a link whose gifts are all known gone, a few days after; one with an end, a week after it.
+        const ended = forgetEndedAt(rec);
+        if ((rec.z > 0 && now >= rec.z + KEEP_GONE_SEC) || (ended !== null && now >= ended)) {
             return { dead: rec.made, sure: await bury(lid, rec, cur.version) };
         }
         return { rec, version: cur.version };
@@ -1814,6 +1826,14 @@ export function makeGuard(deps: GuardDeps): Guard {
         if (own(f, 'rule')) {
             const rule = readRule(f.rule);
             if (rule === null || !fitsCount(rule, count)) return BAD;
+            // An end comes at least END_MIN_SEC after the start, and at most END_AHEAD_SEC after it (a day more, for a
+            // clock that is off). The start is the set time, or the guard's own now: never a device's clock. From the
+            // guard's now, half the least length is asked, since the page counted from its own clock.
+            if (rule.end !== undefined) {
+                const w = rule.when;
+                const from = w.kind === 'at' ? w.t : deps.clock.now();
+                if (rule.end < from + (w.kind === 'at' ? END_MIN_SEC : END_MIN_SEC / 2) || rule.end > from + END_AHEAD_SEC + DAY) return BAD;
+            }
         }
         const usage = await store.usage();
         return { quote: await quoteOf(tagOf(net), isBig(count), usage) };
@@ -2011,6 +2031,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 ...(rec.rule.each !== undefined ? { each: rec.rule.each } : {}),
                 ...(rec.rule.after !== undefined ? { after: rec.rule.after } : {}),
                 ...(rec.rule.seat !== undefined ? { seat: rec.rule.seat } : {}),
+                ...(rec.rule.end !== undefined ? { end: rec.rule.end } : {}),
                 ...(typeof rec.w === 'string' ? { wrapper: rec.w } : {}),
             },
         };
@@ -2308,7 +2329,7 @@ export function makeGuard(deps: GuardDeps): Guard {
             } else {
                 const rec = held.rec;
                 // The days begin when the last gift is known gone; while one is not, the link is looked at now and then.
-                next = Math.min(endsAt(rec), rec.z > 0 ? rec.z + KEEP_GONE_SEC : now + KEEP_LOOK_SEC);
+                next = Math.min(endsAt(rec), rec.z > 0 ? rec.z + KEEP_GONE_SEC : now + KEEP_LOOK_SEC, forgetEndedAt(rec) ?? Infinity);
                 if (rec.f === 0) next = Math.min(next, unpaidAt(rec));
                 if (rec.tx !== undefined) for (const x of CHECKS_SEC) if (rec.made + x > now) next = Math.min(next, rec.made + x);
                 // Nobody opened it: looked at a week after its start, then every IDLE_LOOK_SEC while it stays so.

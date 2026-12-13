@@ -13,13 +13,13 @@ import { plainGift } from '../core/testkit';
 import type { PackageLink, TxDetail } from '../core/types';
 import { t } from '../i18n';
 const t_ = t;
-import { rememberBig } from './bigSent';
-import { rememberSentMany } from './kept';
+import { loadBig, rememberBig } from './bigSent';
+import { forgetSent, loadSent, rememberSent, rememberSentMany } from './kept';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
 import { shortDest } from './amount';
 import { linkMark } from '../core/linkMark';
-import { fmtDay } from './guardWords';
-import { fmtWhen } from './timedText';
+import { capFirst, fmtDay } from './guardWords';
+import { fmtEnd, fmtWhen } from './timedText';
 
 const O = 'https://egift.cash';
 const RULE = JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
@@ -457,20 +457,23 @@ describe('the way back of a link that stops after its rounds', () => {
         expect(asked).toEqual([t_('sent.all.stops', { time: fmtWhen(t + 600) })]);
     }, 40_000);
 
-    it('just after it: a note to wait until the last gifts handed out are no longer kept, and no question', async () => {
+    it('just after it: a note to wait until the last gifts handed out are no longer kept, and asked once', async () => {
         const t = Math.floor(now() / 60) * 60 - 660;
         const fold = await box(t);
-        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.stopped.wait', { time: fmtWhen(t + 600), until: fmtWhen(t + 600 + 900) }));
+        // One hold after the stop the guard may still hand the one gift it owes, kept one hold more for its receiver.
+        const wait = t_('sent.all.stopped.wait', { time: fmtWhen(t + 600), until: fmtWhen(t + 600 + 900 + 900) });
+        expect($(fold, '.take-all-live').textContent).toBe(wait);
         await takeTo(fold, home.address);
         await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
-        expect(asked).toEqual([]);
+        expect(asked).toEqual([wait]);
     }, 40_000);
 
     it('with a draw in the last round: until one hold after its promise ends, whichever is later', async () => {
         const t = Math.floor(now() / 60) * 60 - 660;
         const fold = await box(t, 300);
-        // The draw's winner may come until five minutes and one hold after the round began, and is kept one hold more.
-        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.stopped.wait', { time: fmtWhen(t + 600), until: fmtWhen(t + 300 + 900 + 900) }));
+        // The draw's winner may come until five minutes and one hold after the round began, and is kept one hold more:
+        // still before the gift owed one hold after the stop is no longer kept.
+        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.stopped.wait', { time: fmtWhen(t + 600), until: fmtWhen(t + 600 + 900 + 900) }));
     }, 40_000);
 
     it('long after it: that it stopped, and no question', async () => {
@@ -480,5 +483,91 @@ describe('the way back of a link that stops after its rounds', () => {
         await takeTo(fold, home.address);
         await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
         expect(asked).toEqual([]);
+    }, 40_000);
+});
+
+describe('the way back of a link with an end', () => {
+    /** Three gifts handed out from now, a quarter of an hour kept for each, until `end`. */
+    const endRule = (end: number, hold?: number): string => JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, ...(hold !== undefined ? { holdSec: hold } : {}), end });
+    const now = (): number => Math.floor(Date.now() / 1000);
+
+    async function box(end: number, hold?: number): Promise<HTMLDetailsElement> {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        rememberThree(end + 900 + 7 * 86400, endRule(end, hold));
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        return fold;
+    }
+
+    it('a record with an end keeps its rule and day when the records are written again', () => {
+        const end = Math.floor(now() / 60) * 60 + 3 * 86400;
+        const until = end + 900 + 7 * 86400;
+        rememberThree(until, endRule(end));
+        // Another gift remembered, and one of the three forgotten: the two left are written again with the rest.
+        expect(rememberSent({ address: home.address, at: Date.now(), wrapper: 'lixi', sats: '1000' })).toBe(true);
+        forgetSent(giftsOf(secret, 3)[0]!.place.address);
+        const left = loadSent().filter(k => k.rule !== undefined);
+        expect(left).toHaveLength(2);
+        expect(left.every(k => k.rule === endRule(end) && k.until === until)).toBe(true);
+        // A big link's one record, written again, keeps them too.
+        const big = { at: Date.now() - 60_000, n: 150, sats: '150000', min: '1000', max: '1000', wrapper: 'lixi', rule: endRule(end), until };
+        expect(rememberBig(big)).toBe(true);
+        expect(rememberBig({ ...big, at: big.at + 1 })).toBe(true);
+        expect(loadBig().filter(r => r.rule === endRule(end) && r.until === until)).toHaveLength(2);
+    });
+
+    it('the card\'s rule line says when the link stops handing out, right after when it starts', async () => {
+        const end = Math.floor(now() / 60) * 60 + 3 * 86400;
+        await box(end);
+        const line = $(app!.root, '.guard-sent-rule').textContent!;
+        expect(line).toContain(`${capFirst(t('guard.short.now'))} · ${t('guard.short.end', { time: fmtEnd(end) })} · `);
+        expect(line).toContain(fmtDay(end + 900 + 7 * 86400));
+    }, 40_000);
+
+    it('before the end: when it is, and asked once before everything is taken', async () => {
+        const end = Math.floor(now() / 60) * 60 + 3600;
+        const fold = await box(end);
+        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.stops', { time: fmtEnd(end) }));
+        answer = false;
+        await takeTo(fold, home.address);
+        expect(asked).toEqual([t_('sent.all.stops', { time: fmtEnd(end) })]);
+    }, 40_000);
+
+    it('just after it: a note to wait two holds, and asked once before everything is taken', async () => {
+        const end = Math.floor(now() / 60) * 60 - 60;
+        const fold = await box(end, 1800);
+        const wait = t_('sent.all.ended.wait', { time: fmtEnd(end), until: fmtEnd(end + 1800 + 1800) });
+        expect($(fold, '.take-all-live').textContent).toBe(wait);
+        expect($(fold, '.take-all-live').classList.contains('warning')).toBe(true);
+        answer = false;
+        await takeTo(fold, home.address);
+        expect(asked).toEqual([wait]);
+        answer = true;
+        await takeTo(fold, home.address);
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
+        expect(asked).toEqual([wait, wait]);
+    }, 40_000);
+
+    it('a big link with an end: its card\'s way back says the same', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const gifts = giftsOf(secret, 150);
+        const txid = 'ab'.repeat(32);
+        const tx: TxDetail = { txid, inputs: [`76a914${'11'.repeat(20)}88ac`], outputs: gifts.map(g => ({ sats: 1_000n, script: g.place.script })) };
+        gifts.forEach((g, j) => d.fund(g.place.address, 1_000n, { txid, outIdx: j, tx }));
+        const end = Math.floor(now() / 60) * 60 - 60;
+        expect(rememberBig({ at: Date.now() - 60_000, n: 150, sats: '150000', min: '1000', max: '1000', wrapper: 'lixi', rule: endRule(end), until: end + 900 + 7 * 86400, mark: linkMark(gifts[0]!.place.script) })).toBe(true);
+        const fold = await openBox(d, '.sent-big .guard-sent-fold');
+        expect(fold.closest('.sent-big')!.querySelector('.guard-sent-rule')!.textContent).toContain(t('guard.short.end', { time: fmtEnd(end) }));
+        await pasteAndRead(fold, lineOf(secret, 150));
+        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.ended.wait', { time: fmtEnd(end), until: fmtEnd(end + 900 + 900) }));
+    }, 60_000);
+
+    it('long after it: that it ended, and no question', async () => {
+        const end = Math.floor(now() / 60) * 60 - 7200;
+        const fold = await box(end);
+        expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.ended', { time: fmtEnd(end) }));
+        expect($(fold, '.take-all-live').classList.contains('note')).toBe(true);
     }, 40_000);
 });

@@ -22,7 +22,7 @@ import { explorerRef } from './explorer';
 import { shortDest, shortId } from './amount';
 import { linkMark } from '../core/linkMark';
 import { fmtDay } from './guardWords';
-import { fmtWhen } from './timedText';
+import { fmtEnd, fmtWhen } from './timedText';
 import { fold } from './layout';
 import { recoveryGet } from './timedFund';
 
@@ -39,10 +39,11 @@ export interface CardOfLink {
     /** The day the server forgets the link, unix seconds: until then it may still hand gifts out. */
     readonly until?: number;
     /**
-     * Where the giver chose to stop after the rounds: when the server stops handing gifts to anybody new, and from
-     * when no gift handed before (or promised by the last round's draw) is kept for its receiver any more (unix seconds).
+     * Where the giver set an end (`kind` 'end'), or chose to stop after the rounds ('rounds'): when the server stops
+     * handing gifts to anybody new, and from when no gift handed before (or promised by a draw) is kept for its receiver
+     * any more (unix seconds).
      */
-    readonly stops?: { readonly at: number; readonly safe: number };
+    readonly stops?: { readonly at: number; readonly safe: number; readonly kind: 'rounds' | 'end' };
 }
 
 export interface TakeAllOpts {
@@ -135,16 +136,18 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     // A link that stops after its rounds hands out nothing new from then on: it is live only until then.
     const until = stops !== undefined ? Math.min(stops.at, o.card?.until ?? stops.at) : o.card?.until;
     const isLive = (): boolean => until !== undefined && until * 1000 > Date.now();
-    const liveSays = (): string => (stops !== undefined ? t('sent.all.stops', { time: fmtWhen(stops.at) }) : t('sent.all.live', { date: fmtDay(until!) }));
+    // An end is said in short, as the rule's line says it; the end of rounds in full.
+    const when = stops?.kind === 'end' ? fmtEnd : fmtWhen;
+    const liveSays = (): string => (stops !== undefined ? t('sent.all.stops', { time: when(stops.at) }) : t('sent.all.live', { date: fmtDay(until!) }));
     /**
-     * After the stop, a note and no question: whoever was handed a gift in the last round may still take it home for
-     * as long as it is kept for them, and taking everything back before then would take theirs too.
+     * After the stop, a note and no question: whoever was handed a gift just before may still take it home for as
+     * long as it is kept for them, and taking everything back before then would take theirs too.
      */
+    const waitSays = (): string | null => (stops !== undefined && !isLive() && stops.safe * 1000 > Date.now() ? t(stops.kind === 'end' ? 'sent.all.ended.wait' : 'sent.all.stopped.wait', { time: when(stops.at), until: when(stops.safe) }) : null);
     const stopped = (): HTMLElement | null => {
         if (stops === undefined || isLive()) return null;
-        const end = stops.safe;
-        const words = end * 1000 > Date.now() ? t('sent.all.stopped.wait', { time: fmtWhen(stops.at), until: fmtWhen(end) }) : t('sent.all.stopped', { time: fmtWhen(stops.at) });
-        return h('p', { class: end * 1000 > Date.now() ? 'warning take-all-live' : 'note take-all-live' }, words);
+        const wait = waitSays();
+        return h('p', { class: wait !== null ? 'warning take-all-live' : 'note take-all-live' }, wait ?? t(stops.kind === 'end' ? 'sent.all.ended' : 'sent.all.stopped', { time: when(stops.at) }));
     };
     // A card knows the day its server forgets the link; the box at the top does not, and says what may be so.
     const live = isLive() ? h('p', { class: 'warning take-all-live' }, liveSays()) : o.card === undefined ? h('p', { class: 'note take-all-live' }, t('sent.all.live.maybe')) : stopped();
@@ -313,8 +316,10 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
             after.replaceChildren(h('p', { class: 'warning' }, t('sent.all.elsewhere', { to: away })));
             return;
         }
-        // Everything, while the server may still hand gifts out: asked once more, in words, before anything goes.
-        if (only === undefined && isLive() && !window.confirm(liveSays())) return;
+        // Everything, while the server may still hand gifts out, or a gift handed just before the stop may still be
+        // kept for its receiver: asked once more, in words, before anything goes.
+        const ask = only === undefined ? (isLive() ? liveSays() : waitSays()) : null;
+        if (ask !== null && !window.confirm(ask)) return;
         const mine = ++takeNo;
         setBusy(true);
         ++gen;

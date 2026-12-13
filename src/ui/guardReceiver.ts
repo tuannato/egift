@@ -55,7 +55,7 @@ import type { StageCard } from './stageCard';
 import { statusBar } from './statusBar';
 import type { BarState } from './statusBar';
 import { fmtLeft } from './timed';
-import { fmtClock } from './timedText';
+import { fmtClock, fmtEnd } from './timedText';
 import { waitRoom } from './waitRoom';
 
 /** What `look` answers with, read and checked (`server/guard/guard.ts`, `Look`). */
@@ -81,6 +81,8 @@ interface Look {
     readonly stop: boolean;
     /** A browser may have one gift after another, within the number per network. */
     readonly seat: boolean;
+    /** The end the giver set, on the guard's clock: from then on nobody new is handed a gift. */
+    readonly end?: number;
     /** The wrapper the guard read as paid for in the link's own payment, where it says one: what the plain screen may wear. */
     readonly wrapper?: string;
 }
@@ -92,7 +94,7 @@ const WRAPPER_ID = /^[a-z0-9-]{1,24}$/;
 type Asked =
     | { readonly kind: 'gift'; readonly gift: SealedGift; readonly places: readonly string[]; readonly held: number | null; readonly second: boolean; readonly gone: boolean; readonly more: number | null }
     | { readonly kind: 'wait'; readonly t: number; readonly draw: boolean; readonly kept: boolean }
-    /** `over`: the rounds are over and the link hands out nothing more. */
+    /** `over`: the link's end has passed, or the rounds are over, and it hands out nothing more. */
     | { readonly kind: 'none'; readonly over: boolean }
     | { readonly kind: 'lost' };
 
@@ -135,7 +137,7 @@ function readLook(a: Record<string, unknown>): Look | undefined {
     const holdSec = isCount(l.holdSec) && l.holdSec >= 60 && l.holdSec <= HOLD_MOST_SEC ? l.holdSec : HOLD_SEC;
     // Only a picture hangs on the wrapper: one that is not an id is passed over, never a reason to refuse the look.
     const wrapper = typeof l.wrapper === 'string' && WRAPPER_ID.test(l.wrapper) ? l.wrapper : undefined;
-    return { when, windowSec: l.windowSec, perNet: l.perNet, password: l.password, count: l.count, left: l.left, exact: l.exact, now: l.now, holdSec, each: l.each === 'round', after: l.after === 'free', stop: l.after === 'stop', seat: l.seat === 'any', ...(isCount(l.free) ? { free: l.free } : {}), ...(board !== undefined ? { board } : {}), ...(wrapper !== undefined ? { wrapper } : {}) };
+    return { when, windowSec: l.windowSec, perNet: l.perNet, password: l.password, count: l.count, left: l.left, exact: l.exact, now: l.now, holdSec, each: l.each === 'round', after: l.after === 'free', stop: l.after === 'stop', seat: l.seat === 'any', ...(isCount(l.end) ? { end: l.end } : {}), ...(isCount(l.free) ? { free: l.free } : {}), ...(board !== undefined ? { board } : {}), ...(wrapper !== undefined ? { wrapper } : {}) };
 }
 
 function readAsk(a: Record<string, unknown>): Asked | undefined {
@@ -286,6 +288,11 @@ export function setGuardJitterForTests(ms: number, gap: number = KEPT_GAP_MS): v
     keptGapMs = gap;
     stillMs = ms;
 }
+
+/** How near its end a link must be, in seconds, for one waiting on gifts held by others to be shown the time to it. */
+export const END_NEAR_SEC = 3600;
+/** Is an end this many seconds away near enough to count down to? */
+export const endNear = (rest: number): boolean => rest > 0 && rest < END_NEAR_SEC;
 
 /** A moment as the hour and minute, with its day when that is not today. */
 function fmtAt(sec: number): string {
@@ -666,9 +673,10 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const name = h('p', { class: 'label timed-label' }, label);
         const line = rounds(sc);
         const block = h('div', { class: 'stack timed' }, name, figure, line.el, h('p', { class: 'strong timed-certain' }, certain));
-        // Where the giver chose to stop after the rounds, that is said under them.
+        // Where the giver chose to stop after the rounds, that is said under them; where the giver set an end, until when.
         const l = m.look?.look;
         if (l?.stop === true && l.when.kind === 'drip') block.append(h('p', { class: 'note' }, t('gd.rounds.stop')));
+        if (l?.end !== undefined) block.append(endLine(l.end));
         const room = waitRoom(block, name, figure);
         counted.push(line.tick);
         ends.push(line.stop, room.stop);
@@ -798,9 +806,18 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const figure = h('span', { class: 'guard-wait-count', role: 'timer', 'aria-live': 'off' });
         const part = h('span', { class: 'guard-wait-bar-part' });
         const time = h('div', { class: 'guard-wait-bar', 'aria-hidden': 'true' }, part);
+        // Where the giver set an end: within its last hour, a second time, to the end itself (`END_NEAR_SEC`).
+        const end = m.look?.look.end;
+        const endFigure = h('span', { class: 'guard-wait-count', role: 'timer', 'aria-live': 'off' });
+        const endTime = h('div', { class: 'guard-wait-line', hidden: true }, h('span', null, t('gd.end.left')), endFigure);
         ticking(to, (left, text) => {
             figure.textContent = text;
             part.style.setProperty('width', `${Math.min(1, left / (m.look?.look.holdSec ?? HOLD_SEC)) * 100}%`);
+            if (end === undefined) return;
+            const rest = end - serverNow();
+            // Not where the page asks again at the end itself: the first time says it.
+            endTime.hidden = !endNear(rest) || end <= to;
+            endFigure.textContent = fmtRun(Math.max(0, Math.ceil(rest)));
         });
         return [
             title('gd.kept.title'),
@@ -810,9 +827,10 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 giftsBlock(giftsHeld, known => {
                     time.hidden = known;
                 }),
-                h('div', null, h('div', { class: 'guard-wait-line' }, h('span', null, t('gd.kept.label')), figure), time),
+                h('div', null, h('div', { class: 'guard-wait-line' }, h('span', null, t('gd.kept.label')), figure), time, endTime),
             ),
-            h('div', { class: 'stack timed' }, h('p', { class: 'strong timed-certain' }, t('gd.kept.may')), h('p', { class: 'note timed-around' }, t('gd.kept.note'))),
+            // Where the page asks again at the giver's end, no gift is promised for then: the end comes first.
+            h('div', { class: 'stack timed' }, end !== undefined && end <= to ? null : h('p', { class: 'strong timed-certain' }, t('gd.kept.may')), h('p', { class: 'note timed-around' }, t('gd.kept.note')), ...(end !== undefined ? [endLine(end)] : [])),
             scam(),
         ];
     }
@@ -929,11 +947,15 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 // look made after the guard's answer.
                 nodes = [title('pkg.many.none.short'), next('gd.none.body'), giftsBlock(() => (m.look !== undefined && m.look.at >= noneAt ? giftsHeld() : null)), button('take.check', fresh), scam()];
                 break;
-            case 'over':
-                // The rounds are over and the giver chose to hand out nothing more: what is left stays with them.
-                barOn = true;
-                nodes = [title('gd.stop.title'), next('gd.stop.body'), barBlock(), scam()];
+            case 'over': {
+                // The end the giver set has passed, or the rounds are over and the giver chose to hand out nothing more:
+                // what is left stays with them. Past an end, when it was is said, and not how many are left: none of
+                // them is for anybody new.
+                const end = look?.end;
+                barOn = end === undefined;
+                nodes = end !== undefined ? [title('gd.stop.title'), next('gd.end.body', { time: fmtEnd(end) }), scam()] : [title('gd.stop.title'), next('gd.stop.body'), barBlock(), scam()];
                 break;
+            }
             case 'unfunded':
                 nodes = [title('pkg.empty'), next('pkg.empty.next'), button('take.check', fresh), scam()];
                 break;
@@ -964,11 +986,15 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     };
     /** Whether this person may have another gift once theirs is gone: a choice about rounds, or a browser may have several. */
     const canMore = (): boolean => chosenRounds() !== null || m.look?.look.seat === true;
-    /** From when the link hands out nothing more, on the guard's clock; null where the giver did not choose so. */
+    /** From when the link hands out nothing more, on the guard's clock: its end, or with "stop" the end of the rounds; null where the giver chose neither. */
     const stopTime = (): number | null => {
         const l = m.look?.look;
-        return l !== undefined && l.stop && l.when.kind === 'drip' ? freeFrom(l.when, l.count) : null;
+        return l === undefined ? null : (l.end ?? (l.stop && l.when.kind === 'drip' ? freeFrom(l.when, l.count) : null));
     };
+    /** The line that says until when the link hands out gifts, where the giver set an end. */
+    function endLine(end: number): HTMLElement {
+        return h('p', { class: 'note' }, t('gd.end.until', { time: fmtEnd(end) }));
+    }
     /** Whether a moment the guard named for another gift has come. It names whole seconds, and this page's clock is a little behind it. */
     const come = (at: number): boolean => at <= serverNow() + COME_SEC;
     /** From when what is left is free for all, on the guard's clock. */
@@ -1035,7 +1061,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 const stop = stopTime();
                 let says: [string, string, string] | null;
                 to = undefined;
-                if (stop !== null && now >= stop) says = [t('gd.stop.had'), '', ''];
+                if (stop !== null && now >= stop) says = [t(l.end !== undefined ? 'gd.end.had' : 'gd.stop.had'), '', ''];
                 else if (n === 0) return;
                 // No rounds, and a browser may have several: the press, unless the guard, reading this gift as gone
                 // already, named no moment for another (the network has had its number).
@@ -1091,8 +1117,9 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     function waitScene(look: Look, a: { readonly t: number; readonly draw: boolean; readonly kept: boolean }): Scene {
         const w = look.when;
         if (a.draw) return { s: 'draw', t: a.t };
-        // Before the moment is held against the link's time: on the guard's word alone, as a draw is.
-        if (a.kept) return { s: 'kept', t: a.t };
+        // Before the moment is held against the link's time: on the guard's word alone, as a draw is. Where the giver's
+        // end comes first, the page asks again at the end: from then on nobody new is handed a gift.
+        if (a.kept) return { s: 'kept', t: Math.min(a.t, look.end ?? a.t) };
         if (w.kind !== 'now' && a.t === w.t) return { s: 'before', t: a.t, bar: look.exact };
         return { s: 'turn', t: a.t };
     }
@@ -1334,8 +1361,10 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             // For a gift kept for somebody else, not before KEPT_GAP_MS have passed since this ask: the countdown is to
             // the moment the page will ask.
             const at = a.kept ? Math.max(a.t, serverNow() + (askedAt + keptGapMs - performance.now()) / 1000) : a.t;
-            put(waitScene(look, { ...a, t: at }));
-            askAt(at);
+            const sc = waitScene(look, { ...a, t: at });
+            put(sc);
+            // A wait for gifts kept for others asks again at the giver's end, where that comes first (`waitScene`).
+            askAt(sc.s === 'kept' ? sc.t : at);
             // Told to wait once more: gifts were taken home meanwhile, and the screen says how many.
             if (a.kept && waited) void refresh();
             return;

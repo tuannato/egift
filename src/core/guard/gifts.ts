@@ -153,10 +153,12 @@ export interface GuardChoice {
     readonly after?: 'free' | 'stop' | undefined;
     /** A browser may have one gift after another, within the number per network; left out for one gift a browser. */
     readonly seat?: 'any' | undefined;
+    /** Without rounds: from this moment (unix seconds) nobody new is handed a gift; left out for no end. */
+    readonly end?: number | undefined;
 }
 
 /** The fields of a rule that a choice may leave out: each there only when it was chosen. */
-export const chosen = (c: GuardChoice): object => ({ ...(c?.board !== undefined ? { board: c.board } : {}), ...(c?.holdSec !== undefined ? { holdSec: c.holdSec } : {}), ...(c?.each !== undefined ? { each: c.each } : {}), ...(c?.after !== undefined ? { after: c.after } : {}), ...(c?.seat !== undefined ? { seat: c.seat } : {}) });
+export const chosen = (c: GuardChoice): object => ({ ...(c?.board !== undefined ? { board: c.board } : {}), ...(c?.holdSec !== undefined ? { holdSec: c.holdSec } : {}), ...(c?.each !== undefined ? { each: c.each } : {}), ...(c?.after !== undefined ? { after: c.after } : {}), ...(c?.seat !== undefined ? { seat: c.seat } : {}), ...(c?.end !== undefined ? { end: c.end } : {}) });
 
 /** Everything a guarded link is made of, from one password: no part can say another thing than the others. */
 export interface Guarded {

@@ -154,7 +154,8 @@ describe('the two choices about rounds, in the panel', () => {
         // And another "when" the same.
         type(box('f-guard-k'), '2');
         pick('f-guard-when', 'now');
-        expect(await sends()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+        // With "now" the end a new link starts with is sent; with rounds, never.
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: expect.any(Number) });
         // Rounds again: as they were chosen.
         pick('f-guard-when', 'drip');
         expect([chosen('f-guard-each'), chosen('f-guard-after')]).toEqual([['round'], ['free']]);
@@ -215,9 +216,11 @@ describe('the two choices about rounds, in the panel', () => {
         part('f-guard-after', 'free').click();
         for (const k of ['guard.how.one.t.rounds', 'guard.how.one.rounds', 'guard.how.pernet.rounds'] as const) expect(points()).toContain(t(k));
         expect(points()).not.toContain(t('guard.how.one'));
-        // Nine points, and two more on the choices for a browser and "stop": in view, as rounds are chosen.
-        expect(all('.guard-how dt').length).toBe(11);
-        expect(all('.guard-how dd').length).toBe(11);
+        // Nine points, two more on the choices for a browser and "stop" (in view, as rounds are chosen), and one on the
+        // end (out of view with rounds).
+        expect(all('.guard-how dt').length).toBe(12);
+        expect(all('.guard-how dd').length).toBe(12);
+        expect(all<HTMLElement>('.guard-how dt').find(d => d.textContent === t('guard.end.label'))!.hidden).toBe(true);
         const titles = all('.guard-how dt').map(d => d.textContent);
         for (const [title, body] of [
             ['guard.seat.label', 'guard.how.seat'],
@@ -324,9 +327,9 @@ describe('one gift per browser or no limit, and stop after the rounds', () => {
         expect(app!.root.querySelector('#f-guard-after [data-v="stop"]')).toBeNull();
         // The older panel: what is left comes right after the network's row, and the fold has nine points, none on them.
         expect(box('f-guard-pernet').closest('.guard-row')!.nextElementSibling).toBe($('#f-guard-after').closest('.guard-row'));
-        expect(all('.guard-card > .guard-row').length).toBe(7);
-        expect(all('.guard-how dt').length).toBe(9);
-        expect(all('.guard-how dd').length).toBe(9);
+        expect(all('.guard-card > .guard-row').length).toBe(8);
+        expect(all('.guard-how dt').length).toBe(10);
+        expect(all('.guard-how dd').length).toBe(10);
         expect($('.guard-how dl').textContent).not.toContain(t('guard.how.seat'));
         expect($('.guard-how dl').textContent).not.toContain(t('guard.how.stop'));
         expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false });
@@ -358,10 +361,12 @@ describe('one gift per browser or no limit, and stop after the rounds', () => {
         await inRounds(6, 2);
         pick('f-guard-when', 'now');
         part('f-guard-seat', 'any').click();
-        expect(await sends()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, seat: 'any' });
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, seat: 'any', end: expect.any(Number) });
         const quote = app!.guard.calls.filter(c => c.op === 'quote').at(-1)!;
         expect(JSON.parse(quote.body)).toMatchObject({ count: 6, rule: { seat: 'any' } });
         part('f-guard-seat', 'one').click();
+        // With no end either, nothing an older guard would not know: no rule with the quote.
+        pick('f-guard-end', 'none');
         await sends();
         expect('rule' in JSON.parse(app!.guard.calls.filter(c => c.op === 'quote').at(-1)!.body)).toBe(false);
     }, 90_000);

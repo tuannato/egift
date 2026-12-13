@@ -38,6 +38,18 @@ export function fmtWhen(sec: number): string {
     }
 }
 
+/**
+ * A moment in short: the hour and minute, the weekday and the day and month ("20:00 Monday, 14/12"), in the reader's
+ * own zone. For the end of a guarded link, which is never far from its start.
+ */
+export function fmtEnd(sec: number): string {
+    try {
+        return `${fmtClock(sec)} ${new Intl.DateTimeFormat(localeOf(getLang()), { weekday: 'long', day: '2-digit', month: '2-digit' }).format(new Date(sec * 1000))}`;
+    } catch {
+        return fmtClock(sec);
+    }
+}
+
 /** The hour and minute alone, for the ends of a range that stands beside a full date. */
 export function fmtClock(sec: number): string {
     try {

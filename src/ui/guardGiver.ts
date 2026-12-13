@@ -18,7 +18,7 @@ import { PROJECT_ADDRESS } from '../core/project';
 import type { Chain } from '../core/types';
 import { bigGuarded } from '../core/gate';
 import { guardedAgrees, makeGuarded, type Guarded } from '../core/guard/gifts';
-import { START_AHEAD_DAYS, TXIDS_MAX, freeFrom, newerRule, readRule, type Rule } from '../core/guard/rule';
+import { END_MIN_SEC, START_AHEAD_DAYS, TXIDS_MAX, forgetOf, freeFrom, newerRule, readRule, safeAfterStop, stopAtOf, type Rule } from '../core/guard/rule';
 import { LID_BYTES, canSeal, giftFromWire, giverProofOf, newToWire, type GuardNew } from '../core/guard/seal';
 import { b64urlDecode, b64urlEncode } from '../core/link';
 import { rescueLine } from '../core/rescue';
@@ -28,8 +28,9 @@ import type { Child } from './dom';
 import { bigScreen, keepBig } from './bigGiver';
 import { noteMade } from './guardMade';
 import { guardCall, type GuardFail, type GuardResult, type GuardSend } from './guardClient';
-import { LOOK_AGAIN_MS, cannotWhy, fmtDay, forgetAtOf, honestWords, ruleWords, type GuardPick } from './guardPanel';
+import { LOOK_AGAIN_MS, cannotWhy, fmtDay, honestWords, ruleWords, type GuardPick } from './guardPanel';
 import { ruleShort, withStrong } from './guardWords';
+import { fmtEnd, fmtWhen } from './timedText';
 import { track } from './busy';
 import { appRoad, isInAppBrowser } from './inapp';
 import { copyText, linkButtons } from './linkBox';
@@ -196,7 +197,8 @@ export async function prepareGuarded(o: {
     noteMade(body);
     const lid = b64urlEncode(sealed.body.lid);
     const giverProof = b64urlEncode(giverProofOf(o.m));
-    const forgetAt = forgetAtOf(Date.now());
+    // A link with an end is forgotten sooner: the day the giver is told is the guard's own.
+    const forgetAt = forgetOf(sealed.rule, Date.now());
     return {
         async send(road) {
             const w = sealed.rule.when;
@@ -220,6 +222,8 @@ export async function prepareGuarded(o: {
  */
 export function rescueFile(batch: MadeBatch, gifts: readonly string[], withPosted: boolean): string {
     const g = batch.guarded!;
+    // After an end or a stop, when taking back what is left takes no gift a receiver was handed just before.
+    const safe = safeAfterStop(g.rule, batch.gifts.length);
     return [
         t('guard.file.rescue'),
         rescueLine(batch.link!),
@@ -229,7 +233,9 @@ export function rescueFile(batch: MadeBatch, gifts: readonly string[], withPoste
         '',
         t('guard.file.rule'),
         ...ruleWords(g.rule),
-        t('guard.forget', { date: fmtDay(g.forgetAt) }),
+        // With an end, what is left opens with the rescue line alone from the end on.
+        g.rule.end !== undefined ? t('guard.forget.end', { time: fmtWhen(g.rule.end), date: fmtDay(g.forgetAt) }) : t('guard.forget', { date: fmtDay(g.forgetAt) }),
+        ...(safe !== null ? [t('guard.file.wait', { until: fmtWhen(safe) })] : []),
         '',
         ...gifts,
     ].join('\n');
@@ -311,9 +317,26 @@ function rescueStep(o: { batch: MadeBatch; gifts: readonly string[]; onSaved: ()
         },
         t('guard.rescue.download'),
     );
+    // An end already near while the gifts are not paid: paid now, the link would hand out for a short while, or not
+    // at all. Said, so that the giver makes a new link rather than pay for this one. Looked at again each minute while
+    // the screen stands and nothing is paid.
+    const end = o.batch.guarded!.rule.end;
+    const near = h('p', { class: 'warning guard-end-near', role: 'status', hidden: true });
+    let seen = false;
+    const look = (): void => {
+        if (end === undefined || (seen && !near.isConnected)) return;
+        seen ||= near.isConnected;
+        const left = end * 1000 - Date.now();
+        near.hidden = o.funded() || left >= (END_MIN_SEC / 2) * 1000;
+        near.textContent = near.hidden ? '' : t('guard.end.near', { time: fmtEnd(end) });
+        if (!o.funded() && left > 0) setTimeout(look, 60_000);
+    };
+    // Once the screen around it is made: what says whether the gifts are paid is made after this step.
+    setTimeout(look, 0);
     // Two sentences, the warning, the line and its two presses, one note: the rule and the date are said elsewhere
     // (the read-back, the step that posts the link, the file).
     return [
+        near,
         h('p', null, ...withStrong(t('guard.rescue.body', { n: o.batch.gifts.length }), 'line', t('guard.rescue.name'))),
         h('p', { class: 'warning danger guard-rescue-keep' }, t('guard.rescue.keep')),
         box,
@@ -353,12 +376,22 @@ export interface PostedStep {
  * time. It says what the server then does (`server/guard`). At a set time: a gift to each who comes; but while the draw
  * lasts nothing is handed out, and who comes is put in it. In rounds: every round due and not yet handed out goes as one,
  * whether a draw is on or not; and once what is left is free for all (`gifts`: how many the link has), that it is, or
- * that nothing more is handed out where the giver chose to stop.
+ * that nothing more is handed out where the giver chose to stop. Past the end the giver set, that nothing more is.
+ * After a stop or an end, until nothing handed before it is still kept for anybody (`safeAfterStop`), when to take
+ * back what is left: the same moment "Gifts sent" says.
  */
 export function lateSays(rule: Rule, nowMs: number, gifts: number): string {
     const w = rule.when;
+    const stop = stopAtOf(rule, gifts);
+    if (stop !== null && nowMs >= stop * 1000) {
+        const safe = safeAfterStop(rule, gifts)!;
+        // An end is said in short, as the rule's line says it; the end of rounds in full.
+        const when = rule.end !== undefined ? fmtEnd : fmtWhen;
+        if (nowMs < safe * 1000) return t(rule.end !== undefined ? 'sent.all.ended.wait' : 'sent.all.stopped.wait', { time: when(stop), until: when(safe) });
+        return t(rule.end !== undefined ? 'guard.posted.end' : 'guard.posted.stop');
+    }
     if (w.kind === 'now' || nowMs < w.t * 1000) return '';
-    if (w.kind === 'drip') return t(rule.after !== undefined && nowMs >= freeFrom(w, gifts) * 1000 ? (rule.after === 'stop' ? 'guard.posted.stop' : 'guard.posted.free') : 'guard.posted.drip');
+    if (w.kind === 'drip') return t(rule.after === 'free' && nowMs >= freeFrom(w, gifts) * 1000 ? 'guard.posted.free' : 'guard.posted.drip');
     if (rule.windowSec === 0) return t('guard.posted.at');
     return t(nowMs < (w.t + rule.windowSec) * 1000 ? 'guard.posted.draw' : 'guard.posted.drawn');
 }
@@ -641,9 +674,13 @@ function postedStep(o: PostedOptions): PostedStep {
         late.hidden = says === '';
         say(late, says);
         const w = g.rule.when;
-        if (gone || !shown() || w.kind === 'now') return;
-        // The next moment at which what is said changes: the time itself, then the end of the draw, or the end of the rounds.
-        const next = [w.t, w.t + g.rule.windowSec, ...(w.kind === 'drip' && g.rule.after !== undefined ? [freeFrom(w, o.batch.gifts.length)] : [])].find(x => x * 1000 > now);
+        const n = o.batch.gifts.length;
+        const stop = stopAtOf(g.rule, n);
+        const end = stop !== null ? [stop, safeAfterStop(g.rule, n)!] : [];
+        if (gone || !shown() || (w.kind === 'now' && end.length === 0)) return;
+        // The next moment at which what is said changes: the time itself, then the end of the draw, the end of the
+        // rounds, or the stop and the moment from when taking back is safe.
+        const next = [...(w.kind !== 'now' ? [w.t, w.t + g.rule.windowSec] : []), ...(w.kind === 'drip' && g.rule.after !== undefined ? [freeFrom(w, n)] : []), ...end].sort((a, b) => a - b).find(x => x * 1000 > now);
         if (next !== undefined) turn = setTimeout(paintLate, Math.min(next * 1000 - now, LOOK_AGAIN_MS));
     };
     const qrHost = h('div', { class: 'qr-host' });
@@ -828,7 +865,7 @@ function postedStep(o: PostedOptions): PostedStep {
  * is (`soon`, which the panel keeps right); and what it does and does not promise.
  */
 export function readBack(rule: Rule, soon: HTMLElement | null): HTMLElement[] {
-    return [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...ruleWords(rule).map(x => h('p', { class: 'note confirm-rule' }, x)), ...(soon !== null ? [soon] : []), h('p', { class: 'warning' }, honestWords(rule, fmtDay(forgetAtOf(Date.now()))))];
+    return [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...ruleWords(rule).map(x => h('p', { class: 'note confirm-rule' }, x)), ...(soon !== null ? [soon] : []), h('p', { class: 'warning' }, honestWords(rule, fmtDay(forgetOf(rule, Date.now()))))];
 }
 
 /**

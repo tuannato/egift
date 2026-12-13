@@ -7,7 +7,7 @@ import { HOLD_SEC, holdOf, type Rule } from '../core/guard/rule';
 import { getLang, localeOf, t } from '../i18n';
 import type { Child } from './dom';
 import { h } from './dom';
-import { fmtWhen } from './timedText';
+import { fmtEnd, fmtWhen } from './timedText';
 
 /** A day, written out in the page's language. */
 export function fmtDay(sec: number): string {
@@ -19,10 +19,10 @@ export function fmtDay(sec: number): string {
     }
 }
 
-/** A length of time in the shortest words: seconds, minutes or hours, whichever is whole; a whole day is said as one. */
+/** A length of time in the shortest words: seconds, minutes, hours or days, whichever is whole. */
 export function fmtSpan(sec: number): string {
-    // The longest gap between rounds a rule takes is one day: the only whole day there is.
     if (sec === 86400) return t('guard.dur.day');
+    if (sec % 86400 === 0) return t('guard.dur.days', { n: sec / 86400 });
     if (sec % 3600 === 0) return t('guard.dur.h', { n: sec / 3600 });
     if (sec % 60 === 0) return t('guard.dur.m', { n: sec / 60 });
     return t('guard.dur.s', { n: sec });
@@ -54,6 +54,8 @@ export function ruleShort(rule: Rule, sep: string, noPassword: boolean): string 
         return one !== null ? t('guard.short.drip.one', { k, every: one, time: fmtWhen(at) }) : t('guard.short.drip', { k, every: fmtSpan(everySec), time: fmtWhen(at) });
     };
     const parts = [w.kind === 'now' ? t('guard.short.now') : w.kind === 'at' ? t('guard.short.at', { time: fmtWhen(w.t) }) : drip(w.k, w.everySec, w.t)];
+    // The end, right after when the hand-out starts.
+    if (rule.end !== undefined) parts.push(t('guard.short.end', { time: fmtEnd(rule.end) }));
     if (rule.windowSec > 0) parts.push(t('guard.short.window', { len: fmtDraw(rule.windowSec) }));
     parts.push(t(rule.each !== undefined ? 'guard.short.pernet.each' : 'guard.short.pernet', { n: rule.perNet }));
     if (rule.seat !== undefined) parts.push(t('guard.short.seat.any'));

@@ -24,19 +24,19 @@ import { setBigGuardedForTests } from '../core/gate';
 import { RESCUE_PREFIX, fromRescue, rescueLine } from '../core/rescue';
 import { findGifts } from '../recover/recover';
 import { KEEP_SEC as SERVER_KEEP_SEC, TXIDS_MAX as SERVER_TXIDS_MAX } from '../../server/guard/guard';
-import { KEEP_SEC, START_AHEAD_DAYS, TXIDS_MAX } from '../core/guard/rule';
-import { t, tables_forTest } from '../i18n';
+import { HOLD_SEC, KEEP_ENDED_SEC, KEEP_SEC, START_AHEAD_DAYS, TXIDS_MAX } from '../core/guard/rule';
+import { setLang, t, tables_forTest } from '../i18n';
 import '../i18n/all';
 import { loadSent, rememberSentMany } from './kept';
 import { loadGuardPrefs, saveGuardPrefs } from './guardPrefs';
 import { fmtDay, fmtDraw, fmtSpan, ruleShort } from './guardWords';
-import { fmtWhen } from './timedText';
-import { readRule, type Rule } from '../core/guard/rule';
+import { fmtEnd, fmtWhen } from './timedText';
+import { freeFrom, readRule, type Rule } from '../core/guard/rule';
 import { plainGift } from '../core/testkit';
 import { parseRule } from '../core/guard/rule';
 import { draft } from './draft';
 import type { GuardSend } from './guardClient';
-import { FEE_MOST_SATS, FUNDED_WAITS_MS, GUARD_KEEP_DAYS, ruleOf, ruleWords, guardDrop, guardFunded, guardNew, newFromText, prepareGuarded, rescueFile, textsAgree } from './guardGiver';
+import { FEE_MOST_SATS, FUNDED_WAITS_MS, GUARD_KEEP_DAYS, honestWords, lateSays, ruleOf, ruleWords, guardDrop, guardFunded, guardNew, newFromText, prepareGuarded, rescueFile, textsAgree } from './guardGiver';
 import { resetCreate } from './screens/create';
 import { clearBatch, getBatch } from './session';
 import { whenValue } from './timedPanel';
@@ -91,7 +91,7 @@ const stored = (): string => JSON.stringify(Object.fromEntries(Object.keys(local
 const ALLOWED = ['gift.lang', 'gift.kept', 'gift.sent', 'gift.auto', 'gift.fav', 'gift.looks', 'gift.dest', 'gift.cover', 'gift.links', 'gift.show', 'gift.gfx', 'gift.wrap', 'gift.guard', 'gift.seat', 'gift.big'];
 interface NewBody {
     lid: string;
-    rule: { v: number; when: { kind: string; t?: number; k?: number; everySec?: number }; windowSec: number; perNet: number; password: boolean; board?: string; holdSec?: number };
+    rule: { v: number; when: { kind: string; t?: number; k?: number; everySec?: number }; windowSec: number; perNet: number; password: boolean; board?: string; holdSec?: number; end?: number };
     gifts: unknown[];
 }
 // The guard is told a body only after the gifts are paid: what the create step wrote is read where the page notes it.
@@ -141,10 +141,10 @@ describe('several people: a link each, one link, or one guarded link', () => {
         const how = $<HTMLDetailsElement>('details.fold.guard-how');
         expect(how.open).toBe(false);
         expect(how.querySelector('summary')!.textContent).toBe(t('guard.how.sum'));
-        // Nine points, and two on the choices for a browser and "stop" after the rounds; that last one out of view, with
-        // its row, while there are no rounds.
-        expect(how.querySelectorAll('dt').length).toBe(11);
-        expect(how.querySelectorAll('dd').length).toBe(11);
+        // Nine points, two on the choices for a browser and "stop" after the rounds (that last one out of view, with its
+        // row, while there are no rounds), and one on the end, right after when.
+        expect(how.querySelectorAll('dt').length).toBe(12);
+        expect(how.querySelectorAll('dd').length).toBe(12);
         const titles = [...how.querySelectorAll('dt')].map(d => d.textContent);
         const seatAt = titles.indexOf(t('guard.seat.label'));
         expect(seatAt).toBe(titles.indexOf(t('guard.pernet.label')) + 1);
@@ -324,8 +324,10 @@ describe('the panel of a guarded link', () => {
         expect(menu('f-guard-when').value).toBe('now');
         expect([...menu('f-guard-when').options].map(o => o.textContent)).toEqual([t('guard.when.now'), t('guard.when.at'), t('guard.when.drip')]);
         // Every row is a name and its control in one card; the first has no hint, so its name takes the row's height.
-        // When, the draw, the hold, the network's number, then the browser's right after it, the password, the board.
-        expect(all('.guard-card > .guard-row').length).toBe(7);
+        // When, until when, the draw, the hold, the network's number, then the browser's right after it, the password,
+        // the board.
+        expect(all('.guard-card > .guard-row').length).toBe(8);
+        expect(row('f-guard-when').nextElementSibling).toBe(row('f-guard-end'));
         expect(row('f-guard-pernet').nextElementSibling).toBe($('#f-guard-seat').closest('.guard-row'));
         expect($('#f-guard-seat').closest('.guard-row')!.nextElementSibling).toBe(row('f-guard-pw-on'));
         expect(row('f-guard-when').classList.contains('guard-row--bare')).toBe(true);
@@ -348,9 +350,17 @@ describe('the panel of a guarded link', () => {
         expect(menu('f-guard-pw-on').value).toBe('no');
         expect(box('f-guard-pw').closest('.guard-row-more')!.hasAttribute('hidden')).toBe(true);
         expect(createBtn().disabled).toBe(false);
+        // Until when: three days, with the moment and what it does under it; no field for a date and time.
+        expect(menu('f-guard-end').value).toBe('3d');
+        expect([...menu('f-guard-end').options].map(o => o.textContent)).toEqual([t('guard.end.none'), fmtSpan(3600), fmtSpan(3 * 3600), fmtSpan(86400), fmtSpan(3 * 86400), fmtSpan(7 * 86400), t('guard.end.pick')]);
+        expect(fmtSpan(3 * 86400)).toBe(t('guard.dur.days', { n: 3 }));
+        expect(box('f-guard-end-at').closest('.stack')!.hasAttribute('hidden')).toBe(true);
+        const until = Math.ceil((Date.now() / 1000 + 3 * 86400) / 60) * 60;
+        expect($('#f-guard-end-says').textContent).toBe(t('guard.end.hint.now', { time: fmtEnd(until) }));
         app!.guard.force = { refused: 'busy' };
         await failed();
-        expect(news()[0]!.rule).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+        expect(news()[0]!.rule).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: expect.any(Number) });
+        expect(Math.abs(news()[0]!.rule.end! - until)).toBeLessThanOrEqual(60);
     }, 40_000);
 
     it('warns of the number for one network only where that is every gift of the link', async () => {
@@ -448,14 +458,15 @@ describe('the panel of a guarded link', () => {
         pick('f-guard-window', '30');
         app!.guard.force = { refused: 'busy' };
         await failed();
-        expect(news()[0]!.rule).toEqual({ v: 1, when: { kind: 'at', t: at }, windowSec: 30, perNet: 3, password: false });
+        // The end a new link starts with: three days after the set time.
+        expect(news()[0]!.rule).toEqual({ v: 1, when: { kind: 'at', t: at }, windowSec: 30, perNet: 3, password: false, end: at + 3 * 86400 });
         back();
         // Back to "now": no draw is sent, whatever the menu held.
         pick('f-guard-when', 'now');
         expect(menu('f-guard-window').disabled).toBe(true);
         expect(menu('f-guard-window').value).toBe('0');
         await failed();
-        expect(news()[1]!.rule).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+        expect(news()[1]!.rule).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: expect.any(Number) });
     }, 40_000);
 
     it('"in rounds": a stepper for a round, a menu of fixed gaps, the first round\'s time and how many rounds; a draw as long as a gap is not offered', async () => {
@@ -612,9 +623,10 @@ describe('Create with the guard', () => {
         password('Open Sesame');
         await failed();
         const sent = news();
+        // Each starts with an end three days after its start, but rounds have none.
         expect(sent.map(b => b.rule)).toEqual([
-            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false },
-            { v: 1, when: { kind: 'at', t: at }, windowSec: 30, perNet: 1, password: false },
+            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: expect.any(Number) },
+            { v: 1, when: { kind: 'at', t: at }, windowSec: 30, perNet: 1, password: false, end: at + 3 * 86400 },
             { v: 1, when: { kind: 'drip', t: at, k: 2, everySec: 7200 }, windowSec: 10, perNet: 7, password: true },
         ]);
         expect(sent.every(b => b.gifts.length === 3)).toBe(true);
@@ -904,7 +916,17 @@ describe('the screen that funds a guarded batch', () => {
         expect(file).toContain(t('guard.file.later'));
         expect(file).toContain('two');
         expect(rescueFile(b, ['one'], true)).toContain(b.guarded!.posted);
-        expect(Math.abs(b.guarded!.forgetAt - (Date.now() / 1000 + KEEP_SEC))).toBeLessThan(120);
+        // Made with the end a new link starts with: forgotten a week and one hold after it, and the file says from when
+        // only the rescue line opens what is left.
+        const end = b.guarded!.rule.end!;
+        expect(Math.abs(end - (Date.now() / 1000 + 3 * 86400))).toBeLessThan(120);
+        expect(b.guarded!.forgetAt).toBe(end + HOLD_SEC + KEEP_ENDED_SEC);
+        expect(file).toContain(t('guard.forget.end', { time: fmtWhen(end), date: fmtDay(b.guarded!.forgetAt) }));
+        expect(file).toContain(t('guard.rule.end', { time: fmtEnd(end) }));
+        // And from when taking back what is left takes no gift handed just before the end: two holds after it.
+        expect(file).toContain(t('guard.file.wait', { until: fmtWhen(end + 2 * HOLD_SEC) }));
+        // Far from the end, nothing is said of it on this step.
+        expect($('.guard-end-near').hidden).toBe(true);
     }, 40_000);
 
     it('the posted link is not shown before the gifts are funded and the guard was told which payment funded them', async () => {
@@ -1213,6 +1235,13 @@ describe('the steps of a guarded batch, in their words', () => {
             const kept = mine();
             expect(kept.every(k => k.rule !== undefined && parseRule(k.rule) !== null && k.until === b.guarded!.forgetAt)).toBe(true);
             expect(parseRule(kept[0]!.rule!)!.password).toBe(pw);
+            // Made with the end a new link starts with: the kept rule has it, and so do the file and the posted step.
+            const end = parseRule(kept[0]!.rule!)!.end!;
+            expect(end).toBe(b.guarded!.rule.end);
+            expect(b.guarded!.forgetAt).toBe(end + HOLD_SEC + KEEP_ENDED_SEC);
+            expect(note.textContent).toContain(t('guard.short.end', { time: fmtEnd(end) }));
+            expect(file).toContain(t('guard.rule.end', { time: fmtEnd(end) }));
+            expect(file).toContain(t('guard.forget.end', { time: fmtWhen(end), date: fmtDay(b.guarded!.forgetAt) }));
             app!.stop();
             app = null;
             clearBatch();
@@ -1329,6 +1358,8 @@ describe('a hand-out that is near', () => {
 
     it('nothing of it waits once the panel is put away: several people cancelled, another rule, or the screen left', async () => {
         await guarded(3);
+        // No end: an end counted from now waits for each new minute, which is not what this is about.
+        pick('f-guard-end', 'none');
         const now = holdClock();
         const waits = (): number => vi.getTimerCount();
         const none = waits();
@@ -1393,7 +1424,9 @@ describe('the link to post, once its time has passed', () => {
         await made();
         const b = getBatch()!;
         const now = holdClock();
-        const full = readRule({ ...b.guarded!.rule, when: rule(now), windowSec });
+        // The rule made, with another time and no end.
+        const { end: _end, ...plain } = b.guarded!.rule;
+        const full = readRule({ ...plain, when: rule(now), windowSec });
         expect(full).not.toBeNull();
         const none = vi.getTimerCount();
         const s = b.guarded!.kit.postedStep({ batch: { ...b, guarded: { ...b.guarded!, rule: full! } }, gifts: ['one', 'two'], send: async () => ({ ok: true }) });
@@ -1724,7 +1757,7 @@ describe('how long a gift is kept for the one it went to', () => {
             await flush();
             back();
         }
-        const plain = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false };
+        const plain = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: expect.any(Number) };
         expect(news().map(n => n.rule)).toEqual([plain, { ...plain, holdSec: 60 }, { ...plain, holdSec: 180 }, { ...plain, holdSec: 1800 }, plain]);
         expect(madeBodies()[0]).not.toContain('holdSec');
         expect(ruleOf({ when: { kind: 'now' }, windowSec: 0, perNet: 3, holdSec: 60 }, undefined)!.holdSec).toBe(60);
@@ -1793,10 +1826,10 @@ describe('what receivers may see of the gifts (the board)', () => {
     it('is a row of the card after the password, built as the other menus, starting at the counts only with no line under it', async () => {
         await guarded(3);
         const rows = all('.guard-card > .guard-row');
-        expect(rows.length).toBe(7);
-        expect(rows[6]).toBe(row());
-        expect(rows[5]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
-        expect(rows[4]).toBe($('#f-guard-seat').closest('.guard-row'));
+        expect(rows.length).toBe(8);
+        expect(rows[7]).toBe(row());
+        expect(rows[6]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
+        expect(rows[5]).toBe($('#f-guard-seat').closest('.guard-row'));
         expect(row().className).toBe('guard-row guard-row--bare');
         expect(row().querySelector('label.guard-row-name')!.textContent).toBe(t('guard.board.label'));
         expect(row().querySelector('label.guard-row-name')!.getAttribute('for')).toBe('f-guard-board');
@@ -1856,13 +1889,14 @@ describe('what receivers may see of the gifts (the board)', () => {
         }
         const bodies = madeBodies();
         expect(bodies[0]).not.toContain('board');
+        const end = expect.any(Number);
         expect(news().map(n => n.rule)).toEqual([
-            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false },
-            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'given' },
-            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'all' },
+            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end },
+            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'given', end },
+            { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'all', end },
         ]);
-        // The field is the rule's last, as the guard spells it.
-        expect(bodies[2]).toMatch(/"password":false,"board":"all"\}/);
+        // The field comes after the password, as the guard spells it; only the end is later.
+        expect(bodies[2]).toMatch(/"password":false,"board":"all","end":\d+\}/);
         expect(ruleOf({ when: { kind: 'now' }, windowSec: 0, perNet: 3 }, undefined)).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
         expect(ruleOf({ when: { kind: 'now' }, windowSec: 0, perNet: 3, board: 'given' }, 'secret words')!.board).toBe('given');
     }, 60_000);
@@ -2113,7 +2147,8 @@ describe('the server takes a guarded link only once its gifts are paid', () => {
         app!.guard.force = null;
         const b = getBatch()!;
         expect(app!.guard.calls.map(c => c.op)).toEqual(['quote']);
-        expect(JSON.parse(app!.guard.calls[0]!.body)).toEqual({ count: 2 });
+        // The end a new link starts with is shown to the guard with the quote: one that does not know it says no now.
+        expect(JSON.parse(app!.guard.calls[0]!.body)).toEqual({ count: 2, rule: b.guarded!.rule });
         expect(b.guarded!.fee).toBe(FEE);
         expect($('.guard-fee-line').textContent).toBe(t('guard.fee.line', { fee: '10,000' }));
         expect($('.guard-fee-lost').textContent).toBe(t('guard.fee.lost'));
@@ -2307,5 +2342,219 @@ describe('the server takes a guarded link only once its gifts are paid', () => {
         let body = '';
         await guardNew(async (_op, b) => ((body = b), { ok: true }), JSON.stringify({ lid: 'x' }), [tx(1)]);
         expect(JSON.parse(body)).toEqual({ lid: 'x', txids: [tx(1)] });
+    });
+});
+
+describe('an end for the hand-out ("hand out until")', () => {
+    const row = (): HTMLElement => menu('f-guard-end').closest('.guard-row') as HTMLElement;
+    const says = (): HTMLElement => $('#f-guard-end-says');
+    const field = (): HTMLElement => box('f-guard-end-at').closest('.stack') as HTMLElement;
+    /** A minute a month ahead: the set time. */
+    const AT = (): number => Math.floor(Date.now() / 1000 / 60) * 60 + 30 * 86400;
+    const send = async (): Promise<NewBody['rule']> => {
+        app!.guard.force = { refused: 'busy' };
+        await failed();
+        const r = news().at(-1)!.rule;
+        back();
+        return r;
+    };
+
+    it('is a row right under "when", offered with "now" and "at", never with rounds; rounds send none', async () => {
+        await guarded(6);
+        expect(row().previousElementSibling).toBe(menu('f-guard-when').closest('.guard-row'));
+        expect(row().hidden).toBe(false);
+        pick('f-guard-when', 'at');
+        type(box('f-guard-at'), whenValue(AT()));
+        expect(row().hidden).toBe(false);
+        expect((await send()).end).toBe(AT() + 3 * 86400);
+        // Rounds: the row goes, its fold point too, and the rule has no end; the link can be made.
+        pick('f-guard-when', 'drip');
+        type(box('f-guard-k'), '2');
+        expect(row().hidden).toBe(true);
+        expect(all<HTMLElement>('.guard-how dt').find(d => d.textContent === t('guard.end.label'))!.hidden).toBe(true);
+        expect(createBtn().disabled).toBe(false);
+        const drip = await send();
+        expect(drip.when.kind).toBe('drip');
+        expect('end' in drip).toBe(false);
+        // One round for every gift is a set time, but still chosen as rounds: no end either.
+        type(box('f-guard-k'), '6');
+        const one = await send();
+        expect(one.when.kind).toBe('at');
+        expect('end' in one).toBe(false);
+    }, 90_000);
+
+    it('"no end" sends no field: the rule is spelled as it always was', async () => {
+        await guarded(3);
+        pick('f-guard-end', 'none');
+        expect(says().hidden).toBe(true);
+        expect(field().hidden).toBe(true);
+        expect(await send()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+        expect(madeBodies().at(-1)).not.toContain('end');
+        // Nothing new for an older guard: the quote goes without the rule.
+        expect('rule' in JSON.parse(app!.guard.calls.filter(c => c.op === 'quote').at(-1)!.body)).toBe(false);
+    }, 40_000);
+
+    it('a length counts from the set time, and moves with it', async () => {
+        await guarded(3);
+        pick('f-guard-when', 'at');
+        const at = AT();
+        type(box('f-guard-at'), whenValue(at));
+        for (const [v, sec] of [['1h', 3600], ['3h', 3 * 3600], ['1d', 86400], ['3d', 3 * 86400], ['7d', 7 * 86400]] as const) {
+            pick('f-guard-end', v);
+            expect(says().textContent, v).toBe(t('guard.end.hint.at', { time: fmtEnd(at + sec) }));
+            expect((await send()).end, v).toBe(at + sec);
+        }
+        type(box('f-guard-at'), whenValue(at + 3600));
+        expect((await send()).end).toBe(at + 3600 + 7 * 86400);
+    }, 90_000);
+
+    it('with "now", from this device\'s clock, rounded up to a whole minute, said as "about", and said again each minute', async () => {
+        await guarded(3);
+        pick('f-guard-end', 'none');
+        const now = holdClock();
+        try {
+            vi.setSystemTime(now * 1000 + 15_000);
+            pick('f-guard-end', '1h');
+            expect(says().textContent).toBe(t('guard.end.hint.now', { time: fmtEnd(now + 60 + 3600) }));
+            vi.advanceTimersByTime(60_000);
+            expect(says().textContent).toBe(t('guard.end.hint.now', { time: fmtEnd(now + 120 + 3600) }));
+        } finally {
+            vi.useRealTimers();
+        }
+        const end = (await send()).end!;
+        expect(end % 60).toBe(0);
+        expect(Math.abs(end - (Date.now() / 1000 + 3600))).toBeLessThanOrEqual(60);
+    }, 40_000);
+
+    it('a date and time: a field that starts a day after the start, with the moment under it, held to the least and the most', async () => {
+        await guarded(3);
+        pick('f-guard-when', 'at');
+        const at = AT();
+        type(box('f-guard-at'), whenValue(at));
+        pick('f-guard-end', 'pick');
+        expect(field().hidden).toBe(false);
+        expect(field().querySelector('label')!.textContent).toBe(t('guard.end.at'));
+        // A day after the start, on the next five minutes.
+        const pre = Math.ceil((at + 86400) / 300) * 300;
+        expect(box('f-guard-end-at').value).toBe(whenValue(pre));
+        expect($('#f-guard-end-at-msg').textContent).toBe(fmtWhen(pre));
+        expect(says().textContent).toBe(t('guard.end.hint.at', { time: fmtEnd(pre) }));
+        expect((await send()).end).toBe(pre);
+        const need = t('guard.need.end', { min: fmtSpan(3600), days: 60 });
+        for (const bad of [at + 3540, at, at - 3600, at + 60 * 86400 + 60]) {
+            type(box('f-guard-end-at'), whenValue(bad));
+            expect($('#f-guard-end-at-msg').textContent, String(bad - at)).toBe(need);
+            expect($('#f-guard-end-at-msg').classList.contains('field-msg--bad')).toBe(true);
+            expect(says().hidden).toBe(true);
+            expect(createBtn().disabled).toBe(true);
+        }
+        for (const good of [at + 3600, at + 60 * 86400]) {
+            type(box('f-guard-end-at'), whenValue(good));
+            expect(createBtn().disabled).toBe(false);
+            expect((await send()).end).toBe(good);
+        }
+        // With "now", a date and time counts from this device's clock, and is said without "about".
+        pick('f-guard-when', 'now');
+        const soon = Math.ceil(Date.now() / 1000 / 60) * 60 + 2 * 86400;
+        type(box('f-guard-end-at'), whenValue(soon));
+        expect(says().textContent).toBe(t('guard.end.hint.at', { time: fmtEnd(soon) }));
+        type(box('f-guard-end-at'), whenValue(Math.ceil(Date.now() / 1000 / 60) * 60 + 1800));
+        expect(createBtn().disabled).toBe(true);
+    }, 90_000);
+
+    it('is never kept: the next gift starts at three days again', async () => {
+        await guarded(3);
+        pick('f-guard-end', 'none');
+        pick('f-guard-board', 'given');
+        expect(loadGuardPrefs()).not.toHaveProperty('end');
+        expect(stored()).not.toContain('"end"');
+        app!.stop();
+        app = null;
+        resetCreate();
+        await guarded(3);
+        expect(menu('f-guard-end').value).toBe('3d');
+        expect(draft.guard.end).toBe('3d');
+    }, 40_000);
+
+    it('the read-back says it, with when only the rescue line opens what is left and the day the guard forgets the link', async () => {
+        await guarded(3);
+        pick('f-guard-when', 'at');
+        const at = AT();
+        type(box('f-guard-at'), whenValue(at));
+        submit();
+        const end = at + 3 * 86400;
+        expect(all('.confirm-rule').map(p => p.textContent)).toContain(t('guard.rule.end', { time: fmtEnd(end) }));
+        const rule = readRule({ v: 1, when: { kind: 'at', t: at }, windowSec: 0, perNet: 3, password: false, end })!;
+        expect(all('.confirm-step .warning').map(p => p.textContent)).toContain(honestWords(rule, fmtDay(end + HOLD_SEC + KEEP_ENDED_SEC)));
+        expect(honestWords(rule, 'D')).toBe(t('guard.honest.end', { time: fmtEnd(end), date: 'D' }));
+        expect(honestWords({ ...rule, perNet: 3, seat: 'any' }, 'D')).toBe(t('guard.honest.end.any', { time: fmtEnd(end), date: 'D' }));
+    }, 40_000);
+
+    it('near its end before the gifts are paid, the funding step says not to pay for this link', async () => {
+        await guarded(3);
+        pick('f-guard-end', '1h');
+        await made();
+        await flush();
+        expect($('.guard-end-near').hidden).toBe(true);
+        const end = getBatch()!.guarded!.rule.end!;
+        const real = Date.now;
+        try {
+            Date.now = () => (end - 1799) * 1000;
+            setLang('de');
+            setLang('en');
+            await flush();
+            expect($('.guard-end-near').hidden).toBe(false);
+            expect($('.guard-end-near').textContent).toBe(t('guard.end.near', { time: fmtEnd(end) }));
+            Date.now = () => (end - 1800) * 1000;
+            setLang('de');
+            setLang('en');
+            await flush();
+            expect($('.guard-end-near').hidden).toBe(true);
+        } finally {
+            Date.now = real;
+        }
+    }, 40_000);
+
+    it('the fold says how long the server keeps a link with an end, and without one', async () => {
+        await guarded(3);
+        const keep = (): string => all('.guard-how dd')[all('.guard-how dt').map(d => d.textContent).indexOf(t('guard.how.rescue.t'))]!.textContent!;
+        expect(keep()).toBe(t('guard.how.rescue.end', { days: 7 }));
+        pick('f-guard-end', 'none');
+        expect(keep()).toBe(t('guard.how.rescue', { days: 400 }));
+        pick('f-guard-end', '1d');
+        pick('f-guard-when', 'drip');
+        expect(keep()).toBe(t('guard.how.rescue', { days: 400 }));
+    }, 40_000);
+
+    it('the fold says what an end does, and that a new link starts with three days', async () => {
+        await guarded(3);
+        const titles = all('.guard-how dt').map(d => d.textContent);
+        const at = titles.indexOf(t('guard.end.label'));
+        expect(at).toBe(titles.indexOf(t('guard.when.label')) + 1);
+        expect(all('.guard-how dd')[at]!.textContent).toBe(t('guard.how.end', { len: fmtSpan(3 * 86400), days: 7 }));
+    }, 40_000);
+
+    it('in words: the short rule says it right after when, the link to post says it is past', () => {
+        const at = 1_900_000_020;
+        const rule: Rule = { v: 1, when: { kind: 'at', t: at }, windowSec: 0, perNet: 2, password: false, end: at + 3600 };
+        expect(ruleShort(rule, ' · ', true)).toBe([t('guard.short.at', { time: fmtWhen(at) }), t('guard.short.end', { time: fmtEnd(at + 3600) }), t('guard.short.pernet', { n: 2 }), t('guard.short.nopw')].join(' · '));
+        const { end: _e, ...plain } = rule;
+        expect(ruleShort(plain, ' · ', true)).not.toContain(t('guard.short.end', { time: fmtEnd(at + 3600) }));
+        expect(ruleWords(rule)).toContain(t('guard.rule.end', { time: fmtEnd(at + 3600) }));
+        expect(lateSays(rule, (at + 3599) * 1000, 2)).toBe(t('guard.posted.at'));
+        // From the end until two holds after it: when to take back, as "Gifts sent" says; then that it has passed.
+        const wait = t('sent.all.ended.wait', { time: fmtEnd(at + 3600), until: fmtEnd(at + 3600 + 2 * HOLD_SEC) });
+        expect(lateSays(rule, (at + 3600) * 1000, 2)).toBe(wait);
+        expect(lateSays(rule, (at + 3600 + 2 * HOLD_SEC) * 1000 - 1, 2)).toBe(wait);
+        expect(lateSays(rule, (at + 3600 + 2 * HOLD_SEC) * 1000, 2)).toBe(t('guard.posted.end'));
+        expect(lateSays({ ...rule, holdSec: 60, end: at + 3600 }, (at + 3720) * 1000, 2)).toBe(t('guard.posted.end'));
+        expect(lateSays({ ...rule, when: { kind: 'now' }, end: at }, at * 1000, 2)).toBe(t('sent.all.ended.wait', { time: fmtEnd(at), until: fmtEnd(at + 2 * HOLD_SEC) }));
+        expect(lateSays({ ...rule, when: { kind: 'now' }, end: at }, at * 1000 - 1, 2)).toBe('');
+        // "Stop" after the rounds: the same two steps, with the stop said in full.
+        const stop: Rule = { v: 1, when: { kind: 'drip', t: at, k: 2, everySec: 600 }, windowSec: 0, perNet: 2, password: false, after: 'stop' };
+        const from = freeFrom({ t: at, k: 2, everySec: 600 }, 4);
+        expect(lateSays(stop, (from - 1) * 1000, 4)).toBe(t('guard.posted.drip'));
+        expect(lateSays(stop, from * 1000, 4)).toBe(t('sent.all.stopped.wait', { time: fmtWhen(from), until: fmtWhen(from + 2 * HOLD_SEC) }));
+        expect(lateSays(stop, (from + 2 * HOLD_SEC) * 1000, 4)).toBe(t('guard.posted.stop'));
     });
 });

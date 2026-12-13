@@ -300,7 +300,8 @@ What the guard sees and keeps:
 - How long. A link's record is forgotten 400 days after the link was made,
   whatever it still holds; the giver's page says the day. After that the
   posted link opens nothing, and what is left opens with the rescue line
-  only. Sooner: 3 days after the last gift is known gone; at once when the
+  only. Sooner: 7 days and one hold after the end the giver set, where there
+  is one (below); 3 days after the last gift is known gone; at once when the
   giver took every gift back before anyone was handed one (seen when the
   guard next reads the link: an hour, a day and a week after it was made, or
   when someone asks); and, while the guard's room for
@@ -367,6 +368,17 @@ password itself.
   still kept for its receiver for the time the giver chose; the giver's page
   says to wait that long before taking everything back. Links made without
   these choices keep the limits for the whole link.
+- Without rounds, an end: a moment from which nobody new is handed a gift,
+  at least an hour and at most 60 days after the hand-out starts. A new link
+  starts with an end 3 days after its start; the giver may pick another
+  length (1 or 3 hours, 1, 3 or 7 days), a date and time, or no end. From
+  the end on, the guard hands out only what it already owes, as after
+  "stop", and what is left stays for the giver to take back with the rescue
+  line. A gift handed just before the end is still kept for its receiver;
+  the giver's pages say to take everything back only two holds after the
+  end, and ask once before then. The end is not a lock on the chain: the
+  giver can take the gifts back before it. It is part of the rule, so a server that does not know it
+  refuses the rule before anything is paid.
 - How long a gift is kept for the person it was handed to: 1, 3, 15 or 30
   minutes, 15 unless the giver chooses another. A draw's winner has the same
   time to come for the gift.
@@ -410,8 +422,8 @@ What the browser keeps:
 - A giver's browser: `gift.guard`, the choices last made, so that the next
   link starts the same way: the kind of "when", the draw's length, the number
   for one network, a round's size and gap, whether a password is wanted, and
-  what receivers may see. Never the two choices about rounds, the password or
-  a time. The record of a
+  what receivers may see. Never the two choices about rounds, the end, the
+  password or a time. The record of a
   gift made (see "What others can see") also holds the rule, with its set
   time and whether a password is asked, and the day the guard forgets the
   link, once the guard took the link.
@@ -430,7 +442,9 @@ When something does not work:
   again; nothing is lost, the gifts stay where they are. The giver's rescue
   line still opens every gift without the guard. A giver who lost the rescue
   line depends on the guard for every gift not yet taken, and after the guard
-  forgets the link those gifts cannot be opened by anyone.
+  forgets the link those gifts cannot be opened by anyone. With an end, or
+  "stop" after the rounds, nobody new is handed a gift from then on, so
+  without the rescue line what is left then cannot be opened by anyone.
 - What the page checks for itself. A sealed key opens only as that gift of
   that link at that address, and the page then checks that the key it got is
   the key of that address; anything else is refused and nothing is signed

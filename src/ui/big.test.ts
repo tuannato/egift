@@ -282,7 +282,8 @@ describe('the read-back and the press', () => {
         await until(() => app!.root.querySelector('.screen-batch') !== null);
         // Before payment the guard is only asked for its quote; the body is written for after the payment.
         expect(app!.guard.calls.map(c => c.op)).toEqual(['quote']);
-        expect(JSON.parse(app!.guard.calls[0]!.body)).toEqual({ count: 150 });
+        // With the end a new link starts with, the rule is shown to the guard with the quote.
+        expect(JSON.parse(app!.guard.calls[0]!.body)).toEqual({ count: 150, rule: getBatch()!.guarded!.rule });
         expect((JSON.parse(madeBodies()[0]!) as { gifts: unknown[] }).gifts).toHaveLength(150);
         expect(NEW_BIG_WAIT_MS).toBe(60_000);
         // The root link names its count in its own field, and carries nothing else in its records.
