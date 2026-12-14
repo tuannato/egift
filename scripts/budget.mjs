@@ -161,12 +161,20 @@ if (screensFiles.length !== 1) fail.push(`giver's screens: expected one file, fo
 if (eager.some(f => /\/giver-/.test(f))) fail.push("the shop fetches the giver's screens at once");
 const screensGz = [...screensFiles, ...named(/^giver-.*\.css$/)].reduce((s, f) => s + gzFile(f), 0);
 // Only the giver's guarded piece, which the giver's screens fetch themselves, may load them at once: any other file
-// that does would make that file's visitor fetch them too. No page names them either (a wrapper's page asks early only
-// for what a gift's recipient needs). And the heavy piece holds none of their code: one name that only the create step
-// has (the id of its line under the Create button) is looked for in it.
+// that does would make that file's visitor fetch them too. Only it and the heavy piece (which fetches them when a gift
+// is being made) may name their file at all, so that no other file asks for them later either. No page names them
+// (a wrapper's page asks early only for what a gift's recipient needs). And the heavy piece holds none of their code:
+// one name that only the create step has (the id of its line under the Create button) is looked for in it.
+// The files that may name the giver's screens: the heavy piece, the giver's guarded piece, and the giver's file itself.
+const MAY_NAME_GIVER = /^(?:heavy|guardGiver|giver)-/;
+const giverHint = "if a new piece is fetched only by the giver's screens, add its name to MAY_NAME_GIVER in scripts/budget.mjs";
 for (const f of named(/\.js$/)) {
-    if (/^(?:guardGiver|giver)-/.test(f)) continue;
-    for (const n of importsOf(f)) if (/^giver-/.test(n)) fail.push(`${f} loads the giver's screens (${n}), which it must not`);
+    // The heavy piece may name them, never load them at once (a gift's recipient would fetch them).
+    if (MAY_NAME_GIVER.test(f) && !/^heavy-/.test(f)) continue;
+    for (const n of importsOf(f)) if (/^giver-/.test(n)) fail.push(`${f} loads the giver's screens (${n}) at once, which it must not (${giverHint})`);
+    if (MAY_NAME_GIVER.test(f)) continue;
+    const code = readFileSync(`dist/assets/${f}`, 'utf8');
+    for (const n of screensFiles) if (code.includes(n)) fail.push(`${f} names the giver's screens (${n}), so it may fetch them; only heavy-*.js and guardGiver-*.js may (${giverHint})`);
 }
 for (const f of walk('dist').filter(f => f.endsWith('.html'))) if (/\/assets\/giver-/.test(readFileSync(f, 'utf8'))) fail.push(`${f} names the giver's screens`);
 for (const f of heavyFiles) if (readFileSync(`dist/assets/${f}`, 'utf8').includes('"f-why"')) fail.push("heavy piece: it holds the create step's code (\"f-why\"), which belongs in the giver's screens");
