@@ -493,7 +493,10 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
                     h('p', null, t('app.footer.1')),
                     h('p', null, t('app.footer.2')),
                     // A link only where the page speaks for itself (the shop, the form). The screens that show a gift — where a
-                    // stranger's words stand, and where a scam would be staged — carry no link at all.
+                    // stranger's words stand, and where a scam would be staged — carry no link, with one exception allowed
+                    // by the owner: the line under an opened gift's XEC amount (`aboutXec` in `ecash.ts`), whose word eCash
+                    // goes to e.cash. That address is fixed in code; nothing from a gift link, its wish or the chain can
+                    // change it, and it is never built from anyone's text.
                     h('p', { class: 'footer-tag' }, ...(route.kind === 'home' || route.kind === 'create' ? rich('app.footer.3') : [t('app.footer.3')])),
                 ),
             ),
@@ -518,7 +521,10 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
             let inner: Dispose = () => {};
             const fetchThem = (): void => {
                 clear(main);
-                main.append(h('section', { class: 'screen screen-wait' }, h('p', { class: 'loading' }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', null, t('pkg.loading')))));
+                // In the middle of the screen: the bow of the page's name, the words, and a thin bar that moves (it stands
+                // still where motion is not wanted, and with light graphics). A gift is being opened only where the
+                // address holds one: the create step says that it is loading.
+                main.append(h('section', { class: 'screen screen-wait' }, ribbon('bow'), h('p', { class: 'loading', role: 'status' }, t(r.kind === 'package' ? 'app.opening' : 'app.loading')), h('div', { class: 'wait-bar', 'aria-hidden': 'true' })));
                 screens().then(
                     s => {
                         if (gone) return;

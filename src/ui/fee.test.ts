@@ -15,7 +15,7 @@ import type { Kept } from './kept';
 import { holdButton } from './hold';
 import { keepsakeLook } from './keepsakeArt';
 import { picked, wrapperById } from '../wrappers';
-import { boot, buttonByText, createGift, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
+import { boot, buttonByText, createGift, flush, linksIn, resetPage, stubClipboard, type, XEC_LINK, type Booted } from './testkit';
 import { plainGift } from '../core/testkit';
 
 let app: Booted | null = null;
@@ -392,7 +392,7 @@ describe('keeping a record of a gift that was taken home', () => {
 });
 
 describe('the page\'s own word eCash, and its name', () => {
-    it('on the home page eCash is a link to e.cash that tells the new tab nothing; the gift screens carry no link at all', async () => {
+    it('on the home page eCash is a link to e.cash that tells the new tab nothing; a gift screen carries only the fixed link under its XEC amount', async () => {
         app = boot(undefined, { stay: true });
         await flush();
         const links = [...app.root.querySelectorAll('a.ecash')] as HTMLAnchorElement[];
@@ -407,7 +407,7 @@ describe('the page\'s own word eCash, and its name', () => {
         app.stop();
         open(2_000n);
         await reveal(app!);
-        expect(app!.root.querySelectorAll('a')).toHaveLength(0);
+        expect(linksIn(app!.root)).toEqual([XEC_LINK]);
     });
 
     it('a hold button can be worked by an activation that has no press behind it (a screen reader): two of them', () => {

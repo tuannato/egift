@@ -4,7 +4,7 @@ import { h, openOut } from './dom';
 /**
  * The way out to the block explorer: a package's address, a transaction, a token, shown there in a new tab.
  *
- * Never a link in the page (the gift screens carry none): a button that opens one fixed site at a path built from
+ * Never a link in the page (the gift screens carry none but the one fixed word that leads to e.cash, `ui/ecash.ts`): a button that opens one fixed site at a path built from
  * an address or an id of the one shape each has. Nothing secret can be put in it: a package's address and a
  * transaction's id are public, and the page's own link never comes near this file.
  */

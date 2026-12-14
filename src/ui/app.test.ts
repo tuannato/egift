@@ -17,7 +17,7 @@ import type { TakeResult } from '../core';
 import { getLang, setLang, t, tables_forTest } from '../i18n';
 import type { Key } from '../i18n';
 import { getMade, clearMade } from './session';
-import { boot, buttonByText, createGift, flush, resetPage, stubClipboard, type, type Booted } from './testkit';
+import { boot, buttonByText, createGift, flush, linksIn, resetPage, stubClipboard, type, XEC_LINK, type Booted } from './testkit';
 import { plainGift } from '../core/testkit';
 
 let app: Booted | null = null;
@@ -303,7 +303,8 @@ describe('package screen', () => {
         expect(wish.textContent).toContain('<a href="https://evil.test">click</a>');
         expect(wish.textContent).not.toMatch(/[‪-‮⁦-⁩​-‏﻿\u0000]/);
         expect(wish.textContent).not.toMatch(/\n{3,}/);
-        expect(main(a).querySelectorAll('a')).toHaveLength(0);
+        // The one link on the screen is the fixed line under the amount; the wish's own markup and address make none.
+        expect(linksIn(main(a))).toEqual([XEC_LINK]);
     });
 
     it('the-recovery-phrase-warning-is-always-shown-with-a-wish', async () => {

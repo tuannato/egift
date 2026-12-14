@@ -17,6 +17,7 @@ import { qrPanel } from './qr';
 import { plate } from '../plate';
 import { layout, enter, fold } from '../layout';
 import { amountBlock, sealedBlock, shortId, swapAmount } from '../amount';
+import { aboutXec } from '../ecash';
 import { explorerRef } from '../explorer';
 import { tick } from '../stopwatch';
 import { cue, score } from '../sound';
@@ -2941,6 +2942,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                 ? amountBlock({ text: formatXec(s.xecSats, lang), label: t('gift.amount.label'), address: place.address, refLabel: t('gift.ref.label'), reveal: animate })
                 : amountBlock({ text: formatXec(s.xecSats, lang), label: t('gift.amount.fee'), address: place.address, refLabel: t('gift.ref.label'), size: 'small' });
         gift.append(amt);
+        // An XEC amount says in one line what XEC is (a token gift's small XEC is only its fee: no line there).
+        if (lead === undefined) aboutXec(amt);
         // (a) Another gift took the place of the one on screen: its figure counts from the one that was there. Once
         // per screen; drawn again during it (a read, the tokens), it carries on from where it was.
         if (carry?.notice === true && carry.from !== undefined && lead === undefined) {

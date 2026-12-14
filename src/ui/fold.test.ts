@@ -254,7 +254,7 @@ describe('no screen folds what must be read', () => {
         const warn = foldBy(main(app!), t('kept.warn.sum'));
         expect(warn.open).toBe(false);
         expect(warn.querySelector('.fold-body')!.textContent).toBe(t('kept.warn'));
-        // The recipient's screen carries no link, folded or not.
+        // This part of the recipient's screen carries no link, folded or not.
         expect(warn.querySelector('a')).toBeNull();
         expect(foldedSafety()).toEqual([]);
         press(warn);

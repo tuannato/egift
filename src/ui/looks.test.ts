@@ -19,7 +19,7 @@ import { ACCENTS, accentFor } from '../wrappers/looks';
 import { loadLooks } from './looks';
 import { getMade } from './session';
 import { getSound } from './sound';
-import { boot, createGift, flush, resetPage, type, type Booted } from './testkit';
+import { boot, createGift, flush, linksIn, resetPage, type, XEC_LINK, type Booted } from './testkit';
 import { plainGift, plainOf } from '../core/testkit';
 
 let app: Booted | null = null;
@@ -346,11 +346,11 @@ describe('the gift opens dressed', () => {
         expect(page().dataset.material).toBe(snowbox.theme!.material);
         expect(getSound()!.score).toBeUndefined();
         expect(getSound()!.inst).toBe(snowbox.sound!.inst);
-        // The gift opens as any gift does; the screen still carries no link.
+        // The gift opens as any gift does; its one link is the fixed line under the amount.
         (app.root.querySelector('.tap') as HTMLButtonElement).click();
         await flush();
         expect(main(app).textContent).toContain('88.88');
-        expect(main(app).querySelector('a[href]')).toBeNull();
+        expect(linksIn(main(app))).toEqual([XEC_LINK]);
         app.stop();
 
         // Without quiet the tune is the wrapper's own, the very object.

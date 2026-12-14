@@ -257,3 +257,12 @@ export function stubClipboard(): { written: string[] } {
     });
     return { written };
 }
+
+/**
+ * Every link element under `root`, each as its address, target, rel, text and the class of what holds it. A screen
+ * that shows a gift may carry one link only: the fixed one in the line under an XEC amount (`XEC_LINK`).
+ */
+export function linksIn(root: ParentNode): string[] {
+    return [...root.querySelectorAll('a')].map(a => [a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel'), a.textContent, a.parentElement?.className].join(' | '));
+}
+export const XEC_LINK = 'https://e.cash | _blank | noopener noreferrer | eCash | note xec-about';

@@ -845,6 +845,9 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .ecash { color: var(--accent, var(--th-accent)); font-weight: inherit; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 0.16em; border-radius: 4px; }
 .ecash:hover { text-decoration-thickness: 2.5px; }
 .ecash:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+/* Under a gift's XEC amount: what XEC is (ecash.ts, `aboutXec`). */
+.xec-about { margin-top: var(--s2); color: var(--dim); }
+.xec-about .ecash { font-weight: 600; }
 
 /* ---------- The language picker ---------- */
 .langs { position: relative; display: flex; align-items: center; }

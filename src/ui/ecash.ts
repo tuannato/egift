@@ -22,3 +22,12 @@ export function rich(key: Key): (Node | string)[] {
     });
     return out;
 }
+
+/**
+ * Under a gift's XEC amount: one short line saying what XEC is, its word "eCash" a link to e.cash. Put just above
+ * the package's reference when the amount block has one. The line is the page's own fixed sentence and the link's
+ * address is the constant above: nothing from a gift link, its wish or the chain reaches either.
+ */
+export function aboutXec(block: HTMLElement): void {
+    block.insertBefore(h('p', { class: 'note xec-about' }, ...rich('gift.xec.about')), block.querySelector('.amount-ref'));
+}
