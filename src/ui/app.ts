@@ -55,10 +55,24 @@ export interface Screens {
 }
 export type ScreenSource = Screens | (() => Promise<Screens>);
 
+/** What may trail a pasted link: anything outside a link's own letters, written plainly or percent-encoded. */
+const TAIL = /(?:%[0-9A-Fa-f]{2}|[^A-Za-z0-9_\-%])+$/;
+/** A percent-escape of a letter, a digit, `-` or `_`. */
+const OWN = /%(?:3[0-9]|4[1-9A-F]|5[0-9AF]|6[1-9A-F]|7[0-9A]|2D)/i;
+/** Longer than any link a person pastes into a sentence: beyond it the fragment is read once, as it is. */
+const TAIL_MOST = 1100;
+
 function linkFromHash(hash: string): PackageLink | null | 'newer' {
     try {
         // A giver's rescue line in the address bar is the root link it holds: a plain shared link.
-        const r = readFragment(fromRescue(hash));
+        let r = readFragment(fromRescue(hash));
+        // A link pasted into a sentence often arrives with what stood after it (a full stop, a bracket, a space).
+        // None of these can end a link, so a fragment that reads as nothing is read once more without them.
+        if (r.kind === 'none' && hash.length <= TAIL_MOST) {
+            const bare = hash.replace(TAIL, '');
+            // An escape that stands for one of a link's own letters is part of the link, not of the sentence.
+            if (bare !== hash && !OWN.test(hash.slice(bare.length))) r = readFragment(fromRescue(bare));
+        }
         // Made by a newer page: said as that, and never read as far as this page can.
         if (r.kind !== 'link') return r.kind === 'newer' ? 'newer' : null;
         // A guarded link (`core/guard`): its secret opens sealed keys kept by the guard and is the root of no gift.

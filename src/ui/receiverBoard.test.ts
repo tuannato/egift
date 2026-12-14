@@ -580,15 +580,20 @@ describe('the board goes with its screen', () => {
         const l = shared(chain, [5_000n, 6_000n, 7_000n, 8_000n, 9_000n], { showAmount: true });
         l.keys.slice(0, 4).forEach((k, i) => chain.steal(k.address, { to: [wallet(0x50 + i), wallet(0x70 + i)] }));
         const real = chain.past!.bind(chain);
+        // Every read waits until it is let go by hand: no clock decides how many are under way when the screen is left.
+        let letGo = (): void => {};
+        const held = new Promise<void>(r => (letGo = r));
         const past = vi.spyOn(chain as Required<DemoChain>, 'past').mockImplementation(async (addr: string) => {
-            await new Promise(r => setTimeout(r, 40));
+            await held;
             return real(addr);
         });
         const a = await openAt(l.frag, chain);
         await openPanel(a, false);
-        await until(() => past.mock.calls.length > 0);
+        await until(() => past.mock.calls.length >= 3);
+        await flush(5);
         await home();
         const n = past.mock.calls.length;
+        letGo();
         await new Promise(r => setTimeout(r, 150));
         // The first three were under way; the fourth never began.
         expect(n).toBe(3);

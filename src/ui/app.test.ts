@@ -222,6 +222,32 @@ describe('create and created', () => {
 });
 
 describe('package screen', () => {
+    it('a link with what stood after it in a sentence opens as the same gift', async () => {
+        for (const tail of ['.', ',', ')', '"', ' ', '%20', '.)', '%22.']) {
+            resetPage('en');
+            const l = linkFor();
+            const a = openAt(l.frag + tail);
+            a.chain.fund(l.key.address, 8888n);
+            await flush();
+            expect(main(a).textContent, JSON.stringify(tail)).not.toContain(t('pkg.invalid.title'));
+            await reveal(a);
+            expect(main(a).querySelector('.amount'), JSON.stringify(tail)).toBeTruthy();
+            a.stop();
+        }
+        // An escaped letter after the link is not cut away to make something readable of it.
+        resetPage('en');
+        openAt(linkFor().frag + '%69');
+        await flush();
+        expect(main(app!).textContent).toContain(t('pkg.invalid.title'));
+        app!.stop();
+        // What is broken inside stays unreadable: nothing is guessed.
+        resetPage('en');
+        const l = linkFor();
+        openAt('#!' + l.frag.slice(2) + '.');
+        await flush();
+        expect(main(app!).textContent).toContain(t('pkg.invalid.title'));
+        app!.stop();
+    });
     it('a note that names a site gets the scam line, also when characters that draw nothing sit inside the word', async () => {
         const scamUnder = async (wish: string): Promise<number> => {
             resetPage('en');

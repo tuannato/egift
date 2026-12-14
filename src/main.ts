@@ -3,8 +3,7 @@ import './styles/frame.css';
 import './styles/theatre.css';
 import './styles/capsule.css';
 import './styles/home.css';
-import { ChainError } from './core/types';
-import type { Chain } from './core/types';
+import { lazyChain } from './lazyChain';
 import { initLang, loadLang } from './i18n';
 import { startApp } from './ui/app';
 import { sparesData } from './ui/thrifty';
@@ -32,86 +31,6 @@ if (needsHeavy) void loadHeavy().catch(() => {});
 
 // The page's language is fetched before anything is drawn (English is already here). If it cannot be fetched, English stands in.
 await loadLang(initLang()).catch(() => {});
-
-/**
- * The chain, before its client has arrived: every question waits for the
- * client and is then asked of it. A client that cannot be fetched reads as
- * "no node could be reached", which every screen already knows how to say.
- */
-function lazyChain(): Chain {
-    let real: Promise<Chain> | undefined;
-    const get = (): Promise<Chain> => {
-        if (real === undefined) {
-            real = loadHeavy().then(
-                m => m.createChronikChain(),
-                () => {
-                    real = undefined;
-                    throw new ChainError('offline', 'The chain client could not be loaded');
-                },
-            );
-        }
-        return real;
-    };
-    return {
-        read: a => get().then(c => c.read(a)),
-        readChecked: a => get().then(c => (c.readChecked ? c.readChecked(a) : c.read(a))),
-        broadcast: raw => get().then(c => c.broadcast(raw)),
-        settle: (txid, address, opts) => get().then(c => c.settle(txid, address, opts)),
-        lookup: txid => get().then(c => c.lookup!(txid)),
-        detail: txid => get().then(c => c.detail!(txid)),
-        past: a => get().then(c => (c.past ? c.past(a) : [])),
-        holders: id => get().then(c => c.holders!(id)),
-        everSpent: a => get().then(c => c.everSpent!(a)),
-        tokenMeta: id => get().then(c => c.tokenMeta!(id)),
-        validate: raw => get().then(c => c.validate!(raw)),
-        watch(address, onChange) {
-            let off: (() => void) | undefined;
-            let closed = false;
-            get().then(
-                c => {
-                    if (closed) return;
-                    // The client refuses what is not an address by throwing. Here the call is already deferred, so
-                    // the screen's own try/catch cannot hear it: it is caught, and nothing is watched.
-                    try {
-                        off = c.watch(address, onChange);
-                    } catch {
-                        off = undefined;
-                    }
-                },
-                () => {
-                    /* no client: nothing to watch; the screen's own reads say what is wrong */
-                },
-            );
-            return () => {
-                closed = true;
-                off?.();
-            };
-        },
-        // The chain's clock, for a gift that waits for a time: passed on like every other read.
-        chainTime: () => get().then(c => c.chainTime!()),
-        onBlock(onTick) {
-            let off: (() => void) | undefined;
-            let closed = false;
-            get().then(
-                c => {
-                    if (closed) return;
-                    try {
-                        off = c.onBlock?.(onTick);
-                    } catch {
-                        off = undefined;
-                    }
-                },
-                () => {
-                    /* no client: no ticks; the screen's own reads say what is wrong */
-                },
-            );
-            return () => {
-                closed = true;
-                off?.();
-            };
-        },
-    };
-}
 
 // The page does not zoom: not on a double tap (the stylesheet's `touch-action`), not on a pinch. Safari reports a
 // pinch as a gesture of its own and ignores the viewport's word on it, so it is declined here.
@@ -148,6 +67,6 @@ if (root) {
             // A click, not a touch: a finger that lands on a wrapper to scroll the shelf is not a sign of anything.
             document.addEventListener('click', intent, true);
         }
-        startApp(root, lazyChain(), undefined, loadHeavy);
+        startApp(root, lazyChain(() => loadHeavy().then(m => m.createChronikChain())), undefined, loadHeavy);
     }
 }

@@ -179,6 +179,16 @@ else {
     const ok = naming.length === 1 && /[\\/]assets[\\/]heavy-[^\\/]+\.js$/.test(naming[0][0]) && naming[0][1] === 1;
     if (!ok) fail.push(`recovery tool: named outside the one download button (${naming.map(([f, n]) => `${f} x${n}`).join(', ') || 'nowhere'})`);
 }
+// What one receiver fetches to open a plain gift link for the first time: the shop's scripts, the heavy piece, and
+// every script either of them imports at once (the signing core, the wrappers' scenes, the chain client), with the
+// style files that come with them. One language file and the gift's pictures come on top. It is said with every
+// build and has no ceiling of its own: the lines above are the ceilings; this one is what they add up to for a person.
+const closure = new Set(eager.map(f => f.slice('/assets/'.length)));
+for (const f of heavyFiles) closure.add(f);
+for (const f of closure) for (const n of importsOf(f)) if (existsSync(`dist/assets/${n}`)) closure.add(n);
+const closureCss = new Set([...html.matchAll(/href="\/assets\/([^"]+\.css)"/g)].map(m => m[1]));
+for (const f of named(/^heavy-.*\.css$/)) closureCss.add(f);
+const receiverOpen = [...closure, ...closureCss].reduce((s, f) => s + gzFile(f), 0);
 const rules = readFileSync('dist/_headers', 'utf8').split('\n').filter(l => /^\/\S*$/.test(l)).length;
 const files = walk('dist');
 const lines = [
@@ -192,6 +202,7 @@ const lines = [
     `characters beside a countdown, gzipped: ${check('characters beside a countdown (gzip)', castGz, LIMITS.castGzip)}`,
     `support page, gzipped: ${check('support page (gzip)', supportGz, LIMITS.supportGzip)}`,
     `giver's guarded piece, gzipped: ${check("giver's guarded piece (gzip)", giverGz, LIMITS.guardGiverGzip)}`,
+    `a receiver's first open of a plain link, every script and style, gzipped: ${(receiverOpen / KB).toFixed(0)} kB in ${closure.size + closureCss.size} files`,
     `_headers rules: ${check('_headers rules', rules, LIMITS.headerRules, 'n')}`, `files: ${check('files in dist', files.length, LIMITS.files, 'n')}`,
 ];
 for (const id of readdirSync('dist/wrappers')) {
