@@ -2,19 +2,21 @@ import { FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, cryptoRandom, formatXec, normaliseA
 import { getLang, t } from '../i18n';
 import { h } from './dom';
 import { draft, resetGuard } from './draft';
-import { guardedLinks } from '../core/gate';
+import { bigGuarded, guardedLinks } from '../core/gate';
 import type { GuardState } from './guardGiver';
 import { oneLinkPref, setOneLinkPref } from './prefs';
 import { NAME_MAX } from './kept';
+import { typing as inField } from './capsule';
 
 /**
  * "Several people": a table of who gets how much, in place of the one amount on the create step.
  *
  * Closed, the create step is as it always was. Opened, each row is one gift: a name (the giver's own word for it,
  * optional), an amount, and, when the gifts are locked with a riddle, an answer of its own (optional: a row
- * without one opens with the answer all share). Above the rows stands one question with three answers (a link each,
- * one link that anyone who has it can open, or one guarded link, whose choices unfold under it; `guardGiver.ts`)
- * and the total, which is always the sum of the rows and can be shared out over them, evenly or by chance.
+ * without one opens with the answer all share). Money comes first: the total, which is always the sum of the rows and
+ * can be shared out over them, evenly or by chance; the count; the rows; what they cost. Under them stands one question
+ * with three answers (a link each, one link that anyone who has it can open, or one guarded link, whose choices unfold
+ * under it; `guardGiver.ts`).
  * Nothing here makes a key: the rows are only what the giver typed, kept in `draft` so that a language switch does
  * not empty them.
  */
@@ -41,7 +43,9 @@ export interface PeopleBlock {
     guardKit(): typeof import('./guardGiver') | null;
     /** Why a guarded link cannot be chosen now (a riddle, a set time), in words; null when it can. */
     guardWhyNot(): string | null;
-    /** Choose the guarded answer, as a press on it would. False when it cannot be chosen. */
+    /** Where what the gifts cost is said: under the rows, above the question of how they are sent. */
+    readonly feeSlot: HTMLElement;
+    /** Choose the guarded answer and bring the question into view, the focus on that answer. False when it cannot be chosen. */
     chooseGuard(): boolean;
     /** The screen is put away: nothing that arrives later may touch it. */
     stop(): void;
@@ -122,7 +126,9 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             t(m === 'guard' ? 'people.guard' : m === 'one' ? 'people.one' : 'people.each'),
         );
     const modeParts: Record<Mode, HTMLButtonElement> = { each: part('each'), one: part('one'), guard: part('guard') };
-    const mode = h('div', { class: 'seg people-mode', role: 'radiogroup', 'aria-label': t('people.mode') }, modeParts.each, modeParts.one, modeParts.guard);
+    // The question has its name above it, in words, and is read out by that name.
+    const modeLabel = h('p', { id: 'f-mode-label', class: 'label people-mode-label' }, t('people.mode'));
+    const mode = h('div', { class: 'seg people-mode', role: 'radiogroup', 'aria-labelledby': 'f-mode-label' }, modeParts.each, modeParts.one, modeParts.guard);
     const guardNot = h('p', { class: 'note people-guard-not', hidden: true });
     // The guarded link's choices unfold here. They are a piece only a giver fetches, asked for at the first choice.
     const guardHost = h('div', { class: 'people-guard', hidden: true }, h('p', { class: 'note' }, t('pkg.loading')));
@@ -135,14 +141,14 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     let kitFailed = false;
     let gone = false;
     function loadGuard(): void {
-        if (panel !== null || kitAsked) return;
+        // After a failed fetch, only the giver's own press on Retry asks again (not every repaint).
+        if (panel !== null || kitAsked || kitFailed) return;
         if (kit !== null) {
             panel = kit.guardPanel({ onChange: opts.onChange });
             guardHost.replaceChildren(panel.el);
             return;
         }
         kitAsked = true;
-        kitFailed = false;
         void import('./guardGiver').then(
             m => {
                 kitAsked = false;
@@ -152,13 +158,15 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
                 guardHost.replaceChildren(panel.el);
                 // None while this page makes no big links (`core/gate.ts`): then a guarded link holds 100 at most.
                 box = m.bigBox(boxHost);
+                applyHeld(true);
                 opts.onChange();
             },
             () => {
                 kitAsked = false;
+                held = null;
                 if (gone) return;
                 kitFailed = true;
-                guardHost.replaceChildren(h('p', { class: 'warning' }, t('pkg.neterr')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: loadGuard }, t('common.retry')));
+                guardHost.replaceChildren(h('p', { class: 'warning' }, t('pkg.neterr')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => ((kitFailed = false), loadGuard()) }, t('common.retry')));
                 opts.onChange();
             },
         );
@@ -190,7 +198,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     const lead = h('p', { class: 'note people-lead' }, t('people.lead', { max: GIFTS_MAX }));
     const capNote = h('p', { class: 'note people-cap-note', hidden: true }, t('people.riddle.max', { max: REQUEST_MAX }));
 
-    // ---- How many gifts: a number under the rows, with a step down and a step up ----
+    // ---- How many gifts: a number above the rows, with a step down and a step up ----
     // Typed, it is taken when the box is left (or Enter, or Done), never on each key: "1" on the way to "12" does not
     // drop ten rows. A smaller number that would drop rows with something typed in them asks first.
     const count = h('input', { id: 'f-count', class: 'input mono people-count', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', enterkeyhint: 'done', maxlength: '3', autocomplete: 'off', 'aria-describedby': 'f-count-msg f-count-sum' });
@@ -201,6 +209,58 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     // After − or +: the new count, said once to a screen reader (the line beside the box changes with every amount typed,
     // so it is not a live region itself).
     const countSaid = h('span', { class: 'sr-only', 'aria-live': 'polite' });
+    // More than `GIFTS_MAX` typed while the link is not a guarded one: the number is held at the most, and a line under
+    // it goes to the one answer that holds more. Pressed, that answer is chosen and the number typed is asked for again
+    // once the giver's piece has come. It is held only while nothing else changes: another answer, another count, or a
+    // piece that could not be fetched lets it go.
+    let over: number | null = null;
+    let held: number | null = null;
+    /** The number held is being asked for now; `l1Ask`: the question that waits was opened that way. */
+    let byL1 = false;
+    let l1Ask = false;
+    const bigGo = h(
+        'button',
+        {
+            type: 'button',
+            class: 'reason-go people-big-go',
+            hidden: true,
+            onclick: () => {
+                held = over;
+                toGuard();
+            },
+        },
+        h('span', { class: 'reason-arrow', 'aria-hidden': 'true' }, '↓'),
+        h('span', { class: 'reason-text' }, t('people.big.pick', { max: GIFTS_MAX })),
+    );
+    /**
+     * Choose the guarded answer (from the line under the count, or from the read-back) and bring the question into view
+     * with the focus on that answer, never in a text field. A question about rows that would go stands instead, where
+     * the press was.
+     */
+    function toGuard(): boolean {
+        clampSaid = '';
+        setMode('guard');
+        if (!draft.guarded) return false;
+        applyHeld();
+        if (pending === null) {
+            modeLabel.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+            modeParts.guard.focus({ preventScroll: true });
+        }
+        return true;
+    }
+    /** The number held, asked for once the giver's piece is here: not when a guarded link still holds only `GIFTS_MAX`, nor (`late`) while a text field is in use. */
+    function applyHeld(late?: boolean): void {
+        if (box === null) return;
+        const v = held;
+        held = null;
+        if (v === null || most() <= GIFTS_MAX || (late && inField())) return;
+        count.value = String(v);
+        byL1 = true;
+        takeTyped();
+        byL1 = false;
+    }
+    /** After the question: the caret back in the count box, or (a question opened for the held number) on the guarded answer. */
+    const back = (): void => (l1Ask ? modeParts.guard : count).focus({ preventScroll: true });
     const askText = h('p', { id: 'f-count-ask', class: 'people-ask-text' });
     const dropBtn = h('button', { type: 'button', class: 'btn btn-secondary btn-small people-drop' });
     const keepBtn = h('button', { type: 'button', class: 'btn btn-secondary btn-small people-keep' });
@@ -211,10 +271,15 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         h('label', { class: 'label', for: 'f-count' }, t('people.count.label')),
         h('div', { class: 'people-count-line' }, h('div', { class: 'people-count-grp' }, dec, count, inc), countSum),
         countMsg,
+        bigGo,
         countSaid,
         ask,
     );
-    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, mode, oneWarn, guardNot, guardHost, totalBlock, lead, boxHost, list, countBar, capNote, oneOpen, oneStatus, sameWarn);
+    // What several gifts come to and who pays their fees: put here by the create step, under the rows.
+    const feeSlot = h('div', { class: 'people-fee' });
+    // Money first: the total, how many, the rows, what it all costs; then how it is sent, and under that the guarded
+    // link's own choices when it is the one chosen.
+    const body = h('div', { class: 'people-body', hidden: !draft.peopleOpen }, totalBlock, countBar, capNote, lead, boxHost, list, feeSlot, modeLabel, mode, oneWarn, guardNot, oneOpen, oneStatus, sameWarn, guardHost);
     /** The most rows: nine with a riddle, else `GIFTS_MAX`, or more for a guarded link once the giver's piece has come (`BigBox.most`). */
     const most = (): number => (riddleOn ? REQUEST_MAX : (box?.most() ?? GIFTS_MAX));
     /** The gifts are too many to list: one guarded link of more than `GIFTS_MAX`. */
@@ -282,6 +347,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             const how = draft.split;
             draft.people.splice(i, 1);
             clampSaid = '';
+            held = null;
             // Held at one amount: what the rows held before loses this row too, and is a split of nothing any more.
             if (draft.peopleWas !== null) draft.peopleWas = { amounts: draft.peopleWas.amounts.filter((_, j) => j !== i), split: null };
             if (how !== null && !fixed() && !share(was, how)) draft.split = null;
@@ -320,8 +386,6 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
     }
     /** The first row marked wrong when Create was pressed, last time it was looked at: the box scrolls to it once. */
     let firstBadSeen = -1;
-    /** The last paint scrolled the box to a wrong row. */
-    let badScrolled = false;
     /** What was last said to be wrong (`sync`): a repaint from inside keeps it until the next word from outside. */
     let lastBad: ReadonlySet<number> = new Set();
     let lastBadAnswers: ReadonlySet<number> = new Set();
@@ -336,15 +400,18 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         const only = box?.show({ lead, list, count, max: most() }) ?? null;
         // Off because of the riddle (not because `GIFTS_MAX` is the most there is): said why, under the button.
         capNote.hidden = !(riddleOn && n >= REQUEST_MAX);
+        // A line above already says the most: the lead does not say it a second time (a guarded link's lead says more).
+        lead.hidden = most() <= GIFTS_MAX && (countMsg.textContent !== '' || !capNote.hidden);
         // A guarded link that can no longer be one (a riddle or a time was switched on, or one row is left) gives way
         // to the answer that stood before it; why is said under the question.
         const whyNot = guardWhyNot();
         // Switched off for this page (`core/gate.ts`): the third answer is not there at all, and nothing of it is fetched.
         const offered = guardedLinks();
         if (draft.guarded && (!offered || whyNot !== null || n < 2)) draft.guarded = false;
+        if (!draft.guarded) held = null;
         // One link for all is a choice about several gifts: one row is one gift with its one link.
         const one = (draft.oneLink || draft.guarded) && n >= 2;
-        mode.hidden = n < 2;
+        modeLabel.hidden = mode.hidden = n < 2;
         const now = modeNow();
         for (const m of MODES) {
             modeParts[m].setAttribute('aria-checked', String(m === now));
@@ -398,7 +465,6 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
                 const at = r.offsetTop; // the box is the row's offset parent (it is positioned)
                 if (at < list.scrollTop || at + r.offsetHeight > list.scrollTop + list.clientHeight) {
                     list.scrollTop = Math.max(0, at - 8);
-                    badScrolled = true;
                 }
             }
         }
@@ -426,6 +492,8 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         const say = clampSaid !== '' ? clampSaid : !riddleOn && n >= max ? t('people.count.max', { max }) : '';
         // A live region: written only when what it says changes, so it is not read again on every repaint.
         if (countMsg.textContent !== say) countMsg.textContent = say;
+        bigGo.hidden = !(clampSaid !== '' && over !== null && !draft.guarded && !draft.withToken && !draft.tokenOnly && guardedLinks() && bigGuarded() && guardWhyNot() === null);
+        bigGo.disabled = working;
     }
     function setMode(m: Mode): void {
         if (working || modeNow() === m) return;
@@ -533,17 +601,15 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
                 while (list.childElementCount > target) list.lastElementChild!.remove();
                 rowParts.length = target;
             }
-            badScrolled = false;
+            // The box of rows stays where it is: nothing on the screen moves by itself when the count changes.
             paintState();
-            // The new rows are in view in the box (once it is a box that scrolls, which the paint just made it), unless
-            // the same paint brought a wrong row into view: that one is what the giver must see.
-            if (target > n && !badScrolled && list.classList.contains('people-rows--scroll')) list.scrollTop = list.scrollHeight;
         } else paintRows();
         opts.onChange();
     }
     /** Ask for `target` rows: within the limits (said why when not), and asked first when typed rows would go. */
     function askRows(target: number, clampWhy = '', stay: HTMLButtonElement | null = null): void {
         if (working) return;
+        held = null;
         // A step pressed while the question waits: the question is asked again about the new number, in place.
         if (stay === null || pending === null) closeAsk(false);
         clampSaid = clampWhy;
@@ -561,7 +627,12 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             paintState();
             // The safe choice has the focus when the question comes up: Enter or Space by habit keeps the rows. A step
             // pressed while it waits keeps the focus where it is (the question changes under it).
-            if (opening || stay === null) keepBtn.focus();
+            if (opening) l1Ask = byL1;
+            // Opened for the held number: the capsule brings it into view, the focus moves without a scroll of its own.
+            if (byL1) {
+                countBar.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+                keepBtn.focus({ preventScroll: true });
+            } else if (opening || stay === null) keepBtn.focus();
             else if (stay.disabled) count.focus({ preventScroll: true });
             return;
         }
@@ -606,7 +677,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         pending = null;
         ask.hidden = true;
         count.value = String(draft.people.length);
-        if (refocus) count.focus({ preventScroll: true });
+        if (refocus) back();
     }
     /** What was typed in the count box, taken: empty is the number there was; out of the limits is brought into them. */
     function takeTyped(): void {
@@ -621,6 +692,7 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         }
         const v = Number(raw);
         const max = most();
+        over = v > max && !riddleOn ? v : null;
         // The same reason twice is said twice: the live line is emptied first.
         if (v > max || v < COUNT_MIN) {
             clampSaid = '';
@@ -703,8 +775,8 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         ask.hidden = true;
         setRows(target);
         count.value = String(draft.people.length);
-        // The question's buttons are gone: the focus goes back to the count, without scrolling.
-        count.focus({ preventScroll: true });
+        // The question's buttons are gone: the focus goes back, without scrolling.
+        back();
     });
     keepBtn.addEventListener('click', () => {
         closeAsk(true);
@@ -723,7 +795,9 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         active: () => draft.peopleOpen && draft.people.length > 0,
         rows: () => draft.people,
         focusLast() {
-            // The capsule brings the row into view (`cap:show`); the focus moves without a scroll of its own.
+            // Pressed by the giver (the reason under the riddle's button): the box of rows goes to its end, and the capsule
+            // brings the row into view (`cap:show`); the focus moves without a scroll of its own.
+            list.scrollTop = list.scrollHeight;
             const last = rowParts[rowParts.length - 1]?.name;
             last?.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
             last?.focus({ preventScroll: true });
@@ -738,10 +812,8 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
         guardSoon: () => panel?.soon ?? null,
         guardKit: () => kit,
         guardWhyNot,
-        chooseGuard() {
-            setMode('guard');
-            return draft.guarded;
-        },
+        feeSlot,
+        chooseGuard: toGuard,
         stop() {
             gone = true;
             panel?.stop();
@@ -756,6 +828,9 @@ export function peopleBlock(opts: { firstAmount: () => string; onChange: () => v
             resetGuard();
             panel?.stop();
             panel = null;
+            kitFailed = false;
+            clampSaid = '';
+            over = null;
             guardHost.replaceChildren(h('p', { class: 'note' }, t('pkg.loading')));
             draft.split = null;
             draft.peopleWas = null;

@@ -222,18 +222,30 @@ describe('the three options on the create step', () => {
         expect(draft.withToken).toBe(false);
     });
 
-    it('a panel opened later stands under those opened before it, and a cancelled one leaves its place', async () => {
+    it('a panel opened later stands under those opened before it, and a cancelled one leaves its place; several people stands at the top of the step', async () => {
         await toCreate();
         const order = (): string[] => [...$('.opts').children].filter(el => el.classList.contains('opt-panel') && !(el as HTMLElement).hidden).map(el => (el as HTMLElement).dataset.opt!);
+        const people = $('.opt-panel[data-opt="people"]');
+        // Above the wrapper and the one amount, whenever it was opened, and never among the other panels.
+        const atTop = (): void => {
+            expect(people.hidden).toBe(false);
+            expect($('.opts').contains(people)).toBe(false);
+            expect(people.compareDocumentPosition($('.picks-wrap')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            expect(people.compareDocumentPosition($('#f-amount')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        };
         btn('riddle').click();
         btn('people').click();
-        expect(order()).toEqual(['riddle', 'people']);
+        expect(order()).toEqual(['riddle']);
+        atTop();
         btn('token').click();
-        expect(order()).toEqual(['riddle', 'people', 'token']);
+        expect(order()).toEqual(['riddle', 'token']);
+        atTop();
         cancel('people');
+        expect(people.hidden).toBe(true);
         expect(order()).toEqual(['riddle', 'token']);
         btn('people').click();
-        expect(order()).toEqual(['riddle', 'token', 'people']);
+        expect(order()).toEqual(['riddle', 'token']);
+        atTop();
         // The buttons left are always under the panels.
         expect($('.opts').lastElementChild).toBe($('.opt-btns'));
     });

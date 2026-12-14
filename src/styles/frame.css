@@ -618,6 +618,10 @@ html { touch-action: pan-x pan-y; }
 .people[data-open="yes"] .people-sub { display: none; }
 .people-body { display: grid; gap: 12px; padding: 2px 10px 14px; }
 .people-lead, .people-one-open, .people-one-status { margin: 0; }
+/* What the gifts cost stands among the table's own lines, under the rows; the question after it has its name just above. */
+.people-fee { display: contents; }
+.people-fee > .note { margin: 0; }
+.people-mode-label { margin: 0 0 -4px; }
 /* How several people are given their gifts: a switch of two or three parts (a link each, one link, and where offered one guarded link), the chosen one filled. */
 .seg { display: flex; gap: 4px; padding: 4px; border-radius: var(--r-field, 14px); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); }
 .seg-part {

@@ -426,7 +426,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const optNot = h('p', { id: 'f-opt-not', class: 'note opt-btn--row', hidden: true }, t('create.opt.guard'));
     // Above `GIFTS_MAX` gifts the token is greyed too, for a reason of its own: said in a line the giver's piece adds here (`bigToken`).
     const optButtons = h('div', { class: 'opt-btns', role: 'group', 'aria-label': t('create.opt.label') }, peopleBtn, tokenBtn, riddleBtn, timedOffered ? timedBtn : null, optNot);
-    const options = h('div', { class: 'beat opts' }, peoplePanel, tokenPanel, riddlePanel, timedOffered ? timedPanelEl : null, optButtons);
+    // Several people's panel is not among them: open, it stands at the top of the step, in place of the one amount.
+    const options = h('div', { class: 'beat opts' }, tokenPanel, riddlePanel, timedOffered ? timedPanelEl : null, optButtons);
     const OPTS = timedOffered ? (['people', 'token', 'riddle', 'timed'] as const) : (['people', 'token', 'riddle'] as const);
     /** Which options are open, from what the giver has chosen: called by every repaint. */
     const paintOptions = (working: boolean): void => {
@@ -440,7 +441,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         draft.optOrder = draft.optOrder.filter(id => open[id]);
         for (const id of OPTS) if (open[id] && !draft.optOrder.includes(id)) draft.optOrder.push(id);
         const panels = { people: peoplePanel, token: tokenPanel, riddle: riddlePanel, timed: timedPanelEl };
-        const want = [...draft.optOrder.map(id => panels[id]), ...OPTS.filter(id => !open[id]).map(id => panels[id])];
+        const want = [...draft.optOrder.map(id => panels[id]), ...OPTS.filter(id => !open[id]).map(id => panels[id])].filter(el => el !== peoplePanel);
         if (want.some((el, i) => options.children[i] !== el)) for (const el of want) options.insertBefore(el, optButtons);
         peopleBtn.hidden = open.people;
         tokenBtn.hidden = open.token;
@@ -459,8 +460,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         }
         // Above `GIFTS_MAX` gifts the token is greyed, and why is said (`bigToken`).
         people.guardKit()?.bigToken(tokenBtn, people.big(), open.token, working);
-        // What several gifts come to, and who pays their fees, is said with the rows; for one gift, under its amount.
-        const home = open.people ? peoplePanel : amountBeat;
+        // What several gifts come to, and who pays their fees, is said under the rows; for one gift, under its amount.
+        const home = open.people ? people.feeSlot : amountBeat;
         if (feeNote.parentElement !== home) home.append(feeNote, feeRow);
     };
 
@@ -1497,9 +1498,9 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                               type: 'button',
                               class: 'btn btn-secondary btn-small confirm-guard',
                               onclick: () => {
-                                  if (!people.chooseGuard()) return;
+                                  // Back to the form first: the question and its answer are brought into view there.
                                   showSubmit();
-                                  peoplePanel.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+                                  people.chooseGuard();
                               },
                           },
                           t('guard.switch'),
@@ -1614,6 +1615,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 h('h1', null, t('create.title')),
             ],
             body: [
+                peoplePanel,
                 picker,
                 amountBeat,
                 h('div', { class: 'beat field' }, h('label', { class: 'label', for: 'f-wish' }, t('create.wish.label')), wish, meter, wishCount),

@@ -62,7 +62,9 @@ describe('the count of gifts', () => {
         expect(app!.root.querySelector('.people-add')).toBeNull();
         expect(app!.root.textContent).not.toContain('+ Add a person');
         const body = [...$('.people-body').children];
-        expect(body.indexOf($('.people-countbar'))).toBe(body.indexOf($('.people-rows')) + 1);
+        // Under the total and above the rows.
+        expect(body.indexOf($('.people-countbar'))).toBe(body.indexOf($('.people-total-block')) + 1);
+        expect(body.indexOf($('.people-countbar'))).toBeLessThan(body.indexOf($('.people-rows')));
         const f = count();
         expect(f.value).toBe('2');
         expect(f.getAttribute('inputmode')).toBe('numeric');
@@ -222,18 +224,24 @@ describe('the count of gifts', () => {
         expect(box.classList.contains('people-rows--scroll')).toBe(false);
     });
 
-    it('6 → 7: the new row is scrolled into view once the rows are a box that scrolls (not before)', async () => {
+    it('the box of rows does not move by itself: it starts at the first row, and stays there as the count grows by + or by a typed number', async () => {
         await open();
         setCount('6');
         const box = $('.people-rows');
-        const sets: boolean[] = [];
+        const sets: number[] = [];
         let top = 0;
+        // The page has no layout here: the box is given a height of content, and every scroll written to it is seen.
         Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => 999 });
-        Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { sets.push(box.classList.contains('people-rows--scroll')); top = v; } });
+        Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { sets.push(v); top = v; } });
         inc().click();
         expect(rows()).toBe(7);
-        expect(top).toBe(999);
-        expect(sets.at(-1)).toBe(true);
+        expect(box.classList.contains('people-rows--scroll')).toBe(true);
+        setCount('20');
+        expect(rows()).toBe(20);
+        dec().click();
+        expect(rows()).toBe(19);
+        expect(top).toBe(0);
+        expect(sets.every(v => v === 0)).toBe(true);
     });
 
     it('Enter takes the number once: the change that follows (the focus goes to the question) does not ask again; autofill without typing is taken', async () => {

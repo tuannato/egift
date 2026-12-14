@@ -341,11 +341,17 @@ describe('the reason under a Create button that cannot be pressed', () => {
 });
 
 describe('a link each, or one link for all', () => {
-    it('is a switch of two parts at the top of the table, offered with or without a riddle; one link says what it costs right under it', async () => {
+    it('is a switch of two parts under the money, named in words above it, offered with or without a riddle; one link says what it costs right under it', async () => {
         await several('90');
         const group = $('.people-mode');
         expect(group.getAttribute('role')).toBe('radiogroup');
-        expect(group.parentElement!.firstElementChild).toBe(group);
+        // Its name is the line just above it, and the group is read out by that name.
+        const name = group.previousElementSibling as HTMLElement;
+        expect(name.textContent).toBe(t('people.mode'));
+        expect(group.getAttribute('aria-labelledby')).toBe(name.id);
+        // The total, the count, the rows and what they cost come first.
+        const body = [...$('.people-body').children];
+        for (const sel of ['.people-total-block', '.people-countbar', '.people-rows', '.people-fee']) expect(body.indexOf($(sel)), sel).toBeLessThan(body.indexOf(group));
         expect([mode('each').textContent, mode('one').textContent]).toEqual([t('people.each'), t('people.one')]);
         const checked = (): string[] => [mode('each'), mode('one')].map(b => b.getAttribute('aria-checked')!);
         const warn = $('.people-one-warn');

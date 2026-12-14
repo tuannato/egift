@@ -50,7 +50,7 @@ export function fitLimit(need: number | null, chrome: number, rest: number, full
 }
 
 /** Whether the focus is in a field that brings up an on-screen keyboard: a text box, not a switch, a button or a date picker. */
-function typing(): boolean {
+export function typing(): boolean {
     const a = document.activeElement;
     return a instanceof HTMLTextAreaElement || (a instanceof HTMLInputElement && /^(text|search|email|url|tel|number|password)$/.test(a.type));
 }

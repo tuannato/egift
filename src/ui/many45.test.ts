@@ -119,8 +119,14 @@ describe('the create step: 45 gifts (the most is 100), nine with a riddle', () =
         app = boot();
         await flush();
         people(12);
+        // The giver's own press brings the last row into the box's view (the box does not move by itself otherwise).
+        const list = $('.people-rows');
+        let top = 0;
+        Object.defineProperty(list, 'scrollHeight', { configurable: true, get: () => 999 });
+        Object.defineProperty(list, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => (top = v) });
         // Through the option's own button, and through its box.
         $<HTMLButtonElement>('.opt-btn[data-opt="riddle"]').click();
+        expect(top).toBe(999);
         expect($<HTMLInputElement>('#f-riddle').checked).toBe(false);
         expect(draft.riddleOn).toBe(false);
         expect($('.riddle-cap').hidden).toBe(false);
