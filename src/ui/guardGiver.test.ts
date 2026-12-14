@@ -295,6 +295,8 @@ describe('several people: a link each, one link, or one guarded link', () => {
 
     it('the reason under the two options names the answers by the very words on their buttons, in every language', () => {
         for (const [lang, table] of Object.entries(tables_forTest())) for (const k of ['people.guard', 'guard.when.at', 'guard.when.label'] as const) expect(table['create.opt.guard'].includes(table[k]), `${lang} ${k}`).toBe(true);
+        // And the line beside the answer greyed by a set time: the kinds' own name and the card to press.
+        for (const [lang, table] of Object.entries(tables_forTest())) for (const k of ['guard.when.at', 'guard.when.label'] as const) expect(table['guard.not.timed'].includes(table[k]), `${lang} ${k}`).toBe(true);
     });
 
     it('a password wanted by Enter or Space (a click that counts no press): the boxes open where they are, and the focus goes to the first without a scroll of its own', async () => {
@@ -353,17 +355,23 @@ describe('the panel of a guarded link', () => {
 
     it('starts at its defaults: now, no draw (shown, off, with its reason), three per network with no warning (for more than three gifts), no password', async () => {
         await guarded(5);
-        expect(menu('f-guard-when').value).toBe('now');
-        expect([...menu('f-guard-when').options].map(o => o.textContent)).toEqual([t('guard.when.now'), t('guard.when.at'), t('guard.when.drip')]);
-        // Every row is a name and its control in one card; the first has no hint, so its name takes the row's height.
-        // When, until when, the draw, the hold, the network's number, then the browser's right after it, the password,
-        // the board.
-        expect(all('.guard-card > .guard-row').length).toBe(8);
-        expect(row('f-guard-when').nextElementSibling).toBe(row('f-guard-end'));
+        expect(picked('f-guard-when')).toBe('now');
+        // The kind of hand-out first: three cards, each its name and one line on how it hands out, above the card of rows.
+        expect(all('#f-guard-when [role="radio"]').map(c => [c.dataset.v, c.querySelector('.guard-kind-name')!.textContent, c.querySelector('.guard-kind-says')!.textContent])).toEqual([
+            ['now', t('guard.when.now'), t('guard.when.now.says')],
+            ['at', t('guard.when.at'), t('guard.when.at.says')],
+            ['drip', t('guard.when.drip'), t('guard.when.drip.says')],
+        ]);
+        expect($('#f-guard-when').closest('.guard-card')).toBeNull();
+        expect($('#f-guard-when').closest('.guard-kind-block')!.nextElementSibling).toBe($('.guard-card'));
+        // No field of its own for "right away".
+        expect($('.guard-kind-more').hidden).toBe(true);
+        // Every row is a name and its control in one card: until when, the draw, the hold, the network's number, then the
+        // browser's right after it, the password, the board.
+        expect(all('.guard-card > .guard-row').length).toBe(7);
+        expect($('.guard-card > .guard-row')).toBe(row('f-guard-end'));
         expect(row('f-guard-pernet').nextElementSibling).toBe($('#f-guard-seat').closest('.guard-row'));
         expect($('#f-guard-seat').closest('.guard-row')!.nextElementSibling).toBe(row('f-guard-pw-on'));
-        expect(row('f-guard-when').classList.contains('guard-row--bare')).toBe(true);
-        expect(row('f-guard-when').querySelector('.guard-row-more')!.hasAttribute('hidden')).toBe(true);
         // The draw: in view, off, greyed, and why.
         expect(menu('f-guard-window').disabled).toBe(true);
         expect(menu('f-guard-window').value).toBe('0');
@@ -448,10 +456,9 @@ describe('the panel of a guarded link', () => {
         type(box('f-guard-k'), '1');
         expect(kSteps[0]!.disabled).toBe(true);
         expect(kSteps[1]!.disabled).toBe(false);
-        // Only the rows' own controls sit on the right of a row; the round's two are inside the unfolded part.
+        // Only the rows' own controls sit on the right of a row; the round's two are under the kinds, in their own well.
         expect(box('f-guard-k').closest('.people-countbar')!.classList.contains('guard-row-ctl')).toBe(false);
         expect(menu('f-guard-every').parentElement!.classList.contains('guard-row-ctl')).toBe(false);
-        expect(menu('f-guard-when').parentElement!.classList.contains('guard-row-ctl')).toBe(true);
         expect(box('f-guard-pernet').closest('.people-countbar')!.classList.contains('guard-row-ctl')).toBe(true);
     }, 40_000);
 
@@ -478,7 +485,10 @@ describe('the panel of a guarded link', () => {
         // Started a little ahead of now, for the giver to change.
         expect(box('f-guard-at').value).not.toBe('');
         expect(box('f-guard-at').classList.contains('timed-when')).toBe(true);
-        expect(box('f-guard-at').getAttribute('aria-label')).toBe(t('guard.at.label'));
+        // Named in words above it, as the round's first time is.
+        expect($(`label[for="f-guard-at"]`).textContent).toBe(t('guard.at.label'));
+        expect($(`label[for="f-guard-at"]`).closest('[hidden]')).toBeNull();
+        expect(box('f-guard-at').hasAttribute('aria-label')).toBe(false);
         expect($('#f-guard-at-msg').textContent).not.toBe('');
         // Not "rounds": their two lines stay out of view.
         expect($('.guard-drip').hidden).toBe(true);
@@ -529,7 +539,7 @@ describe('the panel of a guarded link', () => {
         // A gap made shorter than the draw: the draw gives way to the longest that fits.
         pick('f-guard-every', '1');
         expect(menu('f-guard-window').value).toBe('30');
-        row('f-guard-k').querySelectorAll<HTMLButtonElement>('.people-step')[1]!.click();
+        box('f-guard-k').closest('.people-countbar')!.querySelectorAll<HTMLButtonElement>('.people-step')[1]!.click();
         expect(box('f-guard-k').value).toBe('4');
         app!.guard.force = { refused: 'busy' };
         await failed();
@@ -578,7 +588,7 @@ describe('the panel of a guarded link', () => {
         resetCreate();
         document.body.replaceChildren();
         await guarded(3);
-        expect(menu('f-guard-when').value).toBe('drip');
+        expect(picked('f-guard-when')).toBe('drip');
         expect(box('f-guard-k').value).toBe('5');
         expect(menu('f-guard-every').value).toBe('30');
         expect(menu('f-guard-window').value).toBe('60');
@@ -600,7 +610,7 @@ describe('the panel of a guarded link', () => {
             document.body.replaceChildren();
             localStorage.setItem('gift.guard', bad);
             await guarded(3);
-            expect([menu('f-guard-when').value, menu('f-guard-window').value, box('f-guard-pernet').value, box('f-guard-k').value], bad).toEqual([want.when, want.window, want.perNet, want.k]);
+            expect([picked('f-guard-when'), menu('f-guard-window').value, box('f-guard-pernet').value, box('f-guard-k').value], bad).toEqual([want.when, want.window, want.perNet, want.k]);
             expect(picked('f-guard-pw-on'), bad).toBe('no');
         }
     }, 60_000);
@@ -1859,10 +1869,10 @@ describe('what receivers may see of the gifts (the board)', () => {
     it('is a row of the card after the password, built as the other menus, starting at the counts only with no line under it', async () => {
         await guarded(3);
         const rows = all('.guard-card > .guard-row');
-        expect(rows.length).toBe(8);
-        expect(rows[7]).toBe(row());
-        expect(rows[6]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
-        expect(rows[5]).toBe($('#f-guard-seat').closest('.guard-row'));
+        expect(rows.length).toBe(7);
+        expect(rows[6]).toBe(row());
+        expect(rows[5]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
+        expect(rows[4]).toBe($('#f-guard-seat').closest('.guard-row'));
         expect(row().className).toBe('guard-row guard-row--bare');
         expect(row().querySelector('label.guard-row-name')!.textContent).toBe(t('guard.board.label'));
         expect(row().querySelector('label.guard-row-name')!.getAttribute('for')).toBe('f-guard-board');
@@ -2394,7 +2404,9 @@ describe('an end for the hand-out ("hand out until")', () => {
 
     it('is a row right under "when", offered with "now" and "at", never with rounds; rounds send none', async () => {
         await guarded(6);
-        expect(row().previousElementSibling).toBe(menu('f-guard-when').closest('.guard-row'));
+        // The first row of the card, right under the kinds of hand-out.
+        expect(row().previousElementSibling).toBeNull();
+        expect(row().parentElement!.previousElementSibling).toBe($('#f-guard-when').closest('.guard-kind-block'));
         expect(row().hidden).toBe(false);
         pick('f-guard-when', 'at');
         type(box('f-guard-at'), whenValue(AT()));

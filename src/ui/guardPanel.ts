@@ -3,7 +3,10 @@
  * so it is part of a piece fetched when the guarded answer is chosen (`guardGiver.ts`): a receiver's page does not
  * carry it.
  *
- * One card of rows, a name on the left and its control on the right: when (a menu of three), until when (a menu of
+ * First the kind of hand-out: three cards one above another (right away, at a set time, in rounds), each with one line
+ * on how it hands out, and under them the chosen kind's own fields (the set time; for rounds, how many each round, the
+ * gap and the first round). Each of those fields has this one place. Then one card of rows, a name on the left and its
+ * control on the right: until when (a menu of
  * lengths and "a date and time", only without rounds; a line under it says the moment and what happens then), the draw at the start
  * (a menu of fixed lengths, only where there is a moment everybody knows beforehand), how long a handed gift is kept
  * for the one it went to (four lengths side by side, the full width), how many gifts one network may have (the app's
@@ -26,7 +29,7 @@ import { PASSWORD_MIN, canSeal } from '../core/guard/seal';
 import { GIFTS_MAX, isLockTime } from '../core/limits';
 import { t } from '../i18n';
 import { guardFooter } from './guardFooter';
-import { h } from './dom';
+import { h, type Child } from './dom';
 import { draft, freshGuard, type EndChoice } from './draft';
 import { fmtDraw, fmtSpan, withStrong } from './guardWords';
 import { loadGuardPrefs, saveGuardPrefs } from './guardPrefs';
@@ -46,6 +49,10 @@ export { fmtDay, fmtSpan } from './guardWords';
 
 /** How long the server keeps a link, in days: after that only the rescue line opens what is left. */
 export const GUARD_KEEP_DAYS = KEEP_SEC / 86400;
+/** The kinds of hand-out, in the order their cards stand: what `g.when` holds. */
+const KINDS = ['now', 'at', 'drip'] as const;
+type Kind = (typeof KINDS)[number];
+
 /** The lengths of a draw the giver may pick, in seconds; 0 (off) comes before them. */
 export const WINDOW_STEPS = [10, 30, 60, 120, 300, 600] as const;
 /** The gaps between two rounds the giver may pick, in minutes: a few fixed steps of what the rule takes (1 to 1440). */
@@ -228,17 +235,27 @@ function stepper(id: string, value: () => string, set: (v: string) => void, most
     return { box: h('div', { class: o.row ? 'people-countbar guard-row-ctl' : 'people-countbar' }, h('div', { class: 'people-count-grp' }, dec, input, inc)), input, paint };
 }
 
-/** Answers side by side, one of them chosen: one stop of the Tab key, and the arrow keys go round. */
-function radios(values: readonly (string | number)[], say: (v: string | number) => string, data: string, onPick: (v: string | number, e?: MouseEvent) => void): { parts: HTMLButtonElement[]; paint(value: string | number, working: boolean, off?: string | number): void } {
+/**
+ * Answers side by side, one of them chosen: one stop of the Tab key, and the arrow keys go round. `look`, for answers
+ * that are more than a word: their class, what each holds, and what names and describes each.
+ */
+function radios(
+    values: readonly (string | number)[],
+    say: (v: string | number) => string,
+    data: string,
+    onPick: (v: string | number, e?: MouseEvent) => void,
+    look?: { cls: string; inner: (v: string | number) => Child[]; props: (v: string | number) => Record<string, string> },
+): { parts: HTMLButtonElement[]; paint(value: string | number, working: boolean, off?: string | number): void } {
     const parts: HTMLButtonElement[] = values.map((v, at) =>
         h(
             'button',
             {
                 type: 'button',
-                class: 'seg-part',
+                class: look?.cls ?? 'seg-part',
                 role: 'radio',
                 [data]: String(v),
                 'aria-checked': 'false',
+                ...look?.props(v),
                 // The press is passed on: a click with no count of presses (`detail` 0) came from a key, not a tap.
                 onclick: (e: MouseEvent) => onPick(v, e),
                 onkeydown: (e: KeyboardEvent) => {
@@ -253,7 +270,7 @@ function radios(values: readonly (string | number)[], say: (v: string | number) 
                     parts[to]!.focus();
                 },
             },
-            say(v),
+            ...(look ? look.inner(v) : [say(v)]),
         ),
     );
     return {
@@ -371,21 +388,32 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     if (!(EVERY_STEPS as readonly number[]).includes(Number(g.every))) g.every = String(EVERY_DEFAULT);
     if (g.window !== 0 && !(WINDOW_STEPS as readonly number[]).includes(g.window)) g.window = 0;
 
-    // ---- WHEN: now, at a set time, or in rounds ----
-    const when = pick(
-        'f-guard-when',
-        [
-            ['now', t('guard.when.now')],
-            ['at', t('guard.when.at')],
-            ['drip', t('guard.when.drip')],
-        ],
+    // ---- The kind of hand-out: right away, at a set time, or in rounds; a card each ----
+    // A card chooses `g.when` and nothing else: what was set in the other rows stays as it was, whichever card is pressed.
+    const when = radios(
+        KINDS,
+        v => t(`guard.when.${v as Kind}`),
+        'data-v',
         v => {
-            g.when = v === 'at' || v === 'drip' ? v : 'now';
+            const to = v === 'at' || v === 'drip' ? v : 'now';
+            // The card already chosen, pressed again: nothing changes, and nothing is written.
+            if (to === g.when) return;
+            g.when = to;
             // A time is needed from here on: the field starts a little ahead of now, in view, for the giver to change.
             if (g.when !== 'now' && g.at === '') at.value = g.at = soon();
             changed();
+            if (g.when !== 'now') reveal();
         },
-        { row: true },
+        {
+            cls: 'guard-kind',
+            // The name is the card's name; the line under it describes it, and is not read again on every arrow key.
+            inner: v => [
+                h('span', { class: 'guard-kind-dot', 'aria-hidden': 'true' }),
+                h('span', { id: `f-guard-when-${v}-name`, class: 'guard-kind-name' }, t(`guard.when.${v as Kind}`)),
+                h('span', { id: `f-guard-when-${v}-says`, class: 'guard-kind-says' }, t(`guard.when.${v as Kind}.says`)),
+            ],
+            props: v => ({ 'aria-labelledby': `f-guard-when-${v}-name`, 'aria-describedby': `f-guard-when-${v}-says` }),
+        },
     );
     const at = h('input', { id: 'f-guard-at', class: 'input timed-when', type: 'datetime-local', step: '60', 'aria-describedby': 'f-guard-at-msg f-guard-at-soon' });
     at.value = g.at;
@@ -398,8 +426,8 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const atSoon = h('p', { id: 'f-guard-at-soon', class: 'field-msg', role: 'status', 'aria-live': 'polite', hidden: true });
     // Read with the rest of the read-back, so not a live line of its own: the panel's is the one that speaks up.
     const soonAgain = h('p', { class: 'warning confirm-soon', hidden: true });
-    // Said beside the field when it is the first round's: as the row's own name it would stand above the rounds.
-    const atLabel = h('label', { class: 'guard-sub-name', for: 'f-guard-at' }, t('guard.at.drip'));
+    // The time's name: from when the gifts go out, or with rounds, when the first one opens (`paint` says which).
+    const atLabel = h('label', { id: 'f-guard-at-name', class: 'guard-sub-name', for: 'f-guard-at' });
     const k = stepper('f-guard-k', () => g.k, v => ((g.k = v), changed()), kMax, { row: false });
     const every = pick(
         'f-guard-every',
@@ -416,8 +444,28 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         h('div', { class: 'guard-sub' }, h('label', { class: 'guard-sub-name', for: 'f-guard-k' }, t('guard.drip.k')), k.box),
         h('div', { class: 'guard-sub' }, h('label', { class: 'guard-sub-name', for: 'f-guard-every' }, t('guard.drip.every')), every.box),
     );
-    const whenMore = h('div', { class: 'guard-row-more' }, drip, atLabel, at, atMsg, atSoon);
-    const whenRow = h('div', { class: 'guard-row guard-row--bare' }, h('label', { class: 'guard-row-name', for: 'f-guard-when' }, t('guard.when.label')), when.box, whenMore);
+    // The chosen kind's own fields, right under the cards; none for "right away".
+    const whenMore = h('div', { class: 'guard-row-more guard-kind-more' }, drip, atLabel, at, atMsg, atSoon);
+    // A card that opens fields: where the first of them ends below what the capsule shows, the capsule moves up by just
+    // as much as brings it into view (and a little room under it), so the card pressed moves as little as it can. A
+    // field already in view moves nothing.
+    const reveal = (): void => {
+        const scroller = kinds.closest<HTMLElement>('.cap-scroll');
+        const first = g.when === 'drip' ? drip.firstElementChild : at;
+        if (scroller === null || !(first instanceof HTMLElement)) return;
+        const by = first.getBoundingClientRect().bottom + 14 - scroller.getBoundingClientRect().bottom;
+        if (by <= 0) return;
+        const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (typeof scroller.scrollTo === 'function') scroller.scrollTo({ top: scroller.scrollTop + by, behavior: still ? 'auto' : 'smooth' });
+        else scroller.scrollTop += by;
+    };
+    const kinds = h(
+        'div',
+        { class: 'guard-kind-block' },
+        h('p', { id: 'f-guard-when-name', class: 'label guard-kinds-name' }, t('guard.when.label')),
+        h('div', { id: 'f-guard-when', class: 'guard-kinds', role: 'radiogroup', 'aria-labelledby': 'f-guard-when-name' }, ...when.parts),
+        whenMore,
+    );
 
     // ---- Until when: an end after which nobody new is handed a gift (only without rounds, which have "stop") ----
     const endPick = pick(
@@ -613,7 +661,8 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const choices = h(
         'div',
         { class: 'stack guard-choices' },
-        h('div', { class: 'guard-card' }, whenRow, endRow, windowRow, hold.el, perNetRow, ...(offers ? [seatRow] : []), pwRow, boardRow),
+        kinds,
+        h('div', { class: 'guard-card' }, endRow, windowRow, hold.el, perNetRow, ...(offers ? [seatRow] : []), pwRow, boardRow),
         h('p', { class: 'note guard-note' }, ...withStrong(t('guard.note'), 'server', t('guard.server'))),
         how,
     );
@@ -806,14 +855,12 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         const cannotSays = can ? '' : cannotWhy();
         if (cannot.textContent !== cannotSays) cannot.textContent = cannotSays;
         choices.hidden = !can;
-        when.select.value = g.when;
+        when.paint(g.when, working);
         const timed = g.when !== 'now';
         whenMore.hidden = !timed;
         drip.hidden = g.when !== 'drip';
-        // As the row's own words with "at a set time"; with rounds, named beside the field as the first round's.
-        atLabel.hidden = g.when !== 'drip';
-        if (g.when === 'drip') at.removeAttribute('aria-label');
-        else at.setAttribute('aria-label', t('guard.at.label'));
+        const atName = t(g.when === 'drip' ? 'guard.at.drip' : 'guard.at.label');
+        if (atLabel.textContent !== atName) atLabel.textContent = atName;
         paintTime();
         every.select.value = String(everyMin());
         // A length that no longer fits between two rounds gives way to the longest that does.
@@ -866,7 +913,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         const says = big() ? t('guard.big.board', { max: GIFTS_MAX }) : boardHint(g.board, g.pwOn);
         boardMore.hidden = says === '';
         if (boardSays.textContent !== says) boardSays.textContent = says;
-        for (const f of [when.select, at, endPick.select, endAt, every.select, pw, pw2, boardPick.select]) f.disabled = working;
+        for (const f of [at, endPick.select, endAt, every.select, pw, pw2, boardPick.select]) f.disabled = working;
         if (big()) boardPick.select.disabled = true;
         k.paint(working);
         perNet.paint(working);

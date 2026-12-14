@@ -51,10 +51,17 @@ async function until(fn: () => boolean, ms = 20_000): Promise<void> {
     }
 }
 const box = (id: string): HTMLInputElement => $<HTMLInputElement>(`#${id}`);
+/** Choose an answer: a menu by `change`, a group of answers (the kinds of hand-out) by a press on the one answer. */
 const pick = (id: string, value: string): void => {
-    const m = $<HTMLSelectElement>(`#${id}`);
-    m.value = value;
-    m.dispatchEvent(new Event('change', { bubbles: true }));
+    const m = $<HTMLElement>(`#${id}`);
+    if (m instanceof HTMLSelectElement) {
+        m.value = value;
+        m.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+    }
+    const part = m.querySelector<HTMLButtonElement>(`[role="radio"][data-v="${value}"]`);
+    if (part === null) throw new Error(`#${id} has no answer ${value}`);
+    part.click();
 };
 const createBtn = (): HTMLButtonElement => $<HTMLButtonElement>('button[type=submit]');
 const submit = (): void => void $<HTMLFormElement>('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -328,7 +335,7 @@ describe('one gift per browser or no limit, and stop after the rounds', () => {
         expect(app!.root.querySelector('#f-guard-after [data-v="stop"]')).toBeNull();
         // The older panel: what is left comes right after the network's row, and the fold has nine points, none on them.
         expect(box('f-guard-pernet').closest('.guard-row')!.nextElementSibling).toBe($('#f-guard-after').closest('.guard-row'));
-        expect(all('.guard-card > .guard-row').length).toBe(8);
+        expect(all('.guard-card > .guard-row').length).toBe(7);
         expect(all('.guard-how dt').length).toBe(10);
         expect(all('.guard-how dd').length).toBe(10);
         expect($('.guard-how dl').textContent).not.toContain(t('guard.how.seat'));
