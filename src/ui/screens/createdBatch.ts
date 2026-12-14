@@ -3,7 +3,9 @@ import type { FundLinks, PackageState, Place, TokenMeta, TxDetail } from '../../
 import { cutTokenText, tokenIcon, tokenIdRef } from '../tokens';
 import { autoKeep, dressOf, rememberSentMany } from '../kept';
 import type { Sent } from '../kept';
-import { offerOf, wrapperById } from '../../wrappers';
+import { wrapperById } from '../../wrappers';
+import { offerOf } from '../../wrappers/meta';
+import { shelfById } from '../../wrappers/shelf';
 import { appRoad, isInAppBrowser, isPhone } from '../inapp';
 import { dressed } from '../../wrappers/looks';
 import { stageCard } from '../stageCard';
@@ -107,7 +109,10 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     const chosen = wrapperById(batch.wrapper);
     const def = chosen ? dressed(chosen, batch.recipe) : wrapperById(DEFAULT_WRAPPER);
     const card = stageCard(def);
-    const offer = def ? offerOf(def) : ({ kind: 'free' } as const);
+    // The price, the wrapper the stamps name and the one the payment is asked about come from the batch's own wrapper id
+    // on the shelf, never from its scene (which is for drawing only). An id not on the shelf is free.
+    const shelf = shelfById(batch.wrapper);
+    const offer = shelf ? offerOf({ id: shelf.id }) : ({ kind: 'free' } as const);
     const giftSum = batch.gifts.reduce((s, g) => s + g.sats, 0n);
     /** More than nine gifts: read as a crowd (one socket for what is missing, three reads at a time), and may be split. */
     const big = n > SPLIT_MAX;
@@ -128,7 +133,7 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     const fundAll = (gifts: readonly BatchGift[], top = false, fee = 0n): FundLinks => {
         const list = gifts.map(g => ({ place: placeOfGift(g), sats: g.sats }));
         // A big link: only its first payment stamps the gifts; more than `GIFTS_MAX`, one request all the same (`bigFundLinks`).
-        const paid = offer.kind === 'paid' && def && !(top && hb) ? { wrapper: def.id, offer } : undefined;
+        const paid = offer.kind === 'paid' && shelf && !(top && hb) ? { wrapper: shelf.id, offer } : undefined;
         if (gifts.length > GIFTS_MAX) return hb!.links(list, paid, fee);
         if (gifts.length === 1) return paid ? stampedFundLinks({ ...list[0]!, ...paid }) : fundLinks(list[0]!.place, list[0]!.sats);
         return batchFundLinks({ gifts: list, ...(paid ? { paid } : {}), ...(fee > 0n ? { fee } : {}) });
@@ -1178,9 +1183,9 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
             // A paid wrapper: say once for each payment whether its price is seen (read from its first gift's coins).
             for (const pay of pays) {
                 const first = states[pay.idx[0]!];
-                if (pay.stampAsked || offer.kind !== 'paid' || !def || !first || first.kind !== 'funded') continue;
+                if (pay.stampAsked || offer.kind !== 'paid' || !shelf || !first || first.kind !== 'funded') continue;
                 pay.stampAsked = true;
-                const e = await entitlement({ chain: ctx.chain, coins: first.coins, wrapper: def.id, place: named![pay.idx[0]!]!, offer, budgetMs: 8000 }).catch(() => 'unknown' as const);
+                const e = await entitlement({ chain: ctx.chain, coins: first.coins, wrapper: shelf.id, place: named![pay.idx[0]!]!, offer, budgetMs: 8000 }).catch(() => 'unknown' as const);
                 if (disposed) return;
                 if (e === 'unknown') pay.stampAsked = false;
                 pay.stampNote.hidden = e === 'unknown';

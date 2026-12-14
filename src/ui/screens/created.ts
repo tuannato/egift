@@ -4,7 +4,9 @@ import { DEFAULT_WRAPPER, DUST_SATS, takeFeeEstimate, entitlement, formatAtoms, 
 import type { FundLinks, GiftToken, PackageState, TokenMeta } from '../../core';
 import { cutTokenText, tokenIcon, tokenIdRef } from '../tokens';
 import { autoKeep, dressOf, forgetSent, isSentRemembered, rememberSent, setAutoKeep } from '../kept';
-import { offerOf, wrapperById, inLang } from '../../wrappers';
+import { wrapperById } from '../../wrappers';
+import { offerOf, inLang } from '../../wrappers/meta';
+import { shelfById } from '../../wrappers/shelf';
 import { appRoad } from '../inapp';
 import { dressed } from '../../wrappers/looks';
 import { DEFAULT_CREDIT } from '../plate';
@@ -42,15 +44,18 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     // Every address this screen shows, reads or funds is this one: the place the written link gives.
     const place = named![0]!;
     const lang = getLang();
-    // The giver sees the gift as it will open: in the look they chose for this wrapper.
+    // The giver sees the gift as it will open: in the look they chose for this wrapper. Its scene is for drawing only.
     const chosen = wrapperById(made.wrapper);
     const def = chosen ? dressed(chosen, made.recipe) : wrapperById(DEFAULT_WRAPPER);
     const card = stageCard(def);
     const amountText = formatXec(made.sats, lang);
+    // What the made gift's wrapper is, costs and is called is read from its id on the shelf, never from its scene: the
+    // stamp names the wrapper the gift was made in, at that wrapper's price. An id not on the shelf is free.
+    const shelf = shelfById(made.wrapper);
     // A wrapper with a price is paid for inside the transaction that funds the gift (a stamp, `core/stamp.ts`).
-    const offer = def ? offerOf(def) : ({ kind: 'free' } as const);
+    const offer = shelf ? offerOf({ id: shelf.id }) : ({ kind: 'free' } as const);
     const stamped = (sats: bigint): FundLinks =>
-        offer.kind === 'paid' && def ? stampedFundLinks({ place, sats, wrapper: def.id, offer }) : fundLinks(place, sats);
+        offer.kind === 'paid' && shelf ? stampedFundLinks({ place, sats, wrapper: shelf.id, offer }) : fundLinks(place, sats);
     // A giver who owns the wrapper (its licence token is in their wallet) funds with the plain link and pays nothing more.
     const canOwn = offer.kind === 'paid' && licenceOf(offer) !== null;
     let owns = false;
@@ -635,12 +640,12 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
         waysRow = h('div', { class: 'stack ways' }, h('div', { class: 'btn-row btn-row--equal' }, ...ways), ownNote, buy);
     }
     const stampBox =
-        offer.kind === 'paid' && def
+        offer.kind === 'paid' && shelf
             ? h(
                   'div',
                   { class: 'stamp-box' },
                   h('p', { class: 'label' }, t('created.stamp.label')),
-                  h('p', null, t('created.stamp.price', { name: inLang(def.name, lang), price: formatXec(offer.sats, lang), credit: def.credit ?? DEFAULT_CREDIT })),
+                  h('p', null, t('created.stamp.price', { name: inLang(shelf.name, lang), price: formatXec(offer.sats, lang), credit: shelf.credit ?? DEFAULT_CREDIT })),
                   h('p', { class: 'note' }, t('created.stamp.wallets')),
                   waysRow,
                   h('p', { class: 'status stamp-status', role: 'status', 'aria-live': 'polite' }, stampText),
@@ -650,7 +655,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             : null;
     let stampSeq = 0;
     async function paintStamp(s: PackageState | null): Promise<void> {
-        if (offer.kind !== 'paid' || !def) return;
+        if (offer.kind !== 'paid' || !shelf) return;
         const mine = ++stampSeq;
         if (!s || s.kind !== 'funded') {
             stampText.textContent = '';
@@ -658,7 +663,7 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
             stampLaterApp.hidden = true;
             return;
         }
-        const e = await entitlement({ chain: ctx.chain, coins: s.coins, wrapper: def.id, place, offer });
+        const e = await entitlement({ chain: ctx.chain, coins: s.coins, wrapper: shelf.id, place, offer });
         if (disposed || mine !== stampSeq) return;
         stampText.textContent = e === 'paid' ? t('created.stamp.paid') : e === 'owned' ? t('created.stamp.owned') : e === 'unpaid' ? t(owns ? 'created.stamp.notowned' : 'created.stamp.unpaid') : '';
         stampLater.hidden = e !== 'unpaid';

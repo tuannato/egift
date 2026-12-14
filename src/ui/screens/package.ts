@@ -4,6 +4,7 @@ import { otherTokens, tokenCard } from '../tokens';
 import { offerOf, wrapperById, inLang, LOCK_WRAPPER, giftNumber, pickOf, picked, picksOf } from '../../wrappers';
 import { dressed } from '../../wrappers/looks';
 import { artUrl } from '../../wrappers/artUrl';
+import { shelfById } from '../../wrappers/shelf';
 import type { WrapperDef } from '../../stage';
 import { stageCard, prefersReducedMotion } from '../stageCard';
 import { clear, h, svg } from '../dom';
@@ -553,15 +554,15 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             // A gift in a paid wrapper that was really funded here carries its payment in the address's history:
             // nobody sets that up to mislead (it costs the wrapper's price). Such a gift is shown as what it is,
             // taken home, in its own wrapper.
-            const wanted = wrapperById(link.wrapper);
-            const offer = wanted ? offerOf(wanted) : ({ kind: 'free' } as const);
+            const named = namedOnShelf(link);
+            const offer = offerById(named);
             // (Not for a link with several gifts: "taken" there is said of the answer, not shown as one gift.)
-            if (link.many !== true && wanted && offer.kind === 'paid' && ctx.chain.past) {
+            if (link.many !== true && named !== undefined && offer.kind === 'paid' && ctx.chain.past) {
                 try {
                     const at = placeOf(link, key);
                     const txs = await ctx.chain.past(at.address);
                     if (disposed) return;
-                    if (stampedIn(txs, wanted.id, at, offer)) {
+                    if (stampedIn(txs, named, at, offer)) {
                         unlocked.set(secretId(link.secret), key);
                         onUnlocked(key, answerRoot);
                         return;
@@ -762,15 +763,15 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             return;
         }
         showGone(null);
-        const wanted = wrapperById(link.wrapper);
-        if (!wanted || warmed.length || dressAsked) return;
+        const named = namedOnShelf(link);
+        if (named === undefined || warmed.length || dressAsked) return;
         dressAsked = true;
-        const offer = offerOf(wanted);
+        const offer = offerById(named);
         if (offer.kind === 'paid') {
             let paid = false;
             let asked = false;
             try {
-                const e = await entitlement({ chain: ctx.chain, coins: state.coins, wrapper: wanted.id, place: spotPlace, offer, budgetMs: 8000 });
+                const e = await entitlement({ chain: ctx.chain, coins: state.coins, wrapper: named, place: spotPlace, offer, budgetMs: 8000 });
                 paid = e === 'paid' || e === 'owned';
                 asked = true;
             } catch {
@@ -780,9 +781,11 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             if (!asked) dressAsked = false;
             // Not paid for, or not known in time: nothing is fetched, and the gift's own screen asks again after the answer.
             if (disposed || !paid) return;
-            ENTITLED.add(paidFor(spotAddress, wanted.id));
+            ENTITLED.add(paidFor(spotAddress, named));
         }
-        if (typeof Image !== 'function') return;
+        // The pictures are the scene's: warmed only when it is here.
+        const wanted = wrapperById(named);
+        if (!wanted || typeof Image !== 'function') return;
         for (const l of picked(dressed(wanted, link.recipe), giftNumber(spotAddress)).layers) {
             const img = new Image();
             img.decoding = 'async';
@@ -877,6 +880,13 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
 const ENTITLED = new Set<string>();
 /** The name a paid gift is remembered under: its address and the wrapper that was paid for. */
 const paidFor = (address: string, wrapper: string): string => `${address} ${wrapper}`;
+/**
+ * The wrapper a link names, by its id, when the shelf has it; else undefined (the default wrapper stands in, free).
+ * Its price and the payment asked about are read from this id, never from the wrapper's scene, which is for drawing.
+ */
+const namedOnShelf = (link: PackageLink): string | undefined => (shelfById(link.wrapper) !== undefined ? link.wrapper : undefined);
+/** The price of a wrapper on the shelf, by its id. */
+const offerById = (id: string | undefined): ReturnType<typeof offerOf> => (id !== undefined ? offerOf({ id }) : { kind: 'free' });
 /** A screen drawn again in another wrapper from what was shown reads the gift again this long after (`Turn.seed`). */
 const SEED_REREAD_MS = 800;
 /** After the first answer, how long to wait before each further look when the chain could not say. */
@@ -923,16 +933,17 @@ function wornBy(def: WrapperDef, link: PackageLink, key: PackageKey, m?: Member)
 function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: PackageKey, part?: SharedPart, net?: readonly PackageKey[], m?: Member, paid?: boolean): Dispose {
     // Already open, its picture has been seen: the gift that takes its place keeps it. Still closed, it wears its own.
     if (m?.carry?.def !== undefined) return openPackage(root, ctx, link, key, m.carry.opened === true ? m.carry.def : wornBy(m.carry.def, link, key, m), part, net, m);
-    const wanted = wrapperById(link.wrapper);
-    const offer = wanted ? offerOf(wanted) : ({ kind: 'free' } as const);
+    const named = namedOnShelf(link);
+    const offer = offerById(named);
+    const wanted = named !== undefined ? wrapperById(named) : undefined;
     // The look the giver chose (the link's recipe) dresses the wrapper the link names, and only that one: the
     // default wrapper standing in for it, below, is shown as it is. The recipe is not signed; what it cannot
     // mean changes nothing.
     const worn = wanted ? wornBy(dressed(wanted, link.recipe), link, key, m) : undefined;
-    if (!wanted || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part, net, m);
+    if (named === undefined || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part, net, m);
     // Where the gift is: the link's lock time, when it has one, is part of the address.
     const place = placeOf(link, key);
-    if (ENTITLED.has(paidFor(place.address, wanted.id))) return openPackage(root, ctx, link, key, worn, part, net, m);
+    if (ENTITLED.has(paidFor(place.address, named))) return openPackage(root, ctx, link, key, worn, part, net, m);
     const fallback = wrapperById(DEFAULT_WRAPPER);
     // While the chain is asked: the wrapper the guard read as paid for (`paid`), else the default one. The chain decides.
     const first = paid === true ? worn : fallback;
@@ -959,7 +970,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
             if (s.kind === 'taken' && ctx.chain.past) {
                 const txs = await Promise.race([ctx.chain.past(place.address), new Promise<null>(res => setTimeout(() => res(null), budgetMs))]);
                 if (txs === null) return 'unknown';
-                return stampedIn(txs, wanted.id, place, offer) ? 'paid' : 'unpaid';
+                return stampedIn(txs, named, place, offer) ? 'paid' : 'unpaid';
             }
             // An empty package has nothing to learn from yet.
             if (s.kind === 'empty') return 'empty';
@@ -972,7 +983,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
     /** The question itself, of a gift seen funded. */
     const asked = async (s: PackageState, budgetMs: number): Promise<'paid' | 'unpaid' | 'unknown'> => {
         try {
-            const e = await entitlement({ chain: ctx.chain, coins: s.coins, wrapper: wanted.id, place, offer, budgetMs });
+            const e = await entitlement({ chain: ctx.chain, coins: s.coins, wrapper: named, place, offer, budgetMs });
             return e === 'paid' || e === 'owned' ? 'paid' : e === 'unpaid' ? 'unpaid' : 'unknown';
         } catch {
             return 'unknown';
@@ -1012,7 +1023,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
         takeDraft(place.address).trim() === '' &&
         !(m !== undefined && switching(m.grp));
     const paidNow = (): void => {
-        ENTITLED.add(paidFor(place.address, wanted.id));
+        ENTITLED.add(paidFor(place.address, named));
         // Shown at once while the gift is still closed; otherwise from the next time this screen is drawn.
         if (unbegun()) show(worn);
     };
@@ -1046,7 +1057,7 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
         // Four seconds at most before something is shown: the gift never waits long on a wrapper.
         const v = await ask(4000);
         if (gone) return;
-        if (v === 'paid') ENTITLED.add(paidFor(place.address, wanted.id));
+        if (v === 'paid') ENTITLED.add(paidFor(place.address, named));
         if (v === 'empty') sawEmpty = true;
         show(v === 'paid' ? worn : fallback);
         // A slow network is not a verdict: the page looks again a few times, quietly.
@@ -1107,8 +1118,9 @@ const guardKit: GuardKit = {
     gift: (root, ctx, link, key, part, m, paid) => entitledPackage(root, ctx, link, key, part, undefined, m, paid),
     invalid: (root, ctx, newer) => invalidPage(root, ctx, newer),
     cover(link, paid) {
-        const wanted = wrapperById(link.wrapper);
-        return wanted && (paid === wanted.id || offerOf(wanted).kind === 'free') ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+        const named = namedOnShelf(link);
+        const wanted = named !== undefined && (paid === named || offerById(named).kind === 'free') ? wrapperById(named) : undefined;
+        return wanted ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
     },
     avoid: notePlaces,
 };
@@ -1301,9 +1313,10 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
             known = [];
         }
         // What nobody has to pay for: the link's wrapper when it is free (or was seen paid for), else the default one.
-        const wanted = wrapperById(link.wrapper);
-        const offer = wanted ? offerOf(wanted) : ({ kind: 'free' } as const);
-        const seenPaid = wanted !== undefined && known.some(p => ENTITLED.has(paidFor(p.address, wanted.id)));
+        const named = namedOnShelf(link);
+        const offer = offerById(named);
+        const seenPaid = named !== undefined && known.some(p => ENTITLED.has(paidFor(p.address, named)));
+        const wanted = named !== undefined ? wrapperById(named) : undefined;
         // A riddle not answered yet keeps its wrapper hidden, as every locked gift does: it wears the lock.
         const locked = link.riddle !== undefined && k === undefined;
         const def = locked ? LOCK_WRAPPER : wanted && (offer.kind === 'free' || seenPaid) ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
@@ -1331,9 +1344,9 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
          * stands (the page is not drawn again: that would read every place once more, and blank the bar meanwhile);
          * not found, or not read, the default wrapper stays. Nothing about the money waits on it.
          */
-        let dressAsked = !(wanted !== undefined && offer.kind === 'paid' && !seenPaid && known.length > 0);
+        let dressAsked = !(named !== undefined && offer.kind === 'paid' && !seenPaid && known.length > 0);
         async function dress(at?: { place: Place; state: PackageState }): Promise<void> {
-            if (locked || dressAsked || !wanted || offer.kind !== 'paid') return;
+            if (locked || dressAsked || named === undefined || offer.kind !== 'paid') return;
             dressAsked = true;
             try {
                 let found = at;
@@ -1346,9 +1359,11 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                     }
                 }
                 if (!found || found.state.kind !== 'funded') return;
-                const e = await entitlement({ chain: ctx.chain, coins: found.state.coins, wrapper: wanted.id, place: found.place, offer, budgetMs: 8000 });
+                const e = await entitlement({ chain: ctx.chain, coins: found.state.coins, wrapper: named, place: found.place, offer, budgetMs: 8000 });
                 if (stopped || (e !== 'paid' && e !== 'owned')) return;
-                ENTITLED.add(paidFor(found.place.address, wanted.id));
+                ENTITLED.add(paidFor(found.place.address, named));
+                // The paid wrapper takes the default one's place only when its scene is here to draw.
+                if (!wanted) return;
                 const worn = dressed(wanted, link.recipe);
                 const next = stageCard(worn);
                 const nextFig = plate(next, worn);
@@ -2077,8 +2092,9 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
     }
 
     // Until a gift is chosen the stage shows what nobody has to pay for: the link's wrapper when it is free, else the default one.
-    const wanted = wrapperById(link.wrapper);
-    const free = wanted && offerOf(wanted).kind === 'free' ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+    const named = namedOnShelf(link);
+    const wanted = named !== undefined && offerById(named).kind === 'free' ? wrapperById(named) : undefined;
+    const free = wanted ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
     const plain = (kind: 'wait' | 'unread', ...body: HTMLElement[]): void => {
         inner();
         destroyCapsules();

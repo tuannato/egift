@@ -5,6 +5,7 @@ import { coversFee, oneLinkPref, setCoversFee, setShowAmountPref, showAmountPref
 import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FIRST_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
 import { WRAPPERS, offerOf, wrapperById, inLang, nextPick } from '../../wrappers';
 import { thumbUrl } from '../../wrappers/artUrl';
+import { shelfById } from '../../wrappers/shelf';
 import { ACCENTS, COLOURWAYS, accentFor, colourwaysOf, dressed } from '../../wrappers/looks';
 import { plate } from '../plate';
 import { stageCard, prefersReducedMotion, type StageCard } from '../stageCard';
@@ -483,8 +484,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     // The picker folded into one line: a small still of the chosen wrapper and its name. One picture, fetched at once.
     const pickThumb = h('img', { class: 'pick-thumb', alt: '', decoding: 'async', draggable: 'false' });
     const pickName = h('span', { class: 'pick-name' });
-    const priceOf = (def: WrapperDef): string => {
-        const offer = offerOf(def);
+    const priceOf = (w: { readonly id: string }): string => {
+        const offer = offerOf({ id: w.id });
         return offer.kind === 'paid' ? `${formatXec(offer.sats, lang)} XEC` : t('home.price.free');
     };
     // What a busy button is doing, said under it.
@@ -726,8 +727,9 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         whyText.textContent = why?.text ?? '';
         whyBtn.hidden = why === null;
         backBtn.disabled = working;
-        const chosen = wrapperById(draft.wrapper);
-        const offer = chosen ? offerOf(chosen) : ({ kind: 'free' } as const);
+        // The chosen wrapper's price and name are read from its id on the shelf, not from its scene.
+        const chosen = shelfById(draft.wrapper);
+        const offer = chosen ? offerOf({ id: chosen.id }) : ({ kind: 'free' } as const);
         priceNote.hidden = offer.kind !== 'paid';
         // Several gifts are funded in one payment, and a paid wrapper is paid once in it.
         priceNote.textContent = offer.kind !== 'paid' ? '' : t(several ? 'people.price.once' : 'create.price', { price: formatXec(offer.sats, lang) });
@@ -1458,8 +1460,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             lines[from]?.setAttribute('tabindex', '-1');
             lines[from]?.focus({ preventScroll: true });
         });
-        const chosen = wrapperById(draft.wrapper);
-        const offer = chosen ? offerOf(chosen) : ({ kind: 'free' } as const);
+        const chosen = shelfById(draft.wrapper);
+        const offer = chosen ? offerOf({ id: chosen.id }) : ({ kind: 'free' } as const);
         const totalRow = h(
             'li',
             { class: 'confirm-row confirm-total' },
@@ -1479,7 +1481,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 'div',
                 { class: 'confirm-step', role: 'group', 'aria-label': t('create.confirm.title') },
                 label(t('create.confirm.title')),
-                h('p', { class: 'confirm-body' }, t(big ? 'people.confirm.big' : 'people.confirm.body', { n: rowSats.length, total: formatXec(total, lang), wrapper: nameOf(wrapperById(draft.wrapper)) })),
+                h('p', { class: 'confirm-body' }, t(big ? 'people.confirm.big' : 'people.confirm.body', { n: rowSats.length, total: formatXec(total, lang), wrapper: nameOf(shelfById(draft.wrapper)) })),
                 folded,
                 // What they come to, as typed: the box the rows' place holds on the create step.
                 big ? kit!.bigSummary(rowSats, draft.split) : null,
@@ -1549,7 +1551,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
 
     /** The question, in place of the Create button: the amount restated, the truths in view, and a held press. */
     function showConfirm(sats: bigint, covered: bigint): void {
-        const name = nameOf(wrapperById(draft.wrapper));
+        const name = nameOf(shelfById(draft.wrapper));
         const readBack = lockTime();
         const waits = draft.riddleWaits;
         const shown = showsAmount();
