@@ -247,7 +247,7 @@ describe('the QR on the whole screen', () => {
         const box = readFileSync(join(process.cwd(), 'src/ui/linkBox.ts'), 'utf8');
         expect(box).toContain("import('./qrCard')");
         expect(box).toContain("import('./qrFull')");
-        for (const file of ['linkBox.ts', 'screens/qr.ts', 'screens/package.ts', 'screens/created.ts', 'screens/createdBatch.ts', 'screens/all.ts']) {
+        for (const file of ['linkBox.ts', 'screens/qr.ts', 'screens/package.ts', 'screens/created.ts', 'screens/createdBatch.ts', 'screens/all.ts', 'screens/giver.ts']) {
             const src = readFileSync(join(process.cwd(), 'src/ui', file), 'utf8');
             expect(/from\s+'[^']*qr(Card|Full)'/.test(src), file).toBe(false);
         }

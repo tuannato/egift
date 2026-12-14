@@ -355,7 +355,7 @@ describe('the support page in the source', () => {
         // No other file of the page loads it at all.
         const all = [...src('main.ts').matchAll(/from '([^']+)'/g)].map(m => m[1]);
         expect(all.some(m => /support/.test(m!))).toBe(false);
-        for (const f of ['ui/app.ts', 'heavy.ts', 'ui/screens/all.ts', 'ui/screens/package.ts', 'ui/screens/takeHome.ts', 'ui/screens/switch.ts', 'ui/guardReceiver.ts', 'ui/receiverBoard.ts', 'ui/screens/created.ts', 'ui/screens/createdBatch.ts']) {
+        for (const f of ['ui/app.ts', 'heavy.ts', 'ui/screens/all.ts', 'ui/screens/package.ts', 'ui/screens/takeHome.ts', 'ui/screens/switch.ts', 'ui/guardReceiver.ts', 'ui/receiverBoard.ts', 'ui/screens/created.ts', 'ui/screens/createdBatch.ts', 'ui/screens/giver.ts']) {
             const s = src(f);
             expect(/['/]support['.]|SUPPORT_ADDRESS/.test(s), f).toBe(false);
         }
@@ -375,7 +375,7 @@ describe('the support page in the source', () => {
     });
 
     it('nothing that reads prices or fees reads the donation address', () => {
-        for (const f of ['core/bip21.ts', 'wrappers/meta.ts', 'ui/guardGiver.ts', 'ui/screens/created.ts', 'ui/screens/createdBatch.ts']) expect(src(f), f).not.toContain('SUPPORT_ADDRESS');
+        for (const f of ['core/bip21.ts', 'wrappers/meta.ts', 'ui/guardGiver.ts', 'ui/screens/created.ts', 'ui/screens/createdBatch.ts', 'ui/screens/giver.ts']) expect(src(f), f).not.toContain('SUPPORT_ADDRESS');
         const fee = readFileSync(join(process.cwd(), 'server/guard/fee.ts'), 'utf8');
         expect(fee).not.toContain('SUPPORT_ADDRESS');
         expect(fee).not.toContain('qpx5prg4egjlzyke989u3n8vj46996y59cavnw7vzp');
