@@ -27,7 +27,7 @@ import { chosen, type GuardChoice } from '../core/guard/gifts';
 import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX as GUARD_K_MAX, END_AHEAD_DAYS, END_AHEAD_SEC, END_MIN_SEC, HOLD_SEC, HOLD_STEPS, KEEP_ENDED_SEC, KEEP_SEC, PER_NET_MAX as GUARD_PER_NET_MAX, START_AHEAD_DAYS, START_AHEAD_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isHoldStep, readRule, roundsOf, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
 import { PASSWORD_MIN, canSeal } from '../core/guard/seal';
 import { GIFTS_MAX, isLockTime } from '../core/limits';
-import { t } from '../i18n';
+import { getLang, t, type Key } from '../i18n';
 import { guardFooter } from './guardFooter';
 import { h, type Child } from './dom';
 import { draft, freshGuard, type EndChoice } from './draft';
@@ -143,6 +143,84 @@ export function factWords(f: Fact): string {
 
 /** A rule in words, one sentence to a line: for the read-back and the giver's file. Each line is one of `ruleFacts`. */
 export const ruleWords = (rule: Rule): string[] => ruleFacts(rule).map(factWords);
+
+/** The rows of the rule's summary on the create step, in the order they stand. */
+export type SumKey = 'end' | 'window' | 'hold' | 'pernet' | 'seat' | 'after' | 'pw' | 'board';
+
+/**
+ * One row of the summary: a name and its value, a line under the value where one is needed. `said`: the rule holds
+ * this part (`ruleFacts` has it, and the read-back says it); false: the row says what the rule leaves out, which is
+ * the usual answer (no end, no draw, one gift for a browser, the limits kept after the rounds). `sig`: what is
+ * compared to tell an answer the giver changed: the value, without the moment it falls at.
+ */
+export interface SumRow {
+    readonly key: SumKey;
+    readonly name: string;
+    readonly value: string;
+    readonly sub: string;
+    readonly said: boolean;
+    readonly sig: string;
+}
+
+/**
+ * A rule as the summary shows it, made from `ruleFacts` and from nothing else: each of its parts but when the
+ * gifts go out (the cards above say that) is a row; a part the rule leaves out is the row's usual answer, or, for
+ * the password and what receivers may see, a few words on one quiet line. `nowSec`: where an end of "right away"
+ * is counted from; `offers`: the page offers the choice for a browser; `stale`: the rule is the nearest one while
+ * something will not do, and the end says no moment nobody typed.
+ */
+export function ruleSum(rule: Rule, o: { gifts: number; offers: boolean; nowSec: number; stale?: boolean }): { rows: SumRow[]; quiet: { key: 'pw' | 'board'; text: string }[] } {
+    const facts = ruleFacts(rule);
+    const of = <K extends Fact['key']>(key: K): Extract<Fact, { key: K }> | undefined => facts.find((f): f is Extract<Fact, { key: K }> => f.key === key);
+    const w = rule.when;
+    const rows: SumRow[] = [];
+    const quiet: { key: 'pw' | 'board'; text: string }[] = [];
+    const row = (key: SumKey, label: Key, value: string, sub: string, said: boolean, sig = `${value}|${sub}`): void => void rows.push({ key, name: t(label), value, sub, said, sig });
+    // An end only without rounds: a link in rounds ends by its last round.
+    if (w.kind !== 'drip') {
+        const e = of('end');
+        if (e === undefined) row('end', 'guard.sum.end', t('guard.end.none'), '', false);
+        else {
+            // A length after the start is said as that length, and the moment it comes to under it; any other end as its moment.
+            const from = w.kind === 'at' ? w.t : o.nowSec;
+            const len = END_PRESETS.find(([, sec]) => Math.abs(e.at - from - sec) <= 60)?.[1];
+            const time = fmtEnd(e.at);
+            if (len === undefined) row('end', 'guard.sum.end', time, '', true);
+            else row('end', 'guard.sum.end', fmtSpan(len), o.stale ? '' : t(w.kind === 'now' ? 'guard.sum.until.now' : 'guard.sum.until', { time }), true, fmtSpan(len));
+        }
+    }
+    // A draw only where everybody knows the moment beforehand; above the most a draw may serve, none, and why.
+    if (w.kind !== 'now') {
+        const d = of('window');
+        row('window', 'guard.window.label', d !== undefined ? fmtDraw(d.sec) : t('guard.window.off'), d === undefined && o.gifts > GIFTS_MAX ? t('guard.big.window', { max: GIFTS_MAX }) : '', d !== undefined);
+    }
+    row('hold', 'guard.hold.label', fmtSpan(of('hold')!.sec), '', true);
+    const n = of('pernet')!;
+    // In rounds: whether the number is for the whole link or for each round.
+    row('pernet', 'guard.pernet.label', String(n.n), w.kind === 'drip' ? t(n.each ? 'guard.each.round' : 'guard.each.link') : '', true);
+    if (o.offers) row('seat', 'guard.seat.label', t(n.seat ? 'guard.seat.any' : 'guard.seat.one'), n.each && !n.seat ? t('guard.each.round') : '', n.seat);
+    if (w.kind === 'drip') {
+        const a = of('after');
+        row('after', 'guard.after.label', t(a === undefined ? 'guard.after.stay' : a.after === 'stop' ? 'guard.after.stop' : 'guard.after.free'), '', a !== undefined);
+    }
+    if (of('pw') !== undefined) row('pw', 'guard.pw.label', t('guard.pw.yes'), '', true);
+    else quiet.push({ key: 'pw', text: t('guard.short.nopw') });
+    const b = of('board');
+    if (b !== undefined) row('board', 'guard.board.label', t(b.board === 'all' ? 'guard.board.all' : 'guard.board.given'), '', true);
+    else quiet.push({ key: 'board', text: t('guard.short.board.count') });
+    return { rows, quiet };
+}
+
+/**
+ * Whether one network can be handed every gift of the link under this rule: its number reaches the count (counted
+ * for each round, the number times the rounds). Then one person with a tool that opens many browsers on one network
+ * can take them all. What is left after the rounds, when it is free for all, is said by its own row.
+ */
+export function takesAll(rule: Rule, gifts: number): boolean {
+    const w = rule.when;
+    const rounds = w.kind === 'drip' && rule.each !== undefined ? roundsOf(w, gifts) : 1;
+    return rule.perNet * rounds >= gifts;
+}
 
 /** What the giver chose beside the password: the name this screen has always had for the core's choice. */
 export type GuardPick = GuardChoice;
@@ -334,7 +412,11 @@ function holdRow(onPick: (sec: number) => void): { el: HTMLElement; paint(o: { h
 }
 
 export function guardPanel(o: { onChange: () => void }): GuardPanel {
-    const g = draft.guard;
+    // The form. Read through this name by every check below, so that the summary can ask the same checks about a copy
+    // of it (`nearest`); it is the draft's own object at every other moment.
+    let g = draft.guard;
+    /** True only while `nearest` asks the checks about a copy: a password is then taken as typed, whatever it is. */
+    let probing = false;
     let working = false;
     /** How many gifts the link will hold: a drip must have handed out its last round before the server forgets. */
     let gifts = 2;
@@ -376,12 +458,18 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         saveGuardPrefs({ when: g.when, window: g.window, perNet: n(g.perNet, netMax(), PER_NET_MAX), k: n(g.k, kMax(), DRIP_K_MAX), every: n(g.every, everyMax), pwOn: g.pwOn, ...(g.board !== 'count' ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { hold: g.hold } : {}) });
     };
     const changed = (): void => {
+        hush();
         paint();
         keep();
         o.onChange();
     };
+    /** "Back to the defaults" has been said once: the next change takes the line away. */
+    const hush = (): void => {
+        if (sumDone.textContent !== '') sumDone.textContent = '';
+    };
     /** A keystroke in a password box: painted and told, never kept. */
     const typed = (): void => {
+        hush();
         paint();
         o.onChange();
     };
@@ -654,6 +742,20 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const boardMore = h('div', { class: 'guard-row-more' }, boardSays);
     const boardRow = h('div', { class: 'guard-row guard-row--bare' }, h('label', { class: 'guard-row-name', for: 'f-guard-board' }, t('guard.board.label')), boardPick.box, boardMore);
 
+    // ---- The rule in short, as it will be sent: a row for each part, the answers changed from a new gift's marked ----
+    const sumName = h('p', { id: 'f-guard-sum-name', class: 'label guard-sum-name', tabindex: '-1' }, t('guard.sum.title'));
+    const sumMod = h('span', { class: 'guard-sum-mod', hidden: true }, t('guard.sum.edited'));
+    // While something in the form will not do, the rows are greyed and say the nearest rule: this says why, under the title.
+    const sumWhy = h('span', { class: 'guard-sum-why' });
+    const sumRows = h('dl', { class: 'guard-sum-rows' });
+    const sumQuiet = h('p', { class: 'guard-sum-quiet' });
+    const sumReset = h('button', { type: 'button', id: 'f-guard-sum-reset', class: 'guard-sum-reset', hidden: true, onclick: () => resetRules() }, t('guard.sum.reset'));
+    // Said once after the press, politely; empty (and no height) at every other moment.
+    const sumDone = h('p', { id: 'f-guard-sum-done', class: 'guard-sum-done', role: 'status', 'aria-live': 'polite' });
+    const sum = h('section', { id: 'f-guard-sum', class: 'guard-sum', 'aria-labelledby': 'f-guard-sum-name' }, h('div', { class: 'guard-sum-hd' }, sumName, sumMod, sumWhy), sumRows, sumQuiet, h('div', { class: 'guard-sum-foot' }, sumReset, sumDone));
+    // The same words as under the network's number, under the summary: not a live line, since the one by the number is.
+    const sumWarn = h('p', { id: 'f-guard-sum-warn', class: 'warning guard-sum-warn', hidden: true });
+
     // What the link needs, said in view while it is chosen; what each part does, in a fold under it.
     const points = howList(offers);
     const how = fold(t('guard.how.sum'), null, points.el);
@@ -663,6 +765,9 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         { class: 'stack guard-choices' },
         kinds,
         h('div', { class: 'guard-card' }, endRow, windowRow, hold.el, perNetRow, ...(offers ? [seatRow] : []), pwRow, boardRow),
+        // Under the card in which each answer is chosen: what a press there changes in it is below the press.
+        sum,
+        sumWarn,
         h('p', { class: 'note guard-note' }, ...withStrong(t('guard.note'), 'server', t('guard.server'))),
         how,
     );
@@ -762,7 +867,8 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         if (net === null) return lacks(t('guard.need.pernet', { max: netMax() }), perNet.input);
         // "No": no password, whatever was typed once. "Yes": long enough, and typed the same twice.
         let password: string | undefined;
-        if (g.pwOn) {
+        if (g.pwOn && probing) password = '';
+        else if (g.pwOn) {
             const norm = normaliseAnswer(g.password);
             if ([...norm].length < PASSWORD_MIN) return lacks(t('guard.need.pw', { min: PASSWORD_MIN }), pw);
             if (normaliseAnswer(pw2.value) !== norm) return lacks(t(pw2.value.trim() === '' ? 'guard.need.pw2' : 'guard.need.pw.same'), pw2);
@@ -822,9 +928,14 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             if (x.textContent !== soonSays) x.textContent = soonSays;
         }
         // One thousandth past the moment it comes near: at ten minutes sharp it is not near yet.
-        if (left !== null) turn = setTimeout(paintTime, Math.min(near ? left : left - SOON_SEC * 1000 + 1, LOOK_AGAIN_MS));
+        if (left !== null) turn = setTimeout(tick, Math.min(near ? left : left - SOON_SEC * 1000 + 1, LOOK_AGAIN_MS));
         // An end counted from now moves with the clock: its line is said again at each new minute.
-        else if (g.when === 'now' && g.end !== 'none' && g.end !== 'pick') turn = setTimeout(paintTime, 60_000 - (Date.now() % 60_000) + 1);
+        else if (g.when === 'now' && g.end !== 'none' && g.end !== 'pick') turn = setTimeout(tick, 60_000 - (Date.now() % 60_000) + 1);
+    }
+    /** A moment came: the lines about time, and the summary, which says the same moments and may now be greyed. */
+    function tick(): void {
+        paintTime();
+        paintSum();
     }
 
     /** The end's row: shown without rounds; the date and time field with "a date and time"; and the moment, with what it does. */
@@ -846,6 +957,143 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         endSays.hidden = says === '';
         if (endSays.textContent !== says) endSays.textContent = says;
         endMore.hidden = endField.hidden && endSays.hidden;
+    }
+
+    /** The form as it stood when it last made a rule: what the summary takes a field that will not do from. */
+    let lastGood: typeof g | null = null;
+    /** The fields a reason points at, by the field it names: what `nearest` takes from elsewhere in their stead. */
+    const fieldsOf = new Map<HTMLElement, readonly (keyof typeof g)[]>([
+        [at, ['at']],
+        [k.input, ['k']],
+        [every.select, ['every', 'k', 'at']],
+        [endAt, ['end', 'endAt']],
+        [perNet.input, ['perNet']],
+    ]);
+    /**
+     * The rule `from` comes nearest to while something in it will not do: each field that will not do as it stood when
+     * the form last made a rule (or, before it ever did or where that will not do either, as a new gift starts it),
+     * every other field as it stands, and the password taken as typed. Made by `state` itself on a copy of the form:
+     * nothing is written. Null when even so no rule comes of it.
+     */
+    function nearest(from: typeof g): Rule | null {
+        const real = g;
+        probing = true;
+        try {
+            let form = { ...from };
+            // How often each reason's fields were taken from elsewhere: first from the last good form, then from a new gift's.
+            const tries = new Map<string, number>();
+            for (let i = 0; i < 8; i++) {
+                g = form;
+                const s = state();
+                if ('choice' in s) return ruleOf(s.choice, s.password);
+                const keys = s.field === null ? undefined : fieldsOf.get(s.field);
+                if (keys === undefined) return null;
+                const tag = keys.join();
+                const n = tries.get(tag) ?? (lastGood === null ? 1 : 0);
+                if (n > 1) return null;
+                tries.set(tag, n + 1);
+                const base = n === 0 && lastGood !== null ? lastGood : { ...freshGuard(), at: soon() };
+                form = { ...form, ...Object.fromEntries(keys.map(f => [f, base[f]])) };
+            }
+            return null;
+        } finally {
+            g = real;
+            probing = false;
+        }
+    }
+    /** The fields of the rows a kind has, and so what "back to the defaults" sets: never the kind, its time or its rounds. */
+    const ruleFields = (kind: Kind): (keyof typeof g)[] => ['hold', 'perNet', 'pwOn', 'board', ...(offers ? (['seat'] as const) : []), ...(kind !== 'drip' ? (['end'] as const) : []), ...(kind !== 'now' ? (['window'] as const) : []), ...(kind === 'drip' ? (['each', 'after'] as const) : [])];
+    /** The form with the chosen kind's rows as a new gift starts them, everything else as it stands. */
+    const atDefaults = (): typeof g => {
+        const fresh = freshGuard();
+        return { ...g, ...Object.fromEntries(ruleFields(g.when).map(f => [f, fresh[f]])), password: '' };
+    };
+    /** What the summary drew last: the same again is not drawn again. */
+    let sumDrawn = '';
+    /**
+     * The summary: the rule as `state` makes it and the read-back says it (`ruleSum`), or while something will not do the
+     * nearest one, greyed; a mark on each row whose answer differs from the chosen kind's default, and the word for it
+     * by the title; under it, the warning that one network may take every gift.
+     */
+    function paintSum(): void {
+        if (gone) return;
+        const s = state();
+        const exact = 'choice' in s;
+        if (exact) lastGood = { ...g };
+        const rule = exact ? ruleOf(s.choice, s.password) : nearest(g);
+        const base = nearest(atDefaults());
+        const nowSec = Date.now() / 1000;
+        const mine = rule !== null ? ruleSum(rule, { gifts, offers, nowSec, stale: !exact }) : null;
+        const theirs = base !== null ? ruleSum(base, { gifts, offers, nowSec }) : null;
+        const edited = new Set((mine?.rows ?? []).filter(r => theirs !== null && theirs.rows.find(b => b.key === r.key)?.sig !== r.sig).map(r => r.key));
+        const why = exact ? '' : s.why;
+        const drawn = JSON.stringify([mine, [...edited], why, getLang()]);
+        if (drawn !== sumDrawn) {
+            sumDrawn = drawn;
+            sum.hidden = mine === null;
+            sum.dataset.stale = exact ? 'no' : 'yes';
+            sumMod.hidden = edited.size === 0;
+            if (sumWhy.textContent !== why) sumWhy.textContent = why;
+            sumRows.replaceChildren(
+                ...(mine?.rows ?? []).map(r => {
+                    const mark = edited.has(r.key);
+                    return h(
+                        'div',
+                        { class: 'guard-sum-row', 'data-fact': r.key, 'data-said': r.said ? 'yes' : 'no', 'data-edited': mark ? 'yes' : 'no' },
+                        h('dt', { class: 'guard-sum-k' }, r.name),
+                        h(
+                            'dd',
+                            { class: 'guard-sum-v' },
+                            // The mark is drawn; the word is said: not by colour alone.
+                            mark ? h('span', { class: 'guard-sum-dot', 'aria-hidden': 'true' }) : null,
+                            h('span', { class: 'guard-sum-val' }, r.value),
+                            mark ? h('span', { class: 'sr-only' }, ` (${t('guard.sum.edited')})`) : null,
+                        ),
+                        // Under the pair, across both columns: a long line leaves the name its width.
+                        r.sub !== '' ? h('dd', { class: 'guard-sum-sub' }, r.sub) : null,
+                    );
+                }),
+            );
+            sumQuiet.replaceChildren(...(mine?.quiet ?? []).flatMap((q, i) => [...(i > 0 ? [' · '] : []), h('span', { 'data-fact': q.key }, q.text)]));
+            sumQuiet.hidden = (mine?.quiet.length ?? 0) === 0;
+        }
+        sumReset.hidden = edited.size === 0;
+        sumReset.disabled = working;
+        // Warned of where one network may be handed every gift of the link; the same words in two places. Only of the
+        // rule that would be sent: while something will not do, nothing would be, and the warning is away.
+        const loud = exact && rule !== null && takesAll(rule, gifts);
+        const warn = loud ? t('guard.pernet.warn', { n: gifts }) : '';
+        perNetMore.hidden = !loud && !inRounds();
+        for (const x of [perNetWarn, sumWarn]) {
+            x.hidden = !loud;
+            // Empty when not said: a field that names it as its description would read it out though it is hidden.
+            if (x.textContent !== warn) x.textContent = warn;
+        }
+    }
+
+    /**
+     * Back to the defaults: the chosen kind's rows as a new gift starts them, and both password boxes emptied, as the
+     * answer "no" does. The kind, its time and rounds, the amounts and everything else on the screen stay. Kept for the
+     * next gift as any change is. The summary stays where it is on the screen, and takes the focus.
+     */
+    function resetRules(): void {
+        if (working) return;
+        const scroller = sum.closest<HTMLElement>('.cap-scroll');
+        const before = sumName.getBoundingClientRect().top;
+        const fresh = freshGuard();
+        Object.assign(g, Object.fromEntries(ruleFields(g.when).map(f => [f, fresh[f]])));
+        pw.value = g.password = '';
+        pw2.value = '';
+        if (pwSays.textContent !== '') pwSays.textContent = '';
+        perNet.input.value = g.perNet;
+        paint();
+        keep();
+        o.onChange();
+        sumDone.textContent = t('guard.sum.reset.done');
+        // Rows above that closed (the password's boxes, a date) move it: the capsule moves by as much, the other way.
+        const by = sumName.getBoundingClientRect().top - before;
+        if (scroller !== null && by !== 0) scroller.scrollTop += by;
+        sumName.focus({ preventScroll: true });
     }
 
     function paint(): void {
@@ -877,12 +1125,6 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         const turns = rounds();
         // What one network gets, in all the rounds together where each is counted for itself: never more than the gifts there are.
         const most = net === null || (perRound && turns === null) ? null : Math.min(gifts, perRound ? net * turns! : net);
-        // Warned of only where that is every gift of the link.
-        const loud = most === gifts;
-        perNetMore.hidden = !loud && !two;
-        perNetWarn.hidden = !loud;
-        // Empty when not said: a field that names it as its description would read it out though it is hidden.
-        perNetWarn.textContent = loud ? t('guard.pernet.warn', { n: gifts }) : '';
         each.box.hidden = eachName.hidden = !two;
         const any = seatNow(net);
         each.paint(g.each, perRound && most !== null ? t(any ? 'guard.each.hint.any' : 'guard.each.hint', { rounds: turns!, most, n: gifts }) : '', working);
@@ -918,7 +1160,9 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         k.paint(working);
         perNet.paint(working);
         if (working) windowPick.select.disabled = true;
+        paintSum();
     }
+
     paint();
 
     return {

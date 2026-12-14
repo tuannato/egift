@@ -29,7 +29,7 @@ import type { Child } from './dom';
 import { bigScreen, keepBig } from './bigGiver';
 import { noteMade } from './guardMade';
 import { guardCall, type GuardFail, type GuardResult, type GuardSend } from './guardClient';
-import { LOOK_AGAIN_MS, cannotWhy, fmtDay, honestWords, ruleWords, type GuardPick } from './guardPanel';
+import { LOOK_AGAIN_MS, cannotWhy, factWords, fmtDay, honestWords, ruleFacts, ruleWords, type GuardPick } from './guardPanel';
 import { ruleShort, withStrong } from './guardWords';
 import { fmtEnd, fmtWhen } from './timedText';
 import { track } from './busy';
@@ -39,7 +39,7 @@ import { qrPanel } from './screens/qr';
 import type { GuardedBatch, MadeBatch } from './session';
 
 export { bigBox, bigCount, bigFileLines, bigLow, bigPace, bigSummary, bigToken } from './bigGiver';
-export { guardPanel, guardTruths, ruleOf, ruleWords, honestWords, fmtDay, forgetAtOf, cannotWhy, GUARD_KEEP_DAYS, WINDOW_STEPS, EVERY_STEPS } from './guardPanel';
+export { guardPanel, guardTruths, ruleOf, ruleWords, ruleSum, takesAll, honestWords, fmtDay, forgetAtOf, cannotWhy, GUARD_KEEP_DAYS, WINDOW_STEPS, EVERY_STEPS } from './guardPanel';
 export type { GuardPanel, GuardPick, GuardState } from './guardPanel';
 
 /** A proof's hash is a SHA-256: this many bytes. */
@@ -896,7 +896,7 @@ function postedStep(o: PostedOptions): PostedStep {
  * is (`soon`, which the panel keeps right); and what it does and does not promise.
  */
 export function readBack(rule: Rule, soon: HTMLElement | null): HTMLElement[] {
-    return [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...ruleWords(rule).map(x => h('p', { class: 'note confirm-rule' }, x)), ...(soon !== null ? [soon] : []), h('p', { class: 'warning' }, honestWords(rule, fmtDay(forgetOf(rule, Date.now()))))];
+    return [h('p', { class: 'label confirm-guard-title' }, t('people.guard')), ...ruleFacts(rule).map(f => h('p', { class: 'note confirm-rule', 'data-fact': f.key }, factWords(f))), ...(soon !== null ? [soon] : []), h('p', { class: 'warning' }, honestWords(rule, fmtDay(forgetOf(rule, Date.now()))))];
 }
 
 /**

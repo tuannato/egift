@@ -19,7 +19,7 @@
 }
 
 /* Words for a screen reader only: kept in the page, out of sight. */
-.guard-row .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.guard-row .sr-only, .guard-sum .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* The kind of hand-out: three cards one above another, a mark, the kind's name and one line on how it hands out. The
    chosen card loses the well's fill and is ringed in the accent, with its mark filled: the accent is read against the
@@ -52,3 +52,31 @@
 
 /* With rounds the card's first row (until when) is not offered: the row that is then first has no line above it. */
 .guard-card > .guard-row[hidden]:first-child + .guard-row { border-top: 0; }
+
+/* The rule in short, under the card of rows: a ring, no fill; on each row a name on the left and its value on the
+   right, a line under the value where one is needed. A row whose answer differs from the kind's default carries a
+   dot in the frame's caution colour (readable on every surface, `ui/theme.ts`), and the title a word that says so:
+   never the colour of an error. */
+.guard-sum { display: grid; min-width: 0; padding: 4px 14px 10px; border-radius: var(--r-field, 14px); box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.guard-sum-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 0 6px; }
+.guard-sum-name { margin: 0; }
+.guard-sum-mod { font: 600 12px / 1 var(--text); padding: 4px 8px; border-radius: 999px; color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); white-space: nowrap; }
+.guard-sum-rows { display: grid; margin: 0; }
+.guard-sum-row { display: grid; grid-template-columns: minmax(min-content, 1fr) minmax(0, auto); column-gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); font: 400 14px / 1.35 var(--text); }
+.guard-sum-k { margin: 0; color: var(--dim); overflow-wrap: break-word; }
+.guard-sum-v { margin: 0; min-width: 0; max-width: 160px; text-align: end; font-weight: 650; color: var(--ink); overflow-wrap: anywhere; }
+.guard-sum-dot { display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 50%; background: var(--warn); vertical-align: 1px; }
+.guard-sum-sub { grid-column: 1 / -1; margin: 0; text-align: end; font-size: 12.5px; color: var(--dim); }
+.guard-sum-why { flex-basis: 100%; font: 400 12.5px / 1.4 var(--text); color: var(--dim); }
+.guard-sum-why:empty { display: none; }
+.guard-sum-quiet { margin: 0; padding: 8px 0 2px; border-top: 1px solid var(--line); font: 400 13px / 1.4 var(--text); color: var(--dim); }
+/* While something in the form will not do, the rows say the nearest rule in the quietest readable colour. */
+.guard-sum[data-stale="yes"] .guard-sum-v { color: var(--mute); font-weight: 400; }
+/* The way back to the defaults, and the line said after it, take the same place and height: a thumb's worth. */
+.guard-sum-foot { display: grid; }
+.guard-sum-reset { justify-self: start; min-height: 44px; margin: 0; padding: 0; border: 0; background: none; font: 600 14px / 1.2 var(--text); color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; cursor: pointer; }
+.guard-sum-reset:focus-visible, .guard-sum-name:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.guard-sum-reset:disabled { opacity: 0.6; cursor: default; }
+.guard-sum-done { margin: 0; font: 400 13px / 1.4 var(--text); color: var(--dim); }
+.guard-sum-done:not(:empty) { display: flex; align-items: center; min-height: 44px; }
+.guard-sum-warn { margin: 8px 0 0; }
