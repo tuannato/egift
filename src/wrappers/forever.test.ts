@@ -12,6 +12,8 @@ import { describe, expect, it } from 'vitest';
 import { BATCH_MAX, STAMP_ALL_MAX_OUTPUTS, batchOpReturnRaw, stampAllOpReturnRaw, stampOpReturnRaw, DEFAULT_WRAPPER, decodeFragment, deriveKey, encodeLink, placeOf, readFragment, unlockKey } from '../core';
 import { wrapperProblems as problems } from '../stage';
 import { WRAPPERS, wrapperById } from './index';
+import { isScene } from './scenes';
+import { shelfById } from './shelf';
 import { ACCENTS, dressed } from './looks';
 import { giftNumber, pickOf, picked } from './picks';
 import { formatRecipe, parseRecipe } from '../core/recipe';
@@ -40,6 +42,9 @@ describe('links are forever', () => {
             expect(def, id).toBeDefined();
             expect(def!.id).toBe(id);
             expect(problems(def!), id).toEqual([]);
+            // Its scene can be fetched, and the shelf knows it before that.
+            expect(isScene(id), id).toBe(true);
+            expect(shelfById(id)?.id, id).toBe(id);
         }
         expect(WRAPPERS.length).toBeGreaterThanOrEqual(SHIPPED.length);
     });
