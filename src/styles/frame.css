@@ -723,7 +723,7 @@ html { touch-action: pan-x pan-y; }
 .people-countbar .people-count--pending { box-shadow: inset 0 0 0 2px var(--warn); }
 .people-count-sum { flex: 1 1 120px; min-width: 0; font: 500 13.5px / 1.4 var(--text); color: var(--dim); }
 .people-countbar .field-msg { margin: 0; }
-.people-ask { display: grid; gap: 10px; padding: 12px; border-radius: min(12px, var(--r-field, 12px)); background: var(--raise); box-shadow: inset 3px 0 0 var(--warn), inset 0 0 0 1px var(--line); }
+.people-ask { display: grid; gap: 10px; padding: 12px; border-radius: min(12px, var(--r-field, 12px)); background: var(--fill); box-shadow: inset 3px 0 0 var(--warn), inset 0 0 0 1px var(--line); }
 .people-ask[hidden] { display: none; }
 .people-ask-text { margin: 0; font: 500 14px / 1.45 var(--text); color: var(--ink); overflow-wrap: anywhere; }
 .people-ask-line { display: block; }
