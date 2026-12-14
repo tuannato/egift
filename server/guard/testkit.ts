@@ -1,4 +1,8 @@
 import type { Rule } from '../../src/core/guard/rule';
+import { ownOf, type Own } from '../../src/core/guard/ownSign';
+import { deriveKey } from '../../src/core/keys';
+import { shaRmd160 } from '../../src/core/ecashLib';
+import type { PackageKey } from '../../src/core/types';
 import { makeGuard, type Answer, type Guard } from './guard';
 import { MemoryEntries, MemoryMarks, MemoryStore, type Chain, type GuardDeps, type Place, type TxOutput, type TxRead } from './ports';
 import { b64, hex, mac, proofHash, unb64, utf8 } from './wire';
@@ -116,7 +120,7 @@ export interface World {
  * compared. `more` sets what a test wants otherwise: how long the guard waits for the chain and the store, and a
  * chance of its own for a world that must differ from the others.
  */
-export function world(more: Partial<Pick<GuardDeps, 'timer' | 'chainMs' | 'storeMs' | 'random' | 'fees' | 'surgeAt'>> & { readonly paidFirst?: true } = {}): World {
+export function world(more: Partial<Pick<GuardDeps, 'timer' | 'chainMs' | 'storeMs' | 'random' | 'fees' | 'surgeAt' | 'proof' | 'checker' | 'later'>> & { readonly paidFirst?: true } = {}): World {
     const clock = {
         t: T0,
         now(): number {
@@ -153,6 +157,8 @@ export interface TestLink {
     readonly pwProof: string;
     readonly giverProof: string;
     readonly pkh: string[];
+    /** The key of the first gift, made as a giver's page makes it (`deriveKey`): the other gifts' places are random bytes. */
+    readonly key0: PackageKey;
 }
 
 /** A link of `n` gifts as a giver's page would send it: random bytes of the right sizes, and the proofs kept aside. */
@@ -160,7 +166,8 @@ export async function link(n: number, rule: Rule = RULE): Promise<TestLink> {
     const kProof = rnd(32);
     const pwProof = rnd(32);
     const giverProof = rnd(32);
-    const gifts = Array.from({ length: n }, () => ({ sealed: b64(rnd(60)), pkh: b64(rnd(20)) }));
+    const key0 = deriveKey(rnd(16), 0);
+    const gifts = Array.from({ length: n }, (_, i) => ({ sealed: b64(rnd(60)), pkh: b64(i === 0 ? shaRmd160(key0.pk) : rnd(20)) }));
     const lid = b64(rnd(16));
     return {
         body: { lid, kHash: b64(proofHash(kProof)), pwHash: b64(proofHash(pwProof)), giverHash: b64(proofHash(giverProof)), rule, gifts },
@@ -169,6 +176,31 @@ export async function link(n: number, rule: Rule = RULE): Promise<TestLink> {
         pwProof: b64(pwProof),
         giverProof: b64(giverProof),
         pkh: gifts.map(g => g.pkh),
+        key0,
+    };
+}
+
+/**
+ * What a link's first gift says for it, made by the giver's page's own code (`ownSign.ts`): with `key` in its stead
+ * (another key), or for another body (`body`), where a test wants a wrong one.
+ */
+export function ownFor(l: TestLink, key: PackageKey = l.key0, body: TestLink['body'] = l.body): Own {
+    const bytes = (s: string, n: number): Uint8Array => unb64(s, n)!;
+    return ownOf(key, { lid: bytes(body.lid, 16), kHash: bytes(body.kHash, 32), pwHash: bytes(body.pwHash, 32), giverHash: bytes(body.giverHash, 32), gifts: [] }, body.rule);
+}
+
+/**
+ * Work left for after an answer (`GuardDeps.later`), held here until a test runs it: as the platform would, by
+ * throwing, or never.
+ */
+export function laterQueue(): { readonly later: (work: () => Promise<void>) => void; readonly held: (() => Promise<void>)[]; run(): Promise<void> } {
+    const held: (() => Promise<void>)[] = [];
+    return {
+        later: work => void held.push(work),
+        held,
+        async run() {
+            while (held.length > 0) await held.shift()!();
+        },
     };
 }
 

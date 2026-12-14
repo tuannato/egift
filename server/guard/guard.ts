@@ -2,6 +2,7 @@ import { END_AHEAD_SEC, END_MIN_SEC, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC,
 import { FLOOR_SATS, GIFTS_MAX } from '../../src/core/limits';
 import { FundsTaken, StoreFull, marginOf, type Entry, type GuardDeps, type Place, type Stored, type Timer, type TxOutput, type TxRead, type Usage } from './ports';
 import { FEE_BIG_SATS, FEE_SMALL_SATS, IDLE_AT, SURGE_AT, isProject } from './fee';
+import { loadChecker, ownDigest, ownShape, placeOfPub, type Checker } from './own';
 import { paidWrapper } from './stamp';
 import { HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES, b64, bodyMaxOf, fields, hex, isB64, isTxid, mac, proofHash, unb64, utf8 } from './wire';
 
@@ -166,6 +167,15 @@ export const LOST_FRESH_SEC = 3;
  * most gifts called gone are truly gone and stay so: each then costs a link one question in that time at the most.
  */
 export const GONE_AGAIN_SEC = 600;
+/** How long a day's count of registrations is kept (`d:` of `Marks`): eight days, so that a whole week can be read. */
+export const DAY_COUNT_SEC = 8 * 86400;
+/**
+ * What the guard counts by day about new links, where a first gift's signature is asked for (`GuardDeps.proof`):
+ * a link made; a signature right, missing, wrong, or one the checker could not judge; and a link the rules of binding
+ * that go with the signature refuse (or, under 'try', would refuse), for want of a payment to bind it to, or of a fee
+ * payment of its own.
+ */
+export type DayWord = 'taken' | 'proof-ok' | 'proof-none' | 'proof-wrong' | 'proof-error' | 'bind-unfunded' | 'bind-fee';
 /** How long the chance of a link's order is (`Rec.o`). */
 const ORDER_BYTES = 16;
 
@@ -266,18 +276,23 @@ export interface BoardGift {
 export type Answer =
     | { readonly ok: true }
     | { readonly refused: Refused; readonly until?: number; readonly fee?: number }
-    | { readonly quote: { readonly fee: number; readonly full: boolean } }
+    | { readonly quote: { readonly fee: number; readonly full: boolean; readonly own?: true } }
     | { readonly look: Look }
     | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number; readonly more?: number }
     | { readonly wait: number; readonly draw?: true; readonly kept?: true }
     | { readonly none: true; readonly over?: true }
     | { readonly lost: 'taken' | 'there' | 'unheld' };
 
+/** What a request says beside its body. `own`: the page can have a new link's first gift sign for it (`own.ts`). */
+export interface Asked {
+    readonly own?: boolean;
+}
+
 export interface Guard {
     /** One request: which operation, the body as it was parsed from JSON, and the caller's network. Never throws. */
-    handle(op: string, body: unknown, net: string): Promise<Answer>;
+    handle(op: string, body: unknown, net: string, how?: Asked): Promise<Answer>;
     /** The same from the body's text: too long, or not JSON, is 'bad' before anything else is done. */
-    handleText(op: string, text: string, net: string): Promise<Answer>;
+    handleText(op: string, text: string, net: string, how?: Asked): Promise<Answer>;
     /**
      * For the host's own timed run, never for a request: apply to one link the rules by which the guard forgets
      * (a link 400 days old; one whose last gift has been known gone for thirty days; one never seen paid, old
@@ -1355,6 +1370,38 @@ function applyReading(c: Ctx, tx: readonly string[], outs: readonly (readonly Ou
     fixGone(c);
 }
 
+/** What a body's first gift said for its link: a key and a signature, something that is neither ('bad'), or nothing. */
+type Shown = { readonly pub: Uint8Array; readonly sig: Uint8Array } | 'bad' | null;
+
+/** How often a new link under 'must' passes over a payment bound to another link for the next one. */
+export const BIND_TRIES = 3;
+
+/**
+ * Under 'must', the payments a new link may be bound to, by their number among those kept. `mains`: each pays the first
+ * gift's place an unspent gift, those that fund the most of the link's gifts first, then in the order named. `fees`, when
+ * a fee is due: each pays the project the whole fee by itself and pays the first gift's place, unspent, in the order named.
+ */
+function choicesOf(first: string, txs: readonly { readonly outs: readonly Out[]; readonly project: bigint }[], fee: number, places: ReadonlySet<string>): { mains: number[]; fees: number[] } {
+    const paysFirst = (outs: readonly Out[], gift: boolean): boolean => outs.some(o => o.pkh === first && !o.spent && (!gift || fundsAGift(o)));
+    const funded = txs.map(r => new Set(r.outs.filter(o => o.pkh !== null && places.has(o.pkh) && !o.spent && fundsAGift(o)).map(o => o.pkh)).size);
+    const mains = txs.map((_, i) => i).filter(i => paysFirst(txs[i]!.outs, true));
+    mains.sort((a, b) => funded[b]! - funded[a]! || a - b);
+    const fees = fee > 0 ? txs.map((_, i) => i).filter(i => txs[i]!.project >= BigInt(fee) && paysFirst(txs[i]!.outs, false)) : [];
+    return { mains, fees };
+}
+
+/**
+ * The payments to bind under 'must', none of them in `taken`: the first main payment, and the first fee payment where a
+ * fee is due and the main one does not carry it. 'unfunded' or 'fee' for the one that cannot be had.
+ */
+function bindingOf(c: { readonly mains: readonly number[]; readonly fees: readonly number[] }, ids: readonly string[], taken: ReadonlySet<string>, feeDue: boolean): readonly string[] | 'unfunded' | 'fee' {
+    const main = c.mains.find(i => !taken.has(ids[i]!));
+    if (main === undefined) return 'unfunded';
+    if (!feeDue || c.fees.includes(main)) return [ids[main]!];
+    const fee = c.fees.find(i => !taken.has(ids[i]!));
+    return fee === undefined ? 'fee' : [ids[main]!, ids[fee]!];
+}
+
 export function makeGuard(deps: GuardDeps): Guard {
     if (!(deps.salt instanceof Uint8Array) || deps.salt.length < 16) throw new Error('The salt must be at least 16 bytes');
 
@@ -1413,6 +1460,8 @@ export function makeGuard(deps: GuardDeps): Guard {
     const store = {
         get: (lid: string) => within(storeMs, () => deps.store.get(lid)),
         put: (lid: string, data: string, expect: number | null, big?: boolean) => within(storeMs, () => (big === true ? deps.store.put(lid, data, expect, true) : deps.store.put(lid, data, expect))),
+        /** Which of these payments are bound to another link; none, where the store cannot say. */
+        bound: (lid: string, txids: readonly string[]) => within(storeMs, async () => (deps.store.bound ? await deps.store.bound(lid, txids) : [])),
         /** A new record with what it brings (`NewRecord`). */
         make: (lid: string, data: string, big: boolean, funds: readonly string[], margin: boolean, tidy: number) =>
             within(storeMs, () => deps.store.put(lid, data, null, big, { funds, tidy, ...(margin ? { margin } : {}) })),
@@ -1425,6 +1474,43 @@ export function makeGuard(deps: GuardDeps): Guard {
         delete: (lid: string, expect: number) => within(storeMs, () => deps.store.delete(lid, expect)),
     };
     const bump = (key: string, spanSec: number, by: 1 | 0 = 1) => within(storeMs, () => deps.marks.bump(key, spanSec, by));
+
+    /** Whether a new link's first gift signs for it: null when not ('off', the guard as it was before). */
+    const proof = deps.proof === 'try' || deps.proof === 'must' ? deps.proof : null;
+    /** The checker, loaded once it is first needed and not before; a load that failed is tried again next time. */
+    let checking: Promise<Checker> | null = null;
+    const checker = (): Promise<Checker> =>
+        (checking ??= new Promise<Checker>(start => start((deps.checker ?? loadChecker)())).catch((e: unknown) => {
+            checking = null;
+            throw e;
+        }));
+    /**
+     * One more under the day's count of `word`. Kept a little over a week; it names no network and no link. A count
+     * that could not be written changes nothing: it never throws.
+     */
+    async function tally(word: DayWord): Promise<void> {
+        try {
+            const day = new Date(deps.clock.now() * 1000).toISOString().slice(0, 10).replace(/-/g, '');
+            await bump(`d:${day}:${word}`, DAY_COUNT_SEC);
+        } catch {
+            /* a day's count is no reason to answer otherwise */
+        }
+    }
+    /**
+     * What a body's first gift said for its link: nothing; something that is not a key and a signature, a key of
+     * another place than the first gift's, or a signature that does not sign the link; a right one; or one the
+     * checker could not judge (it did not load, not in the time a chain is waited for, or it threw). Never throws.
+     */
+    async function proofOf(shown: Shown, place: string, digest: () => Uint8Array): Promise<Extract<DayWord, `proof-${string}`>> {
+        if (shown === null) return 'proof-none';
+        if (shown === 'bad' || b64(placeOfPub(shown.pub)) !== place) return 'proof-wrong';
+        try {
+            const check = await within(chainMs, checker);
+            return (await within(chainMs, async () => check(shown.pub, shown.sig, digest()))) === true ? 'proof-ok' : 'proof-wrong';
+        } catch {
+            return 'proof-error';
+        }
+    }
     const entries = {
         add: (lid: string, t: number, seat: string, net: string, rank: string, mostOfNet: number) =>
             within(storeMs, () => deps.entries.add(lid, t, seat, net, rank, mostOfNet, ENTRANTS_MAX)),
@@ -1812,7 +1898,11 @@ export function makeGuard(deps: GuardDeps): Guard {
      * Would a new link of `count` gifts be taken now, and for what fee? Read only: nothing is counted or written. A page
      * may show the rule too (`rule`): one this guard would not take is refused here, before anything is paid.
      */
-    async function opQuote(body: unknown, net: string): Promise<Answer> {
+    async function opQuote(body: unknown, net: string, how?: Asked): Promise<Answer> {
+        // Where a first gift's signature is asked for, a page that cannot give one is told no now, before anything is
+        // paid ('must'); one that can is told it is asked for (`own`). Otherwise the answer is what it always was.
+        const signs = proof !== null && how?.own === true;
+        if (proof === 'must' && !signs) return BAD;
         const f = fields(body, ['count'], ['start', 'rule']);
         if (!f) return BAD;
         const count = f.count;
@@ -1836,15 +1926,24 @@ export function makeGuard(deps: GuardDeps): Guard {
             }
         }
         const usage = await store.usage();
-        return { quote: await quoteOf(tagOf(net), isBig(count), usage) };
+        const quote = await quoteOf(tagOf(net), isBig(count), usage);
+        return signs ? { quote: { ...quote, own: true } } : { quote };
     }
 
     async function opNew(body: unknown, net: string): Promise<Answer> {
-        const f = fields(body, ['lid', 'kHash', 'pwHash', 'giverHash', 'rule', 'gifts'], ['txids']);
+        const f = fields(body, ['lid', 'kHash', 'pwHash', 'giverHash', 'rule', 'gifts'], proof === null ? ['txids'] : ['txids', 'own']);
         if (!f) return BAD;
         // A link is taken only with the transactions that paid for its gifts.
         const paidFirst = own(f, 'txids');
         if (!paidFirst && deps.unpaidNew !== true) return BAD;
+        // What the first gift says for the link comes with the payments, and only with them. Under 'must' one that is
+        // not a key and a signature is refused before anything is read; under 'try' it is only counted, later.
+        let shown: Shown = null;
+        if (own(f, 'own')) {
+            if (!paidFirst) return BAD;
+            shown = ownShape(f.own) ?? 'bad';
+            if (shown === 'bad' && proof === 'must') return BAD;
+        }
         if (!isB64(f.lid, LID_BYTES) || !isB64(f.kHash, HASH_BYTES) || !isB64(f.pwHash, HASH_BYTES) || !isB64(f.giverHash, HASH_BYTES)) return BAD;
         // Three proofs of three different things: two alike is a page that mixed them up.
         if (f.kHash === f.pwHash || f.kHash === f.giverHash || f.pwHash === f.giverHash) return BAD;
@@ -1892,6 +1991,17 @@ export function makeGuard(deps: GuardDeps): Guard {
         if (rule.when.kind !== 'now' && tooFar(rule.when.t, now)) return { refused: 'far' };
         // Every try is counted before the chain is read for it.
         if ((await bump(`c:${tag}`, 3600)) > NEW_TRIES_PER_HOUR) return BUSY;
+        // The link is not there yet: under 'must' its first gift must have signed for it, before the chain is read.
+        // A checker that could not judge is a server to try again, never a link refused.
+        const digest = (): Uint8Array => ownDigest(unb64(lid, LID_BYTES)!, unb64(fresh.k, HASH_BYTES)!, unb64(fresh.p, HASH_BYTES)!, unb64(fresh.g, HASH_BYTES)!, rule);
+        if (proof === 'must') {
+            const said = await proofOf(shown, pkh[0]!, digest);
+            // A refusal is counted as it is given; a right signature only with the link it made (below).
+            if (said !== 'proof-ok') {
+                await tally(said);
+                return said === 'proof-error' ? BUSY : BAD;
+            }
+        }
 
         // The named transactions, whole: final, and paying this link's gifts.
         const read = await Promise.all(tx.map(wholeTx));
@@ -1942,7 +2052,20 @@ export function makeGuard(deps: GuardDeps): Guard {
         // The fee, where one is due, paid to the project by the named transactions together.
         const quote = await quoteOf(tag, big, await store.usage());
         if (quote.full) return no({ refused: 'full' });
-        if (quote.fee > 0 && project < BigInt(quote.fee)) return no({ refused: 'fee', fee: quote.fee });
+        const feeRefused: Answer = { refused: 'fee', fee: quote.fee };
+        // What the link is bound to. Before a first gift signed (and under 'try'): every payment kept, and the fee is
+        // what they pay the project together. Under 'must': the payment of the first gift that funds the most of the
+        // link's gifts, and the one payment that carries the whole fee and pays the first gift's place (`bindingOf`).
+        const choice = proof === 'must' ? choicesOf(pkh[0]!, keptTxs, quote.fee, places) : null;
+        let funds: readonly string[] = kept;
+        if (choice !== null) {
+            const b = bindingOf(choice, kept, new Set(), quote.fee > 0);
+            if (typeof b === 'string') {
+                await tally(`bind-${b}`);
+                return no(b === 'fee' ? feeRefused : { refused: 'unfunded' });
+            }
+            funds = b;
+        } else if (quote.fee > 0 && project < BigInt(quote.fee)) return no(feeRefused);
 
         // The record is born paid: what the transactions say is in it, and what was read place by place.
         const c: Ctx = { rec: { ...fresh, tx: kept, f: now }, now, dirty: false, kill: false };
@@ -1955,15 +2078,25 @@ export function makeGuard(deps: GuardDeps): Guard {
         if (big) c.rec.ord = shuffled(pkh.length);
         else c.rec.o = b64(deps.random.bytes(ORDER_BYTES));
         const data = JSON.stringify(c.rec);
+        let chosen = 0;
         for (let attempt = 0; attempt < LOOP_MAX; attempt++) {
             try {
                 // One payment funds one link: the store binds the transactions to this one in the same step.
                 // Its first look by the timed run is the first reading again of its transactions (`CHECKS_SEC`).
-                if (await store.make(lid, data, big, kept, quote.fee > 0, now + CHECKS_SEC[0]!)) break;
+                if (await store.make(lid, data, big, funds, quote.fee > 0, now + CHECKS_SEC[0]!)) break;
             } catch (e) {
                 if (e instanceof StoreFull) return { refused: 'full' };
-                if (e instanceof FundsTaken) return no({ refused: 'unfunded' });
-                throw e;
+                if (!(e instanceof FundsTaken)) throw e;
+                // Under 'must', a payment bound to another link is passed over for the next that may be chosen, a few
+                // times at the most; otherwise, and when none is left, the link is not taken.
+                if (choice === null || ++chosen > BIND_TRIES) return no({ refused: 'unfunded' });
+                const b = bindingOf(choice, kept, new Set(await store.bound(lid, kept)), quote.fee > 0);
+                if (typeof b === 'string') {
+                    await tally(`bind-${b}`);
+                    return no(b === 'fee' ? feeRefused : { refused: 'unfunded' });
+                }
+                funds = b;
+                continue;
             }
             // A name taken meanwhile: the same body is the same link.
             const held = await load(lid, now);
@@ -1977,6 +2110,25 @@ export function makeGuard(deps: GuardDeps): Guard {
             if (big) await bump(`b:${tag}`, 3600);
         } catch {
             /* the link is made; a count that failed is only a free link more */
+        }
+        // By day, where a signature is asked for: after every count of the hour, never ahead of one.
+        if (proof === 'must') await tally('taken');
+        // Under 'try' the answer is the one given without a signature, with the same calls before it. The link made, what
+        // the signature says, and what 'must' would have answered are counted only after the answer is given (`later`):
+        // nothing of it is loaded or run before, and whatever becomes of it leaves the link and its answer as they are.
+        if (proof === 'try' && deps.later !== undefined) {
+            const first = pkh[0]!;
+            const fee = quote.fee;
+            deps.later(async () => {
+                try {
+                    await tally('taken');
+                    await tally(await proofOf(shown, first, digest));
+                    const b = bindingOf(choicesOf(first, keptTxs, fee, places), kept, new Set(), fee > 0);
+                    if (typeof b === 'string') await tally(`bind-${b}`);
+                } catch {
+                    /* counted or not, nothing else depends on it */
+                }
+            });
         }
         return OK;
     }
@@ -2351,12 +2503,12 @@ export function makeGuard(deps: GuardDeps): Guard {
         }
     }
 
-    async function handle(op: string, body: unknown, net: string): Promise<Answer> {
+    async function handle(op: string, body: unknown, net: string, how?: Asked): Promise<Answer> {
         try {
             // The network is the adapter's to give: without one nothing can be counted, so nothing is done.
             if (typeof net !== 'string' || net.length === 0 || net.length > 64) return BUSY;
             if (op === 'new') return await opNew(body, net);
-            if (op === 'quote') return await opQuote(body, net);
+            if (op === 'quote') return await opQuote(body, net, how);
             if (op === 'look') return await opLook(body);
             if (op === 'ask') return await opAsk(body, net);
             if (op === 'drop') return await opDrop(body, net);
@@ -2368,7 +2520,7 @@ export function makeGuard(deps: GuardDeps): Guard {
         }
     }
 
-    async function handleText(op: string, text: string, net: string): Promise<Answer> {
+    async function handleText(op: string, text: string, net: string, how?: Asked): Promise<Answer> {
         // In bytes, as the body came: a character may be several, and the count in characters is the cheaper test.
         const most = bodyMaxOf(op);
         if (typeof text !== 'string' || text.length > most || utf8(text).length > most) return BAD;
@@ -2378,7 +2530,7 @@ export function makeGuard(deps: GuardDeps): Guard {
         } catch {
             return BAD;
         }
-        return handle(op, body, net);
+        return handle(op, body, net, how);
     }
 
     return { handle, handleText, tidy };

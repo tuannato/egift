@@ -69,6 +69,8 @@
  *     judged before and is judged again.
  */
 
+import type { Checker } from './own';
+
 /** One record as the store holds it: the text, and a number that changes with every write. */
 export interface Stored {
     readonly version: number;
@@ -96,6 +98,8 @@ export interface Store {
     delete(lid: string, expectVersion: number): Promise<boolean>;
     /** How many links are live, and of them big ones, beside their caps. Left out: the guard takes no new link that needs it. */
     usage?(): Promise<Usage>;
+    /** Which of these payments are bound to a link other than `lid` (`NewRecord.funds`). Left out: the guard cannot choose among them. */
+    bound?(lid: string, txids: readonly string[]): Promise<readonly string[]>;
 }
 
 /**
@@ -309,6 +313,20 @@ export interface GuardDeps {
      * transactions that paid for it is then taken as it was before. Never set by the hosted guard.
      */
     readonly unpaidNew?: true;
+    /**
+     * Whether a new link's first gift signs for it (`own.ts`). Left out: 'off', and the guard does exactly what it did
+     * before there was such a thing. 'try': a page that says it can is asked for it; every answer is the one 'off'
+     * gives, and the signature is looked at only after the answer, through `later`, for the day counts alone. 'must':
+     * a link is registered only with it, under the rules of binding that go with it.
+     */
+    readonly proof?: 'try' | 'must';
+    /** The checker of a signature, loaded when first needed (`loadChecker` when left out). */
+    readonly checker?: () => Promise<Checker>;
+    /**
+     * Work to do after the answer is given, which nothing in the answer waits for: the platform's own way of keeping a
+     * request alive a while (`waitUntil`). Left out: such work is not done.
+     */
+    readonly later?: (work: () => Promise<void>) => void;
 }
 
 /** A turn of the event loop: what a real store, far away, takes at the least. */
@@ -360,6 +378,11 @@ export class MemoryStore implements Store {
         this.rows.set(lid, { version: (cur?.version ?? 0) + 1, data });
         this.puts++;
         return true;
+    }
+
+    async bound(lid: string, txids: readonly string[]): Promise<readonly string[]> {
+        if (this.lag) await turn();
+        return txids.filter(t => this.funds.has(t) && this.funds.get(t) !== lid);
     }
 
     async usage(): Promise<Usage> {

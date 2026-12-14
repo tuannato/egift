@@ -22,6 +22,7 @@
  */
 import { CHRONIK_HOSTS } from '../../../src/core/chain/hosts';
 import { failover, failoverMemory, type FailoverMemory } from '../failover';
+import type { Checker } from '../own';
 import { CHAIN_TRIES, KEEP_SEC, makeGuard, type Guard } from '../guard';
 import { FEE_BIG_XEC, FEE_SMALL_XEC, SURGE_AT } from '../fee';
 import type { Chain, Clock, Random } from '../ports';
@@ -96,6 +97,11 @@ export interface HostEnv {
      * (a network past its free share, and a cap that is reached, still ask for it). Left out, or anything else: SURGE_AT.
      */
     readonly GUARD_SURGE_AT?: string;
+    /**
+     * Whether a new link's first gift signs for it (`GuardDeps.proof`): `try` or `must`. Left out, or anything else:
+     * off, and the guard is what it was before.
+     */
+    readonly GUARD_PROOF?: string;
 }
 
 /** What outlives the answer is handed to the platform here. */
@@ -117,6 +123,8 @@ export interface ServeOptions {
     readonly sweeps?: () => boolean;
     /** Take a `new` without its payments, as before links were registered after them: for tests of such records only. */
     readonly unpaidNew?: true;
+    /** The checker of a first gift's signature, in place of the vendored one loaded on first use. */
+    readonly checker?: () => Promise<Checker>;
 }
 
 /* ---- The settings ---- */
@@ -143,6 +151,8 @@ export interface Settings {
     readonly feeBig: number;
     /** From how full a cap, in percent, every new link pays the fee; null: never for that reason. */
     readonly surgeAt: number | null;
+    /** Whether a new link's first gift signs for it; null: off. */
+    readonly proof: 'try' | 'must' | null;
 }
 
 /** How many big links may be live when the setting says nothing: none, until they are turned on by the setting. */
@@ -244,6 +254,7 @@ export function settingsOf(env: HostEnv | null | undefined): Settings | null {
             feeSmall: Math.min(countOf(env.GUARD_FEE_SMALL, FEE_SMALL_XEC), FEE_MOST_XEC),
             feeBig: Math.min(countOf(env.GUARD_FEE_BIG, FEE_BIG_XEC), FEE_MOST_XEC),
             surgeAt: surgeOf(env.GUARD_SURGE_AT),
+            proof: proofOf(env.GUARD_PROOF),
         };
     } catch {
         return null;
@@ -252,6 +263,12 @@ export function settingsOf(env: HostEnv | null | undefined): Settings | null {
 
 /** The most a fee setting is taken as, in XEC: a page draws no request for more (`FEE_MOST_XEC` there too). */
 export const FEE_MOST_XEC = 1_000_000;
+
+/** The signature setting: `try` or `must`, else null (off). */
+function proofOf(text: unknown): 'try' | 'must' | null {
+    const word = typeof text === 'string' ? text.trim().toLowerCase() : '';
+    return word === 'try' || word === 'must' ? word : null;
+}
 
 /** The surge setting: `off`, a whole percent from 1 to 99, or SURGE_AT for anything else. */
 function surgeOf(text: unknown): number | null {
@@ -397,8 +414,27 @@ function meansOf(db: Db | undefined, set: Settings, more: ServeOptions, nodes: F
     return { sql, chain: chainOver(counted, nodes), budget, fetchesLeft: counted.left };
 }
 
+/**
+ * Work a request leaves for after its answer, handed to the platform to keep alive (`HostContext.waitUntil`). It is
+ * started only once the answer is on its way: one turn of the timer later, never in the same go as the answer. Nothing
+ * it does or fails at reaches the answer.
+ */
+export function laterOf(ctx: HostContext): (work: () => Promise<void>) => void {
+    return work => {
+        try {
+            ctx.waitUntil(
+                new Promise<void>(next => setTimeout(next, 0))
+                    .then(work)
+                    .catch(() => undefined),
+            );
+        } catch {
+            /* not kept alive: not done */
+        }
+    };
+}
+
 /** A guard over the means of one request. */
-function guardOver(means: Means, set: Settings, clock: Clock, unpaidNew = false): Guard {
+function guardOver(means: Means, set: Settings, clock: Clock, unpaidNew = false, later?: (work: () => Promise<void>) => void, checker?: () => Promise<Checker>): Guard {
     return makeGuard({
         store: sqlStore(means.sql, { clock, mostLinks: set.linksMost, mostRows: set.rowsMost, mostBig: set.bigMost }),
         marks: sqlMarks(means.sql, clock),
@@ -411,6 +447,9 @@ function guardOver(means: Means, set: Settings, clock: Clock, unpaidNew = false)
         fees: { small: set.feeSmall * 100, big: set.feeBig * 100 },
         surgeAt: set.surgeAt,
         ...(unpaidNew ? { unpaidNew: true as const } : {}),
+        ...(set.proof !== null ? { proof: set.proof } : {}),
+        ...(later !== undefined ? { later } : {}),
+        ...(checker !== undefined ? { checker } : {}),
     });
 }
 
@@ -477,7 +516,7 @@ export async function serve(request: Request, env: HostEnv, ctx: HostContext, mo
         addressOf,
         guard: () => {
             means = meansOf(env.DB, set, more, state.nodes);
-            return guardOver(means, set, clock, more.unpaidNew === true);
+            return guardOver(means, set, clock, more.unpaidNew === true, set.proof === 'try' ? laterOf(ctx) : undefined, more.checker);
         },
     });
     const asked = means as Means | null;

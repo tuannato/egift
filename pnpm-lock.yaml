@@ -9,6 +9,7 @@ overrides:
   chronik-client: file:vendor/chronik-client-4.3.1.tgz
   ecash-lib: file:vendor/ecash-lib-4.13.0.tgz
   ecashaddrjs: file:vendor/ecashaddrjs-2.0.0.tgz
+  '@noble/curves': file:vendor/noble-curves-2.3.0.tgz
   '@noble/hashes': file:vendor/noble-hashes-2.3.0.tgz
   qrcode-generator: file:vendor/qrcode-generator-1.4.4.tgz
   long: 4.0.0
@@ -17,6 +18,9 @@ importers:
 
   .:
     dependencies:
+      '@noble/curves':
+        specifier: file:vendor/noble-curves-2.3.0.tgz
+        version: file:vendor/noble-curves-2.3.0.tgz
       '@noble/hashes':
         specifier: file:vendor/noble-hashes-2.3.0.tgz
         version: file:vendor/noble-hashes-2.3.0.tgz
@@ -212,6 +216,11 @@ packages:
     engines: {node: ^22.20 || ^24.12 || >=25}
     cpu: [x64]
     os: [linux]
+
+  '@noble/curves@file:vendor/noble-curves-2.3.0.tgz':
+    resolution: {integrity: sha512-v7cY+4oWYPQszRj6ZFGzTVL7uP2TaLo1xMhWHzYC5wj0ZhOXQ5x+sBre8rF3hi8cAoi0bh1qXoovoOkdFtvqEg==, tarball: file:vendor/noble-curves-2.3.0.tgz}
+    version: 2.3.0
+    engines: {node: '>= 20.19.0'}
 
   '@noble/hashes@file:vendor/noble-hashes-2.3.0.tgz':
     resolution: {integrity: sha512-oN+QwyX7VSHotibwubG3kpzbwKrfnyR6OOO+3Nk/53ADL7FmgHHz4TgrbaYKvvOw09u6QTx0oiH1cNCIOuN0CQ==, tarball: file:vendor/noble-hashes-2.3.0.tgz}
@@ -886,6 +895,10 @@ snapshots:
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
+
+  '@noble/curves@file:vendor/noble-curves-2.3.0.tgz':
+    dependencies:
+      '@noble/hashes': file:vendor/noble-hashes-2.3.0.tgz
 
   '@noble/hashes@file:vendor/noble-hashes-2.3.0.tgz': {}
 

@@ -38,8 +38,11 @@ export const flush = async (n = 6): Promise<void> => {
  */
 export interface FakeGuard {
     readonly send: GuardSend;
-    /** Every request, in order: the operation and the body as it was sent, and how long it would be waited for when not the usual time. */
-    readonly calls: { op: GuardOp; body: string; wait?: number }[];
+    /**
+     * Every request, in order: the operation and the body as it was sent, and how long it would be waited for when not
+     * the usual time. `own`: the page said in its address that it can have a new link's first gift sign for it.
+     */
+    readonly calls: { op: GuardOp; body: string; wait?: number; own?: true }[];
     /** The guard cannot be reached: every request fails as a broken connection does. */
     down: boolean;
     /** Answer every request with this instead of asking the guard (a refusal, say); null asks the guard. */
@@ -54,7 +57,7 @@ export interface FakeGuard {
     before: ((op: GuardOp) => void | Promise<void>) | null;
 }
 
-export function fakeGuard(chain: DemoChain): FakeGuard {
+export function fakeGuard(chain: DemoChain, more: { readonly proof?: 'try' | 'must'; readonly later?: (work: () => Promise<void>) => void } = {}): FakeGuard {
     const clock = { now: (): number => Math.floor(Date.now() / 1000) + fake.skew };
     /** The places of every link the guard was given, and the coins seen at them by transaction: what `spentOf` answers from. */
     const places = new Set<string>();
@@ -131,7 +134,7 @@ export function fakeGuard(chain: DemoChain): FakeGuard {
     const guard = makeGuard({ store: new MemoryStore(), marks: new MemoryMarks(clock), entries: new MemoryEntries(), chain: guardChain, clock, random: { bytes: n => crypto.getRandomValues(new Uint8Array(n)) }, salt: new Uint8Array(32).fill(9),
         // A receiver's test leaves a link with the guard the way a giver's page did before links were taken only
         // once paid, and funds it afterwards; a giver's page here sends its payments with the link, as it does now.
-        unpaidNew: true });
+        unpaidNew: true, ...more });
     const fake: FakeGuard = {
         calls: [],
         down: false,
@@ -140,8 +143,12 @@ export function fakeGuard(chain: DemoChain): FakeGuard {
         skew: 0,
         before: null,
         ask: (op, body, net = 'other-net') => guard.handle(op, body, net),
-        async send(op, body, wait) {
-            fake.calls.push({ op, body, ...(wait !== undefined ? { wait } : {}) });
+        async send(asked, body, wait) {
+            // The address of a request may say more than its operation (`?own=1`), as the host reads it.
+            const [name, query] = asked.split('?') as [GuardOp, string | undefined];
+            const op = name;
+            const own = query === 'own=1';
+            fake.calls.push({ op, body, ...(wait !== undefined ? { wait } : {}), ...(own ? { own: true as const } : {}) });
             if (fake.before !== null) await fake.before(op);
             if (fake.down) throw new Error('the guard cannot be reached');
             if (fake.force !== null) return fake.force;
@@ -152,7 +159,7 @@ export function fakeGuard(chain: DemoChain): FakeGuard {
                     pending = [];
                 }
             }
-            const answer = await guard.handleText(op, body, fake.net);
+            const answer = await guard.handleText(op, body, fake.net, own ? { own: true } : undefined);
             if (op === 'new' && 'ok' in answer) for (const g of (JSON.parse(body) as { gifts: { pkh: string }[] }).gifts) places.add(hex(b64urlDecode(g.pkh)!));
             // As it travels: through JSON, like the real answer.
             return JSON.parse(JSON.stringify(answer)) as unknown;

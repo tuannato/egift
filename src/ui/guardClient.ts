@@ -9,7 +9,8 @@
  * address is the guard's business). Nothing is ever stored, and nothing is ever logged.
  */
 
-export type GuardOp = 'quote' | 'new' | 'look' | 'ask' | 'funded' | 'drop';
+/** `quote?own=1`: a quote from a page that can have a new link's first gift sign for it, said in the address only. */
+export type GuardOp = 'quote' | 'quote?own=1' | 'new' | 'look' | 'ask' | 'funded' | 'drop';
 
 /**
  * How a request travels: the operation and its body as text, to the guard's answer as it was parsed from JSON.

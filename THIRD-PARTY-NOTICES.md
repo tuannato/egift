@@ -4,6 +4,12 @@ This site is distributed under the MIT License. The build served to the browser 
 
 ## JavaScript libraries
 
+### @noble/curves 2.3.0
+
+- Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+- Licence: MIT License
+- Used by the server function of guarded links only (`server/guard`); it is not part of what the browser fetches.
+
 ### @noble/hashes 2.3.0
 
 - Copyright (c) 2022 Paul Miller (https://paulmillr.com)

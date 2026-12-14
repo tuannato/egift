@@ -1,6 +1,6 @@
 import type { PackageKey, Place } from '../core';
 import type { Rule } from '../core/guard/rule';
-import type { GuardKit } from './guardGiver';
+import type { GuardKit, Signed } from './guardGiver';
 
 /**
  * The package this page made, held ONLY in memory. A reload loses it, on
@@ -90,6 +90,8 @@ export interface GuardedBatch {
     readonly body: string;
     /** The server's fee for this link, in sats (0 when none is due), as its quote said on the create step. */
     readonly fee: bigint;
+    /** What the link's first gift says for it, made on the create step: sent with `new` where the server asks. In memory only. */
+    readonly signed?: Signed;
     /** The server took the link (`new` was answered yes): only then is the link to post shown. */
     registered?: true;
     /** The payment of the fee alone, when the server asked for it after the gifts were paid. */

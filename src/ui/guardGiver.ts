@@ -20,6 +20,7 @@ import { bigGuarded } from '../core/gate';
 import { guardedAgrees, makeGuarded, type Guarded } from '../core/guard/gifts';
 import { END_MIN_SEC, START_AHEAD_DAYS, TXIDS_MAX, forgetOf, freeFrom, newerRule, readRule, safeAfterStop, stopAtOf, type Rule } from '../core/guard/rule';
 import { LID_BYTES, canSeal, giftFromWire, giverProofOf, newToWire, type GuardNew } from '../core/guard/seal';
+import { ownOf, type Own } from '../core/guard/ownSign';
 import { b64urlDecode, b64urlEncode } from '../core/link';
 import { rescueLine } from '../core/rescue';
 import { getLang, t } from '../i18n';
@@ -57,12 +58,28 @@ export const NEW_BIG_WAIT_MS = 60_000;
  * the payments seen, and the guard answers a link it already holds as it did the first time. `waitMs`: how long the
  * answer is waited for, when not the usual time.
  */
-export const guardNew = (send: GuardSend, body: string, txids: readonly string[], waitMs?: number): Promise<GuardResult<true>> =>
-    guardCall(send, 'new', withTxids(body, txids), done, waitMs);
+export async function guardNew(send: GuardSend, body: string, txids: readonly string[], waitMs?: number, signed?: Signed): Promise<GuardResult<true>> {
+    const go = (own?: Own): Promise<GuardResult<true>> => guardCall(send, 'new', withTxids(body, txids, own), done, waitMs);
+    // What the first gift says for the link goes only where the guard asked for it.
+    const r = await go(signed?.asked ? signed.own : undefined);
+    if (signed === undefined || r.ok || r.why !== 'refused' || r.reason !== 'bad') return r;
+    // A guard that does not read it (one from before it, or switched back) refuses the body whole: sent again without it.
+    if (signed.asked) return go();
+    // A guard that asks for it since the quote: asked once more, and sent once more with it where it now asks.
+    const q = await guardCall(send, 'quote?own=1', signed.quote, quoted);
+    return q.ok && q.value.own === true ? go(signed.own) : r;
+}
 
-/** The body of `new` with the payments named in it. */
-function withTxids(body: string, txids: readonly string[]): string {
-    return JSON.stringify({ ...(JSON.parse(body) as object), txids: [...txids] });
+/** What the link's first gift says for it; whether the quote asked for it; the quote's body, to ask it again. */
+export interface Signed {
+    readonly own: Own;
+    readonly asked: boolean;
+    readonly quote: string;
+}
+
+/** The body of `new` with the payments named in it, and what the first gift says for the link where it was asked for. */
+function withTxids(body: string, txids: readonly string[], own?: Own): string {
+    return JSON.stringify({ ...(JSON.parse(body) as object), txids: [...txids], ...(own !== undefined ? { own } : {}) });
 }
 
 /**
@@ -75,13 +92,15 @@ export const FEE_MOST_SATS = 100_000_000n;
 export interface GuardQuote {
     readonly fee: bigint;
     readonly full: boolean;
+    /** The guard asks that the link's first gift sign for it when it is registered. */
+    readonly own?: true;
 }
 const quoted = (a: Record<string, unknown>): GuardQuote | undefined => {
     const q = a.quote as { fee?: unknown; full?: unknown } | undefined;
     if (q === null || typeof q !== 'object' || typeof q.full !== 'boolean') return undefined;
     const fee = q.fee;
     if (typeof fee !== 'number' || !Number.isSafeInteger(fee) || fee < 0 || BigInt(fee) > FEE_MOST_SATS) return undefined;
-    return { fee: BigInt(fee), full: q.full };
+    return { fee: BigInt(fee), full: q.full, ...((q as { own?: unknown }).own === true ? { own: true as const } : {}) };
 };
 
 /**
@@ -91,7 +110,9 @@ const quoted = (a: Record<string, unknown>): GuardQuote | undefined => {
  * before anything is paid, and every other rule is asked about as it always was.
  */
 export const guardQuote = (send: GuardSend, count: number, start?: number, rule?: Rule): Promise<GuardResult<GuardQuote>> =>
-    guardCall(send, 'quote', JSON.stringify({ count, ...(start === undefined ? {} : { start }), ...(rule !== undefined && newerRule(rule) ? { rule } : {}) }), quoted);
+    guardCall(send, 'quote?own=1', quoteBody(count, start, rule), quoted);
+const quoteBody = (count: number, start?: number, rule?: Rule): string =>
+    JSON.stringify({ count, ...(start === undefined ? {} : { start }), ...(rule !== undefined && newerRule(rule) ? { rule } : {}) });
 
 /** Tell the guard which transactions paid for a link's gifts, so that it can count what is left exactly. */
 export const guardFunded = (send: GuardSend, o: { readonly lid: string; readonly giverProof: string; readonly txids: readonly string[] }): Promise<GuardResult<true>> =>
@@ -195,6 +216,13 @@ export async function prepareGuarded(o: {
     // Before the guard is told anything: the text for it and the link to post, read back, must open every gift.
     if (!(await textsAgree(body, posted, o.m, o.password, o.keys.length))) return { ok: false, why: 'agree' };
     noteMade(body);
+    // What the first gift says for the link, made now, before anything is paid, and sent only if the guard asks for it.
+    let own: Own | null = null;
+    try {
+        own = ownOf(o.keys[0]!, sealed.body, sealed.rule);
+    } catch {
+        /* this browser cannot sign: said only to a guard that asks */
+    }
     const lid = b64urlEncode(sealed.body.lid);
     const giverProof = b64urlEncode(giverProofOf(o.m));
     // A link with an end is forgotten sooner: the day the giver is told is the guard's own.
@@ -202,11 +230,14 @@ export async function prepareGuarded(o: {
     return {
         async send(road) {
             const w = sealed.rule.when;
-            const q = await guardQuote(road, o.keys.length, w.kind === 'now' ? undefined : w.t, sealed.rule);
+            const start = w.kind === 'now' ? undefined : w.t;
+            const q = await guardQuote(road, o.keys.length, start, sealed.rule);
             if (!q.ok) return q;
             // No room now: said as a busy server is, before anything is paid.
             if (q.value.full) return { ok: false, why: 'busy' };
-            return { ok: true, made: { posted, rule: sealed.rule, forgetAt, lid, giverProof, body, fee: q.value.fee, kit: KIT } };
+            // Asked for a signature this browser could not make: said now, before anything is paid.
+            if (q.value.own === true && own === null) return { ok: false, why: 'seal' };
+            return { ok: true, made: { posted, rule: sealed.rule, forgetAt, lid, giverProof, body, fee: q.value.fee, kit: KIT, ...(own !== null ? { signed: { own, asked: q.value.own === true, quote: quoteBody(o.keys.length, start, sealed.rule) } } : {}) } };
         },
         drop(road) {
             void guardDrop(road, { lid, giverProof });
@@ -783,7 +814,7 @@ function postedStep(o: PostedOptions): PostedStep {
         paint();
         if (!taken()) {
             // The server takes the link now, with the payments that paid its gifts.
-            void guardNew(o.send, g.body, named(), big ? NEW_BIG_WAIT_MS : undefined).then(r => {
+            void guardNew(o.send, g.body, named(), big ? NEW_BIG_WAIT_MS : undefined, g.signed).then(r => {
                 flying = false;
                 if (gone) return;
                 waitingBusy = !r.ok && r.why === 'busy';

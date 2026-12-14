@@ -20,6 +20,7 @@
     "chronik-client": "file:vendor/chronik-client-4.3.1.tgz",
     "ecash-lib": "file:vendor/ecash-lib-4.13.0.tgz",
     "ecashaddrjs": "file:vendor/ecashaddrjs-2.0.0.tgz",
+    "@noble/curves": "file:vendor/noble-curves-2.3.0.tgz",
     "@noble/hashes": "file:vendor/noble-hashes-2.3.0.tgz",
     "qrcode-generator": "file:vendor/qrcode-generator-1.4.4.tgz"
   },
@@ -35,6 +36,7 @@
       "chronik-client": "file:vendor/chronik-client-4.3.1.tgz",
       "ecash-lib": "file:vendor/ecash-lib-4.13.0.tgz",
       "ecashaddrjs": "file:vendor/ecashaddrjs-2.0.0.tgz",
+      "@noble/curves": "file:vendor/noble-curves-2.3.0.tgz",
       "@noble/hashes": "file:vendor/noble-hashes-2.3.0.tgz",
       "qrcode-generator": "file:vendor/qrcode-generator-1.4.4.tgz",
       "long": "4.0.0"

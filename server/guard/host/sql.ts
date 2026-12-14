@@ -202,6 +202,8 @@ SELECT value, ?1 FROM json_each(?2) WHERE EXISTS (SELECT 1 FROM links WHERE lid 
     ON CONFLICT (txid) DO UPDATE SET lid = excluded.lid WHERE funds.lid = ?1
 RETURNING txid`;
 // Why a new record was not written, when it was not: a payment bound to another link.
+// Which of the payments named are bound to another link: read only, and asked only after a new link was refused for one.
+const FUNDS_ELSEWHERE = 'SELECT txid FROM funds WHERE txid IN (SELECT value FROM json_each(?2)) AND lid <> ?1';
 const LINK_BOUND = 'SELECT EXISTS (SELECT 1 FROM funds WHERE txid IN (SELECT value FROM json_each(?2)) AND lid <> ?1) AS bound';
 // At the most records kept (?1), what is left of the oldest ended links makes room, before the new record is written:
 // as many as it takes for one more record, twenty at the most. They are marked first (live -1, which nothing else
@@ -347,6 +349,11 @@ export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
             if (here!.length === 1 && numberOf(here![0]!, 'here') === 1) return false;
             if (taken!.length === 1 && numberOf(taken![0]!, 'bound') === 1) throw new FundsTaken();
             throw new StoreFull();
+        },
+
+        async bound(lid: string, txids: readonly string[]): Promise<readonly string[]> {
+            const rows = await sql.all(FUNDS_ELSEWHERE, [text(lid), JSON.stringify(txids.map(text))]);
+            return rows.map(r => textOf(r, 'txid'));
         },
 
         async usage(): Promise<Usage> {

@@ -147,7 +147,9 @@ export async function handle(request: Request, deps: HostDeps): Promise<Response
         } catch {
             return answer(200, BAD);
         }
-        const said: unknown = await deps.guard().handle(op, body, net);
+        // A page that can have a new link's first gift sign for it says so in the address of its quote (`?own=1`), so
+        // that its body stays what an older guard reads; the guard alone decides what that changes.
+        const said: unknown = await deps.guard().handle(op, body, net, op === 'quote' && url.searchParams.get('own') === '1' ? { own: true } : undefined);
         // Only an answer goes out: anything else is told as "try again".
         if (said === null || typeof said !== 'object' || Array.isArray(said)) return answer(200, BUSY);
         return answer(200, said as Answer);
