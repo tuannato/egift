@@ -514,12 +514,20 @@ describe('rounds', () => {
     }, 30_000);
 
     it('before the first round the title says so', async () => {
-        const w = await world({ when: { kind: 'drip', t: T, k: 1, everySec: 60 }, at: T - 100 });
-        open(w);
-        await until(() => title() !== '');
-        expect(title()).toContain(fmtClock(T));
-        expect(title().startsWith(t('gd.wait.title.drip', { time: '' }).trim())).toBe(true);
-        expect($('.timed-count')!.textContent).toBe('01:40');
+        // The clock held on a whole second: the count read below is then the one the page started with, however long
+        // the steps before it took (a second passing between them used to make it 01:39).
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(Math.floor(Date.now() / 1000) * 1000);
+            const w = await world({ when: { kind: 'drip', t: T, k: 1, everySec: 60 }, at: T - 100 });
+            open(w);
+            await until(() => title() !== '');
+            expect(title()).toContain(fmtClock(T));
+            expect(title().startsWith(t('gd.wait.title.drip', { time: '' }).trim())).toBe(true);
+            expect($('.timed-count')!.textContent).toBe('01:40');
+        } finally {
+            vi.useRealTimers();
+        }
     }, 30_000);
 
     const line = (): HTMLElement | null => {

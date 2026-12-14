@@ -273,9 +273,13 @@ interface RushOptions {
     readonly seed?: number;
     /** The lighter line of big links (`GuardDeps.light`). */
     readonly light?: boolean;
+    /** Told to come back later than this many made-up milliseconds from now, a person goes away instead. */
+    readonly patience?: number;
 }
 
 interface Rush {
+    /** When each person first asked, in made-up milliseconds from the set time. */
+    readonly firstAt: Map<number, number>;
     /** The last answer of each person, by number, and when it came, in made-up milliseconds from the set time. */
     readonly end: Map<number, Answer>;
     readonly last: number;
@@ -364,8 +368,10 @@ async function rush(o: RushOptions): Promise<Rush> {
     let longest = 0;
     let calls = 0;
     let busy = 0;
+    const firstAt = new Map<number, number>();
     const person = async (n: number): Promise<void> => {
         await wait(chance() * 2000);
+        firstAt.set(n, now());
         let tries = 0;
         for (let k = 0; k < 60; k++) {
             const g = guard();
@@ -381,6 +387,7 @@ async function rush(o: RushOptions): Promise<Rush> {
                 await wait(Math.min(30000, 2000 * 2 ** tries++) + chance() * 2000);
             } else if (until !== undefined) {
                 tries = 0;
+                if (o.patience !== undefined && (until - OPENS) * 1000 - now() > o.patience) return;
                 await wait(Math.max(0, (until - OPENS) * 1000 - now()) + chance() * 2000);
             } else return;
         }
@@ -388,7 +395,7 @@ async function rush(o: RushOptions): Promise<Rush> {
     const besides = o.besides?.({ sql: far, store: sqlStore(far, { clock }), db, l, now: clock.now, wait });
     await time.run(Promise.all([besides, ...Array.from({ length: o.people }, (_, i) => person(i + 1))]));
     const row = db.prepare('SELECT data FROM links WHERE lid = ?').get(l.lid) as { data: string } | undefined;
-    return { end, last, longest, calls, busy, writes, record: row ? JSON.parse(row.data) : null, db, l };
+    return { firstAt, end, last, longest, calls, busy, writes, record: row ? JSON.parse(row.data) : null, db, l };
 }
 
 /**
@@ -608,4 +615,22 @@ describe('a crowd at one link with a line, at a database that does one thing at 
         expect(r.busy).toBeGreaterThanOrEqual(bad);
         expect(ended(r)).toEqual({ gift: 60, wait: 60 });
     });
+});
+
+describe('a crowd at one link with a draw at the start, at a database that does one thing at a time', () => {
+    it('three hundred within two seconds, on a hundred and twenty networks of one gift each, for a hundred gifts and a draw of 30 seconds: no gift twice, no network past its share, every winner handed theirs, and those who came later win too', async () => {
+        // Those not handed a gift are told to come back when a winner's time to come for it is over; they go away instead,
+        // so that every gift has one holder and nobody comes for a gift a winner left.
+        const r = await rush({ people: 300, gifts: 100, rule: { windowSec: 30 }, net: n => n % 120, patience: 5 * 60_000 });
+        sound(r);
+        expect(r.record.seats).toHaveLength(100);
+        // Every winner was handed the gift the record holds for them; nobody is left with "try again" as the last word.
+        const said = ended(r);
+        expect(said.gift).toBe(100);
+        expect(said.busy).toBeUndefined();
+        for (const x of r.record.seats as unknown[][]) expect(r.end.get(Number([...r.end.keys()].find(n => seat(n) === x[0])))).toMatchObject({ gift: { i: x[2] } });
+        // The order is made by chance, not by who came first: of those who came in the later second, some win.
+        const late = [...r.end.entries()].filter(([n, a]) => 'gift' in a && r.firstAt.get(n)! >= 1000).length;
+        expect(late).toBeGreaterThanOrEqual(25);
+    }, 120_000);
 });

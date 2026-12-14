@@ -506,6 +506,10 @@ describe('what will not do, on the rules page', () => {
 
     it('a row of the create step asked into view just before the page opens: the page stays at its top', async () => {
         await guarded(5);
+        // Choosing the guarded link asked the capsule to bring it into view, on a real timer (380 ms). Let that one run
+        // first: the fake timers below step through real time, and it would scroll in the middle of this test whenever
+        // the setup above ran faster than its delay. A real timer set later and for longer always runs after it.
+        await new Promise(r => setTimeout(r, 400));
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
             const sum = $('#f-guard-sum');

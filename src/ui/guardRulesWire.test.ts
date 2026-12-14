@@ -15,15 +15,16 @@ import { madeBodies } from './guardMade';
 import { resetCreate } from './screens/create';
 import { clearBatch } from './session';
 import { parseWhen, whenValue } from './timedPanel';
+import { readRule, type Rule } from '../core/guard/rule';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
-import { BEFORE } from './guardKindsWire.fixture';
 
 /*
- * The rules page changes nothing of what is made. The cases of `guardKindsWire.test.ts` are made again, the same clock
- * and the same random bytes, but each field is set as a person would set it now: a field of the rules page with the
- * page opened by its button (and the language changed while it is open), a field of the create step with the page
- * closed first, in turn by Escape, by Back and by its Done. The body the page writes for the guard and the choices the
- * form holds must be those kept in `guardKindsWire.fixture.ts`, byte for byte.
+ * The rules page changes nothing of what is made, and each kind starts with the rule written out below. Each case is
+ * made twice, with the same clock and the same random bytes: once with every field set where it stands, the rules page
+ * never opened; once as a person would set it: a field of the rules page with the page opened by its button (and the
+ * language changed while it is open), a field of the create step with the page closed first, in turn by Escape, by
+ * Back and by its Done. The two bodies the page writes for the guard must be the same, byte for byte, the choices the
+ * form holds the same, and the rule in them the one written out for the case.
  */
 
 /** The moment every case runs at: 03:00 UTC on 14 December 2026. */
@@ -42,6 +43,14 @@ function seeded(seed: number): (n: number) => number {
         s >>>= 0;
         return s;
     };
+}
+
+/** The random bytes and the chance in use: the same again from the start for each making of a case (`seed`). */
+let bytes = seeded(20261214);
+let chance = seeded(7);
+function seed(): void {
+    bytes = seeded(20261214);
+    chance = seeded(7);
 }
 
 let app: Booted | null = null;
@@ -70,15 +79,13 @@ beforeEach(() => {
     setSeatStopChoicesForTests(true);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW);
-    const next = seeded(20261214);
     vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(<T extends ArrayBufferView | null>(a: T): T => {
         const v = a as unknown as ArrayBufferView;
-        const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-        for (let i = 0; i < bytes.length; i++) bytes[i] = next(0) & 0xff;
+        const out = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+        for (let i = 0; i < out.length; i++) out[i] = bytes(0) & 0xff;
         return a;
     });
-    const r = seeded(7);
-    vi.spyOn(Math, 'random').mockImplementation(() => r(0) / 2 ** 32);
+    vi.spyOn(Math, 'random').mockImplementation(() => chance(0) / 2 ** 32);
 });
 afterEach(() => {
     vi.useRealTimers();
@@ -135,7 +142,9 @@ const form = (): Record<string, unknown> => {
     return { ...g, at: parseWhen(g.at), endAt: parseWhen(g.endAt) };
 };
 
-async function make(c: { gifts: number; steps: readonly Step[] }): Promise<{ body: string; form: Record<string, unknown> }> {
+/** Make a case's link: through the rules page as a person would, or (`direct`) each field set where it stands. */
+async function make(c: { gifts: number; steps: readonly Step[] }, direct = false): Promise<{ body: string; form: Record<string, unknown> }> {
+    seed();
     app = boot();
     await flush();
     type($('#f-amount'), '1000');
@@ -157,6 +166,10 @@ async function make(c: { gifts: number; steps: readonly Step[] }): Promise<{ bod
         if (isOpen()) throw new Error(`the page did not close (${how})`);
     };
     for (const [id, v] of c.steps) {
+        if (direct) {
+            set(id, id === 'f-guard-at' ? whenValue(Number(v)) : v);
+            continue;
+        }
         if (MAIN.has(id) && isOpen()) await close();
         if (!MAIN.has(id) && !isOpen()) {
             $<HTMLButtonElement>('#f-guard-rules-open').click();
@@ -173,7 +186,8 @@ async function make(c: { gifts: number; steps: readonly Step[] }): Promise<{ bod
         }
         set(id, id === 'f-guard-at' ? whenValue(Number(v)) : v);
     }
-    if (isOpen()) {
+    if (direct) expect(isOpen()).toBe(false);
+    if (!direct && isOpen()) {
         setLang('de');
         await flush();
         await flush();
@@ -181,10 +195,12 @@ async function make(c: { gifts: number; steps: readonly Step[] }): Promise<{ bod
         await flush();
         await close();
     }
-    setLang('ru');
-    await flush();
-    setLang('en');
-    await flush();
+    if (!direct) {
+        setLang('ru');
+        await flush();
+        setLang('en');
+        await flush();
+    }
     const shape = form();
     app!.guard.force = { refused: 'busy' };
     $<HTMLFormElement>('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -199,21 +215,56 @@ async function make(c: { gifts: number; steps: readonly Step[] }): Promise<{ bod
     return { body: bodies[0]!, form: shape };
 }
 
+/** A day, in seconds. */
+const DAY = 86400;
+/** The rule each case must make, written out: a new link's defaults for each kind, and every choice the steps make. */
+const RULES: Record<keyof typeof CASES, Rule> = {
+    // As a new link starts: no draw for any kind; right away and a set time with an end three days on, rounds with
+    // none; rounds in one round are a set time.
+    now: { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: NOW / 1000 + 3 * DAY },
+    at: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false, end: AT + 3 * DAY },
+    drip: { v: 1, when: { kind: 'drip', t: AT, k: 2, everySec: 600 }, windowSec: 0, perNet: 3, password: false },
+    dripOneRound: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false },
+    atMore: { v: 1, when: { kind: 'at', t: AT }, windowSec: 30, perNet: 1, password: false, board: 'given', holdSec: 180, end: AT + DAY },
+    dripMore: { v: 1, when: { kind: 'drip', t: AT, k: 2, everySec: 300 }, windowSec: 60, perNet: 2, password: true, each: 'round', after: 'free', seat: 'any' },
+    nowMore: { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false, board: 'all', holdSec: 1800, seat: 'any' },
+    roundTrip: { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: NOW / 1000 + 3 * DAY },
+    roundTripAt: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false, end: AT + 3 * DAY },
+};
+
 describe('the same link, made through the rules page', () => {
     for (const [name, c] of Object.entries(CASES)) {
-        it(`${name}: the same body for the guard, byte for byte, and the same choices in the form`, async () => {
-            const out = await make(c);
-            app!.stop();
-            app = null;
-            clearBatch();
-            resetCreate();
-            document.body.replaceChildren();
-            resetPage('en');
-            vi.setSystemTime(NOW);
-            const before = (BEFORE as Record<string, { body: string; form: Record<string, unknown> }>)[name];
-            expect(before, name).toBeDefined();
-            expect(out.body).toBe(before!.body);
-            expect(out.form).toEqual(before!.form);
+        it(`${name}: the same body for the guard, byte for byte, and the same choices in the form; the rule written out`, async () => {
+            const page = await make(c);
+            const tidy = (): void => {
+                app!.stop();
+                app = null;
+                clearBatch();
+                resetCreate();
+                document.body.replaceChildren();
+                resetPage('en');
+                vi.setSystemTime(NOW);
+            };
+            tidy();
+            const plain = await make(c, true);
+            tidy();
+            expect(page.body).toBe(plain.body);
+            expect(page.form).toEqual(plain.form);
+            expect(readRule((JSON.parse(page.body) as { rule: unknown }).rule)).toEqual(RULES[name as keyof typeof CASES]);
+            // What the body holds besides the rule, in its order, and a sealed gift and its place for each gift.
+            const body = JSON.parse(page.body) as { gifts: object[] };
+            expect(Object.keys(body)).toEqual(['lid', 'kHash', 'pwHash', 'giverHash', 'gifts', 'rule']);
+            expect(body.gifts.map(g => Object.keys(g))).toEqual(Array.from({ length: c.gifts }, () => ['sealed', 'pkh']));
         }, 60_000);
     }
+
+    it('the cases cover every kind, each kind left for another, and every rule part a kind changes', () => {
+        const rules = Object.values(RULES);
+        expect(new Set(rules.map(r => r.when.kind))).toEqual(new Set(['now', 'at', 'drip']));
+        expect(rules.some(r => r.windowSec > 0)).toBe(true);
+        expect(rules.some(r => r.each !== undefined)).toBe(true);
+        expect(rules.some(r => r.after !== undefined)).toBe(true);
+        // Each kind as a new link starts it: no draw; the giver turns it on among the less used rules.
+        expect([RULES.now.windowSec, RULES.at.windowSec, RULES.drip.windowSec]).toEqual([0, 0, 0]);
+    });
 });
