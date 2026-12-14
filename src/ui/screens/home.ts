@@ -9,7 +9,9 @@ import type { CardOfLink } from '../sentTakeAll';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
 import { isHoliday, offerOf, inLang } from '../../wrappers/meta';
-import { SHELF as WRAPPERS, shelfById as wrapperById, fullWrapper, loadWrappers, wrapperIfHere, type ShelfDef } from '../../wrappers/shelf';
+import { SHELF as WRAPPERS, shelfById as wrapperById, type ShelfDef } from '../../wrappers/shelf';
+import { fullWrapper, need, scene, sceneIfHere } from '../../wrappers/scenes';
+import { picked } from '../../wrappers/picks';
 import { doorUrl, thumbUrl } from '../../wrappers/artUrl';
 import { formatXec } from '../../core/money';
 import { tokenOnly } from '../../core/limits';
@@ -237,12 +239,15 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     });
 
     /**
-     * Give a door its live scene (again, when it already has one). The wrappers' scenes are fetched the first time
-     * one is needed; until then the door keeps its picture. Asked again before they arrive, it is mounted once.
+     * Give a door its live scene (again, when it already has one). Each wrapper's scene is fetched on its own the first
+     * time it is needed; until it is here the door keeps its picture. Asked again before it arrives, it is mounted
+     * once. The scenes of the doors on either side are fetched too, so that the next door worn is live at once.
      */
     function remount(d: Door): void {
         d.want = true;
         const ask = ++d.asked;
+        const at = doors.indexOf(d);
+        void need([doors[at - 1], doors[at + 1]].flatMap(n => (n ? [n.def.id] : [])));
         void fullWrapper(d.def.id).then(full => {
             if (disposed || !d.want || ask !== d.asked || full === undefined) return;
             d.card.destroy();
@@ -691,13 +696,10 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             const name = nameOf(plain);
             const card = h('li', { class: 'kept-card' });
             // The wrapper's still picture, made ready before any press: the download itself must not wait. The record
-            // wears what the gift wore, so the full definition is fetched and dressed in the record's look first.
+            // wears what the gift wore, so the wrapper's scene is fetched and dressed in the record's look first.
             let look: KeepsakeLook | null = null;
             const dressedDef = plain
-                ? Promise.all([loadWrappers(), import('../../wrappers/looks')]).then(([m, looks]) => {
-                      const full = m.wrapperById(k.wrapper);
-                      return full ? m.picked(looks.dressed(full, k.dress), k.pick ?? 0) : undefined;
-                  })
+                ? Promise.all([scene(plain.id), import('../../wrappers/looks')]).then(([full, looks]) => (full ? picked(looks.dressed(full, k.dress), k.pick ?? 0) : undefined))
                 : Promise.resolve(undefined);
             void dressedDef.then(keepsakeLook).then(
                 l => (look = l),
@@ -1305,7 +1307,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         fitStills();
         // The whole definition, when it is already here, carries the wrapper's own sound: the page keeps it across
         // a repaint (a heart, a filter), and a wrapper put on sounds its own instrument under the finger at once.
-        applyTheme((worn ? wrapperIfHere(worn) : undefined) ?? def);
+        applyTheme((worn ? sceneIfHere(worn) : undefined) ?? def);
         setAmbient(def);
         renderBody();
         // The shelf runs on sideways: the door just touched is put in the middle of it, at once. The doors

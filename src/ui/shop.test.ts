@@ -10,13 +10,13 @@ vi.mock('../core', async orig => {
     return { ...real, newSecret: vi.fn(real.newSecret), deriveKey: vi.fn(real.deriveKey) };
 });
 
-vi.mock('../wrappers/shelf', async orig => {
-    const real = await orig<typeof import('../wrappers/shelf')>();
+vi.mock('../wrappers/scenes', async orig => {
+    const real = await orig<typeof import('../wrappers/scenes')>();
     return { ...real, fullWrapper: vi.fn(real.fullWrapper) };
 });
 
 import { DEFAULT_WRAPPER, createDemoChain, decodeFragment, deriveKey, encodeLink, newSecret, unlockKey } from '../core';
-import { fullWrapper } from '../wrappers/shelf';
+import { fullWrapper } from '../wrappers/scenes';
 import { getSound } from './sound';
 import type { DemoChain } from '../core';
 import { t } from '../i18n';
@@ -142,7 +142,7 @@ describe('the shop', () => {
         const press = (id: string): void => (door(app!, id).querySelector('.door-btn') as HTMLButtonElement).click();
         const live = (id: string): boolean => door(app!, id).querySelector('.door-art .stage') !== null;
         const play = (): HTMLButtonElement => app!.root.querySelector('.home-play') as HTMLButtonElement;
-        // The wrappers' file does not arrive.
+        // The wrapper's scene does not arrive.
         vi.mocked(fullWrapper).mockResolvedValueOnce(undefined);
         press(a!.id);
         await flush();

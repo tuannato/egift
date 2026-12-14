@@ -1,6 +1,7 @@
 import { mountStage } from '../stage';
 import type { StageHandle, WrapperDef } from '../stage';
 import { artBase, artQuery } from '../wrappers/artUrl';
+import { isBare } from '../wrappers/shelf';
 import { lowGraphics } from './calm';
 import { paceFrame } from './pace';
 import { h } from './dom';
@@ -31,7 +32,8 @@ export function stageCard(def: WrapperDef | undefined, opts: { onReveal?: () => 
     let handle: StageHandle | null = null;
     const [w, hh] = def ? def.size : [4, 5];
     host.style.setProperty('aspect-ratio', `${w} / ${hh}`);
-    if (def) {
+    // A wrapper whose scene is not here (the shelf's look of it) has nothing to draw: the bare ribbon stands in, in its frame.
+    if (def && !isBare(def)) {
         try {
             handle = mountStage(host, def, {
                 assetBase: artBase(def.id),

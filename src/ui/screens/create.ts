@@ -3,7 +3,7 @@ import type { WrapperDef } from '../../stage';
 import type { Recipe, RecipeFace } from '../../core';
 import { coversFee, oneLinkPref, setCoversFee, setShowAmountPref, showAmountPref } from '../prefs';
 import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FIRST_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
-import { wrapperById } from '../../wrappers';
+import { need, sceneIfHere } from '../../wrappers/scenes';
 import { offerOf, inLang } from '../../wrappers/meta';
 import { nextPick } from '../../wrappers/picks';
 import { thumbUrl } from '../../wrappers/artUrl';
@@ -80,6 +80,9 @@ function near(a: string, b: string): boolean {
     const ch = (c: string, i: number): number => parseInt(c.slice(1 + i * 2, 3 + i * 2), 16);
     return Math.hypot(ch(a, 0) - ch(b, 0), ch(a, 1) - ch(b, 1), ch(a, 2) - ch(b, 2)) < NEAR;
 }
+
+/** How soon after a choice a scene that arrives late still slides in as the choice did, in ms. */
+const LATE_SLIDE_MS = 150;
 
 /**
  * Screen A, a showroom: the stage is the picker (swipe it, or use the names
@@ -795,8 +798,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const base = (): WrapperDef | undefined => shelfLook(draft.wrapper);
     /** Whether the chosen wrapper has a tune of its own, which "quiet" leaves out. */
     const hasTune = (): boolean => shelfById(draft.wrapper)?.tune === true;
-    /** The chosen wrapper's scene. */
-    const sceneOf = (): WrapperDef | undefined => wrapperById(draft.wrapper);
+    /** The chosen wrapper's scene, when it is here. */
+    const sceneOf = (): WrapperDef | undefined => sceneIfHere(draft.wrapper);
     /** The chosen wrapper as the giver has dressed it: its scene when here, else the shelf's look of it. */
     const worn = (): WrapperDef | undefined => {
         const b = sceneOf() ?? base();
@@ -1001,13 +1004,29 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     dress.classList.add('dress');
 
     let strip: HTMLElement | null = null;
+    /** The last stage put up: a scene that arrives late is put up only for the stage that waited for it. */
+    let showing = 0;
+    /** The small still picture the cases show, standing on the stage while the chosen wrapper's scene is on its way. */
+    const stillCard = (id: string): StageCard => ({ el: h('div', { class: 'stage-card' }, h('img', { class: 'door-still', src: thumbUrl(id), alt: '', decoding: 'async', draggable: 'false' })), handle: null, overlay: h('div', null), destroy() {} });
     function mountShow(dir: -1 | 0 | 1 = 0): void {
         // A preview's tune ends with its stage.
         if (previewing) score.stop();
         show?.destroy();
+        const id = draft.wrapper;
+        const here = sceneOf() !== undefined;
         const def = worn();
-        show = stageCard(def && nextPick(def));
+        show = here ? stageCard(def && nextPick(def)) : stillCard(id);
         const fig = plate(show, def);
+        const ask = ++showing;
+        if (!here) {
+            // The scene is put up when it arrives, if this is still the stage that waited for it: the same wrapper, the
+            // screen still up, no preview begun. Soon after the choice it slides in as the still did; later, it does not move.
+            const asked = Date.now();
+            void need([id]).then(() => {
+                if (disposed || ask !== showing || draft.wrapper !== id || previewing || !sceneOf()) return;
+                mountShow(Date.now() - asked <= LATE_SLIDE_MS ? dir : 0);
+            });
+        }
         if (dir !== 0 && !prefersReducedMotion()) fig.classList.add(dir > 0 ? 'car-in-next' : 'car-in-prev');
         stageHost.replaceChildren(fig);
         previewing = false;
@@ -1018,6 +1037,9 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     function select(id: string, dir: -1 | 0 | 1 = 0, focus = false): void {
         const changed = draft.wrapper !== id;
         draft.wrapper = id;
+        // The chosen wrapper's scene, and the scenes of its two neighbours, for the next swipe either way.
+        const at = WRAPPERS.findIndex(w => w.id === id);
+        void need([id, WRAPPERS[(at + WRAPPERS.length - 1) % WRAPPERS.length]?.id ?? id, WRAPPERS[(at + 1) % WRAPPERS.length]?.id ?? id]);
         // A look was chosen on one wrapper, seen on it: the next one starts as its maker left it.
         if (changed) draft.recipe = '';
         tabs.forEach(tab => {

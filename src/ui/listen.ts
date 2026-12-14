@@ -9,7 +9,9 @@
  */
 import '../styles/listen.css';
 import { h } from './dom';
-import { WRAPPERS } from '../wrappers';
+import type { WrapperDef } from '../stage';
+import { SHELF } from '../wrappers/shelf';
+import { need, sceneIfHere } from '../wrappers/scenes';
 import { cue, isOn, score, setOn, setSound, setVoice } from './sound';
 import { tuneGain } from '../wrappers/tuneLevel';
 import { INSTRUMENT_NAMES, type Instrument, type Note } from './synth';
@@ -46,7 +48,13 @@ function carol(): Note[] {
 
 const MARKS = ['—', 'Good', 'Not sure', 'Redo'] as const;
 
-export function mountListen(root: HTMLElement): void {
+export async function mountListen(root: HTMLElement): Promise<void> {
+    // Every wrapper's scene, each from its own file (a dev page: they are all fetched at once).
+    await need(SHELF.map(w => w.id));
+    const WRAPPERS = SHELF.flatMap((w): WrapperDef[] => {
+        const def = sceneIfHere(w.id);
+        return def ? [def] : [];
+    });
     root.textContent = '';
     const status = h('p', { class: 'listen-status', role: 'status' }, 'Sound is off. Press "Sound on" first.');
     const onBtn = h('button', {

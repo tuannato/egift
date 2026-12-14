@@ -16,8 +16,9 @@ import { DEFAULT_WRAPPER } from '../core/limits';
 import type { PackageLink } from '../core/types';
 import type { WrapperDef } from '../stage/format';
 import { offerOf } from './meta';
+import { nextPick } from './picks';
 import { SCENES } from './scenes.gen';
-import { shelfById } from './shelf';
+import { lockLook, shelfById, shelfLook } from './shelf';
 
 /** The id of the lock a riddle gift wears before it is answered. */
 export const LOCK_ID = 'lock';
@@ -87,6 +88,25 @@ export function sceneIfHere(id: string): WrapperDef | undefined {
 /** A wrapper's scene, fetched if need be: undefined when there is no such scene or it could not be fetched. */
 export function scene(id: string): Promise<WrapperDef | undefined> {
     return need([id]).then(() => sceneIfHere(id));
+}
+
+/**
+ * What to draw for a wrapper on the shelf: its scene when here, else the shelf's look of it (`shelfLook`: the bare
+ * ribbon in the frame of the wrapper's own colours, with its name). Undefined for an id the shelf does not have.
+ */
+export function lookOf(id: string): WrapperDef | undefined {
+    const light = shelfLook(id);
+    return light && (sceneIfHere(id) ?? light);
+}
+
+/** The same for the lock a riddle gift wears before it is answered. */
+export function lockOf(): WrapperDef {
+    return sceneIfHere(LOCK_ID) ?? lockLook();
+}
+
+/** A wrapper's scene for a look at it in the shop (`nextPick`), or undefined when there is no such scene or it could not be fetched. */
+export function fullWrapper(id: string): Promise<WrapperDef | undefined> {
+    return scene(id).then(def => def && nextPick(def));
 }
 
 /** `p`, or nothing after `ms`: whichever comes first. Never rejects. */

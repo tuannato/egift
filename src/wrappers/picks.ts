@@ -31,6 +31,12 @@ export function picked(def: WrapperDef, n: number): WrapperDef {
     return out;
 }
 
+/** Which of `count` pictures gift number `n` wears (`picked`), worked out without the wrapper's scene. */
+export function pickAt(count: number, n: number): number | undefined {
+    if (!Number.isSafeInteger(count) || count <= 0 || !Number.isSafeInteger(n) || n < 0) return undefined;
+    return n % count;
+}
+
 /** Which picture a wrapper wears; undefined for one that has none to choose from. */
 export function pickOf(def: WrapperDef | undefined): number | undefined {
     const ls = def?.layers.filter(x => x.picks !== undefined) ?? [];

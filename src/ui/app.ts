@@ -25,8 +25,22 @@ import { svg } from './dom';
 import { startWrapSize } from './wrapSize';
 import { dropRulesKey, onRulesEntry } from './innerEntry';
 import { newerScreen, offerReload, takeReloadMark, type Carry } from './staleBuild';
-import { chooseWrapper, draft } from './draft';
+import { chooseWrapper, chosenWrapper, draft } from './draft';
+import { scenesOf } from '../pieces';
+import { allHere, capped, need } from '../wrappers/scenes';
 import type { PackageLink } from '../core';
+
+/**
+ * How long a gift's screen, or the create step, waits for the scenes it draws once its own piece is here. The heavy
+ * piece takes far longer, so this almost never binds; past it the screen is drawn anyway, each wrapper whose scene is
+ * not here in the shelf's look of it (`wrappers/scenes.ts`), and nothing is drawn again when the scene comes later.
+ */
+const SCENE_WAIT_MS = 3000;
+let sceneWait = SCENE_WAIT_MS;
+/** For tests only: how long a screen waits for its scenes (`null`: as the page does). */
+export function setSceneWaitForTests(ms: number | null): void {
+    sceneWait = ms ?? SCENE_WAIT_MS;
+}
 
 /** `newer`: a gift link that carries something only a later page knows (`readFragment`). */
 type Route = { kind: 'home' } | { kind: 'create' } | { kind: 'created' } | { kind: 'package'; link: PackageLink | null | 'newer' };
@@ -556,8 +570,14 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
             if (foot && inner) inner.append(foot);
         };
         const show = (s: Screens): Dispose => (r.kind === 'created' ? s.mountCreated(main, ctx) : r.kind === 'package' ? s.mountPackage(main, ctx, r.link) : s.mountCreate(main, ctx));
+        // The scenes this screen draws (`pieces.ts`), fetched beside its piece. The screen after Create asks for none and
+        // never waits: the gift it holds is only in this page.
+        const scenes = r.kind === 'home' ? [] : scenesOf(r.kind === 'create' ? { kind: 'create', wrapper: chosenWrapper() } : r);
+        void need(scenes);
+        /** The scenes, waited for at most `SCENE_WAIT_MS`; never a failure. */
+        const scenesIn = (): Promise<unknown> => (allHere(scenes) ? Promise.resolve() : capped(need(scenes), sceneWait));
         if (r.kind === 'home') dispose = mountHome(main, ctx);
-        else if (typeof screens !== 'function') dispose = show(screens);
+        else if (typeof screens !== 'function' && allHere(scenes)) dispose = show(screens);
         else {
             // The screens are on their way: a line says so, and a failed fetch can be tried again.
             let gone = false;
@@ -568,8 +588,11 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
                 // still where motion is not wanted, and with light graphics). A gift is being opened only where the
                 // address holds one: the create step says that it is loading.
                 main.append(h('section', { class: 'screen screen-wait' }, ribbon('bow'), h('p', { class: 'loading', role: 'status' }, t(r.kind === 'package' ? 'app.opening' : 'app.loading')), h('div', { class: 'wait-bar', 'aria-hidden': 'true' })));
+                const piece = <T>(role: 'receiver' | 'giver'): Promise<T> => (typeof screens === 'function' ? (role === 'receiver' ? screens('receiver') : screens('giver')) : Promise.resolve(screens)) as Promise<T>;
                 const ready: Promise<() => Dispose> =
-                    r.kind === 'package' ? screens('receiver').then(s => () => s.mountPackage(main, ctx, r.link)) : screens('giver').then(s => () => (r.kind === 'created' ? s.mountCreated(main, ctx) : s.mountCreate(main, ctx)));
+                    r.kind === 'package'
+                        ? Promise.all([piece<ReceiverScreens>('receiver'), scenesIn()]).then(([s]) => () => s.mountPackage(main, ctx, r.link))
+                        : Promise.all([piece<GiverScreens>('giver'), scenesIn()]).then(([s]) => () => (r.kind === 'created' ? s.mountCreated(main, ctx) : s.mountCreate(main, ctx)));
                 ready.then(
                     mount => {
                         if (gone) return;

@@ -4,7 +4,7 @@ import { DEFAULT_WRAPPER, DUST_SATS, takeFeeEstimate, entitlement, formatAtoms, 
 import type { FundLinks, GiftToken, PackageState, TokenMeta } from '../../core';
 import { cutTokenText, tokenIcon, tokenIdRef } from '../tokens';
 import { autoKeep, dressOf, forgetSent, isSentRemembered, rememberSent, setAutoKeep } from '../kept';
-import { wrapperById } from '../../wrappers';
+import { lookOf } from '../../wrappers/scenes';
 import { offerOf, inLang } from '../../wrappers/meta';
 import { shelfById } from '../../wrappers/shelf';
 import { appRoad } from '../inapp';
@@ -45,8 +45,9 @@ export function mountCreated(root: HTMLElement, ctx: Ctx): Dispose {
     const place = named![0]!;
     const lang = getLang();
     // The giver sees the gift as it will open: in the look they chose for this wrapper. Its scene is for drawing only.
-    const chosen = wrapperById(made.wrapper);
-    const def = chosen ? dressed(chosen, made.recipe) : wrapperById(DEFAULT_WRAPPER);
+    // Never waited for: its scene is drawn when here (it was, on the create step), else the shelf's look of it.
+    const chosen = lookOf(made.wrapper);
+    const def = chosen ? dressed(chosen, made.recipe) : lookOf(DEFAULT_WRAPPER);
     const card = stageCard(def);
     const amountText = formatXec(made.sats, lang);
     // What the made gift's wrapper is, costs and is called is read from its id on the shelf, never from its scene: the

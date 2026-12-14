@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_WRAPPER } from '../core/limits';
 import type { WrapperDef } from '../stage/format';
@@ -133,5 +135,52 @@ describe('the scenes of a gift link', () => {
         expect(scenesFor(null)).toEqual([]);
         expect(scenesFor('newer')).toEqual([]);
         expect(scenesFor(undefined)).toEqual([]);
+    });
+});
+
+describe('in the source', () => {
+    /** Every file of the page under `src/`, tests left out. */
+    const walk = (dir: string): string[] => readdirSync(dir).flatMap(n => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : n.endsWith('.ts') && !n.endsWith('.test.ts') ? [join(dir, n)] : []));
+    const FILES = walk('src').map(f => resolve(f));
+    const WRAPPERS_DIR = resolve('src/wrappers');
+    const INDEX = join(WRAPPERS_DIR, 'index.ts');
+    // The definitions: each file the registry imports a wrapper from.
+    const DEFS = new Set([...readFileSync(INDEX, 'utf8').matchAll(/^import \{ [A-Za-z0-9_$]+ \} from '\.\/([A-Za-z0-9_-]+)';$/gm)].map(m => join(WRAPPERS_DIR, m[1]! + '.ts')));
+    /** What a file asks for, as files: `from '…'` (not for types alone) and `import('…')`, comments left out. */
+    function asks(file: string): { to: string; lazy: boolean }[] {
+        const text = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+        const out: { to: string; lazy: boolean }[] = [];
+        const at = (spec: string, lazy: boolean): void => {
+            if (!spec.startsWith('.')) return;
+            const base = resolve(dirname(file), spec);
+            const to = [base + '.ts', join(base, 'index.ts')].find(p => existsSync(p)) ?? base;
+            out.push({ to, lazy });
+        };
+        for (const m of text.matchAll(/^(?:import|export)\s+(type\s+)?[^;]*?\s+from\s+'([^']+)'/gm)) if (!m[1]) at(m[2]!, false);
+        for (const m of text.matchAll(/import\(\s*'([^']+)'\s*\)/g)) at(m[1]!, true);
+        return out;
+    }
+    // The tests' own kit, which gives a scene as soon as it is asked for, reads the registry; it is in no page.
+    const MAY_READ_ALL = new Set([INDEX, resolve('src/ui/testkit.ts')]);
+
+    it('no file of the page loads the registry of every wrapper, nor one wrapper\'s definition: only the list of scenes names them, and only through import()', () => {
+        expect(DEFS.size).toBe(73);
+        const wrong: string[] = [];
+        for (const f of FILES) {
+            if (MAY_READ_ALL.has(f) || DEFS.has(f)) continue;
+            for (const a of asks(f)) {
+                if (a.to === INDEX) wrong.push(`${f} loads the registry`);
+                if (DEFS.has(a.to) && !(f.endsWith('/src/wrappers/scenes.gen.ts') && a.lazy)) wrong.push(`${f} loads ${a.to}`);
+            }
+        }
+        expect(wrong).toEqual([]);
+        // And the list names each of them, once, through import() alone.
+        const list = asks(resolve('src/wrappers/scenes.gen.ts'));
+        expect(list.filter(a => !a.lazy)).toEqual([]);
+        expect(new Set(list.filter(a => a.lazy).map(a => a.to))).toEqual(DEFS);
+    });
+
+    it('a definition loads no other wrapper and nothing of the page but what scenes may share', () => {
+        for (const f of DEFS) for (const a of asks(f)) expect(DEFS.has(a.to) || a.to === INDEX, `${f} → ${a.to}`).toBe(false);
     });
 });

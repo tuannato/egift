@@ -1,6 +1,19 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { devGuard } from './dev/guard';
+
+/**
+ * Each wrapper's scene is a file of its own, named after the wrapper: `scene-<id>-<hash>.js`. The ids are read from the
+ * list of scenes (`src/wrappers/scenes.gen.ts`, written by `scripts/shelf.mjs`), not guessed from file names, so no
+ * other small module the bundler happens to put in a file of its own is ever named a scene. The one part they share
+ * (`src/wrappers/tune.ts`) is named too: `tune-<hash>.js`.
+ */
+const WRAPPERS_DIR = fileURLToPath(new URL('./src/wrappers/', import.meta.url));
+const SCENE_OF = new Map(
+    [...readFileSync(new URL('./src/wrappers/scenes.gen.ts', import.meta.url), 'utf8').matchAll(/^\s*"([a-z0-9-]{1,24})": \(\) => import\('\.\/([A-Za-z0-9_-]+)'\)/gm)].map(m => [WRAPPERS_DIR + m[2] + '.ts', m[1]!]),
+);
+const TUNE = WRAPPERS_DIR + 'tune.ts';
 
 export default defineConfig({
     server: { port: 5183, strictPort: true },
@@ -17,19 +30,27 @@ export default defineConfig({
         sourcemap: false,
         rollupOptions: {
             output: {
-                // Every wrapper's full definition (layers, opening, tune) is fetched when a scene is first needed: its
-                // file is named so `scripts/budget.mjs` can weigh it and fail the build if the shop ever fetches it at
-                // once. Only the name is set here: what goes into the file is left to the bundler.
+                // Each wrapper's scene (layers, opening, tune) is fetched on its own when it is first needed: its file is
+                // named after the wrapper (`SCENE_OF` above), so `scripts/budget.mjs` can weigh each and fail the build if
+                // anything loads one at once. Only the name is set here: what goes into the file is left to the bundler.
+                //
+                // The file the shop's entry shares with every lazy piece (reading a link, the shelf, the list of scenes)
+                // is named after the link's reader, as the bundler used to name it on its own: `scripts/budget.mjs`
+                // knows it by that name.
                 //
                 // What the heavy piece and the support page (`src/ui/support.ts`) both use (drawing a QR, copying, the
                 // shape of a payment request) the bundler puts in a file of its own: it is named here too, so the budget
                 // weighs it with each of the two. Only the name: the bundler still decides what goes in it.
                 chunkFileNames: info =>
-                    info.facadeModuleId?.endsWith('/src/wrappers/index.ts')
-                        ? 'assets/wrappers-[hash].js'
-                        : info.moduleIds.some(id => id.endsWith('/src/core/roads.ts'))
-                          ? 'assets/request-[hash].js'
-                          : 'assets/[name]-[hash].js',
+                    info.facadeModuleId != null && SCENE_OF.has(info.facadeModuleId)
+                        ? `assets/scene-${SCENE_OF.get(info.facadeModuleId)}-[hash].js`
+                        : info.facadeModuleId === TUNE
+                          ? 'assets/tune-[hash].js'
+                          : info.moduleIds.some(id => id.endsWith('/src/core/roads.ts'))
+                            ? 'assets/request-[hash].js'
+                            : info.moduleIds.some(id => id.endsWith('/src/core/link.ts'))
+                              ? 'assets/link-[hash].js'
+                              : 'assets/[name]-[hash].js',
                 // The signing library's compiled core (one long block that does not compress, most of what a gift's
                 // recipient fetches) goes into a file of its own: it changes only when the library does, so a release
                 // that changes the page's own code does not make a visitor fetch it again. Only that one module is

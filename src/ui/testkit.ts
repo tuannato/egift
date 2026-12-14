@@ -21,9 +21,11 @@ import { resetBusy } from './busy';
 import { setReloadForTests } from './staleBuild';
 import { resetFolds } from './layout';
 import type { DemoChain } from '../core';
-import { startApp } from './app';
+import { setSceneWaitForTests, startApp } from './app';
 import * as ALL from './screens/all';
 import { clearBatch, clearMade } from './session';
+import { LOCK_WRAPPER, wrapperById } from '../wrappers';
+import { forgetScenes, setSceneLoader } from '../wrappers/scenes';
 import '../i18n/all';
 import { initLang, setLang } from '../i18n';
 import type { Lang } from '../i18n';
@@ -176,7 +178,19 @@ export interface Booted {
     stop: () => void;
 }
 
+/**
+ * The tests' own way to the wrappers' scenes: a scene is here at once, but only once a screen (or its gate) asks for
+ * it (`need`). Nothing is put here ahead: a screen that draws a scene nobody asked for draws the shelf's look instead,
+ * and a test that looks at the wrapper sees that.
+ */
+export function scenesAsAsked(): void {
+    forgetScenes();
+    setSceneLoader(id => (id === LOCK_WRAPPER.id ? LOCK_WRAPPER : wrapperById(id)));
+}
+
 export function resetPage(lang: Lang = 'en'): void {
+    scenesAsAsked();
+    setSceneWaitForTests(null);
     madeBodies(true);
     try {
         localStorage.clear();

@@ -3,7 +3,7 @@ import type { FundLinks, PackageState, Place, TokenMeta, TxDetail } from '../../
 import { cutTokenText, tokenIcon, tokenIdRef } from '../tokens';
 import { autoKeep, dressOf, rememberSentMany } from '../kept';
 import type { Sent } from '../kept';
-import { wrapperById } from '../../wrappers';
+import { lookOf } from '../../wrappers/scenes';
 import { offerOf } from '../../wrappers/meta';
 import { shelfById } from '../../wrappers/shelf';
 import { appRoad, isInAppBrowser, isPhone } from '../inapp';
@@ -106,8 +106,9 @@ function mountBatch(root: HTMLElement, ctx: Ctx, resplit: () => void): Dispose {
     const placeOfGift = (g: BatchGift): Place => named![batch.gifts.indexOf(g)]!;
     const lang = getLang();
     const n = batch.gifts.length;
-    const chosen = wrapperById(batch.wrapper);
-    const def = chosen ? dressed(chosen, batch.recipe) : wrapperById(DEFAULT_WRAPPER);
+    // Never waited for: its scene is drawn when here (it was, on the create step), else the shelf's look of it.
+    const chosen = lookOf(batch.wrapper);
+    const def = chosen ? dressed(chosen, batch.recipe) : lookOf(DEFAULT_WRAPPER);
     const card = stageCard(def);
     // The price, the wrapper the stamps name and the one the payment is asked about come from the batch's own wrapper id
     // on the shelf, never from its scene (which is for drawing only). An id not on the shelf is free.

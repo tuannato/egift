@@ -22,7 +22,9 @@ vi.mock('../stage', async orig => {
 import { createDemoChain } from '../core';
 import { fetchOnce } from '../fetchOnce';
 import { setLang, t } from '../i18n';
-import { pieces } from '../pieces';
+import { pieces, scenesOf } from '../pieces';
+import { DEFAULT_WRAPPER, encodeLink } from '../core';
+import { draft } from './draft';
 import { startApp, type ScreenLoader } from './app';
 import * as ALL from './screens/all';
 import { getMade } from './session';
@@ -145,6 +147,41 @@ describe('who is given what', () => {
             expect(begin(hash, state), hash + ' ' + JSON.stringify(state)).toBe(started);
             await flush();
             expect(net, hash + ' ' + JSON.stringify(state)).toMatchObject(fetched);
+        }
+    });
+});
+
+describe('the scenes each screen draws (`src/pieces.ts`)', () => {
+    const link = (wrapper: string, more: { riddle?: string } = {}) => ({ version: 1 as const, secret: new Uint8Array(16), wrapper, ...more });
+    it('a gift link: its wrapper, the default one behind a paid or unknown one, the lock of a riddle; the create step its chosen wrapper; the screen after Create and the shop none', () => {
+        expect(scenesOf({ kind: 'package', link: link('snowbox') })).toEqual(['snowbox']);
+        expect(scenesOf({ kind: 'package', link: link('paperbag') })).toEqual(['paperbag', DEFAULT_WRAPPER]);
+        expect(scenesOf({ kind: 'package', link: link('nosuch') })).toEqual([DEFAULT_WRAPPER]);
+        expect(scenesOf({ kind: 'package', link: link('snowbox', { riddle: 'q' }) })).toEqual(['lock', 'snowbox']);
+        expect(scenesOf({ kind: 'package', link: null })).toEqual([]);
+        expect(scenesOf({ kind: 'package', link: 'newer' })).toEqual([]);
+        expect(scenesOf({ kind: 'create', wrapper: 'lixi' })).toEqual(['lixi']);
+        expect(scenesOf({ kind: 'created' })).toEqual([]);
+        expect(scenesOf({ kind: 'home' })).toEqual([]);
+    });
+
+    it("at start-up, beside the pieces: a gift link's scenes, the create step's chosen wrapper's, the shop none", async () => {
+        const url = encodeLink(link('paperbag'), location.origin);
+        const hash = url.slice(url.indexOf('#'));
+        draft.wrapper = 'lixi';
+        const cases: [string, unknown, string[][]][] = [
+            [hash, null, [['paperbag', DEFAULT_WRAPPER]]],
+            ['#not-a-gift', null, [[]]],
+            ['', { gift: 'create' }, [['lixi']]],
+            ['', null, []],
+            ['', { gift: 'created' }, []],
+        ];
+        for (const [h, state, want] of cases) {
+            const asked: string[][] = [];
+            const built = pieces(async () => ({ mountPackage: ALL.mountPackage, giver: async () => ({ mountCreate: ALL.mountCreate, mountCreated: ALL.mountCreated }) }), async ids => void asked.push([...ids]));
+            built.start(h, state);
+            await flush();
+            expect(asked, h + ' ' + JSON.stringify(state)).toEqual(want);
         }
     });
 });

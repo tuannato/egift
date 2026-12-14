@@ -5,7 +5,7 @@
  *
  *   - what the shop must fetch before it can draw (the entry script and what
  *     it preloads), gzipped
- *   - the wrappers' scenes, fetched when the first one is needed, gzipped
+ *   - each wrapper's scene, a file of its own fetched when it is needed, and the part they share, gzipped
  *   - the heavy piece (everything beyond the shop): the file that holds the
  *     page's own code, and that file with the signing core beside it, gzipped
  *   - the rules in `_headers` (the host reads at most 100)
@@ -69,9 +69,11 @@ const LIMITS = {
     // recipient. It stood at 15 kB when the limit was set (2026-12-13), and at 22 kB with the create screen's rule cards,
     // summary and rules page (2026-12-14), when the limit was raised from 20 kB.
     guardGiverGzip: 24 * KB,
-    // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
-    // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
-    wrappersGzip: 150 * KB,
+    // One wrapper's layers, opening and tune: a file of its own (`src/wrappers/scenes.ts`), fetched only for the
+    // wrappers a screen draws. They stood at 1 to 2.6 kB each when the limit was set (2026-12-15).
+    sceneGzip: 4 * KB,
+    // What the scenes share (`src/wrappers/tune.ts`), fetched with the first scene that has a tune. It stood at 1 kB.
+    tuneGzip: 2 * KB,
     headerRules: 40,
     thumb: 90 * KB,
     card: 320 * KB,
@@ -93,11 +95,26 @@ const entry = eager.reduce((sum, f) => sum + gzipSync(readFileSync('dist' + f)).
 // The heavy piece is two files: the screens with the libraries' own code, and the signing core on its own.
 const named = re => readdirSync('dist/assets').filter(f => re.test(f));
 const heavyFiles = named(/^heavy-.*\.js$/);
-const wrapperFiles = named(/^wrappers-.*\.js$/);
-if (wrapperFiles.length !== 1) fail.push(`wrappers: expected one file, found ${wrapperFiles.length}`);
-// The wrappers' scenes are fetched when one is first needed: the shop must never fetch them before it draws.
-if (eager.some(f => /\/wrappers-/.test(f))) fail.push('the shop fetches every wrapper scene at once');
-const wrappersGz = wrapperFiles.reduce((s, f) => s + gzipSync(readFileSync(`dist/assets/${f}`)).length, 0);
+// Each wrapper's scene is a file of its own, named after the wrapper (`vite.config.ts`), one for each id in the list
+// of scenes (`src/wrappers/scenes.gen.ts`): read here, never written down, so a new wrapper moves the count by itself.
+const SCENE_IDS = [...readFileSync('src/wrappers/scenes.gen.ts', 'utf8').matchAll(/^\s*"([a-z0-9-]{1,24})": \(\) => import\(/gm)].map(m => m[1]);
+const sceneHint = 'a file imports src/wrappers/index.ts or a wrapper\'s definition directly: only src/wrappers/scenes.gen.ts may name them, and only through import()';
+/** The scene file of one id: `scene-<id>-<hash>.js`, the hash exactly 8 letters, so that `a` is never `a-b`. */
+const sceneFileOf = id => named(/\.js$/).filter(f => f.startsWith(`scene-${id}-`) && /^[\w-]{8}\.js$/.test(f.slice(`scene-${id}-`.length)));
+const sceneFiles = named(/^scene-.*\.js$/);
+if (SCENE_IDS.length < 2) fail.push(`scenes: the list of scenes names ${SCENE_IDS.length} wrappers`);
+for (const id of SCENE_IDS) if (sceneFileOf(id).length !== 1) fail.push(`scene of ${id}: expected one file, found ${sceneFileOf(id).length} (${sceneHint})`);
+if (sceneFiles.length !== SCENE_IDS.length) fail.push(`scenes: expected ${SCENE_IDS.length} files, one per wrapper, found ${sceneFiles.length} (${sceneHint})`);
+if (named(/^wrappers-.*\.js$/).length > 0) fail.push(`every wrapper's scene is in one file again (${sceneHint})`);
+const tuneFiles = named(/^tune-.*\.js$/);
+if (tuneFiles.length > 1) fail.push(`the scenes' shared part: expected at most one file, found ${tuneFiles.length}`);
+// The shop fetches no scene before it draws: each door fetches its own when it is worn.
+if (eager.some(f => /\/(?:scene|tune)-/.test(f))) fail.push(`the shop fetches a wrapper's scene at once (${sceneHint})`);
+const sceneGz = Object.fromEntries(sceneFiles.map(f => [f, gzipSync(readFileSync(`dist/assets/${f}`)).length]));
+const sceneMax = Math.max(0, ...Object.values(sceneGz));
+const scenesAll = Object.values(sceneGz).reduce((a, b) => a + b, 0);
+for (const [f, gz] of Object.entries(sceneGz)) if (gz > LIMITS.sceneGzip) fail.push(`${f}: ${(gz / KB).toFixed(1)} kB of ${LIMITS.sceneGzip / KB} kB`);
+const tuneGz = tuneFiles.reduce((s, f) => s + gzipSync(readFileSync(`dist/assets/${f}`)).length, 0);
 const signingFiles = named(/^signing-.*\.js$/);
 if (heavyFiles.length !== 1) fail.push(`heavy piece: expected one file, found ${heavyFiles.length}`);
 if (signingFiles.length !== 1) fail.push(`signing core: expected one file, found ${signingFiles.length}`);
@@ -137,7 +154,7 @@ const nickFiles = named(/^nick-.*\.js$/);
 if (boardFiles.length !== 1) fail.push(`receivers' board: expected one file, found ${boardFiles.length}`);
 if (receiverFiles.length !== 1) fail.push(`receivers' board on a gift's screen: expected one file, found ${receiverFiles.length}`);
 if (nickFiles.length !== 13) fail.push(`nicknames: expected one file per language (13), found ${nickFiles.length}`);
-const KNOWN = /^(?:heavy|signing|takes|request|support|wrappers|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick|waitCast|giver)-/;
+const KNOWN = /^(?:heavy|signing|takes|request|support|scene|tune|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick|waitCast|giver)-/;
 const sharedOf = f => [...readFileSync(`dist/assets/${f}`, 'utf8').matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map(m => m[1]).filter(n => !KNOWN.test(n));
 const shared = [...new Set([...boardFiles, ...receiverFiles].flatMap(sharedOf))];
 if (shared.length > 1) fail.push(`receivers' boards: expected at most one file shared by them, found ${shared.join(', ')}`);
@@ -179,6 +196,29 @@ for (const f of named(/\.js$/)) {
 for (const f of walk('dist').filter(f => f.endsWith('.html'))) if (/\/assets\/giver-/.test(readFileSync(f, 'utf8'))) fail.push(`${f} names the giver's screens`);
 for (const f of heavyFiles) if (readFileSync(`dist/assets/${f}`, 'utf8').includes('"f-why"')) fail.push("heavy piece: it holds the create step's code (\"f-why\"), which belongs in the giver's screens");
 for (const f of screensFiles) if (!readFileSync(`dist/assets/${f}`, 'utf8').includes('"f-why"')) fail.push(`giver's screens: "f-why" not found in ${f}, so the check that the heavy piece holds none of their code looks for nothing (choose another name of the create step's)`);
+// No file loads a scene at once, nor the part the scenes share, but a scene its shared part: a file that did would make
+// whoever opens it fetch that scene (or every scene) with it. Scenes load nothing else the page has: a scene that
+// leaned on a piece of the heavy piece would pull that piece out of it. Only the shared files of the entry (`index-`,
+// `link-`, which hold the list of scenes) name a scene's file at all: no other file can ask for one.
+for (const f of named(/\.js$/)) {
+    const isScene = /^scene-/.test(f);
+    for (const n of importsOf(f)) {
+        if (/^scene-/.test(n)) fail.push(`${f} loads ${n} at once, which it must not (${sceneHint})`);
+        if (/^tune-/.test(n) && !isScene) fail.push(`${f} loads the scenes' shared part (${n}) at once, which only a scene may`);
+        if (isScene && !/^(?:tune|index|link)-/.test(n)) fail.push(`${f} loads ${n}, which a scene must not`);
+    }
+    if (isScene || /^(?:index|link)-/.test(f)) continue;
+    if (readFileSync(`dist/assets/${f}`, 'utf8').includes('scene-')) fail.push(`${f} names a scene's file ("scene-"), so it may fetch one; only the entry's index-*.js and link-*.js may (${sceneHint})`);
+}
+// A wrapper's page asks early for its own wrapper's scene, and no other.
+for (const id of SCENE_IDS) {
+    const page = `dist/${id}/index.html`;
+    if (!existsSync(page)) continue;
+    const text = readFileSync(page, 'utf8');
+    const asked = [...text.matchAll(/\/assets\/(scene-[^"]+\.js)"/g)].map(m => m[1]);
+    if (asked.length !== 1 || asked[0] !== sceneFileOf(id)[0]) fail.push(`${page}: expected to ask early for its own scene only, asks for ${asked.join(', ') || 'none'}`);
+    if (/\/assets\/wrappers-/.test(text)) fail.push(`${page} asks for every wrapper's scene`);
+}
 const nickMax = Math.max(0, ...nickFiles.map(gzFile));
 const heavyAll = heavyOwn + signingFiles.reduce((s, f) => s + gzFile(f), 0);
 // The signing core must stay out of what the shop fetches, and must not lean on a file that changes with the page.
@@ -216,7 +256,7 @@ else {
     if (!ok) fail.push(`recovery tool: named outside the one download button (${naming.map(([f, n]) => `${f} x${n}`).join(', ') || 'nowhere'})`);
 }
 // What one receiver fetches to open a plain gift link for the first time: the shop's scripts, the heavy piece, and
-// every script either of them imports at once (the signing core, the wrappers' scenes, the chain client), with the
+// every script either of them imports at once (the signing core, the chain client), with the
 // style files that come with them. One language file and the gift's pictures come on top, and so do the fonts: they
 // are not counted here. It is said with every build and has no ceiling of its own: the lines above are the ceilings;
 // this one is what they add up to for a person.
@@ -225,13 +265,19 @@ for (const f of heavyFiles) closure.add(f);
 for (const f of closure) for (const n of importsOf(f)) if (existsSync(`dist/assets/${n}`)) closure.add(n);
 const closureCss = new Set([...html.matchAll(/href="\/assets\/([^"]+\.css)"/g)].map(m => m[1]));
 for (const f of named(/^heavy-.*\.css$/)) closureCss.add(f);
+// The gift's scene comes beside it: the default wrapper's, as a plain link in it fetches (`src/wrappers/scenes.ts`), with
+// the scenes' shared part. A gift in another wrapper fetches that one's instead (from 1 to 2.6 kB), a paid one both.
+const DEFAULT_ID = /DEFAULT_WRAPPER = '([a-z0-9-]+)'/.exec(readFileSync('src/core/limits.ts', 'utf8'))[1];
+const FIRST_ID = /FIRST_WRAPPER = '([a-z0-9-]+)'/.exec(readFileSync('src/core/limits.ts', 'utf8'))[1];
+for (const f of [...sceneFileOf(DEFAULT_ID), ...tuneFiles]) closure.add(f);
 const receiverOpen = [...closure, ...closureCss].reduce((s, f) => s + gzFile(f), 0);
 for (const f of closure) if (/^giver-/.test(f)) fail.push(`a receiver's first open of a plain link loads the giver's screens (${f})`);
 // What a giver fetches beyond the shop on the first open of the create step: the heavy piece and what it imports at
 // once, then the giver's screens and what they import at once, with the style files that come with them. Said with
 // every build, no ceiling of its own.
 const shop = new Set(eager.map(f => f.slice('/assets/'.length)));
-const createStep = new Set([...heavyFiles, ...screensFiles]);
+// With the scene of the wrapper the create step starts in, and the scenes' shared part.
+const createStep = new Set([...heavyFiles, ...screensFiles, ...sceneFileOf(FIRST_ID), ...tuneFiles]);
 for (const f of createStep) for (const n of importsOf(f)) if (existsSync(`dist/assets/${n}`)) createStep.add(n);
 for (const f of shop) createStep.delete(f);
 for (const f of [...named(/^heavy-.*\.css$/), ...named(/^giver-.*\.css$/)]) createStep.add(f);
@@ -242,7 +288,8 @@ const lines = [
     `shop code, gzipped: ${check('shop code (gzip)', entry, LIMITS.entryGzip)}`,
     `heavy piece, own code: ${check('heavy piece, own code (gzip)', heavyOwn, LIMITS.heavyOwnGzip)}`,
     `heavy piece, whole: ${check('heavy piece, whole (gzip)', heavyAll, LIMITS.heavyGzip)}`,
-    `wrapper scenes, gzipped: ${check('wrapper scenes (gzip)', wrappersGz, LIMITS.wrappersGzip)}`,
+    `largest wrapper scene, gzipped: ${(sceneMax / KB).toFixed(1)} kB of ${LIMITS.sceneGzip / KB} kB, ${sceneFiles.length} scenes, all together ${(scenesAll / KB).toFixed(0)} kB`,
+    `the scenes' shared part, gzipped: ${check("the scenes' shared part (gzip)", tuneGz, LIMITS.tuneGzip)}`,
     `receivers' board, gzipped: ${check("receivers' board (gzip)", boardGz, LIMITS.boardGzip)}`,
     `receivers' board on a gift's screen, gzipped: ${check("receivers' board on a gift's screen (gzip)", receiverGz, LIMITS.receiverBoardGzip)}`,
     `nicknames, largest language, gzipped: ${check('nicknames of one language (gzip)', nickMax, LIMITS.nickGzip)}`,
@@ -250,7 +297,7 @@ const lines = [
     `support page, gzipped: ${check('support page (gzip)', supportGz, LIMITS.supportGzip)}`,
     `giver's guarded piece, gzipped: ${check("giver's guarded piece (gzip)", giverGz, LIMITS.guardGiverGzip)}`,
     `giver's screens, gzipped: ${check("giver's screens (gzip)", screensGz, LIMITS.giverScreensGzip)}`,
-    `a receiver's first open of a plain link, every script and style, gzipped: ${(receiverOpen / KB).toFixed(0)} kB in ${closure.size + closureCss.size} files`,
+    `a receiver's first open of a plain link in ${DEFAULT_ID}, every script and style, gzipped: ${(receiverOpen / KB).toFixed(0)} kB in ${closure.size + closureCss.size} files`,
     `a giver's first open of the create step, beyond the shop, gzipped: ${(createOpen / KB).toFixed(0)} kB in ${createStep.size} files`,
     `_headers rules: ${check('_headers rules', rules, LIMITS.headerRules, 'n')}`, `files: ${check('files in dist', files.length, LIMITS.files, 'n')}`,
 ];

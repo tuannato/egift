@@ -5,7 +5,7 @@ import { wrapperProblems, type WrapperDef } from '../stage';
 import { poseAt } from '../stage/timeline';
 import { WRAPPERS } from './index';
 import { colourwaysOf } from './looks';
-import { giftNumber, nextPick, pickOf, picked, picksOf } from './picks';
+import { giftNumber, nextPick, pickAt, pickOf, picked, picksOf } from './picks';
 
 const ANIMALS = Array.from({ length: 12 }, (_, i) => `toy-${i}.svg`);
 const layer = fixture.layers[0]!;
@@ -98,5 +98,23 @@ describe('a picture of its own for each gift', () => {
             // A colourway paints the pictures a wrapper names, not the ones it may wear.
             expect(colourwaysOf(w.id), w.id).toEqual([]);
         }
+    });
+});
+
+describe('the picture a gift wears, worked out without the scene', () => {
+    it('is the one the wrapper itself gives, for every wrapper that has pictures and any gift number', () => {
+        let seen = 0;
+        for (const def of WRAPPERS) {
+            const count = picksOf(def);
+            if (count === 0) continue;
+            for (const n of [0, 1, 2, 3, count - 1, count, count + 1, 2 * count + 3, 12345, 2 ** 31 + 7, giftNumber('ecash:qqq', 5)]) {
+                expect(pickAt(count, n), `${def.id} ${n}`).toBe(pickOf(picked(def, n)));
+                seen++;
+            }
+        }
+        expect(seen).toBeGreaterThan(0);
+        expect(pickAt(0, 3)).toBeUndefined();
+        expect(pickAt(4, -1)).toBeUndefined();
+        expect(pickAt(4, 1.5)).toBeUndefined();
     });
 });

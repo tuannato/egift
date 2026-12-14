@@ -5,7 +5,26 @@
  * and the tests build theirs with it too.
  */
 import { fetchOnce } from './fetchOnce';
+import type { PackageLink } from './core/types';
+import { readFragment } from './core/link';
+import { fromRescue } from './core/rescue';
+import { chosenWrapper } from './ui/draft';
 import type { GiverScreens, ReceiverScreens, ScreenLoader } from './ui/app';
+import { need, scenesFor } from './wrappers/scenes';
+
+/** A screen of the page, as far as which wrappers' scenes it draws. */
+export type SceneRoute = { readonly kind: 'home' } | { readonly kind: 'create'; readonly wrapper: string } | { readonly kind: 'created' } | { readonly kind: 'package'; readonly link: PackageLink | null | 'newer' };
+
+/**
+ * The scenes a screen draws, fetched beside its piece: a gift link's (`scenesFor`: its wrapper, the default one when
+ * that is paid for or unknown, the lock of a riddle); the create step's chosen wrapper. The screen after Create none: it
+ * never waits for one (the gift it holds is only in this page). The shop none: each door fetches its own.
+ */
+export function scenesOf(route: SceneRoute): readonly string[] {
+    if (route.kind === 'package') return scenesFor(route.link);
+    if (route.kind === 'create') return [route.wrapper];
+    return [];
+}
 
 /** What the heavy piece offers here: a gift's own screen, and a way to fetch the giver's screens. */
 export interface HeavyPiece extends ReceiverScreens {
@@ -27,12 +46,24 @@ export interface Pieces<H extends HeavyPiece> {
     /**
      * What the page starts fetching as it opens, before its language is waited for, so that the two travel together: a
      * gift link the heavy piece alone; a visit that was on the create step the giver's screens (the heavy piece
-     * through them); anything else nothing. Says whether something was started.
+     * through them); anything else nothing. Says whether something was started. The scenes the first screen draws
+     * (`scenesOf`) are started with them.
      */
     readonly start: (hash: string, state: unknown) => boolean;
 }
 
-export function pieces<H extends HeavyPiece>(fetchHeavy: () => Promise<H>): Pieces<H> {
+/** The link in a gift's address, as far as which scenes it draws: read plainly, nothing done about what follows it. */
+function sceneLinkOf(hash: string): PackageLink | null {
+    try {
+        const r = readFragment(fromRescue(hash));
+        return r.kind === 'link' ? r.link : null;
+    } catch {
+        return null;
+    }
+}
+
+/** `needScenes`: where scenes are fetched (`wrappers/scenes.ts`); the tests give their own. */
+export function pieces<H extends HeavyPiece>(fetchHeavy: () => Promise<H>, needScenes: (ids: readonly string[]) => Promise<void> = need): Pieces<H> {
     const loadHeavy = fetchOnce(fetchHeavy);
     const loadGiver = fetchOnce((): Promise<GiverScreens> => loadHeavy().then(m => m.giver()));
     function loadScreens(role: 'giver'): Promise<GiverScreens>;
@@ -43,10 +74,12 @@ export function pieces<H extends HeavyPiece>(fetchHeavy: () => Promise<H>): Piec
     const start = (hash: string, state: unknown): boolean => {
         if (hash.length > 1) {
             void loadHeavy().catch(() => {});
+            void needScenes(scenesOf({ kind: 'package', link: sceneLinkOf(hash) }));
             return true;
         }
         if ((state as { gift?: string } | null)?.gift === 'create') {
             void loadGiver().catch(() => {});
+            void needScenes(scenesOf({ kind: 'create', wrapper: chosenWrapper() }));
             return true;
         }
         return false;

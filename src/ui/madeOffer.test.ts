@@ -11,14 +11,11 @@ vi.mock('../core', async orig => {
     const real = await orig<typeof import('../core')>();
     return { ...real, entitlement: vi.fn(real.entitlement) };
 });
-vi.mock('../wrappers', async orig => {
-    const real = await orig<typeof import('../wrappers')>();
-    return { ...real, wrapperById: vi.fn(real.wrapperById) };
-});
 
 import { DEFAULT_WRAPPER, createDemoChain, deriveKey, encodeLink, entitlement, lockedPlace, plainPlace, setTimedGiftsForTests, stampOpReturnRaw, unlockKey, type DemoChain, type PackageLink } from '../core';
 import { PROJECT_ADDRESS } from '../core/project';
-import { WRAPPERS, offerOf, setOfferForDev, wrapperById } from '../wrappers';
+import { LOCK_WRAPPER, WRAPPERS, offerOf, setOfferForDev, wrapperById } from '../wrappers';
+import { forgetScenes, setSceneLoader } from '../wrappers/scenes';
 import { setLang, t } from '../i18n';
 import { mountCreated } from './screens/all';
 import { chooseWrapper } from './draft';
@@ -37,8 +34,6 @@ import { RECORDED } from './madeOffer.fixture';
  */
 
 const ORIGIN = 'https://egift.cash';
-/** The wrappers' module as it is, for putting the scene lookup back after a test made it find nothing. */
-const REAL = await vi.importActual<typeof import('../wrappers')>('../wrappers');
 const MAKER = plainGift(new Uint8Array(16).fill(0x5c)).address;
 const LICENCE = { tokenId: 'cd'.repeat(32), buyAt: 'https://example.org/buy' };
 
@@ -68,7 +63,6 @@ afterEach(() => {
     stop = null;
     root = null;
     tablePrices();
-    vi.mocked(wrapperById).mockImplementation(REAL.wrapperById);
     vi.restoreAllMocks();
     document.body.replaceChildren();
 });
@@ -206,9 +200,10 @@ describe('a made gift funds and speaks as recorded', () => {
     }
 });
 
-/** The scene lookup finds nothing for `ids` (every id when none is given); everything else is as it is. */
+/** The scenes of `ids` (of every id when none is given) cannot be fetched, and none is here; the others come when asked. */
 function noScene(...ids: string[]): void {
-    vi.mocked(wrapperById).mockImplementation(id => (ids.length === 0 || ids.includes(id) ? undefined : REAL.wrapperById(id)));
+    forgetScenes();
+    setSceneLoader(id => (ids.length === 0 || ids.includes(id) ? Promise.reject(new Error('gone')) : id === LOCK_WRAPPER.id ? LOCK_WRAPPER : wrapperById(id)));
 }
 /** A recorded case, field by field. */
 const money = (r: Rec): Rec => ({ fund: r.fund, lines: r.lines, asked: r.asked, after: r.after, later: r.later });

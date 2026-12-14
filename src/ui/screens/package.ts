@@ -1,12 +1,12 @@
 import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, tokenOnly, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, guardedLinks, deriveKey, encodeLink, entitlement, stampedIn, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
 import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta, TxDetail, WatchNews } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
-import { wrapperById, LOCK_WRAPPER } from '../../wrappers';
+import { lockOf, lookOf, scene, sceneIfHere } from '../../wrappers/scenes';
 import { offerOf, inLang } from '../../wrappers/meta';
-import { giftNumber, pickOf, picked, picksOf } from '../../wrappers/picks';
+import { giftNumber, pickAt, pickOf, picked, picksOf } from '../../wrappers/picks';
 import { dressed } from '../../wrappers/looks';
 import { artUrl } from '../../wrappers/artUrl';
-import { shelfById } from '../../wrappers/shelf';
+import { isBare, shelfById } from '../../wrappers/shelf';
 import type { WrapperDef } from '../../stage';
 import { stageCard, prefersReducedMotion } from '../stageCard';
 import { clear, h, svg } from '../dom';
@@ -228,7 +228,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     /** What the answer's slots read, by address: another of its gifts is looked for among those not known gone (`switch.ts`). */
     const seen = new Map<string, PackageState>();
     // Every locked gift wears the same wrapper before the answer, a lock: the giver's own comes after it.
-    const def = LOCK_WRAPPER;
+    const def = lockOf();
     const card = stageCard(def);
     let disposed = false;
     let working = false;
@@ -787,7 +787,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
             ENTITLED.add(paidFor(spotAddress, named));
         }
         // The pictures are the scene's: warmed only when it is here.
-        const wanted = wrapperById(named);
+        const wanted = sceneIfHere(named);
         if (!wanted || typeof Image !== 'function') return;
         for (const l of picked(dressed(wanted, link.recipe), giftNumber(spotAddress)).layers) {
             const img = new Image();
@@ -918,14 +918,19 @@ export interface Member {
     readonly all?: readonly string[];
 }
 
-/** A wrapper that gives each gift a picture of its own, wearing this gift's (`wrappers/picks.ts`). Any other: itself. */
-function wornBy(def: WrapperDef, link: PackageLink, key: PackageKey, m?: Member): WrapperDef {
-    if (picksOf(def) === 0) return def;
+/** This gift's number among the gifts of its link (`wrappers/picks.ts`): which picture a wrapper that has several gives it. */
+function giftNumberOf(link: PackageLink, key: PackageKey, m?: Member): number {
     const own = placeOf(link, key).address;
     // The gifts of its link, in an order that is the same for everyone: those the link names, or the group it is one of.
     const all = m?.all ?? link.spots?.map(s => placeOfHash(link, s).address) ?? m?.grp.places.map(p => p.address) ?? [];
     const i = all.indexOf(own);
-    return picked(def, i < 0 ? giftNumber(own) : giftNumber(all[0]!, i));
+    return i < 0 ? giftNumber(own) : giftNumber(all[0]!, i);
+}
+
+/** A wrapper that gives each gift a picture of its own, wearing this gift's (`wrappers/picks.ts`). Any other: itself. */
+function wornBy(def: WrapperDef, link: PackageLink, key: PackageKey, m?: Member): WrapperDef {
+    if (picksOf(def) === 0) return def;
+    return picked(def, giftNumberOf(link, key, m));
 }
 
 /**
@@ -938,16 +943,17 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
     if (m?.carry?.def !== undefined) return openPackage(root, ctx, link, key, m.carry.opened === true ? m.carry.def : wornBy(m.carry.def, link, key, m), part, net, m);
     const named = namedOnShelf(link);
     const offer = offerById(named);
-    const wanted = named !== undefined ? wrapperById(named) : undefined;
+    // What is drawn: the wrapper's scene when here, else the shelf's look of it (the bare ribbon in its own frame).
+    const wanted = named !== undefined ? lookOf(named) : undefined;
     // The look the giver chose (the link's recipe) dresses the wrapper the link names, and only that one: the
     // default wrapper standing in for it, below, is shown as it is. The recipe is not signed; what it cannot
     // mean changes nothing.
     const worn = wanted ? wornBy(dressed(wanted, link.recipe), link, key, m) : undefined;
-    if (named === undefined || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? wrapperById(DEFAULT_WRAPPER), part, net, m);
+    if (named === undefined || offer.kind === 'free') return openPackage(root, ctx, link, key, worn ?? lookOf(DEFAULT_WRAPPER), part, net, m);
     // Where the gift is: the link's lock time, when it has one, is part of the address.
     const place = placeOf(link, key);
     if (ENTITLED.has(paidFor(place.address, named))) return openPackage(root, ctx, link, key, worn, part, net, m);
-    const fallback = wrapperById(DEFAULT_WRAPPER);
+    const fallback = lookOf(DEFAULT_WRAPPER);
     // While the chain is asked: the wrapper the guard read as paid for (`paid`), else the default one. The chain decides.
     const first = paid === true ? worn : fallback;
     const card = stageCard(first);
@@ -1027,8 +1033,9 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
         !(m !== undefined && switching(m.grp));
     const paidNow = (): void => {
         ENTITLED.add(paidFor(place.address, named));
-        // Shown at once while the gift is still closed; otherwise from the next time this screen is drawn.
-        if (unbegun()) show(worn);
+        // Shown at once while the gift is still closed; otherwise from the next time this screen is drawn. A paid
+        // wrapper whose scene is not here does not take the place of a default one that is drawn.
+        if (unbegun() && (!isBare(worn) || isBare(fallback))) show(worn);
     };
     const again = (n: number): void => {
         const wait = ENTITLE_RETRIES_MS[n];
@@ -1122,8 +1129,8 @@ const guardKit: GuardKit = {
     invalid: (root, ctx, newer) => invalidPage(root, ctx, newer),
     cover(link, paid) {
         const named = namedOnShelf(link);
-        const wanted = named !== undefined && (paid === named || offerById(named).kind === 'free') ? wrapperById(named) : undefined;
-        return wanted ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+        const wanted = named !== undefined && (paid === named || offerById(named).kind === 'free') ? lookOf(named) : undefined;
+        return wanted ? dressed(wanted, link.recipe) : lookOf(DEFAULT_WRAPPER);
     },
     avoid: notePlaces,
 };
@@ -1324,10 +1331,10 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         const named = namedOnShelf(link);
         const offer = offerById(named);
         const seenPaid = named !== undefined && known.some(p => ENTITLED.has(paidFor(p.address, named)));
-        const wanted = named !== undefined ? wrapperById(named) : undefined;
+        const wanted = named !== undefined ? lookOf(named) : undefined;
         // A riddle not answered yet keeps its wrapper hidden, as every locked gift does: it wears the lock.
         const locked = link.riddle !== undefined && k === undefined;
-        const def = locked ? LOCK_WRAPPER : wanted && (offer.kind === 'free' || seenPaid) ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+        const def = locked ? lockOf() : wanted && (offer.kind === 'free' || seenPaid) ? dressed(wanted, link.recipe) : lookOf(DEFAULT_WRAPPER);
         /** The wrapper on stage: the paid one takes its place where it stands (`dress`). */
         let card = stageCard(def);
         let fig = plate(card, def);
@@ -1371,8 +1378,9 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 if (stopped || (e !== 'paid' && e !== 'owned')) return;
                 ENTITLED.add(paidFor(found.place.address, named));
                 // The paid wrapper takes the default one's place only when its scene is here to draw.
-                if (!wanted) return;
-                const worn = dressed(wanted, link.recipe);
+                const full = sceneIfHere(named);
+                if (!full) return;
+                const worn = dressed(full, link.recipe);
                 const next = stageCard(worn);
                 const nextFig = plate(next, worn);
                 fig.replaceWith(nextFig);
@@ -2101,8 +2109,8 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
 
     // Until a gift is chosen the stage shows what nobody has to pay for: the link's wrapper when it is free, else the default one.
     const named = namedOnShelf(link);
-    const wanted = named !== undefined && offerById(named).kind === 'free' ? wrapperById(named) : undefined;
-    const free = wanted ? dressed(wanted, link.recipe) : wrapperById(DEFAULT_WRAPPER);
+    const wanted = named !== undefined && offerById(named).kind === 'free' ? lookOf(named) : undefined;
+    const free = wanted ? dressed(wanted, link.recipe) : lookOf(DEFAULT_WRAPPER);
     const plain = (kind: 'wait' | 'unread', ...body: HTMLElement[]): void => {
         inner();
         destroyCapsules();
@@ -2447,6 +2455,16 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     // Where the gift is. Everything this screen reads, watches, remembers, shows as a reference or takes home goes
     // by this place, never by the key alone: a timed gift is not at its key's plain address.
     const place = placeOf(link, key);
+    /**
+     * The picture this gift wore, for its record: read from the wrapper drawn when its scene was here; when not, worked
+     * out from the shelf (how many pictures the wrapper gives from) and this gift's number, as the scene would give it.
+     */
+    const pickShown = (): number | undefined => {
+        const own = pickOf(def);
+        if (own !== undefined || def === undefined || !isBare(def)) return own;
+        const count = shelfById(def.id)?.picks ?? 0;
+        return count > 0 ? pickAt(count, giftNumberOf(link, key, m)) : undefined;
+    };
     // A gift is never sent to another place of its own link: for a timed gift, at the least, the plain address of its key.
     // (The keys the safety net looks behind are of the same link too: every slot of a shared riddle's answer.)
     const netKeys = behind !== undefined && behind.length > 0 ? behind : [key];
@@ -2733,9 +2751,10 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                             ref,
                             at: before?.at ?? Date.now(),
                             wrapper: link.wrapper ?? '',
-                            // The look is kept only when it was worn: the wrapper shown was the one the link names.
+                            // The look is kept only when it was worn: the wrapper shown was the one the link names (drawn
+                            // from its scene, or from the shelf when its scene was not here).
                             ...(def?.id === link.wrapper && dressOf(link.recipe) !== undefined ? { dress: dressOf(link.recipe)! } : {}),
-                            ...(def?.id === link.wrapper && pickOf(def) !== undefined ? { pick: pickOf(def)! } : {}),
+                            ...(def?.id === link.wrapper && pickShown() !== undefined ? { pick: pickShown()! } : {}),
                             ...(wish !== undefined ? { wish } : {}),
                             sats: String(BigInt(before?.sats ?? '0') + sats),
                             ...(fee !== undefined ? { fee } : {}),
@@ -2850,12 +2869,16 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         const rec = mem.receipt;
         if (!rec || mem.whole !== true) return null;
         const said = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
-        const kplain = wrapperById(rec.wrapper);
-        const kdef = kplain ? picked(dressed(kplain, rec.dress), rec.pick ?? 0) : undefined;
-        const name = nameOf(kdef);
-        // The wrapper's still picture, made ready before any press: the download itself must not wait.
+        const name = nameOf(shelfById(rec.wrapper));
+        // The wrapper's still picture, made ready before any press: the download itself must not wait. Its scene is
+        // fetched for it when it is not here; without it the record carries the words alone.
         let look: KeepsakeLook | null = null;
-        void keepsakeLook(kdef).then(l => (look = l));
+        void (shelfById(rec.wrapper) !== undefined ? scene(rec.wrapper) : Promise.resolve(undefined))
+            .then(kplain => keepsakeLook(kplain ? picked(dressed(kplain, rec.dress), rec.pick ?? 0) : undefined))
+            .then(
+                l => (look = l),
+                () => {},
+            );
         const file = h(
             'button',
             {
