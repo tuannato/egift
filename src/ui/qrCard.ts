@@ -8,7 +8,7 @@
  */
 import { aroundOf, fmtWhen } from './timedText';
 import { DEFAULT_WRAPPER, decodeFragment } from '../core';
-import { wrapperById } from '../wrappers';
+import { shelfLook } from '../wrappers/shelf';
 import { dressed } from '../wrappers/looks';
 import { thumbUrl } from '../wrappers/artUrl';
 import { t } from '../i18n';
@@ -104,8 +104,9 @@ function fit(ctx: CanvasRenderingContext2D, s: string, max: number): string {
 export async function drawQrCard(o: CardAsk): Promise<HTMLCanvasElement> {
     const qr = qrMatrix(o.link);
     const link = decodeFragment(o.link.slice(o.link.indexOf('#') + 1));
-    // An id this page does not know opens in the default wrapper: the card shows that one.
-    const plain = wrapperById(link?.wrapper ?? '') ?? wrapperById(DEFAULT_WRAPPER);
+    // An id this page does not know opens in the default wrapper: the card shows that one. The card reads only the
+    // wrapper's id and colours, which the shelf has: no scene is fetched for it.
+    const plain = shelfLook(link?.wrapper ?? '') ?? shelfLook(DEFAULT_WRAPPER);
     const def = plain ? dressed(plain, link?.recipe) : undefined;
     const name = cleanUserText(o.name ?? '').replace(/\s+/g, ' ');
     const to = name === '' ? '' : t('link.card.to', { name });

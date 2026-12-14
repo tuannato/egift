@@ -3,9 +3,11 @@ import type { WrapperDef } from '../../stage';
 import type { Recipe, RecipeFace } from '../../core';
 import { coversFee, oneLinkPref, setCoversFee, setShowAmountPref, showAmountPref } from '../prefs';
 import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FIRST_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
-import { WRAPPERS, offerOf, wrapperById, inLang, nextPick } from '../../wrappers';
+import { wrapperById } from '../../wrappers';
+import { offerOf, inLang } from '../../wrappers/meta';
+import { nextPick } from '../../wrappers/picks';
 import { thumbUrl } from '../../wrappers/artUrl';
-import { shelfById } from '../../wrappers/shelf';
+import { SHELF as WRAPPERS, shelfById, shelfLook, type ShelfDef } from '../../wrappers/shelf';
 import { ACCENTS, COLOURWAYS, accentFor, colourwaysOf, dressed } from '../../wrappers/looks';
 import { plate } from '../plate';
 import { stageCard, prefersReducedMotion, type StageCard } from '../stageCard';
@@ -762,7 +764,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const previewBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-preview' }, t('create.preview.play'));
     const tabs: HTMLButtonElement[] = [];
     /** The little cases of the picker. A case's scene is put up (as a still) only when the case comes into view. */
-    const cases: { def: WrapperDef; art: HTMLElement; card: StageCard | null }[] = [];
+    const cases: { def: ShelfDef; art: HTMLElement; card: StageCard | null }[] = [];
     const fillCase = (c: (typeof cases)[number]): void => {
         if (c.card || disposed) return;
         // A small picture of the wrapper, closed: 24 mounted scenes are more than a phone's browser will hold.
@@ -788,10 +790,16 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             : null;
 
     // ---- The look: an accent, a face, quiet. Three closed choices, written into the link as a recipe ----
-    const base = (): WrapperDef | undefined => wrapperById(draft.wrapper);
-    /** The chosen wrapper as the giver has dressed it. */
+    // What the look is chosen from (the wrapper's colours, faces, colourways, whether it has a tune) is on the shelf:
+    // a look is never dropped because a scene is not here. Only the stage draws the scene.
+    const base = (): WrapperDef | undefined => shelfLook(draft.wrapper);
+    /** Whether the chosen wrapper has a tune of its own, which "quiet" leaves out. */
+    const hasTune = (): boolean => shelfById(draft.wrapper)?.tune === true;
+    /** The chosen wrapper's scene. */
+    const sceneOf = (): WrapperDef | undefined => wrapperById(draft.wrapper);
+    /** The chosen wrapper as the giver has dressed it: its scene when here, else the shelf's look of it. */
     const worn = (): WrapperDef | undefined => {
-        const b = base();
+        const b = sceneOf() ?? base();
         return b && dressed(b, draft.recipe);
     };
     /** A look as the chosen wrapper can wear it, in its one spelling: its own face, an accent the list lacks, a tune it does not have are not written. */
@@ -803,7 +811,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             formatRecipe({
                 ...(th && r.accent !== undefined && accentFor(th, r.accent) ? { accent: r.accent } : {}),
                 ...(th && r.face !== undefined && r.face !== th.face ? { face: r.face } : {}),
-                ...(r.quiet && b.sound?.score ? { quiet: true as const } : {}),
+                ...(r.quiet && hasTune() ? { quiet: true as const } : {}),
                 ...(r.art !== undefined && colourwaysOf(b.id)[r.art] ? { art: r.art } : {}),
             }) ?? ''
         );
@@ -980,7 +988,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         for (const f of faces) mark(f.el, f.face === face);
         quietBox.checked = r.quiet === true;
         // A wrapper with no tune has none to leave out.
-        quietRow.hidden = !b?.sound?.score;
+        quietRow.hidden = !hasTune();
         for (const s of saved) {
             const on = plainOf(draft.recipe) !== '' && plainOf(fit(parseRecipe(s.recipe))) === plainOf(draft.recipe);
             s.el.setAttribute('aria-pressed', String(on));

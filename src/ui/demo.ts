@@ -9,7 +9,7 @@ import { whenValue } from './timedPanel';
 import { clearMade, setMade } from './session';
 import { chooseWrapper } from './screens/create';
 import { draft } from './draft';
-import { setOfferForDev } from '../wrappers';
+import { setOfferForDev } from '../wrappers/meta';
 
 /** Read the demo query. Returns what the router should show first. */
 export function prepareDemo(chain: DemoChain, params: URLSearchParams): 'created' | 'package' | 'create' | 'home' {

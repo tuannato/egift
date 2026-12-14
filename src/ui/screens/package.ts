@@ -1,7 +1,9 @@
 import { DEFAULT_WRAPPER, FLOOR_SATS, MAX_SWEEP_INPUTS, tokenOnly, numberMarks, placeOf, placeOfHash, plainPlace, timedGifts, guardedLinks, deriveKey, encodeLink, entitlement, stampedIn, formatXec, holdings, normaliseAnswer, unlockKey, riddleRoot, BATCH_MAX, giftsOf, shuffled, cryptoRandom } from '../../core';
 import type { Chain, GiftToken, PackageKey, PackageLink, PackageState, Place, TokenMeta, TxDetail, WatchNews } from '../../core';
 import { otherTokens, tokenCard } from '../tokens';
-import { offerOf, wrapperById, inLang, LOCK_WRAPPER, giftNumber, pickOf, picked, picksOf } from '../../wrappers';
+import { wrapperById, LOCK_WRAPPER } from '../../wrappers';
+import { offerOf, inLang } from '../../wrappers/meta';
+import { giftNumber, pickOf, picked, picksOf } from '../../wrappers/picks';
 import { dressed } from '../../wrappers/looks';
 import { artUrl } from '../../wrappers/artUrl';
 import { shelfById } from '../../wrappers/shelf';

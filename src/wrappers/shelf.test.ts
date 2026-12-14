@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LOCK_SHELF, SHELF } from './shelf.gen';
+import { isBare, lockLook, shelfLook } from './shelf';
+import { dressed } from './looks';
 import { LOCK_WRAPPER, WRAPPERS } from './index';
 import { picksOf } from './picks';
 import { SCENES } from './scenes.gen';
@@ -45,3 +47,26 @@ describe('the scenes list', () => {
     });
 });
 
+describe("the shelf's look of a wrapper, without its scene", () => {
+    it('is dressed by any look exactly as the full wrapper is, in everything a frame reads, and draws nothing', () => {
+        const frame = (d: WrapperDef) => plain({ id: d.id, name: d.name, credit: d.credit, theme: d.theme, ambient: d.ambient, backdrop: d.backdrop, size: d.size, focus: d.focus });
+        const looks = ['', '1ca', '1cb', '1c9', '1fs', '1fm', '1cafs', '1sq', '1aa', '1ab', '1ac', '1cbfmsqaa', '1cz', 'zz'];
+        for (const full of [...WRAPPERS, LOCK_WRAPPER]) {
+            const light = full === LOCK_WRAPPER ? lockLook() : shelfLook(full.id)!;
+            expect(light, full.id).toBeDefined();
+            expect(isBare(light), full.id).toBe(true);
+            expect(isBare(full), full.id).toBe(false);
+            expect(full === LOCK_WRAPPER ? lockLook() : shelfLook(full.id), full.id).toBe(light);
+            for (const r of looks) {
+                const a = dressed(light, r);
+                expect(frame(a), `${full.id} ${r}`).toEqual(frame(dressed(full, r)));
+                expect(isBare(a), `${full.id} ${r}`).toBe(true);
+                expect(a.sound, `${full.id} ${r}`).toBeUndefined();
+            }
+        }
+    });
+
+    it('is none for an id the shelf does not have', () => {
+        for (const id of ['nosuch', 'constructor', '__proto__', 'toString', '', 'lock']) expect(shelfLook(id), id).toBeUndefined();
+    });
+});
