@@ -3,20 +3,24 @@
  * so it is part of a piece fetched when the guarded answer is chosen (`guardGiver.ts`): a receiver's page does not
  * carry it.
  *
- * First the kind of hand-out: three cards one above another (right away, at a set time, in rounds), each with one line
- * on how it hands out, and under them the chosen kind's own fields (the set time; for rounds, how many each round, the
- * gap and the first round). Each of those fields has this one place. Then one card of rows, a name on the left and its
- * control on the right: until when (a menu of
- * lengths and "a date and time", only without rounds; a line under it says the moment and what happens then), the draw at the start
- * (a menu of fixed lengths, only where there is a moment everybody knows beforehand), how long a handed gift is kept
- * for the one it went to (four lengths side by side, the full width), how many gifts one network may have (the app's
- * own stepper), a password (two answers side by side; the two boxes unfold under it), and what receivers may see
- * of the gifts (a menu of three; a line under it says who sees the amounts). With more than one round there are two
- * choices more: whether a network's number is for the whole link or for each round (answers side by side, under a name
- * of their own), and whether what is left after the rounds keeps its limits, is free for all, or is handed to nobody
- * new (three answers, one above another). Where the page offers it
- * (`core/gate.ts`), one more row: one gift for a browser, or no limit beside the network's number. Under the card, one
- * note on what the link needs, and a fold that says what a row cannot.
+ * On the create step: first the kind of hand-out, three cards one above another (right away, at a set time, in rounds),
+ * each with one line on how it hands out, and under them the chosen kind's own fields (the set time; for rounds, how
+ * many each round, the gap and the first round). Under them, the rule in short as it will be sent, the warning when
+ * one network may take every gift, a button to the rules page, and one note on what the link needs.
+ *
+ * The rules page: a second page inside the same capsule, opened by that button (or by a line that points at a field of
+ * it), closed by "Done", Escape or Back. Each field has one place, on the create step or on this page; what is said in
+ * both places is only read (the kind, the warning). On it, one card of rows, a name on the left and its control on the
+ * right: until when (a menu of lengths and "a date and time", only without rounds; a line under it says the moment and
+ * what happens then), how long a handed gift is kept for the one it went to (four lengths side by side, the full
+ * width), how many gifts one network may have (the app's own stepper), a password (two answers side by side; the two
+ * boxes unfold under it). With more than one round there are two choices more: whether a network's number is for the
+ * whole link or for each round (answers side by side, under a name of their own), and whether what is left after the
+ * rounds keeps its limits, is free for all, or is handed to nobody new (three answers, one above another). Where the
+ * page offers it (`core/gate.ts`), one more row: one gift for a browser, or no limit beside the network's number. Then,
+ * under "used less often", the draw at the start (a menu of fixed lengths, only where there is a moment everybody
+ * knows beforehand) and what receivers may see of the gifts (a menu of three; a line under it says who sees the
+ * amounts); and a fold that says what a row cannot.
  *
  * What is chosen here becomes the rule the server is given (`core/guard/rule.ts`) and, for the password, what the
  * keys are sealed with. Nothing here makes a key or talks to the server. What is typed lives in `draft.guard`, so
@@ -30,11 +34,12 @@ import { GIFTS_MAX, isLockTime } from '../core/limits';
 import { getLang, t, type Key } from '../i18n';
 import { guardFooter } from './guardFooter';
 import { h, type Child } from './dom';
-import { draft, freshGuard, type EndChoice } from './draft';
-import { fmtDraw, fmtSpan, withStrong } from './guardWords';
+import { draft, freshGuard, guardRepeat, type EndChoice } from './draft';
+import { capFirst, fmtDraw, fmtSpan, whenShort, withStrong } from './guardWords';
 import { loadGuardPrefs, saveGuardPrefs } from './guardPrefs';
 import { fold } from './layout';
 import { guardedLinks, seatStopChoices } from '../core/gate';
+import { RULES_KEY, onRulesEntry } from './innerEntry';
 import { fmtEnd, fmtWhen } from './timed';
 import { parseWhen, whenValue } from './timedPanel';
 import '../styles/guardpanel.css';
@@ -52,6 +57,14 @@ export const GUARD_KEEP_DAYS = KEEP_SEC / 86400;
 /** The kinds of hand-out, in the order their cards stand: what `g.when` holds. */
 const KINDS = ['now', 'at', 'drip'] as const;
 type Kind = (typeof KINDS)[number];
+
+/** The key on the history entry that stands for the open rules page: Back closes the page, and goes nowhere else. */
+export const RULES_MARK = RULES_KEY;
+/**
+ * Memory only, across a new drawing of the screen (a change of language): whether the rules page was open, and where
+ * the create step and the page were scrolled to. Never kept in storage.
+ */
+const memo = { open: false, mainTop: 0, pageTop: 0 };
 
 /** The lengths of a draw the giver may pick, in seconds; 0 (off) comes before them. */
 export const WINDOW_STEPS = [10, 30, 60, 120, 300, 600] as const;
@@ -246,7 +259,8 @@ export function honestWords(rule: Rule, date: string): string {
  * field. `show`, where the panel has a field to point at: brings that field into view and gives it the caret, however
  * the panel holds it; the create step calls it rather than reaching for the field itself.
  */
-export type GuardState = { readonly choice: GuardPick; readonly password: string | undefined } | { readonly why: string; readonly field: HTMLElement | null; readonly show?: () => void };
+/** `away`: the field is on the rules page, not on the create step (the way to it opens that page). */
+export type GuardState = { readonly choice: GuardPick; readonly password: string | undefined } | { readonly why: string; readonly field: HTMLElement | null; readonly show?: () => void; readonly away?: boolean };
 
 export interface GuardPanel {
     readonly el: HTMLElement;
@@ -603,7 +617,8 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     });
 
     // ---- WHO: how many gifts one network may have ----
-    const perNet = stepper('f-guard-pernet', () => g.perNet, v => ((g.perNet = v), changed()), netMax, { describedBy: 'f-guard-pernet-hint f-guard-pernet-warn', row: true });
+    const perNet = stepper('f-guard-pernet', () => g.perNet, v => ((g.perNet = v), changed()), netMax, { describedBy: 'f-guard-pernet-hint f-guard-pernet-msg f-guard-pernet-warn', row: true });
+    const netMsg = h('p', { id: 'f-guard-pernet-msg', class: 'field-msg field-msg--bad guard-row-bad', hidden: true });
     const perNetWarn = h('p', { id: 'f-guard-pernet-warn', class: 'warning', role: 'status', hidden: true });
     // With more than one round: that number for the whole link, or for each round.
     const each = either(
@@ -629,6 +644,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         perNet.box,
         // What a network is, then what to do about it: a group on one wifi counts as one network.
         h('p', { id: 'f-guard-pernet-hint', class: 'guard-row-hint' }, h('span', null, t('guard.pernet.hint')), ' ', h('span', { class: 'guard-row-hint-more' }, t('guard.pernet.group'))),
+        netMsg,
         perNetMore,
     );
 
@@ -676,8 +692,24 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         typed();
     });
     const pw2 = h('input', { id: 'f-guard-pw2', ...pwProps, placeholder: t('guard.pw2.label'), 'aria-label': t('guard.pw2.label'), 'aria-describedby': 'f-guard-pw-hint' });
-    pw2.addEventListener('input', typed);
+    // The repeat is kept in memory only (`guardRepeat`): after a new drawing of the screen it comes back while there is a
+    // password for it to repeat.
+    if (g.password === '') guardRepeat.text = '';
+    pw2.value = guardRepeat.text;
+    pw2.addEventListener('input', () => {
+        guardRepeat.text = pw2.value;
+        typed();
+    });
     const pwHint = h('p', { id: 'f-guard-pw-hint', class: 'field-msg', role: 'status', 'aria-live': 'polite' });
+    /** The fields of the rules page left once, or opened for: from then on, what is wrong in them is said at them. */
+    const told = new Set<HTMLElement>();
+    for (const f of [endAt, perNet.input, pw, pw2])
+        f.addEventListener('focusout', () => {
+            const k = f === pw2 ? pw : f;
+            if (told.has(k)) return;
+            told.add(k);
+            paint();
+        });
     // Two answers side by side, "no" and "yes": each one press, and both in view.
     const pwOn = radios(
         ['no', 'yes'],
@@ -688,7 +720,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             // Back to "no": both boxes are emptied, or the old text would silently make a password later.
             if (!g.pwOn) {
                 pw.value = g.password = '';
-                pw2.value = '';
+                pw2.value = guardRepeat.text = '';
             }
             changed();
             // Said to a screen reader, since the focus stays where it is: the two boxes are open under the answers.
@@ -696,10 +728,9 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             if (pwSays.textContent !== says) pwSays.textContent = says;
             if (g.pwOn) {
                 // The answer just pressed stays where it is. Only where the boxes end below what the capsule shows does
-                // the capsule bring the whole row into view (`cap:show`): its name and answers at the top, the boxes
-                // under them.
+                // the capsule bring the whole row into view: its name and answers at the top, the boxes under them.
                 const scroller = pwRow.closest<HTMLElement>('.cap-scroll');
-                if (scroller !== null && pwMore.getBoundingClientRect().bottom > scroller.getBoundingClientRect().bottom) pwRow.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+                if (scroller !== null && pwMore.getBoundingClientRect().bottom > scroller.getBoundingClientRect().bottom) bring(pwRow);
                 // A click that counts no press (`detail` 0) came from Enter or Space on "yes" already chosen, or from an
                 // assistive tool: it carries the focus on to the first box, without a scroll of its own. A tap leaves the
                 // focus on the answer, so that no keyboard opens unasked; an arrow key leaves it there too (it calls this
@@ -745,35 +776,206 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     // ---- The rule in short, as it will be sent: a row for each part, the answers changed from a new gift's marked ----
     const sumName = h('p', { id: 'f-guard-sum-name', class: 'label guard-sum-name', tabindex: '-1' }, t('guard.sum.title'));
     const sumMod = h('span', { class: 'guard-sum-mod', hidden: true }, t('guard.sum.edited'));
-    // While something in the form will not do, the rows are greyed and say the nearest rule: this says why, under the title.
+    // While something on the create step will not do, the rows are greyed and say the nearest rule: this says why, under the title.
     const sumWhy = h('span', { class: 'guard-sum-why' });
     const sumRows = h('dl', { class: 'guard-sum-rows' });
     const sumQuiet = h('p', { class: 'guard-sum-quiet' });
+    // What on the rules page will not do: how many, in a line that opens the page at the first of them.
+    const sumFixText = h('span', { class: 'guard-sum-fix-text' });
+    const sumFix = h(
+        'button',
+        { type: 'button', id: 'f-guard-sum-fix', class: 'guard-sum-fix', hidden: true, 'aria-controls': 'f-guard-rules', onclick: () => openRules(faults()[0]?.field) },
+        h('span', { class: 'guard-sum-fix-mark', 'aria-hidden': 'true' }, '!'),
+        sumFixText,
+        h('span', { class: 'guard-chev', 'aria-hidden': 'true' }, '›'),
+    );
     const sumReset = h('button', { type: 'button', id: 'f-guard-sum-reset', class: 'guard-sum-reset', hidden: true, onclick: () => resetRules() }, t('guard.sum.reset'));
     // Said once after the press, politely; empty (and no height) at every other moment.
     const sumDone = h('p', { id: 'f-guard-sum-done', class: 'guard-sum-done', role: 'status', 'aria-live': 'polite' });
-    const sum = h('section', { id: 'f-guard-sum', class: 'guard-sum', 'aria-labelledby': 'f-guard-sum-name' }, h('div', { class: 'guard-sum-hd' }, sumName, sumMod, sumWhy), sumRows, sumQuiet, h('div', { class: 'guard-sum-foot' }, sumReset, sumDone));
+    const sum = h('section', { id: 'f-guard-sum', class: 'guard-sum', 'aria-labelledby': 'f-guard-sum-name' }, h('div', { class: 'guard-sum-hd' }, sumName, sumMod, sumWhy), sumRows, sumQuiet, sumFix, h('div', { class: 'guard-sum-foot' }, sumReset, sumDone));
     // The same words as under the network's number, under the summary: not a live line, since the one by the number is.
     const sumWarn = h('p', { id: 'f-guard-sum-warn', class: 'warning guard-sum-warn', hidden: true });
+    // The way to the rules page, under what it changes.
+    const edit = h(
+        'button',
+        { type: 'button', id: 'f-guard-rules-open', class: 'btn btn-secondary guard-rules-open', 'aria-controls': 'f-guard-rules', onclick: () => openRules() },
+        h('span', null, t('guard.rules.open')),
+        h('span', { class: 'guard-chev', 'aria-hidden': 'true' }, '›'),
+    );
 
-    // What the link needs, said in view while it is chosen; what each part does, in a fold under it.
+    // ---- The rules page ----
+    // At its top, and kept there while it scrolls: the way back, and its name.
+    const rulesName = h('h2', { id: 'f-guard-rules-name', class: 'guard-rules-name', tabindex: '-1' }, t('guard.sum.title'));
+    const back = h('button', { type: 'button', class: 'guard-rules-back', onclick: () => closeRules() }, h('span', { class: 'guard-chev', 'aria-hidden': 'true' }, '‹'), t('create.pick.done'));
+    const rulesHead = h('div', { class: 'guard-rules-hd' }, back, rulesName);
+    // The kind, read only: it is chosen on the create step, and said here so the rows are read with it.
+    const kindName = h('p', { class: 'label guard-rules-kind-name' });
+    const kindLine = h('p', { class: 'guard-rules-kind-line' });
+    // What each part does, in a fold under the rows.
     const points = howList(offers);
     const how = fold(t('guard.how.sum'), null, points.el);
     how.classList.add('guard-how');
+    const page = h(
+        'section',
+        {
+            id: 'f-guard-rules',
+            class: 'stack guard-rules',
+            'aria-labelledby': 'f-guard-rules-name',
+            hidden: true,
+            // Enter in a field of the page does not make the gift: the button for that is on the create step.
+            onkeydown: (e: KeyboardEvent) => {
+                if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault();
+            },
+        },
+        rulesHead,
+        h('div', { class: 'guard-rules-kind' }, kindName, kindLine),
+        h('div', { class: 'guard-card' }, endRow, hold.el, perNetRow, ...(offers ? [seatRow] : []), pwRow),
+        h('div', { class: 'guard-rules-group', role: 'group', 'aria-labelledby': 'f-guard-rules-more' }, h('h3', { id: 'f-guard-rules-more', class: 'label guard-rules-more' }, t('guard.rules.more')), h('div', { class: 'guard-card' }, windowRow, boardRow)),
+        how,
+        h('button', { type: 'button', class: 'btn btn-secondary guard-rules-done', onclick: () => closeRules() }, t('create.pick.done')),
+    );
+
     const choices = h(
         'div',
         { class: 'stack guard-choices' },
         kinds,
-        h('div', { class: 'guard-card' }, endRow, windowRow, hold.el, perNetRow, ...(offers ? [seatRow] : []), pwRow, boardRow),
-        // Under the card in which each answer is chosen: what a press there changes in it is below the press.
         sum,
         sumWarn,
+        edit,
         h('p', { class: 'note guard-note' }, ...withStrong(t('guard.note'), 'server', t('guard.server'))),
-        how,
     );
     // Its words are put in as it is shown: a live region is read out when its text arrives, not when it is un-hidden.
     const cannot = h('p', { class: 'warning guard-cannot', role: 'alert', hidden: true });
-    const el = h('div', { class: 'stack guard-panel' }, cannot, choices);
+    const el = h('div', { class: 'stack guard-panel' }, cannot, choices, page);
+
+    /** The rules page is open. */
+    let open = false;
+    /** What had the focus when the page opened: it has it again when the page closes, if it is still there to take it. */
+    let opener: HTMLElement | null = null;
+    const scrollerOf = (): HTMLElement | null => el.closest<HTMLElement>('.cap-scroll') ?? page.closest<HTMLElement>('.cap-scroll');
+    const still = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    /**
+     * Bring a row of the open page into view under its head: the capsule is lifted (`cap:show` on itself asks for no
+     * scroll), and the page moves by as much as puts the row's top just under the head. On the create step, the
+     * capsule's own way (`cap:show` on the row).
+     */
+    const bring = (row: HTMLElement, tail?: HTMLElement): void => {
+        const scroller = scrollerOf();
+        if (!open || scroller === null) return void row.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+        scroller.closest('.capsule')?.dispatchEvent(new CustomEvent('cap:show'));
+        const from = scroller.scrollTop - scroller.getBoundingClientRect().top - rulesHead.offsetHeight;
+        // `tail`, what is said under the field, ends within the upper part of what shows under the head (a keyboard
+        // coming up for the field takes the lower part), even where the row's top then goes under the head.
+        const room = scroller.clientHeight * 0.55 - rulesHead.offsetHeight;
+        const top = Math.max(from + row.getBoundingClientRect().top - 8, tail === undefined ? 0 : from + tail.getBoundingClientRect().bottom - room);
+        if (typeof scroller.scrollTo === 'function') scroller.scrollTo({ top: Math.max(0, top), behavior: still() ? 'auto' : 'smooth' });
+        else scroller.scrollTop = Math.max(0, top);
+    };
+    /**
+     * The page's entry was asked out (`history.back`) and the browser has not done it yet. Never for long: if the
+     * browser does not say it is done, the wait ends by itself (`settle`).
+     */
+    let backing = false;
+    let backingEnd: ReturnType<typeof setTimeout> | null = null;
+    const mark = (): void => {
+        try {
+            history.pushState({ ...((history.state as Record<string, unknown> | null) ?? {}), [RULES_MARK]: true }, '');
+        } catch {
+            /* no history to add to: Done and Escape still close it */
+        }
+    };
+    /** The entry asked out is out (or the wait is over): a page opened again in the meantime gets its own entry now. */
+    const settle = (): void => {
+        backing = false;
+        if (backingEnd !== null) clearTimeout(backingEnd);
+        backingEnd = null;
+        if (open && !gone && !onRulesEntry()) mark();
+    };
+    /**
+     * Back or Forward, for the panel's whole life. Back off the page's entry closes the page; Forward onto it opens the
+     * page again, with no entry added (it is there already).
+     */
+    const onHistory = (): void => {
+        if (gone) return;
+        if (backing) return settle();
+        if (open && !onRulesEntry()) closeRules(true);
+        else if (!open && onRulesEntry() && el.isConnected && el.closest('[hidden]') === null) openRules(undefined, 'forward');
+    };
+    /** Escape closes the page, unless what has the focus is something else in front of it (a question, a menu). */
+    const onKey = (e: KeyboardEvent): void => {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        const at = e.target;
+        if (at instanceof Node && at !== document && at !== document.body && at !== document.documentElement && !page.contains(at)) return;
+        e.preventDefault();
+        closeRules();
+    };
+    /**
+     * Open the rules page: the create step's other parts are put out of sight (a class on the capsule), the page stands
+     * alone in the capsule, at its top, and its name takes the focus; or, with `field`, that field's row is brought under
+     * the head and the field takes the caret. `how`: opened by a press (`new`, an entry is added); open before a new
+     * drawing of the screen (`redraw`: its entry is still there, nothing is added, and the focus is left where the screen
+     * put it); or Forward onto its entry (`forward`: nothing is added).
+     */
+    function openRules(field?: HTMLElement, how: 'new' | 'redraw' | 'forward' = 'new'): void {
+        const scroller = scrollerOf();
+        const again = how === 'redraw';
+        if (field !== undefined) told.add(field === pw2 ? pw : field);
+        if (!open) {
+            open = memo.open = true;
+            const active = document.activeElement;
+            opener = again ? null : active instanceof HTMLElement && active !== document.body ? active : null;
+            if (!again) memo.mainTop = scroller?.scrollTop ?? 0;
+            const inner = el.closest('.cap-inner');
+            // Alone in the capsule where there is one; in the panel's own place where there is none.
+            if (inner !== null) {
+                inner.append(page);
+                inner.closest('.capsule')?.classList.add('guard-rules-on');
+            } else choices.hidden = true;
+            page.hidden = false;
+            // While the entry of a page just closed is still on its way out, the new one is added after it (`settle`); an
+            // entry of the page still in front (its way out never came) is the page's again.
+            if (how === 'new' && !backing && !onRulesEntry()) mark();
+            document.addEventListener('keydown', onKey);
+            if (scroller !== null) scroller.scrollTop = again ? memo.pageTop : 0;
+        }
+        if (field !== undefined) {
+            // Why it will not do is said first, then the row is brought under the head with that line in view.
+            paint();
+            const tail = field === endAt ? endAtMsg : field === perNet.input ? netMsg : field === pw || field === pw2 ? pwHint : undefined;
+            bring(field.closest<HTMLElement>('.guard-row') ?? field, tail);
+            field.focus({ preventScroll: true });
+        } else if (!again) rulesName.focus({ preventScroll: true });
+    }
+    /**
+     * Close the rules page: the create step comes back as it was, scrolled where it was, and the focus goes back to what
+     * opened the page (or, where that is gone, to the button to the page). `popped`: Back took the page's entry out
+     * already; else it is taken out here, if it is still the one in front.
+     */
+    function closeRules(popped = false): void {
+        if (!open) return;
+        open = memo.open = false;
+        document.removeEventListener('keydown', onKey);
+        const scroller = scrollerOf();
+        page.closest('.capsule')?.classList.remove('guard-rules-on');
+        page.hidden = true;
+        el.append(page);
+        choices.hidden = !canSeal();
+        if (scroller !== null) scroller.scrollTop = memo.mainTop;
+        if (!popped && onRulesEntry()) {
+            backing = true;
+            backingEnd = setTimeout(settle, 1000);
+            history.back();
+        }
+        const to = opener?.isConnected && opener.closest('[hidden]') === null && !(opener as HTMLButtonElement).disabled ? opener : edit;
+        opener = null;
+        // The button to the page may be out of view (the page was opened from far below it): then it is brought into view.
+        to.focus({ preventScroll: to !== edit || scroller === null || inView(edit, scroller) });
+    }
+    const inView = (x: HTMLElement, scroller: HTMLElement): boolean => {
+        const r = x.getBoundingClientRect();
+        const s = scroller.getBoundingClientRect();
+        return r.top >= s.top && r.bottom <= s.bottom;
+    };
 
     /** The time in the field as the rule takes it, or why it will not do. */
     const time = (): number | string => {
@@ -827,17 +1029,59 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     const windowNow = (): number => (g.when !== 'now' && g.window > 0 && fits(g.window) && !big() ? g.window : 0);
 
     /**
-     * What is missing, said with its field and the way to it: the capsule brings the field into view (`cap:show`), and
-     * the field takes the caret without a scroll of its own.
+     * What is missing, said with its field and the way to it: a field of the rules page opens the page at its row; any
+     * other, the capsule brings into view (`cap:show`). The field takes the caret without a scroll of its own.
      */
     const lacks = (why: string, field: HTMLElement): GuardState => ({
         why,
         field,
+        away: page.contains(field),
         show() {
+            if (page.contains(field)) return openRules(field);
             field.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
             field.focus({ preventScroll: true });
         },
     });
+    /**
+     * The fields of the rules page that will not do, in the order the page holds them, by the row of the summary that
+     * says them: the date and time of an end, the network's number, the password. `empty`: nothing typed in it.
+     */
+    function faults(): { key: SumKey; field: HTMLElement; empty: boolean; why: string }[] {
+        const out: { key: SumKey; field: HTMLElement; empty: boolean; why: string }[] = [];
+        const end = endNow();
+        if (typeof end === 'string') out.push({ key: 'end', field: endAt, empty: g.endAt === '', why: end });
+        if (whole(g.perNet, 1, netMax()) === null) out.push({ key: 'pernet', field: perNet.input, empty: g.perNet.trim() === '', why: t('guard.need.pernet', { max: netMax() }) });
+        if (g.pwOn) {
+            const norm = normaliseAnswer(g.password);
+            const short = [...norm].length < PASSWORD_MIN;
+            const why = short ? t('guard.need.pw', { min: PASSWORD_MIN }) : t(pw2.value.trim() === '' ? 'guard.need.pw2' : 'guard.need.pw.same');
+            if (short || normaliseAnswer(pw2.value) !== norm) out.push({ key: 'pw', field: short ? pw : pw2, empty: g.password.trim() === '', why });
+        }
+        return out;
+    }
+    /**
+     * At each field of the rules page that will not do: why, in red under it, and the field marked as wrong for a screen
+     * reader. Only once the field was left, or the page was opened for it: a field being typed in is not called wrong.
+     */
+    function paintFaults(): void {
+        const bad = faults();
+        const at = (f: HTMLElement) => bad.find(b => b.field === f || (f === pw && b.field === pw2));
+        for (const f of [endAt, perNet.input, pw, pw2]) {
+            const b = at(f === pw2 ? pw : f);
+            const on = b !== undefined && b.field === f && (f === endAt || told.has(f === pw2 ? pw : f));
+            if (on) f.setAttribute('aria-invalid', 'true');
+            else f.removeAttribute('aria-invalid');
+        }
+        const net = at(perNet.input);
+        const says = net !== undefined && told.has(perNet.input) ? net.why : '';
+        netMsg.hidden = says === '';
+        if (netMsg.textContent !== says) netMsg.textContent = says;
+        const p = at(pw);
+        if (p !== undefined && told.has(pw)) {
+            if (pwHint.textContent !== p.why) pwHint.textContent = p.why;
+            pwHint.classList.add('field-msg--bad');
+        }
+    }
 
     function state(): GuardState {
         // Asked first: where the browser cannot seal a key there is nothing to choose.
@@ -936,6 +1180,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
     function tick(): void {
         paintTime();
         paintSum();
+        paintFaults();
     }
 
     /** The end's row: shown without rounds; the date and time field with "a date and time"; and the moment, with what it does. */
@@ -1025,9 +1270,17 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         const nowSec = Date.now() / 1000;
         const mine = rule !== null ? ruleSum(rule, { gifts, offers, nowSec, stale: !exact }) : null;
         const theirs = base !== null ? ruleSum(base, { gifts, offers, nowSec }) : null;
+        // What on the rules page will not do: its rows say so in place of a value, and a line under them says how many.
+        const bad = exact ? [] : faults();
+        const badOf = (key: SumKey): { empty: boolean } | undefined => bad.find(f => f.key === key);
         const edited = new Set((mine?.rows ?? []).filter(r => theirs !== null && theirs.rows.find(b => b.key === r.key)?.sig !== r.sig).map(r => r.key));
-        const why = exact ? '' : s.why;
-        const drawn = JSON.stringify([mine, [...edited], why, getLang()]);
+        // The reason under the title only for a field on the create step: one on the rules page is said by its row and the line.
+        const why = exact || ('field' in s && s.field !== null && page.contains(s.field)) ? '' : s.why;
+        const fix = bad.length === 0 ? '' : t(bad.length === 1 ? 'guard.sum.fix.one' : 'guard.sum.fix', { n: bad.length });
+        // The kind, read on the rules page: its name, and the rule's own words for when the gifts go out.
+        const w = rule?.when;
+        const line = t('guard.rules.kind', { line: w === undefined || w.kind === 'now' ? t(`guard.when.${g.when}.says`) : capFirst(whenShort(w)) });
+        const drawn = JSON.stringify([mine, [...edited], bad.map(f => [f.key, f.empty]), why, getLang(), line, g.when]);
         if (drawn !== sumDrawn) {
             sumDrawn = drawn;
             sum.hidden = mine === null;
@@ -1037,16 +1290,19 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             sumRows.replaceChildren(
                 ...(mine?.rows ?? []).map(r => {
                     const mark = edited.has(r.key);
+                    const no = badOf(r.key);
+                    // A field that will not do says so in place of its value: "not typed yet", or "needs fixing"; the password, after its "yes".
+                    const word = no === undefined ? r.value : t(no.empty ? 'guard.sum.bad.empty' : 'guard.sum.bad');
                     return h(
                         'div',
-                        { class: 'guard-sum-row', 'data-fact': r.key, 'data-said': r.said ? 'yes' : 'no', 'data-edited': mark ? 'yes' : 'no' },
+                        { class: 'guard-sum-row', 'data-fact': r.key, 'data-said': r.said ? 'yes' : 'no', 'data-edited': mark ? 'yes' : 'no', 'data-bad': no ? 'yes' : 'no' },
                         h('dt', { class: 'guard-sum-k' }, r.name),
                         h(
                             'dd',
                             { class: 'guard-sum-v' },
                             // The mark is drawn; the word is said: not by colour alone.
                             mark ? h('span', { class: 'guard-sum-dot', 'aria-hidden': 'true' }) : null,
-                            h('span', { class: 'guard-sum-val' }, r.value),
+                            h('span', { class: 'guard-sum-val' }, no !== undefined && r.key === 'pw' ? `${r.value} — ${word}` : word),
                             mark ? h('span', { class: 'sr-only' }, ` (${t('guard.sum.edited')})`) : null,
                         ),
                         // Under the pair, across both columns: a long line leaves the name its width.
@@ -1056,7 +1312,12 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             );
             sumQuiet.replaceChildren(...(mine?.quiet ?? []).flatMap((q, i) => [...(i > 0 ? [' · '] : []), h('span', { 'data-fact': q.key }, q.text)]));
             sumQuiet.hidden = (mine?.quiet.length ?? 0) === 0;
+            sumFixText.textContent = fix;
+            sumFix.hidden = fix === '';
+            kindName.textContent = `${t('guard.when.label')} · ${t(`guard.when.${g.when}`)}`;
+            kindLine.textContent = line;
         }
+        sumFix.disabled = working;
         sumReset.hidden = edited.size === 0;
         sumReset.disabled = working;
         // Warned of where one network may be handed every gift of the link; the same words in two places. Only of the
@@ -1083,7 +1344,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         const fresh = freshGuard();
         Object.assign(g, Object.fromEntries(ruleFields(g.when).map(f => [f, fresh[f]])));
         pw.value = g.password = '';
-        pw2.value = '';
+        pw2.value = guardRepeat.text = '';
         if (pwSays.textContent !== '') pwSays.textContent = '';
         perNet.input.value = g.perNet;
         paint();
@@ -1161,9 +1422,19 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         perNet.paint(working);
         if (working) windowPick.select.disabled = true;
         paintSum();
+        paintFaults();
     }
 
     paint();
+    // Open before a new drawing of the screen (a change of language), with its entry still in front: open again, as it was,
+    // once the panel stands in the capsule. (An entry left from a page that is gone, a reload, the app takes the key off
+    // as it starts: `innerEntry.ts`.)
+    window.addEventListener('popstate', onHistory);
+    queueMicrotask(() => {
+        if (gone || open) return;
+        if (memo.open && onRulesEntry() && el.isConnected) return openRules(undefined, 'redraw');
+        memo.open = false;
+    });
 
     return {
         el,
@@ -1172,6 +1443,11 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         stop() {
             gone = true;
             if (turn !== null) clearTimeout(turn);
+            // The page stays open in memory, its entry in the history: the panel drawn next opens it again where it was.
+            if (open) memo.pageTop = scrollerOf()?.scrollTop ?? 0;
+            window.removeEventListener('popstate', onHistory);
+            document.removeEventListener('keydown', onKey);
+            if (backingEnd !== null) clearTimeout(backingEnd);
         },
         sync(s) {
             working = s.working;

@@ -363,15 +363,23 @@ describe('the panel of a guarded link', () => {
             ['drip', t('guard.when.drip'), t('guard.when.drip.says')],
         ]);
         expect($('#f-guard-when').closest('.guard-card')).toBeNull();
-        expect($('#f-guard-when').closest('.guard-kind-block')!.nextElementSibling).toBe($('.guard-card'));
+        // Under the kinds, the rule in short; the rows are on the rules page.
+        expect($('#f-guard-when').closest('.guard-kind-block')!.nextElementSibling).toBe($('#f-guard-sum'));
+        expect($('.guard-card').closest('#f-guard-rules')).not.toBeNull();
         // No field of its own for "right away".
         expect($('.guard-kind-more').hidden).toBe(true);
-        // Every row is a name and its control in one card: until when, the draw, the hold, the network's number, then the
-        // browser's right after it, the password, the board.
-        expect(all('.guard-card > .guard-row').length).toBe(7);
-        expect($('.guard-card > .guard-row')).toBe(row('f-guard-end'));
+        // Every row is a name and its control, in two cards: until when, the hold, the network's number, then the
+        // browser's right after it, the password; under "used less often", the draw and the board.
+        const cards = all('.guard-card');
+        expect(cards.map(c => [...c.children].filter(x => x.classList.contains('guard-row')).length)).toEqual([5, 2]);
+        expect(cards[0]!.firstElementChild).toBe(row('f-guard-end'));
+        expect(row('f-guard-end').nextElementSibling).toBe(row('f-guard-hold'));
+        expect(row('f-guard-hold').nextElementSibling).toBe(row('f-guard-pernet'));
         expect(row('f-guard-pernet').nextElementSibling).toBe($('#f-guard-seat').closest('.guard-row'));
         expect($('#f-guard-seat').closest('.guard-row')!.nextElementSibling).toBe(row('f-guard-pw-on'));
+        expect(cards[0]!.previousElementSibling).toBe($('.guard-rules-kind'));
+        expect(cards[1]!.previousElementSibling!.textContent).toBe(t('guard.rules.more'));
+        expect([...cards[1]!.children]).toEqual([row('f-guard-window'), row('f-guard-board')]);
         // The draw: in view, off, greyed, and why.
         expect(menu('f-guard-window').disabled).toBe(true);
         expect(menu('f-guard-window').value).toBe('0');
@@ -1866,13 +1874,14 @@ describe('what receivers may see of the gifts (the board)', () => {
     const row = (): HTMLElement => menu('f-guard-board').closest('.guard-row') as HTMLElement;
     const hint = (): HTMLElement => $('#f-guard-board-hint');
 
-    it('is a row of the card after the password, built as the other menus, starting at the counts only with no line under it', async () => {
+    it('is a row of the rules page under "used less often", after the draw, built as the other menus, starting at the counts only with no line under it', async () => {
         await guarded(3);
         const rows = all('.guard-card > .guard-row');
         expect(rows.length).toBe(7);
         expect(rows[6]).toBe(row());
-        expect(rows[5]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
-        expect(rows[4]).toBe($('#f-guard-seat').closest('.guard-row'));
+        expect(rows[5]).toBe(menu('f-guard-window').closest('.guard-row'));
+        expect(rows[4]).toBe(menu('f-guard-pw-on').closest('.guard-row'));
+        expect(rows[3]).toBe($('#f-guard-seat').closest('.guard-row'));
         expect(row().className).toBe('guard-row guard-row--bare');
         expect(row().querySelector('label.guard-row-name')!.textContent).toBe(t('guard.board.label'));
         expect(row().querySelector('label.guard-row-name')!.getAttribute('for')).toBe('f-guard-board');
@@ -2402,11 +2411,11 @@ describe('an end for the hand-out ("hand out until")', () => {
         return r;
     };
 
-    it('is a row right under "when", offered with "now" and "at", never with rounds; rounds send none', async () => {
+    it('is the first row of the rules page, offered with "now" and "at", never with rounds; rounds send none', async () => {
         await guarded(6);
-        // The first row of the card, right under the kinds of hand-out.
+        // The first row of the page's card, right under what the page says of the kind of hand-out.
         expect(row().previousElementSibling).toBeNull();
-        expect(row().parentElement!.previousElementSibling).toBe($('#f-guard-when').closest('.guard-kind-block'));
+        expect(row().parentElement!.previousElementSibling).toBe($('.guard-rules-kind'));
         expect(row().hidden).toBe(false);
         pick('f-guard-when', 'at');
         type(box('f-guard-at'), whenValue(AT()));
@@ -2632,7 +2641,7 @@ describe('one source for the rule, and the way to a missing field', () => {
         expect(ruleWords(now)).toEqual([t('guard.rule.now'), t('guard.rule.pernet', { n: 3 }), t('guard.rule.end', { time: fmtEnd(at + 3600) }), t('guard.rule.hold', { len: fmtSpan(HOLD_SEC) })]);
     });
 
-    it('the reason under Create that points into the panel goes there by the panel\'s own way: into view, then the caret, without a scroll of its own', async () => {
+    it('the reason under Create that points into the rules page opens the page at that field: the caret, without a scroll of its own', async () => {
         await guarded(3);
         type(box('f-guard-pernet'), '');
         const why = $<HTMLButtonElement>('#f-why');
@@ -2644,7 +2653,9 @@ describe('one source for the rule, and the way to a missing field', () => {
         const focus = vi.spyOn(HTMLElement.prototype, 'focus');
         why.click();
         document.removeEventListener('cap:show', on);
-        expect(shows).toEqual([box('f-guard-pernet')]);
+        // The page is opened by the panel itself: no field asks the capsule to scroll to where it stood on the create step.
+        expect(shows).toEqual([]);
+        expect($('#f-guard-rules').hidden).toBe(false);
         expect(document.activeElement).toBe(box('f-guard-pernet'));
         expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
         focus.mockRestore();

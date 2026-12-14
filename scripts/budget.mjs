@@ -66,9 +66,9 @@ const LIMITS = {
     supportGzip: 14 * KB,
     // The giver's piece for a guarded link (`ui/guardGiver.ts` with the panel, the big link's parts and their styles),
     // fetched only when a giver chooses "one guarded link": never by the shop before it draws, never by a gift's
-    // recipient. It stood at 15 kB when the limit was set (2026-12-13); the room above that is for the create screen's
-    // planned rule cards, summary and sheet.
-    guardGiverGzip: 20 * KB,
+    // recipient. It stood at 15 kB when the limit was set (2026-12-13), and at 22 kB with the create screen's rule cards,
+    // summary and rules page (2026-12-14), when the limit was raised from 20 kB.
+    guardGiverGzip: 24 * KB,
     // Every wrapper's layers, opening and tune, fetched with the first scene that is touched or opened. About
     // 1 kB per wrapper: the ceiling leaves room for about 120 of them.
     wrappersGzip: 150 * KB,

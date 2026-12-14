@@ -101,7 +101,8 @@ async function sends(): Promise<Rule> {
     buttonByText($('.guard-fail'), t('create.confirm.cancel')).click();
     return r;
 }
-const seen = (sel: string): boolean => app!.root.querySelector(sel) !== null && $(sel).closest('[hidden]') === null;
+// In view, or in view once the rules page is open: these tests are about its rows, not the page.
+const seen = (sel: string): boolean => app!.root.querySelector(sel) !== null && $(sel).closest('[hidden]:not(#f-guard-rules)') === null;
 const part = (id: string, v: string): HTMLButtonElement => $<HTMLButtonElement>(`#${id} [data-v="${v}"]`);
 const said = (id: string): string => (seen(`#${id}-says`) ? ($(`#${id}-says`).textContent ?? '') : '');
 const chosen = (id: string): string[] => all(`#${id} [aria-checked="true"]`).map(x => x.dataset.v!);

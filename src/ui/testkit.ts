@@ -273,3 +273,58 @@ export function linksIn(root: ParentNode): string[] {
     return [...root.querySelectorAll('a')].map(a => [a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel'), a.textContent, a.parentElement?.className].join(' | '));
 }
 export const XEC_LINK = 'https://e.cash | _blank | noopener noreferrer | eCash | note xec-about';
+
+/** The history as a browser keeps it, for a test: the entries up to the one in front, and those Forward would go to. */
+export interface FakeHistory {
+    /** Each entry's state, the one in front last. */
+    readonly states: unknown[];
+    /** The entries Back left, the next one for Forward first. */
+    readonly ahead: unknown[];
+    /** The page's own history again. */
+    restore(): void;
+}
+
+/**
+ * Back and Forward as a browser has them: each moves one entry and says so (`popstate`) a little later, never inside
+ * the call; a new entry drops those Forward would have gone to. A reload is a new start of the app on the same
+ * entries (stop it, then `boot` again): these stay as they are.
+ */
+export function fakeHistory(): FakeHistory {
+    const proto = Object.getPrototypeOf(history) as History;
+    const push = proto.pushState.bind(history);
+    const replace = proto.replaceState.bind(history);
+    const states: unknown[] = [history.state];
+    const ahead: unknown[] = [];
+    const said = (): void => queueMicrotask(() => window.dispatchEvent(new PopStateEvent('popstate', { state: history.state })));
+    const own: Partial<History> = {
+        pushState(s: unknown, u: string, url?: string | URL | null) {
+            push(s, u, url);
+            states.push(history.state);
+            ahead.length = 0;
+        },
+        replaceState(s: unknown, u: string, url?: string | URL | null) {
+            replace(s, u, url);
+            states[states.length - 1] = history.state;
+        },
+        back() {
+            if (states.length < 2) return;
+            ahead.unshift(states.pop());
+            replace(states.at(-1), '');
+            said();
+        },
+        forward() {
+            if (ahead.length === 0) return;
+            replace(ahead.shift(), '');
+            states.push(history.state);
+            said();
+        },
+    };
+    for (const [k, f] of Object.entries(own)) Object.defineProperty(history, k, { configurable: true, writable: true, value: f });
+    return {
+        states,
+        ahead,
+        restore() {
+            for (const k of Object.keys(own)) delete (history as unknown as Record<string, unknown>)[k];
+        },
+    };
+}

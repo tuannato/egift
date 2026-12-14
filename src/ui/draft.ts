@@ -61,10 +61,18 @@ export const draft = {
     riddleWaits: false,
 };
 
+/**
+ * The password's repeat as typed in its second box: memory only, never in storage, so that a new drawing of the screen
+ * (a change of language) does not empty the box. Forgotten with the password (emptied, "no", back to the defaults) and
+ * when a new gift starts.
+ */
+export const guardRepeat = { text: '' };
+
 /** Put the guarded link's choices back as a new gift starts with them. The object stays the same one: a panel holds it. */
 export function resetGuard(): void {
     draft.guarded = false;
     Object.assign(draft.guard, freshGuard());
+    guardRepeat.text = '';
 }
 
 /** The wrapper the shop handed over (or the last one picked on the create step). */

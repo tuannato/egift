@@ -166,8 +166,8 @@ body > .footer, .shell > .footer { display: none; }
 .cap-scroll { flex: 1; min-height: 0; overflow-y: hidden; overscroll-behavior: contain; scrollbar-width: none; position: relative; z-index: 1; }
 .is-scroll .cap-scroll { overflow-y: auto; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
 .cap-scroll::-webkit-scrollbar { display: none; }
-.cap-inner { display: flex; flex-direction: column; gap: 20px; padding: 22px 20px 20px; }
-.cap-grab + .cap-scroll .cap-inner { padding-top: 6px; }
+.cap-inner { --cap-pad-top: 22px; --cap-pad-x: 20px; display: flex; flex-direction: column; gap: 20px; padding: var(--cap-pad-top) var(--cap-pad-x) 20px; }
+.cap-grab + .cap-scroll .cap-inner { --cap-pad-top: 6px; padding-top: var(--cap-pad-top); }
 .cap-inner > .footer {
     display: block; position: static; padding: 14px 0 0; border-top: 1px solid var(--line); text-align: left;
     font: 400 10.5px / 1.6 var(--mono); letter-spacing: 0.02em; color: var(--mute);
@@ -326,7 +326,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
         left: auto; right: var(--cap-right); bottom: auto; top: 50%; width: var(--cap-w); max-height: 88svh; transform: translateY(-50%); margin: 0; padding: 0;
         border-radius: calc(var(--r-cap) + 4px);
     }
-    .cap-inner { padding: 28px 28px 26px; gap: 22px; }
+    .cap-inner { --cap-pad-top: 28px; --cap-pad-x: 28px; padding: var(--cap-pad-top) var(--cap-pad-x) 26px; gap: 22px; }
     .layout-head > h1, .layout--create .layout-head > h1, .layout:not(.layout--create) > .layout-head > h1 { font-size: 28px; }
     .amount-block { --amount-max: 96px; }
     .car-prev { left: 6%; }

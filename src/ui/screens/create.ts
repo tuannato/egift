@@ -492,9 +492,11 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const submitWhy = h('p', { class: 'btn-reason' });
     // Why the button cannot be pressed: the one thing still missing, named, as a quiet line that goes to it when pressed.
     // `show`: the field's own way into view, where its panel holds it somewhere this screen does not know.
-    type Why = { readonly text: string; readonly field: () => HTMLElement | null; readonly show?: () => void };
+    type Why = { readonly text: string; readonly field: () => HTMLElement | null; readonly show?: () => void; readonly away?: boolean };
     let why: Why | null = null;
     const whyText = h('span', { class: 'reason-text' });
+    // Up to a field above, or on to a field on another page (a guarded link's rules): the arrow says which.
+    const whyArrow = h('span', { class: 'reason-arrow', 'aria-hidden': 'true' }, '↑');
     const whyBtn = h(
         'button',
         {
@@ -511,7 +513,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 field.focus({ preventScroll: true });
             },
         },
-        h('span', { class: 'reason-arrow', 'aria-hidden': 'true' }, '↑'),
+        whyArrow,
         whyText,
     );
     const errBox = h('p', { class: 'field-msg field-msg--bad', role: 'alert' });
@@ -713,7 +715,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 const refused = whyNotXec(raw);
                 return { text: t(raw === '' ? 'create.need.amount' : refused === 'too-large' ? 'create.need.large' : refused !== null ? 'create.need.fix' : 'create.need.floor', { min }), field: () => amount };
             }
-            if (guard !== null && 'why' in guard) return { text: guard.why, field: () => guard.field, show: guard.show };
+            if (guard !== null && 'why' in guard) return { text: guard.why, field: () => guard.field, show: guard.show, away: guard.away };
             if (!wishOk) return { text: t('create.need.wish'), field: () => wish };
             if (riddleOk) return opensAt === null ? { text: timed?.state().why ?? t('create.timed.checking'), field: () => timed?.field ?? null } : null;
             if (riddleRows) return { text: t('people.riddle.remove', { max: REQUEST_MAX, k: people.rows().length - REQUEST_MAX }), field: () => people.field('amount', people.rows().length - 1) };
@@ -726,6 +728,9 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         why = missing();
         whyText.textContent = why?.text ?? '';
         whyBtn.hidden = why === null;
+        const away = why?.away === true;
+        whyArrow.textContent = away ? '›' : '↑';
+        whyArrow.classList.toggle('reason-arrow--on', away);
         backBtn.disabled = working;
         // The chosen wrapper's price and name are read from its id on the shelf, not from its scene.
         const chosen = shelfById(draft.wrapper);

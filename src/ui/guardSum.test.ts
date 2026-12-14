@@ -45,7 +45,8 @@ afterEach(() => {
 
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 const all = <T extends HTMLElement>(sel: string): T[] => [...document.querySelectorAll<T>(sel)];
-const shown = (el: HTMLElement): boolean => el.closest('[hidden]') === null;
+// Shown, or shown once the rules page is open: the page itself is closed in these tests.
+const shown = (el: HTMLElement): boolean => el.closest('[hidden]:not(#f-guard-rules)') === null;
 
 type Form = Partial<Omit<typeof draft.guard, 'fresh'>> & { pw2?: string };
 
@@ -228,12 +229,15 @@ describe('the summary of the rules', () => {
         expect(soon.sub).toBe(t('guard.sum.until.now', { time: fmtEnd(Math.ceil((now + 86400) / 60) * 60) }));
     });
 
-    it('stands under the card of rows and above the note, is not read out as it changes, and names itself', () => {
+    it('stands right under the kinds, above the way to the rules page and the note, is not read out as it changes, and names itself', () => {
         mount({ when: 'now' }, 10);
         const sum = $('#f-guard-sum');
-        expect(sum.previousElementSibling).toBe($('.guard-card'));
+        expect(sum.previousElementSibling).toBe($('.guard-kind-block'));
         expect(sum.nextElementSibling).toBe($('#f-guard-sum-warn'));
-        expect($('#f-guard-sum-warn').nextElementSibling!.classList.contains('guard-note')).toBe(true);
+        expect($('#f-guard-sum-warn').nextElementSibling).toBe($('#f-guard-rules-open'));
+        expect($('#f-guard-rules-open').nextElementSibling!.classList.contains('guard-note')).toBe(true);
+        // The rows are on the rules page, closed.
+        expect($('.guard-card').closest<HTMLElement>('#f-guard-rules')!.hidden).toBe(true);
         expect(sum.getAttribute('aria-labelledby')).toBe('f-guard-sum-name');
         expect($('#f-guard-sum-name').textContent).toBe(t('guard.sum.title'));
         // Not live: the controls above speak for themselves; only the line after "back to the defaults" is.
@@ -350,22 +354,25 @@ describe('"changed" and the way back to the defaults', () => {
         expect(shown($('.guard-sum-mod'))).toBe(false);
     });
 
-    it('with a kept "password: yes" and no password typed yet, the rows say the nearest rule, greyed, and why, in words under the title', () => {
+    it('with a kept "password: yes" and no password typed yet, the rows say the nearest rule, greyed; the password\'s row and a line under the rows say what is missing', () => {
         localStorage.setItem('gift.guard', JSON.stringify({ when: 'now', pwOn: true }));
         Object.assign(draft.guard, freshGuard());
         mount({}, 10);
         const st = panel!.state();
         expect('why' in st).toBe(true);
         expect($('#f-guard-sum').dataset.stale).toBe('yes');
-        expect($('#f-guard-sum .guard-sum-why').textContent).toBe('why' in st ? st.why : '');
-        expect($('#f-guard-sum .guard-sum-why').classList.contains('sr-only')).toBe(false);
+        // The field is on the rules page: its row and the line say it, not a reason under the title.
+        expect($('#f-guard-sum .guard-sum-why').textContent).toBe('');
         expect(summary().rows.map(r => [r.key, r.value, r.edited])).toEqual([
             ['end', fmtSpan(3 * 86400), false],
             ['hold', fmtSpan(900), false],
             ['pernet', '3', false],
             ['seat', t('guard.seat.one'), false],
-            ['pw', t('guard.pw.yes'), true],
+            ['pw', `${t('guard.pw.yes')} — ${t('guard.sum.bad.empty')}`, true],
         ]);
+        expect(all('#f-guard-sum [data-bad="yes"]').map(r => r.dataset.fact)).toEqual(['pw']);
+        expect(shown($('#f-guard-sum-fix'))).toBe(true);
+        expect($('#f-guard-sum-fix').textContent).toContain(t('guard.sum.fix.one'));
         // Typed: the same rows, no longer greyed, and no reason.
         typeIn('f-guard-pw', 'open sesame');
         typeIn('f-guard-pw2', 'open sesame');
@@ -380,25 +387,38 @@ describe('"changed" and the way back to the defaults', () => {
         expect(shown($('#f-guard-pernet-warn'))).toBe(true);
         typeIn('f-guard-pernet', '');
         expect($('#f-guard-sum').dataset.stale).toBe('yes');
-        // The rows still say the last good number, greyed; neither warning stands, and neither keeps its words.
-        expect(summary().rows.find(r => r.key === 'pernet')!.value).toBe('10');
+        // The number's row says it is empty; neither warning stands, and neither keeps its words.
+        expect(summary().rows.find(r => r.key === 'pernet')!.value).toBe(t('guard.sum.bad.empty'));
         for (const id of ['#f-guard-sum-warn', '#f-guard-pernet-warn']) expect([shown($(id)), $(id).textContent]).toEqual([false, '']);
         typeIn('f-guard-pernet', '10');
         expect(shown($('#f-guard-sum-warn'))).toBe(true);
     });
 
-    it('while a field will not do, a row keeps its last good value and the others follow the form', () => {
+    it('while a field will not do, a row keeps its last good value and the others follow the form; a field of the rules page says it will not do', () => {
         mount({ when: 'now' }, 10);
         typeIn('f-guard-pernet', '4');
         typeIn('f-guard-pernet', '');
         expect($('#f-guard-sum').dataset.stale).toBe('yes');
-        expect(summary().rows.find(r => r.key === 'pernet')!.value).toBe('4');
+        // The network's number is on the rules page: its row says it is empty, and the line under the rows counts it.
+        expect(summary().rows.find(r => r.key === 'pernet')!.value).toBe(t('guard.sum.bad.empty'));
+        expect($('#f-guard-sum-fix').textContent).toContain(t('guard.sum.fix.one'));
+        typeIn('f-guard-pernet', '0');
+        expect(summary().rows.find(r => r.key === 'pernet')!.value).toBe(t('guard.sum.bad'));
         press('f-guard-hold', '60');
         expect(summary().rows.find(r => r.key === 'hold')!.value).toBe(fmtSpan(60));
-        expect(summary().rows.find(r => r.key === 'pernet')!.value).toBe('4');
         // The form is not touched by the summary's reading of it.
-        expect(draft.guard.perNet).toBe('');
-        expect($<HTMLInputElement>('#f-guard-pernet').value).toBe('');
+        expect(draft.guard.perNet).toBe('0');
+        expect($<HTMLInputElement>('#f-guard-pernet').value).toBe('0');
+        // A field of the create step (the size of a round): the rows keep the last good rule, and the reason is under the title.
+        mount({ when: 'drip', at: ahead(60), k: '2', perNet: '4' }, 10);
+        typeIn('f-guard-k', '');
+        expect($('#f-guard-sum').dataset.stale).toBe('yes');
+        expect(summary().rows.find(r => r.key === 'pernet')!.value).toBe('4');
+        expect($('#f-guard-sum .guard-sum-why').textContent).toBe(t('guard.need.k', { max: GIFTS_MAX }));
+        expect(shown($('#f-guard-sum-fix'))).toBe(false);
+        press('f-guard-hold', '60');
+        expect(summary().rows.find(r => r.key === 'hold')!.value).toBe(fmtSpan(60));
+        expect(draft.guard.k).toBe('');
     });
 
     it('"back to the defaults" sets the chosen kind\'s rows as a new gift starts them, empties both password boxes, and nothing else', () => {

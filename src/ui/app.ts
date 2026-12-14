@@ -23,6 +23,7 @@ import { onSlowPace, paceSettle } from './pace';
 import { applyTheme } from './theme';
 import { svg } from './dom';
 import { startWrapSize } from './wrapSize';
+import { dropRulesKey, onRulesEntry } from './innerEntry';
 import type { PackageLink } from '../core';
 
 /** `newer`: a gift link that carries something only a later page knows (`readFragment`). */
@@ -117,9 +118,15 @@ function linkFromHash(hash: string): PackageLink | null | 'newer' {
  */
 export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefined, screens: ScreenSource, guard?: GuardSend): () => void {
     let route: Route = chooseRoute();
+    // A page that opens fresh (a reload, a tab the system put away and brought back) has no rules page open: an entry
+    // left from one is the create step's own again, so that one Back is one step.
+    dropRulesKey();
     if (import.meta.env.DEV && demo) {
         const first = demo.first ?? null;
         route = first === 'created' ? { kind: 'created' } : first === 'create' ? { kind: 'create' } : chooseRoute();
+        // Opened straight on the create step: its history entry says so, as a press in the shop would have, so that Back
+        // from a page inside it (its rules) comes back to it.
+        if (first === 'create' && !hasFragment()) history.replaceState({ ...((history.state as Record<string, unknown> | null) ?? {}), gift: 'create' }, '');
     }
     let dispose: Dispose = () => {};
 
@@ -129,6 +136,12 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
         demo,
         nav: {
             toHome() {
+                // A page inside the create step (its rules) has an entry of its own in front: Back takes it out first, then
+                // the way home goes on from the create step's own entry.
+                if (onRulesEntry()) {
+                    window.addEventListener('popstate', () => ctx.nav.toHome(), { once: true });
+                    return history.back();
+                }
                 const st = history.state as { gift?: string; from?: string } | null;
                 // The create screen was one step into the shop: go back out of it, so no dead entry is left behind.
                 if (!hasFragment() && st?.gift === 'create' && st.from === 'shop') history.back();
@@ -591,6 +604,12 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
     /** Back or Forward between the shop and the create screen: the address is the same, only the history entry differs. */
     const onPop = () => {
         if (hasFragment()) return; // a gift link: `hashchange` handles it
+        // Forward onto the rules page's entry where there is no such page now (the link was made plain in between):
+        // the step is taken back, so that the next Back is not a press that changes nothing.
+        if (onRulesEntry())
+            queueMicrotask(() => {
+                if (onRulesEntry() && document.querySelector('.guard-rules-on') === null) history.back();
+            });
         // A gift made in this tab and not yet left behind: its screen is the only way back to its key.
         const next: Route = hasMade() && (route.kind === 'created' || route.kind === 'package') ? { kind: 'created' } : chooseRoute();
         if (next.kind === route.kind) return;

@@ -3,7 +3,7 @@
  * and the card of a batch sent on the home screen. Small and with nothing of the giver's piece in it, because the
  * home screen is part of the shop: it reads the rule kept with a sent batch, and needs no more than these words.
  */
-import { HOLD_SEC, holdOf, type Rule } from '../core/guard/rule';
+import { HOLD_SEC, holdOf, type Rule, type RuleWhen } from '../core/guard/rule';
 import { getLang, localeOf, t } from '../i18n';
 import type { Child } from './dom';
 import { h } from './dom';
@@ -47,13 +47,7 @@ function everyOne(sec: number): string | null {
  * `noPassword`: say "no password" too, where nothing else says it.
  */
 export function ruleShort(rule: Rule, sep: string, noPassword: boolean): string {
-    const w = rule.when;
-    // Rounds say when the first one is, as "at a set time" says its time.
-    const drip = (k: number, everySec: number, at: number): string => {
-        const one = everyOne(everySec);
-        return one !== null ? t('guard.short.drip.one', { k, every: one, time: fmtWhen(at) }) : t('guard.short.drip', { k, every: fmtSpan(everySec), time: fmtWhen(at) });
-    };
-    const parts = [w.kind === 'now' ? t('guard.short.now') : w.kind === 'at' ? t('guard.short.at', { time: fmtWhen(w.t) }) : drip(w.k, w.everySec, w.t)];
+    const parts = [whenShort(rule.when)];
     // The end, right after when the hand-out starts.
     if (rule.end !== undefined) parts.push(t('guard.short.end', { time: fmtEnd(rule.end) }));
     if (rule.windowSec > 0) parts.push(t('guard.short.window', { len: fmtDraw(rule.windowSec) }));
@@ -66,6 +60,14 @@ export function ruleShort(rule: Rule, sep: string, noPassword: boolean): string 
     else if (noPassword) parts.push(t('guard.short.nopw'));
     if (rule.board !== undefined) parts.push(t(rule.board === 'all' ? 'guard.short.board.all' : 'guard.short.board.given'));
     return parts.join(sep);
+}
+
+/** When the gifts go out, in short words. Rounds say when the first one is, as "at a set time" says its time. */
+export function whenShort(w: RuleWhen): string {
+    if (w.kind === 'now') return t('guard.short.now');
+    if (w.kind === 'at') return t('guard.short.at', { time: fmtWhen(w.t) });
+    const one = everyOne(w.everySec);
+    return one !== null ? t('guard.short.drip.one', { k: w.k, every: one, time: fmtWhen(w.t) }) : t('guard.short.drip', { k: w.k, every: fmtSpan(w.everySec), time: fmtWhen(w.t) });
 }
 
 /** The first letter as a capital, for short words that begin a line (a no-op in a script without capitals). */

@@ -222,6 +222,8 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         }
         if (!target || target === el) return;
         setTimeout(() => {
+            // Put out of sight in the meantime (another page of the capsule opened): there is nothing to bring into view.
+            if (target.getClientRects().length === 0) return;
             const top = target.offsetTop - 14;
             if (typeof scroller.scrollTo === 'function') scroller.scrollTo({ top: Math.max(0, top), behavior: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
             else scroller.scrollTop = Math.max(0, top);
