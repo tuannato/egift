@@ -248,6 +248,120 @@ describe('package screen', () => {
         expect(main(app!).textContent).toContain(t('pkg.invalid.title'));
         app!.stop();
     });
+    it('a link that opened only without what stood after it: the address bar is given the link that opened, in place', async () => {
+        for (const tail of ['.', ')', '%20', '%22.', '.%20']) {
+            resetPage('en');
+            const l = linkFor();
+            history.replaceState(null, '', '/' + l.frag + tail);
+            const dirty = location.hash;
+            expect(dirty).not.toBe(l.frag);
+            const before = history.length;
+            const replace = vi.spyOn(history, 'replaceState');
+            let changes = 0;
+            const count = (): void => void changes++;
+            window.addEventListener('hashchange', count);
+            window.addEventListener('popstate', count);
+            app = boot();
+            app.chain.fund(l.key.address, 8888n);
+            await flush();
+            expect(location.hash, JSON.stringify(tail)).toBe(l.frag);
+            expect(location.pathname + location.search).toBe('/');
+            expect(replace).toHaveBeenCalledTimes(1);
+            expect(history.length).toBe(before);
+            await reveal(app);
+            expect(main(app).querySelector('.amount'), JSON.stringify(tail)).toBeTruthy();
+            // The same gift: its own address is the one read.
+            expect(main(app).textContent).toContain(formatXec(8888n, 'en'));
+            expect(changes).toBe(0);
+            window.removeEventListener('hashchange', count);
+            window.removeEventListener('popstate', count);
+            replace.mockRestore();
+            app.stop();
+            app = null;
+        }
+    });
+
+    it('the address bar keeps its path, its query and its state when it is given the link that opened', async () => {
+        resetPage('en');
+        const l = linkFor();
+        history.replaceState({ a: 1 }, '', '/lixi/?lang=en' + l.frag + '.');
+        app = boot();
+        app.chain.fund(l.key.address, 8888n);
+        await flush();
+        expect(location.pathname + location.search + location.hash).toBe('/lixi/?lang=en' + l.frag);
+        expect(history.state).toEqual({ a: 1 });
+        app.stop();
+        app = null;
+        history.replaceState(null, '', '/');
+    });
+
+    it('a link opens all the same when the address bar cannot be changed', async () => {
+        resetPage('en');
+        const l = linkFor();
+        history.replaceState(null, '', '/' + l.frag + '.');
+        const replace = vi.spyOn(history, 'replaceState').mockImplementation(() => {
+            throw new Error('refused');
+        });
+        app = boot();
+        app.chain.fund(l.key.address, 8888n);
+        await flush();
+        await reveal(app);
+        expect(main(app).querySelector('.amount')).toBeTruthy();
+        replace.mockRestore();
+        app.stop();
+        app = null;
+    });
+
+    it('a link that reads at the first try, or does not read at all, leaves the address bar as it is', async () => {
+        const l = linkFor();
+        for (const frag of [l.frag, l.frag + '%69', '#!' + l.frag.slice(2) + '.', '#nothing.']) {
+            resetPage('en');
+            history.replaceState(null, '', '/' + frag);
+            const was = location.href;
+            const replace = vi.spyOn(history, 'replaceState');
+            const push = vi.spyOn(history, 'pushState');
+            app = boot();
+            await flush();
+            expect(replace, frag).not.toHaveBeenCalled();
+            expect(push, frag).not.toHaveBeenCalled();
+            expect(location.href, frag).toBe(was);
+            replace.mockRestore();
+            push.mockRestore();
+            app.stop();
+            app = null;
+        }
+    });
+
+    it('a link with what stood after it, arriving while the page is open, is cleaned the same way', async () => {
+        app = boot(undefined, { stay: true });
+        await flush();
+        const l = linkFor();
+        app.chain.fund(l.key.address, 8888n);
+        history.pushState(null, '', '/' + l.frag + '.');
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        await flush();
+        expect(location.hash).toBe(l.frag);
+        await reveal(app);
+        expect(main(app).querySelector('.amount')).toBeTruthy();
+    });
+
+    it('in another app\'s browser, the banner\'s copy gives the link that opened, without what stood after it', async () => {
+        const ua = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => 'Mozilla/5.0 (Linux; Android 14) Zalo/24' });
+        try {
+            const clip = stubClipboard();
+            const l = linkFor();
+            const a = openAt(l.frag + '.)');
+            await flush();
+            buttonByText(a.root, t('app.inapp.copy')).click();
+            await flush();
+            expect(clip.written).toEqual([location.origin + '/' + l.frag]);
+        } finally {
+            if (ua) Object.defineProperty(navigator, 'userAgent', ua);
+            else delete (navigator as { userAgent?: string }).userAgent;
+        }
+    });
+
     it('a note that names a site gets the scam line, also when characters that draw nothing sit inside the word', async () => {
         const scamUnder = async (wish: string): Promise<number> => {
             resetPage('en');

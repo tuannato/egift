@@ -280,10 +280,16 @@ describe('R1: the Receivers tab of the Details card', () => {
         l.keys.slice(0, 4).forEach((k, i) => chain.steal(k.address, { to: [wallet(0x50 + i), wallet(0x70 + i)] }));
         const asked: string[] = [];
         const real = chain.past!.bind(chain);
+        // Every read waits until it is let go by hand: no clock decides how many are under way when the tab is left.
+        let letGo = (): void => {};
+        const held = new Promise<void>(r => (letGo = r));
+        let done = 0;
         vi.spyOn(chain as Required<DemoChain>, 'past').mockImplementation(async (addr: string) => {
             asked.push(addr);
-            await new Promise(r => setTimeout(r, 40));
-            return real(addr);
+            await held;
+            const out = await real(addr);
+            done++;
+            return out;
         });
         const a = await openAt(l.frag, chain);
         await openCard(a);
@@ -294,12 +300,16 @@ describe('R1: the Receivers tab of the Details card', () => {
         gifts!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
         expect(document.activeElement).toBe(who);
         expect(who!.getAttribute('aria-selected')).toBe('true');
-        await until(() => asked.length > 0);
+        await until(() => asked.length >= 3);
+        await flush(5);
         // Back to the list while the first three are read: they finish, and no other begins.
         who!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
         expect(document.activeElement).toBe(gifts);
         expect(gifts!.getAttribute('aria-selected')).toBe('true');
-        await new Promise(r => setTimeout(r, 200));
+        expect(asked).toHaveLength(3);
+        letGo();
+        await until(() => done >= 3);
+        await flush(10);
         expect(asked).toHaveLength(3);
         // Shown again: the fourth; then the card closed (Esc): it opens again on Gifts.
         who!.click();
@@ -406,13 +416,19 @@ describe('reads: only while the board is shown, three at a time, and none after'
         let now = 0;
         let most = 0;
         const asked: string[] = [];
+        // Every read waits until it is let go by hand: no clock decides how many are under way when the card closes.
+        let letGo = (): void => {};
+        const held = new Promise<void>(r => (letGo = r));
+        let done = 0;
         const past = vi.spyOn(chain as Required<DemoChain>, 'past').mockImplementation(async (addr: string) => {
             asked.push(addr);
             now++;
             most = Math.max(most, now);
-            await new Promise(r => setTimeout(r, 40));
+            await held;
             now--;
-            return real(addr);
+            const out = await real(addr);
+            done++;
+            return out;
         });
         const a = await openAt(l.frag, chain);
         await openCard(a);
@@ -422,11 +438,14 @@ describe('reads: only while the board is shown, three at a time, and none after'
         await flush(10);
         expect(past).not.toHaveBeenCalled();
         await openPanel(a, false);
-        await until(() => asked.length > 0);
-        await new Promise(r => setTimeout(r, 10));
+        await until(() => asked.length >= 3);
+        await flush(5);
         // The card closed while the first three are read: they finish, and no other begins.
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-        await new Promise(r => setTimeout(r, 200));
+        expect(asked).toHaveLength(3);
+        letGo();
+        await until(() => done >= 3);
+        await flush(10);
         expect(card()).toBeNull();
         expect(asked).toHaveLength(3);
         expect(most).toBeLessThanOrEqual(3);
@@ -435,8 +454,9 @@ describe('reads: only while the board is shown, three at a time, and none after'
         expect(tabs()[1]!.textContent).toBe(t('rboard.entry'));
         // Shown again: the rest, three at a time, and the first three are not read again.
         await openPanel(a, false);
-        await until(() => asked.length === 8, 5_000);
-        await new Promise(r => setTimeout(r, 100));
+        await until(() => done >= 8, 5_000);
+        await flush(10);
+        expect(asked).toHaveLength(8);
         expect(new Set(asked).size).toBe(8);
         expect(most).toBeLessThanOrEqual(3);
         await until(() => rows().length > 0 && !panelText().includes('Reading'));
@@ -675,20 +695,27 @@ describe('reads across openings', () => {
         let now = 0;
         let most = 0;
         const asked: string[] = [];
+        // Every read waits until it is let go by hand: the first three are surely under way when the board is opened again.
+        let letGo = (): void => {};
+        const held = new Promise<void>(r => (letGo = r));
         vi.spyOn(chain, 'read').mockImplementation(async (addr: string) => {
             asked.push(addr);
             now++;
             most = Math.max(most, now);
-            await new Promise(r => setTimeout(r, 30));
+            await held;
             now--;
             return real(addr);
         });
         const opener = document.body.appendChild(document.createElement('button'));
         const first = openBoard({ src, memo: m, opener, mine: () => new Set(), changed: () => {}, closed: () => {} });
+        await until(() => now === 3);
         await flush();
         expect(now).toBe(3);
         first.close(false);
         openBoard({ src, memo: m, opener, mine: () => new Set(), changed: () => {}, closed: () => {} });
+        await flush();
+        expect(asked).toHaveLength(3);
+        letGo();
         await until(() => m.states.size === 9);
         expect(most).toBeLessThanOrEqual(3);
         expect(asked).toHaveLength(9);

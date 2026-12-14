@@ -181,8 +181,9 @@ else {
 }
 // What one receiver fetches to open a plain gift link for the first time: the shop's scripts, the heavy piece, and
 // every script either of them imports at once (the signing core, the wrappers' scenes, the chain client), with the
-// style files that come with them. One language file and the gift's pictures come on top. It is said with every
-// build and has no ceiling of its own: the lines above are the ceilings; this one is what they add up to for a person.
+// style files that come with them. One language file and the gift's pictures come on top, and so do the fonts: they
+// are not counted here. It is said with every build and has no ceiling of its own: the lines above are the ceilings;
+// this one is what they add up to for a person.
 const closure = new Set(eager.map(f => f.slice('/assets/'.length)));
 for (const f of heavyFiles) closure.add(f);
 for (const f of closure) for (const n of importsOf(f)) if (existsSync(`dist/assets/${n}`)) closure.add(n);

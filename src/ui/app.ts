@@ -71,7 +71,19 @@ function linkFromHash(hash: string): PackageLink | null | 'newer' {
         if (r.kind === 'none' && hash.length <= TAIL_MOST) {
             const bare = hash.replace(TAIL, '');
             // An escape that stands for one of a link's own letters is part of the link, not of the sentence.
-            if (bare !== hash && !OWN.test(hash.slice(bare.length))) r = readFragment(fromRescue(bare));
+            if (bare !== hash && !OWN.test(hash.slice(bare.length))) {
+                r = readFragment(fromRescue(bare));
+                // It opened without them: the address bar is given the link that opened, so that what is copied or
+                // shared from it is that link. In place: no new entry, no reload, no `hashchange`.
+                if (r.kind === 'link' && location.hash === hash) {
+                    try {
+                        // A fragment alone keeps the path and the query as they are.
+                        history.replaceState(history.state, '', bare);
+                    } catch {
+                        // The link opens all the same.
+                    }
+                }
+            }
         }
         // Made by a newer page: said as that, and never read as far as this page can.
         if (r.kind !== 'link') return r.kind === 'newer' ? 'newer' : null;

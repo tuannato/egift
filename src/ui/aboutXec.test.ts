@@ -8,15 +8,16 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDemoChain, encodeLink, newSecret } from '../core';
-import type { CoinToken, DemoChain } from '../core';
+import { createDemoChain, deriveKey, encodeLink, lockedPlace, newSecret, plainPlace, riddleRoot, setTimedGiftsForTests } from '../core';
+import type { CoinToken, DemoChain, PackageLink } from '../core';
 import type { PlainGift as PackageKey } from '../core/testkit';
-import { plainGift } from '../core/testkit';
+import { T_2027, plainGift } from '../core/testkit';
 import { ALL_LANGS, setLang, t, tables_forTest } from '../i18n';
 import { startApp } from './app';
 import { ECASH_URL } from './ecash';
 import * as ALL from './screens/all';
-import { boot, buttonByText, flush, linksIn, resetPage, XEC_LINK, type Booted } from './testkit';
+import { boot, buttonByText, flush, linksIn, resetPage, type, XEC_LINK, type Booted } from './testkit';
+import { LAG_SECONDS, setClockSource } from './timed';
 
 let app: Booted | null = null;
 let stop: (() => void) | null = null;
@@ -231,4 +232,209 @@ describe('the line under an XEC amount', () => {
         expect(ecash.match(/href:/g)).toEqual(['href:']);
         expect(ecash).toContain('href: ECASH_URL');
     });
+});
+
+/**
+ * Every receiver's screen of a shared link, a timed gift and a riddle that a test can reach: the page carries the one
+ * fixed link under an XEC amount where one is shown, and no link at all anywhere else, whatever is open over the
+ * screen (the Details card, the take panel, the receivers' panel).
+ */
+describe('the one link on the screens of shared, timed and riddle gifts', () => {
+    const WALLET = '76a914' + '22'.repeat(20) + '88ac';
+    const T = T_2027;
+    const until = async (ok: () => boolean, ms = 10_000): Promise<void> => {
+        const end = Date.now() + ms;
+        while (!ok()) {
+            if (Date.now() > end) throw new Error('timed out');
+            await new Promise(r => setTimeout(r, 10));
+        }
+    };
+    const m = (): HTMLElement => main(app!.root);
+    const shownText = (): string => {
+        const copy = m().cloneNode(true) as HTMLElement;
+        copy.querySelectorAll('[hidden]').forEach(x => x.remove());
+        return copy.textContent ?? '';
+    };
+    /** The whole page, the screen and whatever stands over it: the fixed link where an amount is shown, else none. */
+    const onlyEcash = (where: string): void => {
+        const want = document.querySelector('.xec-about') === null ? [] : [XEC_LINK];
+        expect(linksIn(document.body), where).toEqual(want);
+    };
+    const openFrag = (link: PackageLink, chain: DemoChain): void => {
+        const url = encodeLink(link, location.origin);
+        history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));
+        app = boot(chain);
+    };
+    const unwrap = async (where: string): Promise<void> => {
+        await until(() => m().querySelector('.tap') !== null);
+        await flush();
+        onlyEcash(`${where}, wrapped`);
+        (m().querySelector('.tap') as HTMLButtonElement).click();
+        await flush();
+        [...app!.root.querySelectorAll('button')].find(b => b.textContent === t('common.skip'))?.click();
+        await until(() => m().querySelector('.xec-about') !== null);
+        onlyEcash(`${where}, opened`);
+    };
+    const takeHomeNow = async (where: string): Promise<void> => {
+        buttonByText(m(), t('pkg.take')).click();
+        await flush();
+        onlyEcash(`${where}, take panel`);
+        type(m().querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
+        buttonByText(m().querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => m().querySelector('.done') !== null);
+        await flush();
+        onlyEcash(`${where}, taken`);
+    };
+    const restart = (): void => {
+        app?.stop();
+        app = null;
+        resetPage('en');
+    };
+    afterEach(() => {
+        setTimedGiftsForTests(null);
+        setClockSource(null);
+    });
+
+    it('a shared link: wrapped, opened, its Details card on either tab, the take panel, taken with the receivers\' panel open, and all gone', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        const secret = newSecret();
+        const keys = [0, 1, 2].map(i => plainGift(secret, i));
+        keys.forEach(k => chain.fund(k.address, 5_000n));
+        chain.steal(keys[1]!.address, { to: [WALLET] });
+        const link: PackageLink = { version: 1, secret, wrapper: 'signal', many: true, showAmount: true };
+        openFrag(link, chain);
+        await until(() => m().querySelector('.tap') !== null && m().querySelector('.sbar-more') !== null);
+        (m().querySelector('.sbar-more') as HTMLButtonElement).click();
+        await until(() => document.querySelectorAll('.sbl [role="tab"]').length === 2);
+        onlyEcash('shared, Details card, gifts');
+        (document.querySelectorAll('.sbl [role="tab"]')[1] as HTMLButtonElement).click();
+        await until(() => document.querySelector('.rb-scroll tbody tr[data-n]') !== null);
+        await flush(10);
+        onlyEcash('shared, Details card, receivers');
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await flush();
+        await unwrap('shared');
+        await takeHomeNow('shared');
+        (m().querySelector('.done-out .rb-ent') as HTMLButtonElement).click();
+        await until(() => document.querySelector('.rb-sheet .rb-scroll tbody tr[data-n]') !== null);
+        await flush(10);
+        onlyEcash('shared, taken, receivers\' panel');
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await flush();
+
+        // Every gift gone: the link's own screen says so.
+        restart();
+        keys.forEach(k => chain.steal(k.address, { to: [WALLET] }));
+        openFrag(link, chain);
+        await until(() => m().querySelector('.sbar-more') !== null || shownText().includes(t('pkg.taken')));
+        await flush(12);
+        onlyEcash('shared, all gone');
+
+        // Not funded yet.
+        restart();
+        openFrag({ version: 1, secret: newSecret(), wrapper: 'signal', many: true }, createDemoChain({ delayMs: 5 }));
+        await until(() => shownText().includes(t('pkg.empty')));
+        onlyEcash('shared, not funded');
+    }, 40_000);
+
+    it('a riddle: the question, a wrong answer, the right one, the gift opened and taken; and a riddle shared by several, taken, with the receivers\' panel open', async () => {
+        const chain = createDemoChain({ delayMs: 5 });
+        const secret = newSecret();
+        const root = await riddleRoot(secret, 'red kite');
+        const one = plainPlace(deriveKey(root));
+        chain.fund(one.address, 5_000n);
+        openFrag({ version: 1, secret, wrapper: 'signal', riddle: 'Your word?', spot: one.hash }, chain);
+        await until(() => m().querySelector('#rd-answer') !== null);
+        onlyEcash('riddle, the question');
+        type(m().querySelector('#rd-answer') as HTMLInputElement, 'blue jay');
+        (m().querySelector('.riddle-form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(() => (m().querySelector('#rd-wrong')?.textContent ?? '') !== '', 30_000);
+        onlyEcash('riddle, a wrong answer');
+        type(m().querySelector('#rd-answer') as HTMLInputElement, 'red kite');
+        (m().querySelector('.riddle-form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(() => m().querySelector('.tap') !== null, 30_000);
+        await unwrap('riddle');
+        await takeHomeNow('riddle');
+
+        restart();
+        const many = newSecret();
+        const manyRoot = await riddleRoot(many, 'red kite');
+        const places = [0, 1].map(i => plainPlace(deriveKey(manyRoot, i)));
+        places.forEach(p => chain.fund(p.address, 5_000n));
+        chain.steal(places[0]!.address, { to: [WALLET] });
+        openFrag({ version: 1, secret: many, wrapper: 'signal', riddle: 'Your word?', many: true, spots: places.map(p => p.hash) }, chain);
+        await until(() => m().querySelector('#rd-answer') !== null);
+        onlyEcash('shared riddle, the question');
+        type(m().querySelector('#rd-answer') as HTMLInputElement, 'red kite');
+        (m().querySelector('.riddle-form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await until(() => m().querySelector('.tap') !== null, 30_000);
+        await unwrap('shared riddle');
+        await takeHomeNow('shared riddle');
+        (m().querySelector('.done-out .rb-ent') as HTMLButtonElement).click();
+        await until(() => document.querySelector('.rb-sheet') !== null);
+        await flush(10);
+        onlyEcash('shared riddle, taken, receivers\' panel');
+    }, 90_000);
+
+    it('a timed gift: not funded, before the time (with its amount shown), the time come while the network lags, open and taken; shared, before the time; with a riddle, asked and answered before the time', async () => {
+        setTimedGiftsForTests(true);
+        const clockAt = (tip: number): number[] => Array.from({ length: 11 }, (_, i) => tip - (10 - i) * 600);
+        const chainAt = (tip: number): DemoChain => {
+            const c = createDemoChain({ delayMs: 2 });
+            c.setClock(clockAt(tip), 900_000);
+            setClockSource(async () => (await c.chainTime()).time);
+            return c;
+        };
+        const before = T + LAG_SECONDS - 3 * 86400;
+        const secret = newSecret();
+        const at = lockedPlace(deriveKey(secret), T);
+
+        let chain = chainAt(before);
+        openFrag({ version: 1, secret, wrapper: 'snowbox', opensAt: T }, chain);
+        await until(() => shownText().includes(t('pkg.empty')));
+        onlyEcash('timed, not funded');
+
+        restart();
+        chain = chainAt(before);
+        chain.fund(at.address, 8_888n);
+        openFrag({ version: 1, secret, wrapper: 'snowbox', opensAt: T, showAmount: true }, chain);
+        await until(() => m().querySelector('.sbar .sbar-l2')?.textContent?.includes('88.88') === true);
+        expect(app!.root.querySelector('.screen-timed')).not.toBeNull();
+        onlyEcash('timed, before the time');
+
+        restart();
+        chain = chainAt(T - 300);
+        chain.fund(at.address, 8_888n);
+        openFrag({ version: 1, secret, wrapper: 'snowbox', opensAt: T }, chain);
+        await until(() => app!.root.querySelector('.screen-timed') !== null);
+        chain.mine(T + 60);
+        chain.mine(T + 660);
+        await until(() => m().querySelector('h1')?.textContent === t('pkg.timed.title.wait'));
+        onlyEcash('timed, the time come, the network lagging');
+        for (let i = 2; i <= 5; i++) chain.mine(T + i * 600);
+        await unwrap('timed');
+        await takeHomeNow('timed');
+
+        restart();
+        chain = chainAt(before);
+        const shared = newSecret();
+        for (let i = 0; i < 3; i++) chain.fund(lockedPlace(deriveKey(shared, i), T).address, 2_000n);
+        openFrag({ version: 1, secret: shared, wrapper: 'snowbox', many: true, opensAt: T }, chain);
+        await until(() => shownText().includes(t('pkg.many.lead')));
+        onlyEcash('timed and shared, before the time');
+
+        restart();
+        chain = chainAt(before);
+        const asked = newSecret();
+        const askedRoot = await riddleRoot(asked, 'cat');
+        const askedAt = lockedPlace(deriveKey(askedRoot), T);
+        chain.fund(askedAt.address, 8_888n);
+        openFrag({ version: 1, secret: asked, wrapper: 'snowbox', riddle: 'What says meow?', spot: askedAt.hash, opensAt: T }, chain);
+        await until(() => m().querySelector('#rd-answer') !== null);
+        onlyEcash('timed riddle, the question');
+        type(m().querySelector('#rd-answer') as HTMLInputElement, 'cat');
+        buttonByText(m(), t('pkg.riddle.submit')).click();
+        await until(() => shownText().includes(t('pkg.timed.answered')), 30_000);
+        onlyEcash('timed riddle, answered, waiting');
+    }, 90_000);
 });
