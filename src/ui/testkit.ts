@@ -18,6 +18,7 @@ import { resetSound } from './sound';
 import { resetLowGraphics } from './calm';
 import { resetPace } from './pace';
 import { resetBusy } from './busy';
+import { setReloadForTests } from './staleBuild';
 import { resetFolds } from './layout';
 import type { DemoChain } from '../core';
 import { startApp } from './app';
@@ -206,6 +207,7 @@ export function resetPage(lang: Lang = 'en'): void {
     setLostWaitForTests(0);
     setSwitchJitterForTests(0, 0);
     resetBusy();
+    setReloadForTests(null);
     resetFolds();
     history.replaceState(null, '', '/');
     document.body.replaceChildren();

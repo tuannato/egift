@@ -8,6 +8,7 @@ import { shelfById } from '../../wrappers/shelf';
 import type { WrapperDef } from '../../stage';
 import { stageCard, prefersReducedMotion } from '../stageCard';
 import { clear, h, svg } from '../dom';
+import { newerParts, offerReload } from '../staleBuild';
 import type { Dispose } from '../dom';
 import type { Ctx } from '../ctx';
 import { getLang, localeOf, t } from '../../i18n';
@@ -1152,9 +1153,14 @@ function guardedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
                 clear(root);
                 inner = m.mountGuarded(root, ctx, link, guardKit);
             },
-            () => {
+            err => {
                 if (gone) return;
-                wait(h('p', { class: 'warning' }, t('pkg.neterr')), h('div', null, h('button', { type: 'button', class: 'btn btn-secondary', onclick: fetchIt }, t('common.retry'))));
+                // A newer page may be out (`staleBuild.ts`): the reload keeps the link in the address, and the gift.
+                void offerReload(err).then(newer => {
+                    if (gone) return;
+                    if (newer) wait(...newerParts({ gift: true }));
+                    else wait(h('p', { class: 'warning' }, t('pkg.neterr')), h('div', null, h('button', { type: 'button', class: 'btn btn-secondary', onclick: fetchIt }, t('common.retry'))));
+                });
             },
         );
     };

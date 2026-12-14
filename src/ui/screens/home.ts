@@ -17,6 +17,7 @@ import type { PackageState } from '../../core';
 import type { GiftTakes } from '../../core/receivers';
 import type { BoardControl } from '../sentBoard';
 import { h, svg } from '../dom';
+import { newerParts, offerReload } from '../staleBuild';
 import type { Dispose } from '../dom';
 import type { Ctx } from '../ctx';
 import { getLang, t } from '../../i18n';
@@ -638,9 +639,14 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 supportFile = m;
                 if (here()) renderBody();
             },
-            () => {
+            err => {
                 if (!here()) return;
-                host.replaceChildren(h('p', { class: 'field-msg field-msg--bad', role: 'alert' }, t('support.loadfail')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => renderBody() }, t('common.retry')));
+                // A newer page may be out (`staleBuild.ts`): then a reload, which lands on the shop, is offered instead.
+                void offerReload(err).then(newer => {
+                    if (!here()) return;
+                    if (newer) host.replaceChildren(h('div', { class: 'newer-box', role: 'alert' }, ...newerParts()));
+                    else host.replaceChildren(h('p', { class: 'field-msg field-msg--bad', role: 'alert' }, t('support.loadfail')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => renderBody() }, t('common.retry')));
+                });
             },
         );
         return page(t('support.title'), host);
@@ -792,10 +798,14 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                             if (!alive()) return;
                             m.mountTakeAll(host, { chain: ctx.chain, ...(card === undefined ? {} : { card }), alive, id: mine.id });
                         },
-                        () => {
-                            mine.asked = false;
-                            if (!alive()) return;
-                            host.replaceChildren(h('p', { class: 'note' }, t('pkg.neterr')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: get }, t('common.retry')));
+                        err => {
+                            // Asked again only once the site has been asked whether a newer page is out (`staleBuild.ts`).
+                            void offerReload(err).then(newer => {
+                                mine.asked = false;
+                                if (!alive()) return;
+                                if (newer) host.replaceChildren(h('div', { class: 'newer-box', role: 'alert' }, ...newerParts()));
+                                else host.replaceChildren(h('p', { class: 'note' }, t('pkg.neterr')), h('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: get }, t('common.retry')));
+                            });
                         },
                     );
             };

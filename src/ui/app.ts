@@ -24,6 +24,8 @@ import { applyTheme } from './theme';
 import { svg } from './dom';
 import { startWrapSize } from './wrapSize';
 import { dropRulesKey, onRulesEntry } from './innerEntry';
+import { newerScreen, offerReload, takeReloadMark, type Carry } from './staleBuild';
+import { chooseWrapper, draft } from './draft';
 import type { PackageLink } from '../core';
 
 /** `newer`: a gift link that carries something only a later page knows (`readFragment`). */
@@ -121,6 +123,13 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
     // A page that opens fresh (a reload, a tab the system put away and brought back) has no rules page open: an entry
     // left from one is the create step's own again, so that one Back is one step.
     dropRulesKey();
+    // A page opened by the reload offered when a newer page is out (`staleBuild.ts`): on the create step, the wrapper
+    // and look chosen before it are put back.
+    const carried = takeReloadMark();
+    if (carried !== null && route.kind === 'create') {
+        chooseWrapper(carried.wrapper);
+        if (draft.wrapper === carried.wrapper) draft.recipe = carried.recipe;
+    }
     if (import.meta.env.DEV && demo) {
         const first = demo.first ?? null;
         route = first === 'created' ? { kind: 'created' } : first === 'create' ? { kind: 'create' } : chooseRoute();
@@ -568,17 +577,26 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
                         inner = mount();
                         tuck();
                     },
-                    () => {
+                    err => {
                         if (gone) return;
-                        clear(main);
-                        main.append(
-                            h(
-                                'section',
-                                { class: 'screen screen-wait' },
-                                h('p', { class: 'warning' }, t('pkg.neterr')),
-                                h('button', { type: 'button', class: 'btn btn-secondary', onclick: fetchThem }, t('common.retry')),
-                            ),
-                        );
+                        // A newer page may be out (`staleBuild.ts`): the wait stands while the site is asked. Never on the
+                        // screen after Create, whose made gift is only in this page; on the create step the form never
+                        // drew, so nothing typed is lost, and the wrapper chosen in the shop is carried across.
+                        const carry: Carry | undefined = r.kind === 'create' ? { wrapper: draft.wrapper, recipe: draft.recipe } : undefined;
+                        void (r.kind === 'created' ? Promise.resolve(false) : offerReload(err)).then(newer => {
+                            if (gone) return;
+                            clear(main);
+                            main.append(
+                                newer
+                                    ? newerScreen({ gift: r.kind === 'package' && typeof r.link === 'object' && r.link !== null, ...(carry && carry.wrapper !== '' ? { carry } : {}) })
+                                    : h(
+                                          'section',
+                                          { class: 'screen screen-wait' },
+                                          h('p', { class: 'warning' }, t('pkg.neterr')),
+                                          h('button', { type: 'button', class: 'btn btn-secondary', onclick: fetchThem }, t('common.retry')),
+                                      ),
+                            );
+                        });
                     },
                 );
             };

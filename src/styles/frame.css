@@ -359,6 +359,14 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 @keyframes wait-run { from { background-position: -100% 0, 0 0; } to { background-position: 200% 0, 0 0; } }
 @media (prefers-reduced-motion: reduce) { .wait-bar { animation: none; background-position: 50% 0, 0 0; } }
 :root[data-gfx="low"] .wait-bar { animation: none; background-position: 50% 0, 0 0; }
+/* A newer page is out (staleBuild.ts): a title, why, and one button that reloads, in place of the retry. On a screen of
+   its own (`screen-newer`) it stands in the middle like the wait; in a box (`newer-box`) it stands where the retry would. */
+.newer-title { margin: 0; font-family: var(--text); font-size: var(--t22); font-weight: 400; line-height: 1.3; color: var(--ink); text-wrap: balance; }
+.newer-body { margin: 0; max-width: 34ch; font-size: var(--t15); line-height: 1.5; color: var(--dim); text-wrap: pretty; }
+.screen-newer { gap: 14px; padding-left: var(--gutter); padding-right: var(--gutter); }
+.screen-newer .newer-go, .newer-box .newer-go { width: auto; min-width: 12em; margin-top: 8px; }
+.newer-box { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.newer-box .newer-title { font-size: var(--t17); }
 .after-funded { border-left: 2px solid var(--ok); padding-left: 14px; }
 .startover { padding-top: var(--s2); }
 
