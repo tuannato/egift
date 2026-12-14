@@ -13,6 +13,7 @@
  *   - the characters beside a countdown, fetched only where one has room, gzipped
  *   - the support page, fetched only when it is opened, gzipped
  *   - the giver's piece for a guarded link, fetched only when it is chosen, gzipped
+ *   - the giver's screens (the create step and the screen after it), fetched only when a gift is being made, gzipped
  *   - the number of files the host is given
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -35,9 +36,17 @@ const LIMITS = {
     // gifts with its steps in "several people" (`ui/people.ts`), and the switched gift's figure counting to the new
     // amount (`swapAmount` in `ui/amount.ts`), then to 162 kB, and the whole to 1316 kB (2026-12-02, within the
     // owner's approval of about 162 kB): one payment for a package of up to 45 gifts, its funding transaction read
-    // whole before a top-up is offered, and the split into payments of up to nine by hand.
-    heavyOwnGzip: 162 * KB,
-    heavyGzip: 1316 * KB,
+    // whole before a top-up is offered, and the split into payments of up to nine by hand. Then down to 133 kB, and
+    // the whole to 1287 kB (2026-12-14, approved by the owner), when the giver's screens left this piece for one of
+    // their own (`giverScreensGzip` below). These two lines are what every gift's recipient waits for: they go up
+    // again only with the owner's approval.
+    heavyOwnGzip: 133 * KB,
+    heavyGzip: 1287 * KB,
+    // The giver's screens (`src/ui/screens/giver.ts`: the create step, the screen after it, the "several people" step
+    // and what only they use), fetched through the heavy piece only when a gift is being made: never by the shop
+    // before it draws, never by a gift's recipient. It stood at 33 kB when the limit was set (2026-12-14). A gift's
+    // recipient never pays for it, so it may be raised for a giver's feature, with the owner's approval.
+    giverScreensGzip: 38 * KB,
     // The receivers' board of a batch on "Gifts sent" (`ui/sentBoard.ts` with the rule behind it, `core/receivers.ts`),
     // fetched with a batch's card: never by the shop before it draws, never by a gift's recipient. It stood at 6 kB
     // when the limit was set (2026-12-04).
@@ -101,7 +110,10 @@ if (takesFiles.length > 1) fail.push(`takes: expected at most one file, found ${
 // The QR, copying and the shape of a payment request are shared with the support page (`vite.config.ts` names the
 // file): the heavy piece fetches it too, so it is weighed with the heavy piece's own code as well, and hides no growth.
 const requestFiles = named(/^request-.*\.js$/);
-if (requestFiles.length !== 1) fail.push(`payment request pieces: expected one file, found ${requestFiles.length}`);
+// The heavy piece keeps this file whole by naming the roads of a payment request itself (the `roads` line in
+// `src/heavy.ts`): without that line the bundler splits it, and the copying code lands in a file of its own.
+const copyFiles = named(/^copy-.*\.js$/);
+if (requestFiles.length !== 1 || copyFiles.length > 0) fail.push(`payment request pieces: expected one file, found ${requestFiles.length}${copyFiles.length ? ` and ${copyFiles.join(', ')}` : ''}: see the \`roads\` line in src/heavy.ts`);
 const requestGz = requestFiles.reduce((s, f) => s + gzFile(f), 0);
 const heavyOwn = heavyFiles.reduce((s, f) => s + gzFile(f), 0) + takesFiles.reduce((s, f) => s + gzFile(f), 0) + requestGz;
 const supportFiles = named(/^support-.*\.js$/);
@@ -125,7 +137,7 @@ const nickFiles = named(/^nick-.*\.js$/);
 if (boardFiles.length !== 1) fail.push(`receivers' board: expected one file, found ${boardFiles.length}`);
 if (receiverFiles.length !== 1) fail.push(`receivers' board on a gift's screen: expected one file, found ${receiverFiles.length}`);
 if (nickFiles.length !== 13) fail.push(`nicknames: expected one file per language (13), found ${nickFiles.length}`);
-const KNOWN = /^(?:heavy|signing|takes|request|support|wrappers|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick|waitCast)-/;
+const KNOWN = /^(?:heavy|signing|takes|request|support|wrappers|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick|waitCast|giver)-/;
 const sharedOf = f => [...readFileSync(`dist/assets/${f}`, 'utf8').matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map(m => m[1]).filter(n => !KNOWN.test(n));
 const shared = [...new Set([...boardFiles, ...receiverFiles].flatMap(sharedOf))];
 if (shared.length > 1) fail.push(`receivers' boards: expected at most one file shared by them, found ${shared.join(', ')}`);
@@ -143,6 +155,22 @@ const giverFiles = named(/^guardGiver-.*\.js$/);
 if (giverFiles.length !== 1) fail.push(`giver's guarded piece: expected one file, found ${giverFiles.length}`);
 if (eager.some(f => /\/guardGiver-/.test(f))) fail.push("the shop fetches the giver's guarded piece at once");
 const giverGz = [...giverFiles, ...named(/^guardGiver-.*\.css$/)].reduce((s, f) => s + gzFile(f), 0);
+// The giver's screens: one script (and a style file, if the bundler ever gives it one), fetched through the heavy piece.
+const screensFiles = named(/^giver-.*\.js$/);
+if (screensFiles.length !== 1) fail.push(`giver's screens: expected one file, found ${screensFiles.length}`);
+if (eager.some(f => /\/giver-/.test(f))) fail.push("the shop fetches the giver's screens at once");
+const screensGz = [...screensFiles, ...named(/^giver-.*\.css$/)].reduce((s, f) => s + gzFile(f), 0);
+// Only the giver's guarded piece, which the giver's screens fetch themselves, may load them at once: any other file
+// that does would make that file's visitor fetch them too. No page names them either (a wrapper's page asks early only
+// for what a gift's recipient needs). And the heavy piece holds none of their code: one name that only the create step
+// has (the id of its line under the Create button) is looked for in it.
+for (const f of named(/\.js$/)) {
+    if (/^(?:guardGiver|giver)-/.test(f)) continue;
+    for (const n of importsOf(f)) if (/^giver-/.test(n)) fail.push(`${f} loads the giver's screens (${n}), which it must not`);
+}
+for (const f of walk('dist').filter(f => f.endsWith('.html'))) if (/\/assets\/giver-/.test(readFileSync(f, 'utf8'))) fail.push(`${f} names the giver's screens`);
+for (const f of heavyFiles) if (readFileSync(`dist/assets/${f}`, 'utf8').includes('"f-why"')) fail.push("heavy piece: it holds the create step's code (\"f-why\"), which belongs in the giver's screens");
+for (const f of screensFiles) if (!readFileSync(`dist/assets/${f}`, 'utf8').includes('"f-why"')) fail.push(`giver's screens: "f-why" not found in ${f}, so the check that the heavy piece holds none of their code looks for nothing (choose another name of the create step's)`);
 const nickMax = Math.max(0, ...nickFiles.map(gzFile));
 const heavyAll = heavyOwn + signingFiles.reduce((s, f) => s + gzFile(f), 0);
 // The signing core must stay out of what the shop fetches, and must not lean on a file that changes with the page.
@@ -190,6 +218,16 @@ for (const f of closure) for (const n of importsOf(f)) if (existsSync(`dist/asse
 const closureCss = new Set([...html.matchAll(/href="\/assets\/([^"]+\.css)"/g)].map(m => m[1]));
 for (const f of named(/^heavy-.*\.css$/)) closureCss.add(f);
 const receiverOpen = [...closure, ...closureCss].reduce((s, f) => s + gzFile(f), 0);
+for (const f of closure) if (/^giver-/.test(f)) fail.push(`a receiver's first open of a plain link loads the giver's screens (${f})`);
+// What a giver fetches beyond the shop on the first open of the create step: the heavy piece and what it imports at
+// once, then the giver's screens and what they import at once, with the style files that come with them. Said with
+// every build, no ceiling of its own.
+const shop = new Set(eager.map(f => f.slice('/assets/'.length)));
+const createStep = new Set([...heavyFiles, ...screensFiles]);
+for (const f of createStep) for (const n of importsOf(f)) if (existsSync(`dist/assets/${n}`)) createStep.add(n);
+for (const f of shop) createStep.delete(f);
+for (const f of [...named(/^heavy-.*\.css$/), ...named(/^giver-.*\.css$/)]) createStep.add(f);
+const createOpen = [...createStep].reduce((s, f) => s + gzFile(f), 0);
 const rules = readFileSync('dist/_headers', 'utf8').split('\n').filter(l => /^\/\S*$/.test(l)).length;
 const files = walk('dist');
 const lines = [
@@ -203,7 +241,9 @@ const lines = [
     `characters beside a countdown, gzipped: ${check('characters beside a countdown (gzip)', castGz, LIMITS.castGzip)}`,
     `support page, gzipped: ${check('support page (gzip)', supportGz, LIMITS.supportGzip)}`,
     `giver's guarded piece, gzipped: ${check("giver's guarded piece (gzip)", giverGz, LIMITS.guardGiverGzip)}`,
+    `giver's screens, gzipped: ${check("giver's screens (gzip)", screensGz, LIMITS.giverScreensGzip)}`,
     `a receiver's first open of a plain link, every script and style, gzipped: ${(receiverOpen / KB).toFixed(0)} kB in ${closure.size + closureCss.size} files`,
+    `a giver's first open of the create step, beyond the shop, gzipped: ${(createOpen / KB).toFixed(0)} kB in ${createStep.size} files`,
     `_headers rules: ${check('_headers rules', rules, LIMITS.headerRules, 'n')}`, `files: ${check('files in dist', files.length, LIMITS.files, 'n')}`,
 ];
 for (const id of readdirSync('dist/wrappers')) {

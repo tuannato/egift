@@ -30,7 +30,8 @@ const swap = (page, prop, value) => {
 // asks for those files
 // while it is still being read, before the entry script has run. The shop's own page does not. The heavy piece
 // imports the small file it shares with the support page (the QR, copying, the shape of a payment request), so that
-// file is asked for early too, as it was when it was part of the heavy piece.
+// file is asked for early too, as it was when it was part of the heavy piece. The giver's screens (`giver-*.js`) are
+// not asked for: a gift's recipient never needs them.
 const built = readdirSync('dist/assets');
 const ahead = [/^heavy-.*\.js$/, /^signing-.*\.js$/, /^wrappers-.*\.js$/, /^request-.*\.js$/].map(re => {
     const found = built.filter(f => re.test(f));
