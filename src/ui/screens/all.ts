@@ -1,8 +1,7 @@
 /**
- * The screens that make, fund, open and sweep a gift, and everything they
- * stand on (the signing library, the chain client). The shop does not need
- * them: the page loads this as its own piece (`src/main.ts`). The giver's
- * screens are in `giver.ts`.
+ * Every screen beyond the shop in one place, for the tests that draw any of them. The page itself never loads this
+ * file: it fetches the recipient's screen with the heavy piece and the giver's screens as a piece of their own
+ * (`src/heavy.ts`, `src/main.ts`).
  */
 export { mountCreate, mountCreated } from './giver';
 export { mountPackage } from './package';

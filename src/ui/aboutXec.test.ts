@@ -99,7 +99,7 @@ describe('the wait for the gift screens', () => {
         history.replaceState({ gift: 'create' }, '', '/');
         const root = document.createElement('div');
         document.body.append(root);
-        stop = startApp(root, createDemoChain(), undefined, () => new Promise(() => {}));
+        stop = startApp(root, createDemoChain(), undefined, () => new Promise<never>(() => {}));
         await flush();
         const line = main(root).querySelector('.screen-wait .loading') as HTMLElement | null;
         if (line === null) {

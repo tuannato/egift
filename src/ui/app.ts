@@ -53,7 +53,16 @@ export interface Screens {
     mountCreated(root: HTMLElement, ctx: Ctx): Dispose;
     mountPackage(root: HTMLElement, ctx: Ctx, link: PackageLink | null | 'newer'): Dispose;
 }
-export type ScreenSource = Screens | (() => Promise<Screens>);
+/** The giver's screens: the create step and the screen after it. */
+export type GiverScreens = Pick<Screens, 'mountCreate' | 'mountCreated'>;
+/** A gift's recipient's screen. */
+export type ReceiverScreens = Pick<Screens, 'mountPackage'>;
+/** A way to fetch the screens, asked for by who needs them: a gift's recipient is never made to fetch the giver's. */
+export interface ScreenLoader {
+    (role: 'giver'): Promise<GiverScreens>;
+    (role: 'receiver'): Promise<ReceiverScreens>;
+}
+export type ScreenSource = Screens | ScreenLoader;
 
 /** What may trail a pasted link: anything outside a link's own letters, written plainly or percent-encoded. */
 const TAIL = /(?:%[0-9A-Fa-f]{2}|[^A-Za-z0-9_\-%])+$/;
@@ -537,11 +546,13 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
                 // still where motion is not wanted, and with light graphics). A gift is being opened only where the
                 // address holds one: the create step says that it is loading.
                 main.append(h('section', { class: 'screen screen-wait' }, ribbon('bow'), h('p', { class: 'loading', role: 'status' }, t(r.kind === 'package' ? 'app.opening' : 'app.loading')), h('div', { class: 'wait-bar', 'aria-hidden': 'true' })));
-                screens().then(
-                    s => {
+                const ready: Promise<() => Dispose> =
+                    r.kind === 'package' ? screens('receiver').then(s => () => s.mountPackage(main, ctx, r.link)) : screens('giver').then(s => () => (r.kind === 'created' ? s.mountCreated(main, ctx) : s.mountCreate(main, ctx)));
+                ready.then(
+                    mount => {
                         if (gone) return;
                         clear(main);
-                        inner = show(s);
+                        inner = mount();
                         tuck();
                     },
                     () => {
