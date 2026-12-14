@@ -1895,10 +1895,18 @@ export function makeGuard(deps: GuardDeps): Guard {
 
         // The named transactions, whole: final, and paying this link's gifts.
         const read = await Promise.all(tx.map(wholeTx));
-        if (read.some(r => r === null)) return BUSY;
-        const txs = read as NonNullable<(typeof read)[number]>[];
-        // Not final yet: the page asks again in a moment.
-        if (txs.some(r => !r.final)) return BUSY;
+        // One the chain does not know, or that is not final yet, is passed over when the others pay for everything.
+        // While anything is left unpaid, or the fee is not carried, without it, the page asks again in a moment:
+        // whatever would be refused is then answered "busy" instead (`no`).
+        const ready: number[] = [];
+        read.forEach((r, at) => {
+            if (r !== null && r.final) ready.push(at);
+        });
+        if (ready.length === 0) return BUSY;
+        const passed = ready.length < tx.length;
+        const no = (a: Answer): Answer => (passed ? BUSY : a);
+        const named = ready.map(at => tx[at]!);
+        const txs = ready.map(at => read[at]!);
         const paid = new Set<string>();
         let project = 0n;
         const feeOf = big ? fees.big : fees.small;
@@ -1916,25 +1924,25 @@ export function makeGuard(deps: GuardDeps): Guard {
             // One that funds no gift counts when it is the payment of the fee alone: a whole fee of its kind to the
             // project. Any other (a small top-up of a gift) is passed over: it is neither counted nor bound.
             if (!funds && (feeOf <= 0 || r.project < BigInt(feeOf))) return;
-            kept.push(tx[at]!);
+            kept.push(named[at]!);
             keptTxs.push(r);
             project += r.project;
         });
         // Every transaction named pays one of this link's own places: one that pays none is not its funding.
-        if (txs.some(r => !r.outs.some(o => o.pkh !== null && places.has(o.pkh)))) return { refused: 'unfunded' };
-        if (kept.length === 0) return { refused: 'unfunded' };
+        if (txs.some(r => !r.outs.some(o => o.pkh !== null && places.has(o.pkh)))) return no({ refused: 'unfunded' });
+        if (kept.length === 0) return no({ refused: 'unfunded' });
         // A gift no named transaction funds is read at its place, a few at the most, and only when the giver named as
         // many transactions as a link may name: the page names every one it saw, up to that many.
         const rest = pkh.filter(p => !paid.has(p));
-        if (rest.length > 0 && (rest.length > NEW_PLACE_READS || tx.length < TXIDS_MAX)) return { refused: 'unfunded' };
+        if (rest.length > 0 && (passed || rest.length > NEW_PLACE_READS || tx.length < TXIDS_MAX)) return no({ refused: 'unfunded' });
         const seen = await Promise.all(rest.map(p => placeOf(lid, p, true)));
         if (seen.some(x => x.fact === 'unknown')) return BUSY;
         if (seen.some(x => x.fact !== 'funded')) return { refused: 'unfunded' };
 
         // The fee, where one is due, paid to the project by the named transactions together.
         const quote = await quoteOf(tag, big, await store.usage());
-        if (quote.full) return { refused: 'full' };
-        if (quote.fee > 0 && project < BigInt(quote.fee)) return { refused: 'fee', fee: quote.fee };
+        if (quote.full) return no({ refused: 'full' });
+        if (quote.fee > 0 && project < BigInt(quote.fee)) return no({ refused: 'fee', fee: quote.fee });
 
         // The record is born paid: what the transactions say is in it, and what was read place by place.
         const c: Ctx = { rec: { ...fresh, tx: kept, f: now }, now, dirty: false, kill: false };
@@ -1954,7 +1962,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 if (await store.make(lid, data, big, kept, quote.fee > 0, now + CHECKS_SEC[0]!)) break;
             } catch (e) {
                 if (e instanceof StoreFull) return { refused: 'full' };
-                if (e instanceof FundsTaken) return { refused: 'unfunded' };
+                if (e instanceof FundsTaken) return no({ refused: 'unfunded' });
                 throw e;
             }
             // A name taken meanwhile: the same body is the same link.
