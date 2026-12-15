@@ -43,6 +43,9 @@
   switched off paying the recipient's network fee, that several gifts
   made together should get a link each rather than one link for all, and
   that the giver chose to show a gift's amount before it is opened.
+  One more word may be stored: that a story has been shown once, and which,
+  so that it does not open by itself later. It names no gift, and is not
+  written when records are switched off.
   Guarded links add three entries, `gift.seat`, `gift.guard` and
   `gift.big`, described under "Guarded links".
 - A paid wrapper is shown only when the chain holds its stamp (before a

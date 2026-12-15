@@ -8,8 +8,9 @@
  *
  * `watchStory` opens a story from a press. It wakes the page's sound inside the press, then fetches the player, the
  * story and the story's words in the page's language side by side, and hands the two last to the player. Nothing of a
- * story is fetched before that press. This file is the one place of the page that names the player, the list of
- * stories and the list of words.
+ * story is fetched before that press, but for one case: on the "done" screen of a gift whose link names a wrapper with
+ * a story, it opens by itself 2 s after "done", once per browser (`gift.story`), without waking the sound. This file is
+ * the one place of the page that names the player, the list of stories and the list of words.
  */
 import type { PackageLink } from '../core';
 import { getLang, t, type Lang } from '../i18n';
@@ -21,6 +22,7 @@ import { lowGraphics } from './calm';
 import { onCapsulesGone } from './capsule';
 import { h, svg } from './dom';
 import { storyDone, storyShown } from './innerEntry';
+import { autoKeep } from './kept';
 import { prefersReducedMotion } from './stageCard';
 import { wake } from './sound';
 import type { StoryHandle, StoryOpening, StoryOptions } from './story';
@@ -176,6 +178,8 @@ export function setStoryLoaders(l: StoryLoaders | null): void {
 
 /** The files of a sheet are coming. */
 let fetching = false;
+/** Which fetch is the latest: only it may say that the files are no longer coming. */
+let asked = 0;
 /** A sheet's pictures are coming: it is not shown yet. */
 let showing = false;
 /** The last sheet asked for; closing it again does nothing. */
@@ -203,6 +207,43 @@ export interface WatchOptions {
     readonly from: HTMLElement | null;
     /** Asked once the files are here and again once the pictures are: false, and nothing is shown. */
     may?(): boolean;
+    /** Opened by itself, not by a press: the sound is not woken, and the sheet plays at the level of one that was. */
+    readonly auto?: boolean;
+}
+
+/* ------------------------------------------------------------------ what this browser has seen */
+
+/** The stories this browser has shown, by id: a short list in storage, read once, and those shown on this page. */
+const SEEN_KEY = 'gift.story';
+let seen: Set<string> | null = null;
+
+function seenSet(): Set<string> {
+    if (seen) return seen;
+    seen = new Set();
+    try {
+        for (const id of (localStorage.getItem(SEEN_KEY) ?? '').split(',')) if (Object.prototype.hasOwnProperty.call(STORIES, id)) seen.add(id);
+    } catch {
+        /* storage refused: remembered for this page only */
+    }
+    return seen;
+}
+
+/** This browser has shown this story. */
+export const storySeen = (id: string): boolean => seenSet().has(id);
+
+/** A story's sheet was shown: kept in storage too, unless records are switched off or storage is refused. */
+function markSeen(id: string): void {
+    const s = seenSet();
+    if (s.has(id)) return;
+    s.add(id);
+    // The control on the page is quiet from now on.
+    count();
+    if (!autoKeep()) return;
+    try {
+        localStorage.setItem(SEEN_KEY, [...s].join(','));
+    } catch {
+        /* remembered for this page only */
+    }
 }
 
 /**
@@ -212,30 +253,36 @@ export interface WatchOptions {
  */
 export function watchStory(o: WatchOptions): Promise<StoryHandle | null> {
     if (isStoryOpen()) return Promise.resolve(null);
-    wake();
+    if (!o.auto) wake();
     const lang = getLang();
     const id = o.story ?? OPEN_STORY;
     // Side by side, in the same moment: the player, the story, its words.
     const files = Promise.all([loaders.player(), loaders.story(id), loaders.words(id, lang)]);
     fetching = true;
+    const n = ++asked;
     let dropped = false;
-    cancel = () => (dropped = true);
+    // Dropped: nothing is shown when the files come, and they no longer count as coming.
+    cancel = () => {
+        dropped = true;
+        settled();
+    };
     const may = (): boolean => !dropped && getLang() === lang && (o.may?.() ?? true);
-    const settled = (): void => {
+    function settled(): void {
+        if (asked !== n) return;
         fetching = false;
         cancel = null;
-    };
+    }
     return files.then(
         ([player, def, words]) => {
             settled();
             if (!may()) return null;
-            const opening = player.openStory({ def, words, from: o.from, auto: false, may });
+            const opening = player.openStory({ def, words, from: o.from, auto: o.auto === true, may });
             last = opening;
             showing = true;
             return opening.finally(() => {
                 if (last === opening) showing = false;
-                // Shown, not only asked for: the story counts as seen on this page.
-                if (storyShown()) seen = true;
+                // Shown, not only asked for: the story counts as seen.
+                if (storyShown()) markSeen(id);
             });
         },
         (err: unknown) => {
@@ -254,7 +301,9 @@ export function resetStoryEntry(): void {
     cancel = null;
     loaders = REAL;
     live = LIVE;
-    seen = false;
+    seen = null;
+    autoEnd?.();
+    tried.clear();
     quiet = false;
     spent = 0;
     from = 0;
@@ -270,8 +319,15 @@ export function resetStoryEntry(): void {
 
 /* ------------------------------------------------------------------ the control on a gift's screen */
 
-/** A story was shown on this page. */
-let seen = false;
+/** Gift addresses whose story was tried by itself on this page (or the wait for it cancelled): never again. */
+const tried = new Set<string>();
+/** Ends the wait for the story to open by itself, or its fetch. */
+let autoEnd: (() => void) | null = null;
+/** After "done", the story opens by itself after this long; and only if it is all here this long after "done". */
+const AUTO_WAIT_MS = 2000;
+const AUTO_MOST_MS = 6000;
+/** Any of these on the page during the wait or the fetch: the person is doing something, and it does not open. */
+const BUSY_HANDS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
 
 /** The control's first time: expanded this long (counted while the page is seen), its soft pulse for the first part. */
 const NEW_MS = 10_000;
@@ -303,8 +359,10 @@ let noteTimer: ReturnType<typeof setTimeout> | undefined;
 let noted = false;
 
 const still = (): boolean => prefersReducedMotion() || lowGraphics();
-const answer = (): StoryMay =>
-    storyMay(pillKind, facts, { live, still: still(), hidden: document.hidden, seen, tried: new Set() });
+/** The story the control opens: the wrapper's drawn, else the page's own. */
+const storyNow = (): string => storyAfter(facts?.drawn);
+const answer = (none = false): StoryMay =>
+    storyMay(pillKind, facts, { live, still: still(), hidden: document.hidden, seen: storySeen(storyNow()), tried: none ? new Set() : tried });
 const same = (a: StoryMay, b: StoryMay): boolean => a.control === b.control && a.mode === b.mode && a.row === b.row;
 
 /** Counts the first time while the control is shown, pressable, given room and seen; sets its classes. */
@@ -312,7 +370,7 @@ function count(): void {
     if (from !== 0) spent += Date.now() - from;
     from = 0;
     clearTimeout(tick);
-    if (spent >= NEW_MS || seen) quiet = true;
+    if (spent >= NEW_MS || storySeen(storyNow())) quiet = true;
     const p = pill;
     if (!p) return;
     p.classList.toggle('is-new', !quiet && spent < PULSE_MS && !still());
@@ -347,13 +405,14 @@ function press(): void {
     if (!p || p.disabled || isStoryOpen()) return;
     const under = answer();
     if (under.control !== 'on') return;
+    autoEnd?.();
     quiet = true;
     noted = false;
     clearTimeout(noteTimer);
     if (pillSay) pillSay.textContent = '';
     count();
     mine = under;
-    const story = storyAfter(facts?.drawn);
+    const story = storyNow();
     // Asked again once the files are here: the screen under it may have changed meanwhile.
     const may = (): boolean => p === pill && p.isConnected && !isBusy() && same(answer(), under);
     watchStory({ story, from: p, may }).catch(() => {
@@ -384,6 +443,7 @@ function hook(): void {
     onBusyChange(paint);
     // The screen under it is being replaced: the control's sheet closes, the control rests until the next screen speaks.
     onCapsulesGone(() => {
+        autoEnd?.();
         if (mine && isStoryOpen()) closeStory();
         mine = null;
         owed = false;
@@ -431,7 +491,49 @@ export function storyAllow(f: StoryFacts): boolean {
     storyDone(f.doneHash);
     settle();
     paint();
+    if (answer().auto) autoPlay(f.addr);
     return owed;
+}
+
+/**
+ * The story opens by itself on this "done" screen: once per gift address on this page, 2 s from now, unless the person
+ * touches, presses a key or scrolls meanwhile, and only if all of it is here within 6 s and the screen still allows it.
+ * The sound is not woken for it. A fetch that fails shows and keeps nothing.
+ */
+function autoPlay(addr: string): void {
+    tried.add(addr);
+    autoEnd?.();
+    const p = pill;
+    let dropped = false;
+    let coming = false;
+    const ok = (): boolean => !dropped && p !== null && p === pill && p.isConnected && facts?.addr === addr && answer(true).auto;
+    const stop = (): void => {
+        if (dropped) return;
+        dropped = true;
+        clearTimeout(wait);
+        clearTimeout(most);
+        for (const e of BUSY_HANDS) document.removeEventListener(e, stop, true);
+        if (autoEnd === stop) autoEnd = null;
+        if (coming) cancel?.();
+    };
+    autoEnd = stop;
+    for (const e of BUSY_HANDS) document.addEventListener(e, stop, { capture: true, passive: true });
+    // Past 6 s from "done" it is too late: whatever is still coming is dropped.
+    const most = setTimeout(stop, AUTO_MOST_MS);
+    const wait = setTimeout(() => {
+        if (!ok() || isStoryOpen()) return stop();
+        const under = answer();
+        coming = true;
+        mine = under;
+        const done = (): void => {
+            coming = false;
+            stop();
+        };
+        watchStory({ story: storyNow(), from: p, auto: true, may: ok }).then(done, () => {
+            if (mine === under) mine = null;
+            done();
+        });
+    }, AUTO_WAIT_MS);
 }
 
 /** After the screen has drawn: a sheet that closed by itself hands the focus to the screen's main line, once there is one. */
@@ -459,6 +561,7 @@ export function storyScreen(): void {
 
 /** The gift's screen is left: a sheet the control asked for closes first. */
 export function storyLeave(): void {
+    autoEnd?.();
     if (mine && isStoryOpen()) closeStory();
     mine = null;
 }
