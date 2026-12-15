@@ -1503,8 +1503,10 @@ describe('every gift is handed out and some are still kept for others', () => {
             w.tamper((op, a) => (op === 'ask' ? { wait: Math.floor(Date.now() / 1000) + (kept ? 1 : 10), ...(kept ? { kept: true } : {}) } : a));
             const timers = vi.spyOn(globalThis, 'setTimeout');
             open(w);
-            await until(() => title() !== '');
-            const waits = timers.mock.calls.map(c => c[1] as number).filter(ms => ms > 8000 && ms <= 10_000 + most);
+            // The screen has a title before the guard has answered: wait for the timer the answer sets, not for the title.
+            const near = (): number[] => timers.mock.calls.map(c => c[1] as number).filter(ms => ms > 8000 && ms <= 10_000 + most);
+            await until(() => near().length > 0);
+            const waits = near();
             expect(waits.some(ms => ms > 10_000 + most - 1600), `${kept}: ${waits.join()}`).toBe(true);
             app!.stop();
             app = null;
