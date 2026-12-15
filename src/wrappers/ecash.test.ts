@@ -69,6 +69,14 @@ describe('the eCash wrapper, the warm ink', () => {
         expect(order.indexOf('ring')).toBeLessThan(order.indexOf('mid'));
     });
 
+    it('the ring shows only once the navy disc is gone, and leaves from the edge of the paper disc', () => {
+        // With the disc's edge still in sight, disc and ring would be two circles round one centre: a target.
+        const navyGone = of('navy').find(m => m.to.opacity === 0)!;
+        expect(navyGone.at + navyGone.dur).toBeLessThanOrEqual(Math.min(...of('ring').map(m => m.at)));
+        const ring = layer('ring'), disc = layer('disc');
+        expect(Math.abs((ring.box[2] / 2) * (ring.start?.sx ?? 1) - disc.box[2] / 2)).toBeLessThanOrEqual(2);
+    });
+
     it('the point runs to the centre of the mark, and a small node stays once the wrapper is open', () => {
         const point = layer('point'), mark = layer('mark');
         const run = of('point').find(m => m.to.x !== undefined)!;

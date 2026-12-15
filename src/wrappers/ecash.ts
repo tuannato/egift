@@ -8,10 +8,10 @@ import { scaled, together, tune } from './tune';
  * deep third tone where the two inks overprint, and one warm ink.
  * Closed: a navy disc carries the official eCash mark in white; a warm point waits
  * on a patch of clear paper in the top right dot field. Opening: the point runs one straight line to the
- * centre and its track fades; the disc turns into clear paper carrying the mark in
+ * centre and its track fades; as the disc takes the point in, it turns into clear paper carrying the mark in
  * its official blue gradient (two pairs of layers cross-fade and grow evenly
- * together, so the mark is never stretched); one thin warm ring spreads once under
- * the lattice and is gone before it reaches the frame; a halftone halo comes up
+ * together, so the mark is never stretched); then one thin warm ring leaves the paper disc's edge, spreads
+ * once under the lattice and is gone before it reaches the frame; a halftone halo comes up
  * round the mark and the lattice's facets take ink in three passes from the centre
  * outwards. A small warm node stays on the point's line.
  *
@@ -30,21 +30,22 @@ const open: Step[] = [
     { kind: 'move', layer: 'track', at: 0, dur: 700, ease: 'inout', to: { sx: 1, sy: 1 } },
     // Over the disc the point shrinks and fades, so it is gone before it would lie on the mark.
     { kind: 'move', layer: 'point', at: 330, dur: 130, ease: 'in', to: { sx: 0.4, sy: 0.4, opacity: 0 } },
+    // The navy disc and the white mark give way to clear paper and the gradient mark as soon as the point is taken in.
+    { kind: 'move', layer: 'navy', at: 520, dur: 260, ease: 'out', to: { sx: UP, sy: UP, opacity: 0 } },
+    { kind: 'move', layer: 'white', at: 520, dur: 360, ease: 'out', to: { sx: UP, sy: UP, opacity: 0 } },
+    { kind: 'move', layer: 'disc', at: 520, dur: 360, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
+    { kind: 'move', layer: 'mark', at: 520, dur: 360, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
     // The track is gone before the ring shows.
-    { kind: 'move', layer: 'track', at: 700, dur: 200, ease: 'out', to: { opacity: 0 } },
-    // The navy disc and the white mark give way to clear paper and the gradient mark.
-    { kind: 'move', layer: 'navy', at: 900, dur: 400, ease: 'out', to: { sx: UP, sy: UP, opacity: 0 } },
-    { kind: 'move', layer: 'white', at: 900, dur: 400, ease: 'out', to: { sx: UP, sy: UP, opacity: 0 } },
-    { kind: 'move', layer: 'disc', at: 900, dur: 400, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
-    { kind: 'move', layer: 'mark', at: 900, dur: 400, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
-    // One ring, once: it fades as it grows, ends well inside the frame and is gone before the halo comes up.
-    { kind: 'move', layer: 'ring', at: 900, dur: 80, ease: 'linear', to: { opacity: 0.85 } },
-    { kind: 'move', layer: 'ring', at: 900, dur: 420, ease: 'out', to: { sx: 1.5, sy: 1.5 } },
-    { kind: 'move', layer: 'ring', at: 980, dur: 320, ease: 'inout', to: { opacity: 0 } },
+    { kind: 'move', layer: 'track', at: 560, dur: 200, ease: 'out', to: { opacity: 0 } },
+    // One ring, once, when the disc is already clear paper: it leaves the disc's edge, fades as it grows, ends well
+    // inside the frame and is gone before the halo comes up.
+    { kind: 'move', layer: 'ring', at: 780, dur: 80, ease: 'linear', to: { opacity: 0.75 } },
+    { kind: 'move', layer: 'ring', at: 780, dur: 300, ease: 'out', to: { sx: 1.24, sy: 1.24 } },
+    { kind: 'move', layer: 'ring', at: 840, dur: 240, ease: 'inout', to: { opacity: 0 } },
     // The halo, then the ink in three passes; the small warm node settles on the point's line.
-    { kind: 'move', layer: 'halo', at: 1300, dur: 500, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
+    { kind: 'move', layer: 'halo', at: 1080, dur: 520, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
     { kind: 'move', layer: 'lit1', at: 1400, dur: 450, ease: 'out', to: { opacity: 1 } },
-    { kind: 'move', layer: 'rest', at: 1500, dur: 360, ease: 'back', to: { sx: 1, sy: 1, opacity: 1 } },
+    { kind: 'move', layer: 'rest', at: 1450, dur: 360, ease: 'back', to: { sx: 1, sy: 1, opacity: 1 } },
     { kind: 'move', layer: 'lit2', at: 1750, dur: 450, ease: 'out', to: { opacity: 1 } },
     { kind: 'move', layer: 'lit3', at: 2100, dur: 500, ease: 'out', to: { opacity: 1 } },
 ];
@@ -64,7 +65,7 @@ export const ecash: WrapperDef = {
     backdrop: '#F5F0E4',
     layers: [
         { id: 'paper', art: 'paper.svg', box: [0, 0, 360, 450] },
-        { id: 'ring', art: 'ring.svg', box: [79, 114, 202, 202], start: { sx: 0.9, sy: 0.9, opacity: 0 }, depth: 0.15 },
+        { id: 'ring', art: 'ring.svg', box: [79, 114, 202, 202], start: { sx: 0.88, sy: 0.88, opacity: 0 }, depth: 0.15 },
         { id: 'mid', art: 'mid.svg', box: [0, 0, 360, 450], depth: 0.2 },
         { id: 'lit1', art: 'lit1.svg', box: [26, 60, 305, 234], start: { opacity: 0 }, depth: 0.2 },
         { id: 'lit2', art: 'lit2.svg', box: [0, 0, 360, 450], start: { opacity: 0 }, depth: 0.2 },
@@ -92,15 +93,16 @@ export const ecash: WrapperDef = {
         { layer: 'rest', field: 'sy', amp: 0.08, period: 3400 },
     ] satisfies IdleStep[],
     open,
-    revealAt: 1500,
+    revealAt: 1400,
     sound: {
         v: 1,
         inst: 'glassy',
         tonic: 72,
-        // One note as the point leaves, the fifth as it arrives; then a third, a fifth and the high home note, one for
-        // each pass of ink, the last left to ring. A low home note under it, opening to a fifth at the reveal.
+        // One note as the point leaves, the fifth as the disc turns to paper; then a third, a fifth and the high
+        // home note, one for each pass of ink, the last left to ring. A low home note under it, opening to a fifth
+        // at the reveal.
         score: scaled(K, together(
-            tune(171.43, 'C5/2 G5/2 | E5/4? G5/4? C6/2 | ~/2'),
+            tune(171.43, 'C5/4. G5/4. | -/4 E5/4? G5/4? C6/4 | ~/2'),
             tune(171.43, 'C3/1 | [C3 G3]/1', { inst: 'pad', gain: 0.3 }),
         )),
     },
