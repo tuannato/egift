@@ -389,8 +389,8 @@ function paint(): void {
     const may = answer();
     p.hidden = !started || may.control === 'off';
     p.disabled = may.control !== 'on' || isBusy();
-    // On "done", while the control shows, a lifted capsule leaves it room.
-    setLiftCap(!p.hidden && facts !== null && ruleOf(facts) === 6);
+    // Wherever the control shows, a lifted capsule leaves it room.
+    setLiftCap(!p.hidden);
     count();
 }
 

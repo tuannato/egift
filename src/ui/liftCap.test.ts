@@ -1,8 +1,8 @@
 /**
  * The lift cap (`capsule.ts`): on a phone held upright, a lifted capsule keeps its top 200 px under the top of the
  * screen (or the room a control needs under the wrapper's name) while a screen asks for it. The story control asks
- * on "done" while it shows (`storyEntry.ts`). A pressed grabber, a tablet, a phone on its side and a wide screen are
- * as ever.
+ * on every screen where it shows (`storyEntry.ts`). A pressed grabber, a text field in focus, a tablet, a phone on its
+ * side and a wide screen are as ever.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../i18n/all';
@@ -120,6 +120,26 @@ describe('a capsule under the lift cap', () => {
         expect(height(cap)).toBe(Math.floor(812 * 0.9));
     });
 
+    it('a text field in focus (a keyboard up): it lifts fully, as ever; capped again once it is left', async () => {
+        screen(375, 812);
+        vi.useFakeTimers(FAKE);
+        setLiftCap(true);
+        const input = h('input', { type: 'text' });
+        const cap = makeCapsule([input]);
+        Object.defineProperty(cap.inner, 'offsetHeight', { configurable: true, get: () => 900 });
+        document.body.append(cap.el);
+        cap.el.dispatchEvent(new CustomEvent('cap:show'));
+        await vi.advanceTimersByTimeAsync(50);
+        expect(height(cap)).toBe(602);
+        input.focus();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(height(cap)).toBe(Math.floor(812 * 0.9));
+        expect(root.dataset.capHigh).toBe('yes');
+        input.blur();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(height(cap)).toBe(602);
+    });
+
     it('let go when the capsules are taken down', async () => {
         screen(375, 812);
         vi.useFakeTimers(FAKE);
@@ -167,12 +187,20 @@ describe('asked for by the story control', () => {
         expect(height(cap)).toBe(Math.floor(812 * 0.9));
     });
 
-    it('another screen with the control showing: not capped', async () => {
+    it('any other screen where the control shows: capped too', async () => {
         screen(375, 812);
         vi.useFakeTimers(FAKE);
         setStoryLiveForTests(['plain', 'done:plain']);
         const { cap, pill } = await page(OPEN);
         expect(pill.hidden).toBe(false);
+        expect(height(cap)).toBe(602);
+    });
+
+    it('the same screen with the control not live: not capped', async () => {
+        screen(375, 812);
+        vi.useFakeTimers(FAKE);
+        const { cap, pill } = await page(OPEN);
+        expect(pill.hidden).toBe(true);
         expect(height(cap)).toBe(Math.floor(812 * 0.9));
     });
 });

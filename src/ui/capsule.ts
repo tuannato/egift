@@ -128,7 +128,8 @@ let capAsked = false;
 const capWatch = new Set<() => void>();
 /**
  * A screen asks (or stops asking) the capsules to keep under the lift cap while they are lifted, so that a control
- * above them stays in view. Kept only on a phone held upright, and until the person moves the capsule themselves.
+ * above them stays in view. Kept only on a phone held upright, while no text field has the focus, and until the
+ * person moves the capsule themselves.
  */
 export function setLiftCap(on: boolean): void {
     if (capAsked === on) return;
@@ -192,8 +193,11 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         const lim = tall ? vh * 0.9 : fitLimit(need, chrome, at, vh * 0.9);
         return capped() ? Math.max(0, Math.min(lim, liftCap(vh, aboveTop()))) : lim;
     };
-    /** Whether the lift cap holds this capsule: asked for, on a phone held upright, and the person has not moved it. */
-    const capped = (): boolean => capAsked && !held && !room().wide && uprightPhone(window.innerWidth, window.innerHeight);
+    /**
+     * Whether the lift cap holds this capsule: asked for, on a phone held upright, the person has not moved it, and no
+     * text field has the focus (a keyboard up: the capsule lifts fully, as ever).
+     */
+    const capped = (): boolean => capAsked && !held && !typing() && !room().wide && uprightPhone(window.innerWidth, window.innerHeight);
 
     /** The page's height and width when `--room-art` was last set. */
     let roomH = 0;
