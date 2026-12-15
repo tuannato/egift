@@ -4,9 +4,11 @@
 // random numbers, so the lattice, its nodes and its facets are exactly the wrapper's: the pictures the story shares
 // with the wrapper are drawn again here and must come out byte for byte as they are in public/wrappers/ecash/ (the
 // script stops if one does not). The story keeps a copy of each it uses in its own folder.
-// The second part draws the story's own pictures on that geometry: small plain discs for the unit; a wallet seen
-// flat from the front, large and small; a key, its copy printed as a screen of dots, and a sealed envelope; the
-// straight line from one wallet to another, the fee, the line once it is printed, and one ring.
+// The second part draws the story's own pictures on that geometry: small plain discs for the unit; one snap wallet
+// seen flat from the front, large (its flap, the flap's lining, its inside, its pocket, its snap) and small; a key,
+// and its copy printed as a screen of dots; the straight line from one wallet to another and the fee; the lattice
+// that closes over the clearing, the ink along the line, the line printed as a strut with its two nodes, and one
+// ring.
 // No picture holds a letter, a digit, a face, a hand or a building. The mark is the official one, copied exactly.
 // Writes SVGs in canvas coordinates (each file's viewBox = its layer box on the 360x450 canvas), in the art gate's
 // own serialisation (scripts/svg-allow.mjs).
@@ -139,14 +141,18 @@ function lattice(P, jit, deg, keep) {
         grid.push(row);
     }
     const at = (i, j) => grid[i + n]?.[j + n];
-    const cells = [];
+    // `all`: every cell of the grid in the frame, kept or not (the story fills the clearing with some of them). Asking
+    // `keep` in the same order as the wrapper's generator keeps the random numbers the same.
+    const cells = [], all = [];
     for (let i = -n; i < n; i++)
         for (let j = -n; j < n; j++) {
             const o = i & 1 ? 1 : 0, p = at(i, j), dl = at(i + 1, j - 1 + o), dr = at(i + 1, j + o), right = at(i, j + 1);
             for (const c of [[p, dl, dr], [p, dr, right]]) {
                 if (c.some(q => !q) || !c.some(q => inFrame(q.x, q.y, 2))) continue;
                 const m = { x: (c[0].x + c[1].x + c[2].x) / 3, y: (c[0].y + c[1].y + c[2].y) / 3 };
-                if (keep(m)) cells.push(Object.assign(c, { m }));
+                const cell = Object.assign(c, { m });
+                all.push(cell);
+                if (keep(m)) cells.push(cell);
             }
         }
     // A cell that shares at most one edge with the rest stands out of the lattice as a spike (a chevron, or a fork
@@ -163,7 +169,7 @@ function lattice(P, jit, deg, keep) {
             edges.set(p.k < q.k ? p.k + '|' + q.k : q.k + '|' + p.k, [p, q]);
             nodes.set(p.k, p);
         }
-    return { cells, edges: [...edges.values()], nodes: [...nodes.values()] };
+    return { cells, all, edges: [...edges.values()], nodes: [...nodes.values()] };
 }
 
 /* ---- the composition ---- */
@@ -356,125 +362,261 @@ function roundD(x, y, w, h, rr, corners = [1, 1, 1, 1]) {
 }
 /** A circle drawn the other way round: inside a shape drawn clockwise it is a hole, without changing the fill rule. */
 const holeD = (x, y, rr) => `M${f(x - rr)} ${f(y)}a${f(rr)} ${f(rr)} 0 1 1 ${f(2 * rr)} 0a${f(rr)} ${f(rr)} 0 1 1 ${f(-2 * rr)} 0Z`;
+/** Points along a cubic curve, about `step` apart. */
+function along(p0, p1, p2, p3, step) {
+    const at = t => {
+        const u = 1 - t;
+        return { x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x, y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y };
+    };
+    let len = 0, prev = p0;
+    for (let i = 1; i <= 64; i++) {
+        const q = at(i / 64);
+        len += Math.hypot(q.x - prev.x, q.y - prev.y);
+        prev = q;
+    }
+    const n = Math.max(1, Math.round(len / step));
+    return Array.from({ length: n + 1 }, (_, i) => at(i / n));
+}
+const seg = (a, b, step) => {
+    const n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / step));
+    return Array.from({ length: n + 1 }, (_, i) => ({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n }));
+};
 
-/* ---- the wallet: seen flat from the front. Its body is printed with both plates (deep, with a cyan edge on one side
-   and a blue one on the other); its flap with the cyan plate alone; a tab on the flap's right end carries the clasp.
-   In its own units the body is 84 x 58 about its centre ---- */
+/* ---- the wallet: one snap wallet, seen flat from the front: large in beats 2 and 5, small in beats 3 and 4.
+   In its own units about its centre: the body is 84 x 58 with round corners; the hinge is its top edge; the pocket's
+   mouth runs 20 below it. The flap hangs from the hinge over the mouth, straight down its sides and then in one
+   curve to its tip; the snap sits at the middle of that curve. Turned up about the hinge, the flap stands above the
+   body with its lining out. Body and pocket are printed with both plates, the flap with the cyan plate ---- */
+const WAL = { hw: 48, hinge: -27, mouth: -4, side: -2, tip: 8, top: 3, corner: 11, snapY: 3, snap: 3.2, rim: 4.3 };
 function walletD(cx, cy, k, [ox, oy] = [0, 0]) {
     const X = v => cx + v * k + ox, Y = v => cy + v * k + oy;
+    const t = WAL.top, hw = WAL.hw, hh = -WAL.hinge, cw = hw * 0.57;
+    /** The flap: `dir` 1 hangs down over the front, -1 is turned up above the hinge (the same shape, mirrored). */
+    const flap = dir => {
+        const y = v => Y(WAL.hinge + dir * (v - WAL.hinge));
+        const sw = dir > 0 ? 1 : 0, rr = f(t * k);
+        return (
+            `M${f(X(-hw))} ${f(y(WAL.hinge + t))}A${rr} ${rr} 0 0 ${sw} ${f(X(-hw + t))} ${f(y(WAL.hinge))}H${f(X(hw - t))}A${rr} ${rr} 0 0 ${sw} ${f(X(hw))} ${f(y(WAL.hinge + t))}` +
+            `V${f(y(WAL.side))}C${f(X(hw))} ${f(y(WAL.side + 5))} ${f(X(cw))} ${f(y(WAL.tip))} ${f(X(0))} ${f(y(WAL.tip))}C${f(X(-cw))} ${f(y(WAL.tip))} ${f(X(-hw))} ${f(y(WAL.side + 5))} ${f(X(-hw))} ${f(y(WAL.side))}Z`
+        );
+    };
+    /** A seam of small stitches just inside the flap's free edge. */
+    const stitches = (dir, inset, step) => {
+        const P = (x, v) => ({ x: X(x), y: Y(WAL.hinge + dir * (v - WAL.hinge)) });
+        const s = hw - inset, tip = WAL.tip - inset, top = WAL.hinge + inset + 2;
+        return [
+            ...seg(P(-s, top), P(-s, WAL.side), step * k),
+            ...along(P(-s, WAL.side), P(-s, WAL.side + 5 - inset * 0.6), P(-cw + inset * 0.4, tip), P(0, tip), step * k).slice(1),
+            ...along(P(0, tip), P(cw - inset * 0.4, tip), P(s, WAL.side + 5 - inset * 0.6), P(s, WAL.side), step * k).slice(1),
+            ...seg(P(s, WAL.side), P(s, top), step * k).slice(1),
+        ];
+    };
+    /** The body: small corners at the hinge, round ones below. */
+    const bodyD = () => {
+        const x = X(-hw), y = Y(-hh), w = 2 * hw * k, h = 2 * hh * k, a = t * k, b = WAL.corner * k;
+        return `M${f(x + a)} ${f(y)}H${f(x + w - a)}A${f(a)} ${f(a)} 0 0 1 ${f(x + w)} ${f(y + a)}V${f(y + h - b)}A${f(b)} ${f(b)} 0 0 1 ${f(x + w - b)} ${f(y + h)}H${f(x + b)}A${f(b)} ${f(b)} 0 0 1 ${f(x)} ${f(y + h - b)}V${f(y + a)}A${f(a)} ${f(a)} 0 0 1 ${f(x + a)} ${f(y)}Z`;
+    };
     return {
-        body: roundD(X(-42), Y(-29), 84 * k, 58 * k, 9 * k),
-        flap: roundD(X(-42), Y(-29), 84 * k, 22 * k, 9 * k, [1, 1, 0, 0]) + roundD(X(28), Y(-24), 24 * k, 16 * k, 8 * k),
-        pocket: roundD(X(-42), Y(-14), 84 * k, 43 * k, 9 * k, [0, 0, 1, 1]),
-        clasp: [X(43), Y(-16), 3.6 * k],
-        /** The knocked-out paper round the whole wallet, so it reads on dots and lines. */
-        bed: roundD(X(-47), Y(-34), 94 * k, 68 * k, 13 * k) + roundD(X(23), Y(-29), 34 * k, 26 * k, 12 * k),
+        body: bodyD(),
+        pocket: roundD(X(-hw), Y(WAL.mouth), 2 * hw * k, (hh - WAL.mouth) * k, WAL.corner * k, [0, 0, 1, 1]),
+        flap,
+        stitches,
+        snap: [X(0), Y(WAL.snapY)],
+        /** Where the snap's other half sits on the lining, once the flap is turned up. */
+        stud: [X(0), Y(2 * WAL.hinge - WAL.snapY)],
+        X,
+        Y,
     };
 }
 const SMALL_REG = [2.2, 1.6];
-/** A small wallet, closed, on its bed of clear paper; the clasp in paper. */
-function smallWallet(name, cx, cy) {
-    const w = walletD(cx, cy, 1), c = walletD(cx, cy, 1, SMALL_REG);
-    const inner =
-        `<path d="${w.bed}" fill="${C.paper}"/>` +
-        overprint(name, c.body, w.body) +
-        `<path d="${c.flap}" fill="${C.cyan}"/>` +
-        lines([[{ x: cx - 42 + SMALL_REG[0], y: cy - 7 + SMALL_REG[1] }, { x: cx + 28 + SMALL_REG[0], y: cy - 7 + SMALL_REG[1] }]], C.blue, 1.2) +
-        `<circle cx="${f(c.clasp[0])}" cy="${f(c.clasp[1])}" r="${f(c.clasp[2])}" fill="${C.paper}"/>`;
-    draw(name, pad([cx - 48, cy - 35, 107, 70]), inner);
-    return c.clasp;
-}
-/** A warm dot over a clasp, a little larger than it, so that it shows at a phone's size: the wallet holds eCash. */
-const warmClasp = (name, [x, y, r0]) => {
-    const rr = r0 + 1.4;
-    return draw(name, pad([x - rr - 0.5, y - rr - 0.5, 2 * rr + 1, 2 * rr + 1]), `<circle cx="${f(x)}" cy="${f(y)}" r="${f(rr)}" fill="${C.warm}"/>`);
-};
 
-/* ---- beat 1: the unit. Small plain discs, printed with both plates, waiting on lattice nodes round the clearing:
-   uneven angles and distances, and never two level on either side of the mark ---- */
-const UNIT_R = 10.5;
-const units = [[200, 128], [262, 150], [318, 136], [28, 160], [128, 146]].map(([deg, rad], i) => {
+/* ---- beat 1: the unit. Three small plain discs in the warm ink, each on a lattice node round the clearing, at the
+   size of the wrapper's own warm node: uneven angles and distances, and never two level on either side of the mark ---- */
+const UNIT_R = 6.4;
+const units = [[262, 150], [345, 128], [128, 160]].map(([deg, rad], i) => {
     const a = (deg * Math.PI) / 180, tx = CX + rad * Math.cos(a), ty = CY + rad * Math.sin(a);
     const n = mesh.nodes.filter(p => inFrame(p.x, p.y, -16)).sort((p, q) => Math.hypot(p.x - tx, p.y - ty) - Math.hypot(q.x - tx, q.y - ty))[0];
-    const box = pad([n.x - UNIT_R - 1, n.y - UNIT_R - 1, 2 * UNIT_R + 2 + FREG[0], 2 * UNIT_R + 2 + FREG[1]]);
-    // A plain disc in the warm ink, on a ring of paper: what holds value, as the point that runs in beat 3 and the fee
-    // are. No sign on it.
-    draw(`unit${i + 1}`, box, `<circle cx="${f(n.x)}" cy="${f(n.y)}" r="${UNIT_R}" fill="${C.paper}"/><circle cx="${f(n.x)}" cy="${f(n.y)}" r="${UNIT_R - 3}" fill="${C.warm}"/>`);
+    // A plain disc in the warm ink, as the point that runs in beat 3 and the fee are: no ring, no sign on it.
+    draw(`unit${i + 1}`, pad([n.x - UNIT_R - 0.5, n.y - UNIT_R - 0.5, 2 * UNIT_R + 1, 2 * UNIT_R + 1]), `<circle cx="${f(n.x)}" cy="${f(n.y)}" r="${UNIT_R}" fill="${C.warm}"/>`);
     return { x: Math.round(n.x * 10) / 10, y: Math.round(n.y * 10) / 10 };
 });
 
-/* ---- beat 2: your wallet, close, cropped by the frame at the left and the bottom. The inside shows as the flap
-   turns up about its hinge; the key rises out of the pocket; its copy lifts off as a screen of dots and goes into an
-   envelope, which is closed and sealed ---- */
-const BIG = { cx: 90, cy: 377, k: 3 };
+/* ---- beat 2: your wallet, large, at the foot of the frame. The flap turns up about its hinge and shows its lining;
+   the key rises out of the pocket; its copy, printed as dots alone, comes out from behind it and is tucked into the
+   pocket beside it. Nothing leaves the wallet ---- */
+const BIG = { cx: 180, cy: 352, k: 3 };
+const BED = 6;
 {
-    const w = walletD(BIG.cx, BIG.cy, BIG.k), c = walletD(BIG.cx, BIG.cy, BIG.k, FREG);
-    // The inside: clear paper with a fine cyan screen, edged by both plates.
-    const inside = screen(4.6, 30, (x, y) => (x > -40 && x < BIG.cx + 126 && y > BIG.cy - 87 && y < BIG.cy - 30 ? 1.25 : 0));
-    draw('wback', [0, 288, 220, 162], `<defs><clipPath id="wb"><path d="${w.body}"/></clipPath></defs><path d="${w.body}" fill="${C.paper}"/><g clip-path="url(#wb)">${dots(inside, C.cyan, REG)}</g><path d="${c.body}" fill="none" stroke="${C.cyan}" stroke-width="4"/><path d="${w.body}" fill="none" stroke="${C.deep}" stroke-width="4"/>`);
-    // The pocket's front, with a cyan screen coming up towards its lower right: the print's own shading.
-    const grit = screen(5.4, 30, (x, y) => (y > BIG.cy - 30 && x < BIG.cx + 120 ? 1.9 * clamp((x - 40 + (y - BIG.cy) * 1.4) / 190) : 0));
-    draw('wpocket', [0, 333, 220, 117], overprint('wp', c.pocket, w.pocket) + `<g clip-path="url(#wp)">${dots(grit, C.cyan, [0, 0], 0.7)}</g>` + lines([[{ x: -40, y: BIG.cy - 42 + 2.2 }, { x: BIG.cx + 126, y: BIG.cy - 42 + 2.2 }]], C.cyan, 2.2));
-    // The flap, with its clasp in warm ink: this wallet holds eCash. Its box's top edge is its hinge: it folds up.
-    draw('wflap', [-36, 290, 286, 70], `<path d="${c.flap}" fill="${C.cyan}"/>` + lines([[{ x: -36 + FREG[0], y: BIG.cy - 21 + FREG[1] }, { x: BIG.cx + 84 + FREG[0], y: BIG.cy - 21 + FREG[1] }]], C.blue, 2) + `<circle cx="${f(c.clasp[0])}" cy="${f(c.clasp[1])}" r="${f(c.clasp[2] + 3)}" fill="${C.paper}"/><circle cx="${f(c.clasp[0])}" cy="${f(c.clasp[1])}" r="${f(c.clasp[2])}" fill="${C.warm}"/>`);
+    const { cx, cy, k } = BIG, w = walletD(cx, cy, k), c = walletD(cx, cy, k, FREG);
+    const hw = WAL.hw, left = w.X(-hw), width = 2 * hw * k;
+    const hinge = w.Y(WAL.hinge), mouth = w.Y(WAL.mouth), bottom = w.Y(-WAL.hinge);
+    // The lining of the flap, turned up: blue dots on clear paper, a seam of cyan stitches, edged by both plates; the
+    // snap's other half, a stud, at its tip.
+    {
+        const shape = w.flap(-1), top = w.Y(WAL.hinge - (WAL.tip - WAL.hinge));
+        const lining = screen(5.6, 62, (x, y) => (y > top - 4 && y < hinge + 2 && x > left - 2 && x < left + width + 2 ? 1.3 : 0));
+        const [sx, sy] = w.stud, sr = 2.2 * k;
+        draw(
+            'wlining',
+            pad([left - BED, top - BED, width + 2 * BED + FREG[0], hinge - top + BED]),
+            `<defs><clipPath id="wl"><path d="${shape}"/></clipPath></defs>` +
+                `<path d="${shape}" fill="${C.paper}" stroke="${C.paper}" stroke-width="${2 * BED}" stroke-linejoin="round"/>` +
+                `<g clip-path="url(#wl)">${dots(lining, C.blue)}</g>` +
+                dots(w.stitches(-1, 3.4, 2.4).map(p => ({ ...p, r: 1.15 })), C.cyan) +
+                `<path d="${c.flap(-1)}" fill="none" stroke="${C.cyan}" stroke-width="3.2"/><path d="${shape}" fill="none" stroke="${C.deep}" stroke-width="3.2"/>` +
+                `<circle cx="${f(sx)}" cy="${f(sy)}" r="${f(sr + 3)}" fill="${C.paper}"/>` + overprint('ws', circleD(sx + REG[0], sy + REG[1], sr), circleD(sx, sy, sr)),
+        );
+    }
+    // The body's inside, on its bed of clear paper: paper, a cyan screen as shade under the hinge, edged by both plates.
+    {
+        const shade = screen(4.6, 30, (x, y) => (y > hinge && y < mouth + 4 ? 1.6 * clamp(1 - (y - hinge) / 46) : 0));
+        const bed = roundD(left - BED, hinge, width + 2 * BED, bottom - hinge + BED, WAL.corner * k + BED, [0, 0, 1, 1]);
+        draw(
+            'wback',
+            pad([left - BED, hinge, width + 2 * BED + FREG[0], bottom - hinge + BED + FREG[1]]),
+            `<defs><clipPath id="wb"><path d="${w.body}"/></clipPath></defs><path d="${bed}" fill="${C.paper}"/>` +
+                `<g clip-path="url(#wb)">${dots(shade, C.cyan, REG)}</g>` +
+                `<path d="${c.body}" fill="none" stroke="${C.cyan}" stroke-width="3.2"/><path d="${w.body}" fill="none" stroke="${C.deep}" stroke-width="3.2"/>` +
+                lines([[{ x: w.X(-hw + WAL.top), y: hinge }, { x: w.X(hw - WAL.top), y: hinge }]], C.deep, 3.2),
+        );
+    }
+    // The pocket's front: both plates, with a cyan screen coming up towards its lower right, and its mouth's edge.
+    {
+        const grit = screen(5.4, 30, (x, y) => (y > mouth && y < bottom + 4 ? 1.9 * clamp((x - w.X(-30) + (y - mouth) * 1.2) / 300) : 0));
+        draw(
+            'wpocket',
+            pad([left, mouth, width + FREG[0], bottom - mouth + FREG[1]]),
+            overprint('wp', c.pocket, w.pocket) + `<g clip-path="url(#wp)">${dots(grit, C.cyan, [0, 0], 0.7)}</g>` + lines([[{ x: left + 1.5, y: mouth + 2.4 }, { x: left + width - 1.5, y: mouth + 2.4 }]], C.cyan, 2.4),
+        );
+    }
+    // The flap, closed: the cyan plate, the blue plate's edge a little off it, a seam of blue stitches. Its box's top
+    // edge is the hinge: it folds up over it.
+    {
+        const shape = w.flap(1), tip = w.Y(WAL.tip);
+        draw(
+            'wflap',
+            pad([left - 2, hinge, width + 4 + FREG[0], tip - hinge + 2 + FREG[1]]),
+            `<path d="${c.flap(1)}" fill="${C.cyan}"/><path d="${shape}" fill="none" stroke="${C.blue}" stroke-width="2.4"/>` + dots(w.stitches(1, 3.4, 2.4).map(p => ({ ...p, r: 1.15 })), C.blue),
+        );
+    }
+    // The snap, in the warm ink, on a deep rim: this wallet holds eCash. On the flap's tip while it is closed, on the
+    // pocket's front once it is turned up.
+    {
+        const [x, y] = w.snap, rim = WAL.rim * k, dot = WAL.snap * k;
+        draw('clasp', pad([x - rim - 1, y - rim - 1, 2 * rim + 2 + REG[0], 2 * rim + 2 + REG[1]]), `<circle cx="${f(x + REG[0])}" cy="${f(y + REG[1])}" r="${f(rim)}" fill="${C.cyan}"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(rim)}" fill="${C.deep}"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(dot)}" fill="${C.warm}"/>`);
+    }
 }
+
 /** The key: a ring for a bow, a straight shank, two teeth of different lengths. Printed like the struts. */
-const KEY = { x: 46, y: 312 };
-function keyD([ox, oy] = [0, 0]) {
-    const x = KEY.x + ox, y = KEY.y + oy;
-    return circleD(x, y, 22) + holeD(x, y, 9.5) + roundD(x + 20, y - 6.5, 140, 13, 2.5, [0, 1, 1, 0]) + roundD(x + 122, y + 5, 12, 18, 2, [0, 0, 1, 1]) + roundD(x + 141, y + 5, 11, 12, 2, [0, 0, 1, 1]);
+const KEYS = { bow: 22, hole: 9, len: 176, shank: 13, teeth: [[124, 13, 18], [146, 11, 12]] };
+const KEY = { x: 88, y: 289 };
+/** Where the copy rests once tucked in beside the key: lower, to the right, half in the pocket. */
+const COPY = { x: 30, y: 32 };
+function keyD(x, y) {
+    const { bow, hole, len, shank, teeth } = KEYS;
+    return circleD(x, y, bow) + holeD(x, y, hole) + roundD(x + bow - 2, y - shank / 2, len - bow + 2, shank, 2.5, [0, 1, 1, 0]) + teeth.map(([at, w, h]) => roundD(x + at, y + shank / 2 - 1, w, h + 1, 2, [0, 0, 1, 1])).join('');
 }
-const inKey = (px, py) => {
-    const d = Math.hypot(px - KEY.x, py - KEY.y);
-    return (d < 21 && d > 10.5) || (px > KEY.x + 21 && px < KEY.x + 159 && Math.abs(py - KEY.y) < 6) || (px > KEY.x + 122.5 && px < KEY.x + 133.5 && py > KEY.y && py < KEY.y + 22.5) || (px > KEY.x + 141.5 && px < KEY.x + 151.5 && py > KEY.y && py < KEY.y + 16.5);
+const inKey = (x0, y0) => (px, py) => {
+    const { bow, hole, len, shank, teeth } = KEYS, d = Math.hypot(px - x0, py - y0);
+    return (d < bow - 0.8 && d > hole + 0.8) || (px > x0 + bow - 1 && px < x0 + len - 0.8 && Math.abs(py - y0) < shank / 2 - 0.8) || teeth.some(([at, w, h]) => px > x0 + at + 0.8 && px < x0 + at + w - 0.8 && py > y0 && py < y0 + shank / 2 + h - 0.8);
 };
-const KEY_BOX = [KEY.x - 24, KEY.y - 24, 190, 52];
-draw('key', KEY_BOX, overprint('k', keyD(FREG), keyD()));
-// Its copy: the same key printed as a screen of blue dots alone: lighter than the key, plainly the same key.
-draw('ghost', KEY_BOX, dots(screen(3.3, 30, (x, y) => (inKey(x, y) ? 1.35 : 0)), C.blue));
+const KEY_BOX = pad([KEY.x - KEYS.bow - 1, KEY.y - KEYS.bow - 1, KEYS.len + KEYS.bow + 2 + FREG[0], 2 * KEYS.bow + 2 + FREG[1]]);
+draw('key', KEY_BOX, overprint('k', keyD(KEY.x + FREG[0], KEY.y + FREG[1]), keyD(KEY.x, KEY.y)));
+// Its copy: the same key printed as a screen of blue dots alone, lighter than the key, plainly the same key. Drawn
+// where the key is; it rests beside it.
+draw('copy', KEY_BOX, dots(screen(3.3, 30, (x, y) => (inKey(KEY.x, KEY.y)(x, y) ? 1.35 : 0)), C.blue));
 
-/** The envelope the copy goes into, on clear paper in the top right dot field. */
-const ENV = { x: 214, y: 100, w: 124, h: 80 };
-{
-    const { x, y, w, h } = ENV, vy = y + h * 0.55, fy = y + h * 0.62;
-    const rect = roundD(x, y, w, h, 3);
-    const inside = screen(4.6, 62, (px, py) => (py < vy - Math.abs(px - (x + w / 2)) * ((vy - y) / (w / 2)) - 1 && py > y + 1 ? 1.15 : 0));
-    draw('envback', pad([x - 6, y - 6, w + 12, h + 12]), `<path d="${roundD(x - 5, y - 5, w + 10, h + 10, 6)}" fill="${C.paper}"/><path d="${rect}" fill="${C.paper}"/>${dots(inside, C.blue)}` + lines([[{ x, y }, { x: x + w, y }]], C.deep, 2.2));
-    const pocket = `M${f(x)} ${f(y)}L${f(x + w / 2)} ${f(vy)}L${f(x + w)} ${f(y)}V${f(y + h - 3)}A3 3 0 0 1 ${f(x + w - 3)} ${f(y + h)}H${f(x + 3)}A3 3 0 0 1 ${f(x)} ${f(y + h - 3)}Z`;
-    const tint = screen(3.3, 30, (px, py) => (py > vy - Math.abs(px - (x + w / 2)) * ((vy - y) / (w / 2)) + 2 && py < y + h - 1.5 && px > x + 1.5 && px < x + w - 1.5 ? 0.85 : 0));
-    const edges = [[{ x, y }, { x: x + w / 2, y: vy }], [{ x: x + w / 2, y: vy }, { x: x + w, y }]];
-    draw('envfront', pad([x - 2, y - 2, w + 4 + REG[0], h + 4 + REG[1]]), `<path d="${pocket}" fill="${C.paper}"/>${dots(tint, C.cyan, REG)}` + lines(edges, C.cyan, 2, REG) + lines(edges, C.blue, 2) + `<path d="${rect}" fill="none" stroke="${C.cyan}" stroke-width="2.2" transform="translate(${REG[0]} ${REG[1]})"/><path d="${rect}" fill="none" stroke="${C.deep}" stroke-width="2.2"/>`);
-    // The flap is drawn closed (pointing down); the beat starts it turned up through its top edge.
-    const tri = `M${f(x)} ${f(y)}L${f(x + w)} ${f(y)}L${f(x + w / 2)} ${f(fy)}Z`;
-    draw('envflap', pad([x - 2, y - 1, w + 4, fy - y + 4]), `<path d="${tri}" fill="${C.cyan}"/><path d="${tri}" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linejoin="round"/>`);
-    draw('seal', pad([x + w / 2 - 12, fy - 15, 24, 24]), `<circle cx="${f(x + w / 2)}" cy="${f(fy - 3)}" r="11.5" fill="${C.paper}"/><circle cx="${f(x + w / 2)}" cy="${f(fy - 3)}" r="8.5" fill="${C.warm}"/>`);
-}
-
-/* ---- beats 3 to 5: your wallet in the bottom left dot field, another in the top right one, the lattice between.
-   The point runs one straight line from the one clasp to the other, through the empty clearing ---- */
+/* ---- beats 3 and 4: your wallet in the bottom left dot field, another in the top right one, the lattice between.
+   The point runs one straight line from the one snap to the other, through the empty clearing ---- */
+const SMALL_K = 1.1;
 const A = { x: 82, y: 352 }, B = { x: 280, y: 92 };
-const ca = smallWallet('walleta', A.x, A.y), cb = smallWallet('walletb', B.x, B.y);
-warmClasp('claspa', ca);
-warmClasp('claspb', cb);
-const P0 = { x: ca[0], y: ca[1] }, P1 = { x: cb[0], y: cb[1] };
+/** A small wallet, closed, on its bed of clear paper; its snap empty (paper in a deep rim) until the warm ink is on it. */
+function smallWallet(name, cx, cy) {
+    const k = SMALL_K, w = walletD(cx, cy, k), c = walletD(cx, cy, k, SMALL_REG);
+    const hw = WAL.hw, hh = -WAL.hinge;
+    const bed = roundD(w.X(-hw) - 5, w.Y(-hh) - 5, 2 * hw * k + 10, 2 * hh * k + 10, WAL.corner * k + 5);
+    const inner =
+        `<path d="${bed}" fill="${C.paper}"/>` +
+        overprint(name, c.body, w.body) +
+        `<path d="${c.flap(1)}" fill="${C.cyan}"/><path d="${w.flap(1)}" fill="none" stroke="${C.blue}" stroke-width="1.3"/>` +
+        `<circle cx="${f(w.snap[0])}" cy="${f(w.snap[1])}" r="${f(SNAP_S + 1.6)}" fill="${C.deep}"/><circle cx="${f(w.snap[0])}" cy="${f(w.snap[1])}" r="${f(SNAP_S)}" fill="${C.paper}"/>`;
+    draw(name, pad([w.X(-hw) - 5, w.Y(-hh) - 5, 2 * hw * k + 10 + SMALL_REG[0], 2 * hh * k + 10 + SMALL_REG[1]]), inner);
+    return w.snap;
+}
+/** The small snap's warm dot: large enough to show at a phone's size. */
+const SNAP_S = 5;
+const sa = smallWallet('walleta', A.x, A.y), sb = smallWallet('walletb', B.x, B.y);
+const warmSnap = (name, [x, y]) => draw(name, pad([x - SNAP_S - 0.5, y - SNAP_S - 0.5, 2 * SNAP_S + 1, 2 * SNAP_S + 1]), `<circle cx="${f(x)}" cy="${f(y)}" r="${SNAP_S}" fill="${C.warm}"/>`);
+warmSnap('claspa', sa);
+warmSnap('claspb', sb);
+const P0 = { x: sa[0], y: sa[1] }, P1 = { x: sb[0], y: sb[1] };
 const LINE = pad([P0.x - 2, P1.y - 2, P1.x - P0.x + 4, P0.y - P1.y + 4]);
 draw('trail', LINE, `<path d="M${f(P0.x)} ${f(P0.y)}L${f(P1.x)} ${f(P1.y)}" fill="none" stroke="${C.warm}" stroke-width="2.2"/>`);
 draw('mover', pad([P0.x - 9, P0.y - 9, 18, 18]), `<circle cx="${f(P0.x)}" cy="${f(P0.y)}" r="8" fill="${C.warm}"/>`);
-// Once settled, the line is printed with both plates, as the struts are.
-draw('printed', pad([P0.x - 2, P1.y - 2, P1.x - P0.x + 4 + REG[0], P0.y - P1.y + 4 + REG[1]]), lines([[P0, P1]], C.cyan, 3.2, REG) + lines([[P0, P1]], C.deep, 3.2));
-// The fee: a very small disc leaves the point just past the clearing and settles on the nearest lattice node.
+// The fee: a very small disc leaves the point near the middle of the clearing and settles on the nearest lattice node
+// at its rim.
 const SPLIT = 0.45;
 const PS = { x: P0.x + (P1.x - P0.x) * SPLIT, y: P0.y + (P1.y - P0.y) * SPLIT };
 const offLine = p => Math.abs((P1.x - P0.x) * (p.y - P0.y) - (P1.y - P0.y) * (p.x - P0.x)) / Math.hypot(P1.x - P0.x, P1.y - P0.y);
+const alongLine = p => ((p.x - P0.x) * (P1.x - P0.x) + (p.y - P0.y) * (P1.y - P0.y)) / ((P1.x - P0.x) ** 2 + (P1.y - P0.y) ** 2);
 // It drifts off the line, square to it and down to the right, to the first node at the clearing's rim.
 const RUN_L = Math.hypot(P1.x - P0.x, P1.y - P0.y), AIM = { x: PS.x + ((P0.y - P1.y) / RUN_L) * 78, y: PS.y + ((P1.x - P0.x) / RUN_L) * 78 };
 const FEE = mesh.nodes.filter(p => dist(p.x, p.y) > 100 && offLine(p) > 30).sort((p, q) => Math.hypot(p.x - AIM.x, p.y - AIM.y) - Math.hypot(q.x - AIM.x, q.y - AIM.y))[0];
 if (!FEE) throw new Error('no lattice node for the fee');
-draw('fee', pad([FEE.x - 7, FEE.y - 7, 14, 14]), `<circle cx="${f(FEE.x)}" cy="${f(FEE.y)}" r="6.6" fill="${C.paper}"/><circle cx="${f(FEE.x)}" cy="${f(FEE.y)}" r="4.4" fill="${C.warm}"/>`);
-// One thin ring, once, round the wallet that receives.
-draw('echo', pad([B.x - 47, B.y - 47, 94, 94]), `<circle cx="${B.x}" cy="${B.y}" r="46" fill="none" stroke="${C.warm}" stroke-width="1.2"/>`);
+draw('fee', pad([FEE.x - 5, FEE.y - 5, 10, 10]), `<circle cx="${f(FEE.x)}" cy="${f(FEE.y)}" r="4.4" fill="${C.warm}"/>`);
+
+/** The box of some cells: their corners, the cyan plate's offset and a dot's reach, inside the canvas. */
+function boxOf(cells, m) {
+    const pts = cells.flat(), xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs) - m)), y0 = Math.max(0, Math.floor(Math.min(...ys) - m));
+    const x1 = Math.min(W, Math.ceil(Math.max(...xs) + OREG[0] + m)), y1 = Math.min(H, Math.ceil(Math.max(...ys) + OREG[1] + m));
+    return [x0, y0, x1 - x0, y1 - y0];
+}
+
+/* ---- beat 4: the network takes the payment in. The lattice closes over the clearing, first along the line, then
+   the rest; the facets along the line take ink; the line itself is printed as a strut of the front plane, through
+   two nodes, from snap to snap. One warm ring spreads once round the wallet that received ---- */
+{
+    const known = new Set(mesh.edges.map(([p, q]) => (p.k < q.k ? p.k + '|' + q.k : q.k + '|' + p.k)));
+    const knownNodes = new Set(mesh.nodes.map(p => p.k));
+    const kept = new Set(mesh.cells);
+    // The clearing's own cells: those the wrapper left out round the hero, inside the lattice's band.
+    const clearing = mesh.all.filter(c => !kept.has(c) && dist(c.m.x, c.m.y) < 128 && Math.abs(band(c.m.x, c.m.y)) < 168);
+    const near = c => offLine(c.m) < 34 && alongLine(c.m) > 0.04 && alongLine(c.m) < 0.96;
+    const waves = [clearing.filter(near), clearing.filter(c => !near(c))];
+    const drawn = new Set(known), drawnNodes = new Set(knownNodes);
+    waves.forEach((cells, i) => {
+        const edges = [], nodes = [];
+        for (const c of cells)
+            for (let j = 0; j < 3; j++) {
+                const p = c[j], q = c[(j + 1) % 3], key = p.k < q.k ? p.k + '|' + q.k : q.k + '|' + p.k;
+                if (!drawn.has(key)) drawn.add(key), edges.push([p, q]);
+                if (!drawnNodes.has(p.k)) drawnNodes.add(p.k), nodes.push({ x: p.x, y: p.y, r: 1.2 + 2.6 * clamp(dist(p.x, p.y) / 280) * 0.85 });
+            }
+        const s = lines(edges, C.cyan, 1, REG, 0.8) + dots(nodes, C.cyan, REG, 0.8) + lines(edges, C.blue, 1) + dots(nodes, C.blue);
+        draw(`fill${i + 1}`, boxOf(cells, 4), s);
+    });
+    // Ink on the facets the line crosses, in the clearing: flat cyan, cyan and blue screens, a few printed with both
+    // plates. The ink stays.
+    {
+        const byNear = clearing.filter(c => offLine(c.m) < 26 && alongLine(c.m) > 0.08 && alongLine(c.m) < 0.92).sort((a, b) => alongLine(a.m) - alongLine(b.m));
+        const flat = byNear.filter((_, j) => j % 4 === 0), fine = byNear.filter((_, j) => j % 4 === 1), blue = byNear.filter((_, j) => j % 4 === 2), deep = byNear.filter((_, j) => j % 4 === 3);
+        draw('pathink', boxOf(byNear, 4), facets(flat, C.cyan, REG) + dots(halftone(fine, 3.3, 30, 0.95), C.cyan, REG) + dots(halftone(blue, 4.6, 62, 1.15), C.blue) + overprint('fo', polyD(deep, OREG), polyD(deep)));
+    }
+    // The strut: both plates, deep with a cyan edge on one side and a blue one on the other, as the front plane's.
+    const sw = 11, nx = (-(P1.y - P0.y) / RUN_L) * (sw / 2), ny = ((P1.x - P0.x) / RUN_L) * (sw / 2);
+    const band2 = ([ox, oy]) => `M${f(P0.x + nx + ox)} ${f(P0.y + ny + oy)}L${f(P1.x + nx + ox)} ${f(P1.y + ny + oy)}L${f(P1.x - nx + ox)} ${f(P1.y - ny + oy)}L${f(P0.x - nx + ox)} ${f(P0.y - ny + oy)}Z`;
+    draw('strut', pad([P0.x - sw, P1.y - sw, P1.x - P0.x + 2 * sw + FREG[0], P0.y - P1.y + 2 * sw + FREG[1]]), overprint('st', band2(FREG), band2([0, 0])));
+    // Its two nodes, where it passes through the lattice: they close on it last.
+    [[0.3, 15], [0.7, 11.5]].forEach(([t, rr], i) => {
+        const x = P0.x + (P1.x - P0.x) * t, y = P0.y + (P1.y - P0.y) * t;
+        draw(`rivet${i + 1}`, pad([x - rr - 1, y - rr - 1, 2 * rr + 2 + FREG[0], 2 * rr + 2 + FREG[1]]), overprint(`rv${i}`, circleD(x + FREG[0], y + FREG[1], rr), circleD(x, y, rr)));
+    });
+}
+// One warm ring, once, round the wallet that receives.
+draw('echo', pad([P1.x - 50, P1.y - 50, 100, 100]), `<circle cx="${f(P1.x)}" cy="${f(P1.y)}" r="48" fill="none" stroke="${C.warm}" stroke-width="2.4"/>`);
 
 /* ---- write the story's folder ---- */
 for (const name of [...SHARED, ...own]) writeFileSync(join(OUT, `${name}.svg`), made.get(name));
 const report = Object.fromEntries([...SHARED, ...own].map(n => [n, boxes[n]]));
-console.log(JSON.stringify({ boxes: report, units, fee: { x: Math.round(FEE.x * 10) / 10, y: Math.round(FEE.y * 10) / 10, from: { x: Math.round(PS.x * 10) / 10, y: Math.round(PS.y * 10) / 10 } }, line: { from: P0, to: P1 } }));
+console.log(JSON.stringify({ boxes: report, units, big: BIG, key: KEY, copy: COPY, fee: { x: Math.round(FEE.x * 10) / 10, y: Math.round(FEE.y * 10) / 10, from: { x: Math.round(PS.x * 10) / 10, y: Math.round(PS.y * 10) / 10 } }, line: { from: P0, to: P1 } }));
