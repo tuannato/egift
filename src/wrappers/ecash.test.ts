@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { openLength, poseAt } from '../stage/timeline';
 import { ecash } from './ecash';
 
 type Move = Extract<(typeof ecash.open)[number], { kind: 'move' }>;
@@ -7,6 +8,10 @@ const layer = (id: string) => ecash.layers.find(l => l.id === id)!;
 const of = (id: string) => moves.filter(m => m.layer === id);
 /** The scale a layer ends its opening at (a layer is never scaled back). */
 const endScale = (id: string) => of(id).reduce((s, m) => m.to.sx ?? s, layer(id).start?.sx ?? 1);
+/** A layer's pose at `ms` into the opening. */
+const at = (id: string, ms: number) => poseAt(ecash, ms)[id]!;
+/** Every 10 ms of the opening, and its end. */
+const TIMES = Array.from({ length: Math.ceil(openLength(ecash) / 10) + 1 }, (_, i) => i * 10);
 
 describe('the eCash wrapper keeps the mark whole', () => {
     const MARKS = ['white', 'mark'];
@@ -31,12 +36,15 @@ describe('the eCash wrapper keeps the mark whole', () => {
         expect(white.box[0] + white.box[2] / 2).toBeCloseTo(mark.box[0] + mark.box[2] / 2, 6);
         expect(white.box[1] + white.box[3] / 2).toBeCloseTo(mark.box[1] + mark.box[3] / 2, 1);
         // They change together: same start, same length, same ease.
-        const w = of('white').find(m => m.to.sx !== undefined)!, g = of('mark').find(m => m.to.sx !== undefined)!;
+        const w = of('white').find(m => m.to.opacity !== undefined)!, g = of('mark').find(m => m.to.opacity !== undefined)!;
         expect([w.at, w.dur, w.ease]).toEqual([g.at, g.dur, g.ease]);
         expect(w.dur).toBeLessThanOrEqual(400);
-        // And they are as wide as each other at both ends of the change.
-        expect(white.box[2] * (white.start?.sx ?? 1)).toBeCloseTo(mark.box[2] * (mark.start?.sx ?? 1), 6);
-        expect(white.box[2] * endScale('white')).toBeCloseTo(mark.box[2] * endScale('mark'), 6);
+        // And they are as wide as each other on screen for as long as both are seen.
+        for (const t of TIMES) {
+            const a = at('white', t), b = at('mark', t);
+            if (a.opacity > 0 && b.opacity > 0) expect(white.box[2] * a.sx, `${t} ms`).toBeCloseTo(mark.box[2] * b.sx, 6);
+        }
+        expect(endScale('mark')).toBe(1);
         // The white mark is seen from the first frame; the gradient mark is all there by the reveal.
         expect(white.start?.opacity ?? 1).toBe(1);
         expect(g.at + g.dur).toBeLessThanOrEqual(ecash.revealAt);
@@ -49,6 +57,18 @@ describe('the eCash wrapper keeps the mark whole', () => {
         expect(white.box[3] / 2 + white.box[2] / 4).toBeLessThanOrEqual(Math.min(navy.box[2], navy.box[3]) / 2);
         const mark = layer('mark'), disc = layer('disc');
         expect(mark.box[3] / 2 + mark.box[2] / 4).toBeLessThanOrEqual(disc.box[2] / 2);
+    });
+});
+
+describe('the eCash wrapper, the disc turning to paper', () => {
+    it('the paper disc comes in over the whole navy disc, and grows past it only once the halo is half up', () => {
+        // The lattice's nearest lines are 80 from the centre: a disc's edge out there, on bare paper, cuts them short.
+        const disc = layer('disc'), navy = layer('navy');
+        const radius = (t: number) => (disc.box[2] / 2) * at('disc', t).sx;
+        const first = TIMES.find(t => at('disc', t).opacity > 0)!;
+        expect(radius(first)).toBeGreaterThanOrEqual(navy.box[2] / 2);
+        for (const t of TIMES) if (at('halo', t).opacity < 0.5) expect(radius(t), `${t} ms`).toBeLessThanOrEqual(75);
+        expect(endScale('disc')).toBe(1);
     });
 });
 
@@ -74,7 +94,8 @@ describe('the eCash wrapper, the warm ink', () => {
         const navyGone = of('navy').find(m => m.to.opacity === 0)!;
         expect(navyGone.at + navyGone.dur).toBeLessThanOrEqual(Math.min(...of('ring').map(m => m.at)));
         const ring = layer('ring'), disc = layer('disc');
-        expect(Math.abs((ring.box[2] / 2) * (ring.start?.sx ?? 1) - disc.box[2] / 2)).toBeLessThanOrEqual(2);
+        const shows = Math.min(...of('ring').map(m => m.at));
+        expect(Math.abs((ring.box[2] / 2) * (ring.start?.sx ?? 1) - (disc.box[2] / 2) * at('disc', shows).sx)).toBeLessThanOrEqual(2);
     });
 
     it('the point runs to the centre of the mark, and a small node stays once the wrapper is open', () => {

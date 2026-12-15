@@ -9,18 +9,23 @@ import { scaled, together, tune } from './tune';
  * Closed: a navy disc carries the official eCash mark in white; a warm point waits
  * on a patch of clear paper in the top right dot field. Opening: the point runs one straight line to the
  * centre and its track fades; as the disc takes the point in, it turns into clear paper carrying the mark in
- * its official blue gradient (two pairs of layers cross-fade and grow evenly
- * together, so the mark is never stretched); then one thin warm ring leaves the paper disc's edge, spreads
- * once under the lattice and is gone before it reaches the frame; a halftone halo comes up
- * round the mark and the lattice's facets take ink in three passes from the centre
- * outwards. A small warm node stays on the point's line.
+ * its official blue gradient, at the size it has closed (two pairs of layers cross-fade at one size, so the
+ * mark is never stretched); then one thin warm ring leaves the paper disc's edge, spreads once under the
+ * lattice and is gone before it reaches the frame; a halftone halo comes up round the mark, and under it the
+ * paper disc and the mark grow evenly to their open size; the lattice's facets take ink in three passes from
+ * the centre outwards. A small warm node stays on the point's line.
  *
  * Canvas 360x450. Art generated in canvas coordinates
  * (scripts/art/ecash.gen.mjs); the boxes below are copied from its output.
  */
 
-/** The white mark is 86 wide and the gradient mark 108: while they cross-fade, both pairs keep one size on screen. */
-const UP = 108 / 86, DOWN = 86 / 108;
+/** The white mark is 86 wide and the gradient mark 108: the gradient mark comes in at the white mark's size. */
+const DOWN = 86 / 108;
+/**
+ * The paper disc (88 open) comes in a little wider than the navy disc (70, its cyan rim to 72.6), so it covers every
+ * edge under it, and still well inside the lattice's nearest lines (80).
+ */
+const PAPER = 73 / 88;
 /** How hard the tune is played, levelled against the shelf. */
 const K = 1.35;
 const open: Step[] = [
@@ -30,11 +35,12 @@ const open: Step[] = [
     { kind: 'move', layer: 'track', at: 0, dur: 700, ease: 'inout', to: { sx: 1, sy: 1 } },
     // Over the disc the point shrinks and fades, so it is gone before it would lie on the mark.
     { kind: 'move', layer: 'point', at: 330, dur: 130, ease: 'in', to: { sx: 0.4, sy: 0.4, opacity: 0 } },
-    // The navy disc and the white mark give way to clear paper and the gradient mark as soon as the point is taken in.
-    { kind: 'move', layer: 'navy', at: 520, dur: 260, ease: 'out', to: { sx: UP, sy: UP, opacity: 0 } },
-    { kind: 'move', layer: 'white', at: 520, dur: 360, ease: 'out', to: { sx: UP, sy: UP, opacity: 0 } },
-    { kind: 'move', layer: 'disc', at: 520, dur: 360, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
-    { kind: 'move', layer: 'mark', at: 520, dur: 360, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
+    // As soon as the point is taken in, the navy disc and the white mark give way to clear paper and the gradient
+    // mark at the size they have closed: the two marks cross-fade at one size, so the mark is never stretched.
+    { kind: 'move', layer: 'navy', at: 520, dur: 260, ease: 'out', to: { opacity: 0 } },
+    { kind: 'move', layer: 'white', at: 520, dur: 360, ease: 'out', to: { opacity: 0 } },
+    { kind: 'move', layer: 'disc', at: 520, dur: 360, ease: 'out', to: { opacity: 1 } },
+    { kind: 'move', layer: 'mark', at: 520, dur: 360, ease: 'out', to: { opacity: 1 } },
     // The track is gone before the ring shows.
     { kind: 'move', layer: 'track', at: 560, dur: 200, ease: 'out', to: { opacity: 0 } },
     // One ring, once, when the disc is already clear paper: it leaves the disc's edge, fades as it grows, ends well
@@ -42,6 +48,10 @@ const open: Step[] = [
     { kind: 'move', layer: 'ring', at: 780, dur: 80, ease: 'linear', to: { opacity: 0.75 } },
     { kind: 'move', layer: 'ring', at: 780, dur: 300, ease: 'out', to: { sx: 1.24, sy: 1.24 } },
     { kind: 'move', layer: 'ring', at: 840, dur: 240, ease: 'inout', to: { opacity: 0 } },
+    // Only once the halo is half up do the paper disc and the mark grow to their open size together: the disc's edge
+    // reaches the lattice's nearest lines under the halo's dots, so no line is ever seen cut short.
+    { kind: 'move', layer: 'disc', at: 1170, dur: 540, ease: 'out', to: { sx: 1, sy: 1 } },
+    { kind: 'move', layer: 'mark', at: 1170, dur: 540, ease: 'out', to: { sx: 1, sy: 1 } },
     // The halo, then the ink in three passes; the small warm node settles on the point's line.
     { kind: 'move', layer: 'halo', at: 1080, dur: 520, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
     { kind: 'move', layer: 'lit1', at: 1400, dur: 450, ease: 'out', to: { opacity: 1 } },
@@ -65,7 +75,7 @@ export const ecash: WrapperDef = {
     backdrop: '#F5F0E4',
     layers: [
         { id: 'paper', art: 'paper.svg', box: [0, 0, 360, 450] },
-        { id: 'ring', art: 'ring.svg', box: [79, 114, 202, 202], start: { sx: 0.88, sy: 0.88, opacity: 0 }, depth: 0.15 },
+        { id: 'ring', art: 'ring.svg', box: [79, 114, 202, 202], start: { sx: 0.73, sy: 0.73, opacity: 0 }, depth: 0.15 },
         { id: 'mid', art: 'mid.svg', box: [0, 0, 360, 450], depth: 0.2 },
         { id: 'lit1', art: 'lit1.svg', box: [26, 60, 305, 234], start: { opacity: 0 }, depth: 0.2 },
         { id: 'lit2', art: 'lit2.svg', box: [0, 0, 360, 450], start: { opacity: 0 }, depth: 0.2 },
@@ -77,7 +87,7 @@ export const ecash: WrapperDef = {
         { id: 'rest', art: 'rest.svg', box: [254, 102.1, 20, 20], start: { sx: 0.4, sy: 0.4, opacity: 0 }, depth: 0.3 },
         { id: 'navy', art: 'navy.svg', box: [109, 144, 145, 144], depth: 0.3 },
         { id: 'white', art: 'white.svg', box: [137, 166.84, 86, 96.32], depth: 0.3 },
-        { id: 'disc', art: 'disc.svg', box: [92, 127, 176, 176], start: { sx: DOWN, sy: DOWN, opacity: 0 }, depth: 0.3 },
+        { id: 'disc', art: 'disc.svg', box: [92, 127, 176, 176], start: { sx: PAPER, sy: PAPER, opacity: 0 }, depth: 0.3 },
         { id: 'mark', art: 'mark.svg', box: [126, 154.52, 108, 120.96], start: { sx: DOWN, sy: DOWN, opacity: 0 }, depth: 0.3 },
         { id: 'point', art: 'point.svg', box: [289, 57, 22, 22], depth: 0.3 },
     ],
