@@ -207,7 +207,7 @@ function spyLoaders(): StoryLoaders & { calls: string[]; opened: ReturnType<type
     return l;
 }
 
-const cta = (a: Booted): HTMLButtonElement | null => a.root.querySelector('.home-story');
+const cta = (a: Booted): HTMLButtonElement | null => a.root.querySelector('.home-title .home-title-story');
 const say = (a: Booted): string => a.root.querySelector('.home-story-say')?.textContent ?? '';
 const sheet = (): HTMLElement | null => document.querySelector('.story');
 
@@ -268,29 +268,44 @@ describe('watchStory', () => {
 });
 
 describe('"What is eCash?" on the home page', () => {
-    it('stands under the title and its lead, before the button that wraps a gift, with the eCash mark; gone while a wrapper is worn', async () => {
+    it("the title's word eCash is a button that opens the story, named \"What is eCash?\"; no link to e.cash there; gone while a wrapper is worn", async () => {
         app = boot(undefined, { stay: true });
         await flush();
         const b = cta(app)!;
         expect(b).not.toBeNull();
-        expect(b.textContent).toBe(t('story.cta.ecash'));
-        expect(b.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
-        const body = app.root.querySelector('.home-body')!;
-        const kids = [...body.children];
-        const at = kids.indexOf(b.parentElement!);
-        expect(kids[at - 1]!.classList.contains('lead')).toBe(true);
-        expect(kids[at - 2]!.classList.contains('home-title')).toBe(true);
-        expect(kids.findIndex(k => k.classList.contains('home-go'))).toBeGreaterThan(at);
+        expect(b.tagName).toBe('BUTTON');
+        expect(b.type).toBe('button');
+        expect(b.textContent).toBe('eCash');
+        expect(b.getAttribute('aria-label')).toBe(t('story.cta.ecash'));
+        expect(b.classList.contains('ecash')).toBe(true);
+        const title = app.root.querySelector('.home-title')!;
+        expect(title.textContent).toBe(t('home.title'));
+        expect(title.querySelector('a')).toBeNull();
+        expect(app.root.querySelector('.home-story, .home-story-row')).toBeNull();
+        // Nothing stands between the lead and the hint any more.
+        const lead = app.root.querySelector('.home-body .lead')!;
+        expect(lead.previousElementSibling!.classList.contains('home-head')).toBe(true);
+        expect(lead.nextElementSibling!.classList.contains('home-hint')).toBe(true);
         (app.root.querySelector('.door[data-id="wafer"] .door-btn') as HTMLButtonElement).click();
         await flush();
         expect(cta(app)).toBeNull();
+        expect(app.root.querySelector('.home-title')).toBeNull();
     });
 
-    it('in Vietnamese, says it in Vietnamese', async () => {
+    it('in every language the title keeps its words, and its eCash is the button, named in that language', async () => {
+        for (const l of ALL_LANGS) {
+            resetPage(l);
+            app = boot(undefined, { stay: true });
+            await flush();
+            expect(app.root.querySelector('.home-title')!.textContent, l).toBe(t('home.title'));
+            expect(cta(app)!.getAttribute('aria-label'), l).toBe(t('story.cta.ecash'));
+            app.stop();
+            app = null;
+        }
         resetPage('vi');
         app = boot(undefined, { stay: true });
         await flush();
-        expect(cta(app)!.textContent).toBe(vi_.title);
+        expect(cta(app)!.getAttribute('aria-label')).toBe(vi_.title);
     });
 
     it('nothing of a story is fetched before a press; the press wakes the sound first, then asks for the three files at once', async () => {
@@ -385,7 +400,7 @@ describe('"What is eCash?" on the home page', () => {
         expect(l.calls.length).toBe(6);
         expect(say(app)).toBe('');
         l.answer(false);
-        await vi.waitFor(() => expect(app!.root.querySelector('.home-story-row .newer-box')).not.toBeNull());
+        await vi.waitFor(() => expect(app!.root.querySelector('.home-head .newer-box')).not.toBeNull());
         expect(asked.length).toBeGreaterThan(0);
         expect(sheet()).toBeNull();
     });

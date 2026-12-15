@@ -37,7 +37,7 @@ import { ribbon } from '../ribbon';
 import { cue, score } from '../sound';
 import { DEFAULT_CREDIT } from '../plate';
 import { chooseWrapper, chosenWrapper } from '../draft';
-import { bookMark, closeStory, ecashMark, watchStory } from '../storyEntry';
+import { bookMark, closeStory, watchStory } from '../storyEntry';
 
 type View = 'shelf' | 'how' | 'about' | 'workshop' | 'market' | 'kept' | 'sent' | 'support';
 
@@ -493,14 +493,16 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     }
 
     /**
-     * "What is eCash?": a quiet button under the title, which names eCash, that opens the page's own story. A fetch that
-     * fails says so beside it for a few seconds, and the next press tries again; from the second failure a newer page,
-     * if one is out, is offered instead.
+     * The shop's title. Its word "eCash" is a button that opens the page's own story ("What is eCash?" to a screen
+     * reader). A fetch that fails says so under the title for a few seconds, and the next press tries again; from the
+     * second failure a newer page, if one is out, is offered there.
      */
-    function storyRow(): HTMLElement {
+    function shelfTitle(): HTMLElement {
         const say = h('span', { class: 'home-story-say', role: 'status' });
-        const btn = h('button', { type: 'button', class: 'home-story' }, ecashMark('home-story-mark'), h('span', null, t(STORY_CTA[OPEN_STORY]!)));
-        const row = h('div', { class: 'home-story-row' }, btn, say);
+        const btn = h('button', { type: 'button', class: 'ecash home-title-story', 'aria-label': t(STORY_CTA[OPEN_STORY]!) }, 'eCash');
+        const [before, ...after] = t('home.title').split('eCash');
+        const title = h('h1', { class: 'home-title' }, ...(after.length > 0 ? [before ?? '', btn, after.join('eCash')] : [t('home.title')]));
+        const head = h('div', { class: 'home-head' }, title, say);
         const here = (): boolean => !disposed && view === 'shelf' && worn === null && btn.isConnected;
         btn.addEventListener('click', () => {
             clearTimeout(storyNote);
@@ -513,11 +515,11 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 if (storyFails < 2) return;
                 // A newer page may be out (`staleBuild.ts`): then a reload, which lands on the shop, is offered instead.
                 void offerReload(err).then(newer => {
-                    if (newer && here()) row.replaceChildren(h('div', { class: 'newer-box', role: 'alert' }, ...newerParts()));
+                    if (newer && here() && !head.querySelector('.newer-box')) head.append(h('div', { class: 'newer-box', role: 'alert' }, ...newerParts()));
                 });
             });
         });
-        return row;
+        return head;
     }
 
     /**
@@ -546,9 +548,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         const def = worn ? wrapperById(worn) : undefined;
         if (!def) {
             return [
-                h('h1', { class: 'home-title' }, ...rich('home.title')),
+                shelfTitle(),
                 h('p', { class: 'lead' }, t('home.lead')),
-                storyRow(),
                 h('p', { class: 'guide home-hint' }, ribbon('bow'), h('span', null, t('home.hint'))),
                 h('button', { type: 'button', class: 'btn btn-primary home-go', onclick: go }, t('home.go')),
                 shelfFilter(),
