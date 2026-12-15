@@ -84,11 +84,23 @@ export function typing(): boolean {
 }
 
 const live = new Set<Capsule>();
-/** Tear down every capsule on the page (the app calls this before it paints a new screen). */
+const gone = new Set<() => void>();
+/** Tear down every capsule on the page (the app calls this before it paints a new screen), then tell who asked. */
 export function destroyCapsules(): void {
     for (const c of [...live]) c.destroy();
     live.clear();
+    for (const fn of [...gone]) fn();
 }
+/** `fn` is called each time the capsules are torn down: the screen they stood on is being replaced. */
+export function onCapsulesGone(fn: () => void): () => void {
+    gone.add(fn);
+    return () => gone.delete(fn);
+}
+
+/** The room a control above the capsule needs, from the top of the screen to the capsule's top, at the least. */
+const HIGH_PX = 200;
+/** Under the wrapper's name or a banner: the gap above the control, the control and the gap under it. */
+const HIGH_PAD = 72;
 
 export function makeCapsule(children: (Node | null | undefined | false)[], kind?: string): Capsule {
     const inner = h('div', { class: 'cap-inner' });
@@ -150,8 +162,33 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     let roomH = 0;
     let roomW = 0;
 
+    /** The capsule's height at the last measure. */
+    let lastH = 0;
+    /**
+     * `data-cap-high` on the root: on a narrow screen, while a text field has the focus or the room above a capsule `hgt`
+     * high is too short for a control between the wrapper's name (or a banner) and the capsule. A change is told to
+     * the document as `cap:high`.
+     */
+    const high = (hgt: number): void => {
+        lastH = hgt;
+        const { vh, wide } = room();
+        let top = 0;
+        if (!wide && !typing())
+            for (const e of document.querySelectorAll('.plate-caption, .banner-wrap')) {
+                const r = e.getBoundingClientRect();
+                if (r.height > 0) top = Math.max(top, r.bottom);
+            }
+        const on = !wide && (typing() || vh + (window.visualViewport?.offsetTop ?? 0) - 10 - hgt < Math.max(HIGH_PX, top + HIGH_PAD));
+        if (on === (root.dataset.capHigh !== undefined)) return;
+        if (on) root.dataset.capHigh = 'yes';
+        else delete root.dataset.capHigh;
+        // Told to the page, for the control that stands there.
+        document.dispatchEvent(new Event('cap:high'));
+    };
+
     function measure(): void {
         raf = 0;
+        high(low ? PEEK_PX : lastH);
         // The room the gift stands in is the page's real height, measured: an app's own browser (a sheet over
         // a post, say) can report a `100svh` taller than what it shows, which would put the gift behind the capsule.
         // `--room` is always the real height, so the gift is always placed in the room that is left.
@@ -204,6 +241,7 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
             first = false;
         } else el.style.setProperty('height', `${hgt}px`);
         root.style.setProperty('--cap-h', `${hgt}px`);
+        high(hgt);
         // The gift is placed against the height the capsule would have at its usual rest: beside an open gift the
         // capsule gives way, and the gift does not move.
         const usual = at < vh * REST ? capsuleHeight(content, chrome, limit(chrome, need, vh * REST)) : hgt;
@@ -320,6 +358,8 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         left = setTimeout(schedule, 500);
     };
     el.addEventListener('focusout', onLeave);
+    // A field entered: measured again, so a keyboard that does not resize the page still counts.
+    el.addEventListener('focusin', schedule);
     const onViewport = (): void => {
         const vv = window.visualViewport;
         // What a keyboard does: the visible height changes, the width does not, nothing is zoomed, and a text field has
@@ -352,6 +392,10 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         destroy() {
             live.delete(cap);
             delete root.dataset.capLow;
+            if (root.dataset.capHigh !== undefined) {
+                delete root.dataset.capHigh;
+                document.dispatchEvent(new Event('cap:high'));
+            }
             clearTimeout(still);
             clearTimeout(left);
             delete root.dataset.kbMove;
