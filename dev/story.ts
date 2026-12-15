@@ -32,11 +32,12 @@ const root = document.getElementById('root')!;
 const lang = (LANGS.includes(q.get('lang') as Lang) ? q.get('lang') : 'vi') as Lang;
 const vi = lang === 'vi';
 /**
- * The frames that show each beat's movement at its telling moments: the units sliding out; the coin going into the
- * slot and the seal being pressed on; the coin leaving and on its way; the coin going in as the strut's nodes close;
- * the coins arriving and the centre coin opening.
+ * The frames that show each beat's movement at its telling moments: the network waking and the coins appearing on its
+ * nodes; the network stepping back, the coin going into the slot and the seal being pressed on; the lane opening and
+ * the coin on its way; the ink coming and the coin going in as the strut's nodes close; the coins arriving, the centre
+ * coin opening and the close.
  */
-const MOMENTS = [[1500], [1120, 2720], [550, 1700], [1400], [1000, 2950]];
+const MOMENTS = [[600, 2300], [450, 1120, 2720], [600, 1700], [700, 1450], [1000, 3100, 4420]];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
