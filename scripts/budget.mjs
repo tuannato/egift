@@ -14,6 +14,7 @@
  *   - the support page, fetched only when it is opened, gzipped
  *   - the giver's piece for a guarded link, fetched only when it is chosen, gzipped
  *   - the giver's screens (the create step and the screen after it), fetched only when a gift is being made, gzipped
+ *   - a story: the player with its styles, each story's beats, each language's words, and each story's pictures
  *   - the number of files the host is given
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -74,6 +75,13 @@ const LIMITS = {
     sceneGzip: 8 * KB,
     // What the scenes share (`src/wrappers/tune.ts`), fetched with the first scene that has a tune. It stood at 1 kB.
     tuneGzip: 2 * KB,
+    // A story (`src/ui/story.ts` and `src/stories/`), fetched only when one is watched: never by the shop before it
+    // draws. The player with its styles, the beats of one story, and the words of one story in one language.
+    storyGzip: 8 * KB,
+    beatsGzip: 10 * KB,
+    storyWordsGzip: 3 * KB,
+    // All the pictures of one story, on disk.
+    storyArt: 400 * KB,
     headerRules: 40,
     thumb: 90 * KB,
     card: 320 * KB,
@@ -154,7 +162,7 @@ const nickFiles = named(/^nick-.*\.js$/);
 if (boardFiles.length !== 1) fail.push(`receivers' board: expected one file, found ${boardFiles.length}`);
 if (receiverFiles.length !== 1) fail.push(`receivers' board on a gift's screen: expected one file, found ${receiverFiles.length}`);
 if (nickFiles.length !== 13) fail.push(`nicknames: expected one file per language (13), found ${nickFiles.length}`);
-const KNOWN = /^(?:heavy|signing|takes|request|support|scene|tune|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick|waitCast|giver)-/;
+const KNOWN = /^(?:heavy|signing|takes|request|support|scene|tune|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick|waitCast|giver|story|beats|storyWords)-/;
 const sharedOf = f => [...readFileSync(`dist/assets/${f}`, 'utf8').matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map(m => m[1]).filter(n => !KNOWN.test(n));
 const shared = [...new Set([...boardFiles, ...receiverFiles].flatMap(sharedOf))];
 if (shared.length > 1) fail.push(`receivers' boards: expected at most one file shared by them, found ${shared.join(', ')}`);
@@ -196,6 +204,30 @@ for (const f of named(/\.js$/)) {
 for (const f of walk('dist').filter(f => f.endsWith('.html'))) if (/\/assets\/giver-/.test(readFileSync(f, 'utf8'))) fail.push(`${f} names the giver's screens`);
 for (const f of heavyFiles) if (readFileSync(`dist/assets/${f}`, 'utf8').includes('"f-why"')) fail.push("heavy piece: it holds the create step's code (\"f-why\"), which belongs in the giver's screens");
 for (const f of screensFiles) if (!readFileSync(`dist/assets/${f}`, 'utf8').includes('"f-why"')) fail.push(`giver's screens: "f-why" not found in ${f}, so the check that the heavy piece holds none of their code looks for nothing (choose another name of the create step's)`);
+// A story: the player (with its style file), each story's beats, each story's words in each language. None is fetched by
+// the shop at once and no page names one; they load at once only the shop's shared files, the scenes' shared part (the
+// beats write their notes with it) and each other, never the heavy piece, the signing core, the giver's screens or a
+// scene. The heavy piece and the giver's screens hold none of the player's code: one name of its own is looked for. Each
+// rule holds over no files: until the page reaches a story, none is built.
+const storyFiles = named(/^story-.*\.js$/);
+const beatsFiles = named(/^beats-.*\.js$/);
+const wordsFiles = named(/^storyWords-.*\.js$/);
+const storyParts = [...storyFiles, ...beatsFiles, ...wordsFiles];
+const STORY_NAME = 'story-ends';
+if (eager.some(f => /\/(?:story|beats|storyWords)-/.test(f))) fail.push('the shop fetches a story at once');
+for (const f of walk('dist').filter(f => f.endsWith('.html'))) if (/\/assets\/(?:story|beats|storyWords)-/.test(readFileSync(f, 'utf8'))) fail.push(`${f} names a story's file`);
+for (const f of storyParts) for (const n of importsOf(f)) if (!/^(?:index|link|tune|story|beats|storyWords)-/.test(n)) fail.push(`${f} loads ${n}, which a story's file must not`);
+for (const f of [...heavyFiles, ...screensFiles]) if (readFileSync(`dist/assets/${f}`, 'utf8').includes(STORY_NAME)) fail.push(`${f} holds the story player's code ("${STORY_NAME}")`);
+for (const f of storyFiles) if (!readFileSync(`dist/assets/${f}`, 'utf8').includes(STORY_NAME)) fail.push(`story player: "${STORY_NAME}" not found in ${f}, so the check that the heavy piece holds none of its code looks for nothing (choose another name of the player's)`);
+const storyGz = [...storyFiles, ...named(/^story-.*\.css$/)].reduce((s, f) => s + gzFile(f), 0);
+const beatsMax = Math.max(0, ...beatsFiles.map(gzFile));
+const wordsMax = Math.max(0, ...wordsFiles.map(gzFile));
+for (const f of beatsFiles) if (gzFile(f) > LIMITS.beatsGzip) fail.push(`${f}: ${(gzFile(f) / KB).toFixed(1)} kB of ${LIMITS.beatsGzip / KB} kB`);
+for (const f of wordsFiles) if (gzFile(f) > LIMITS.storyWordsGzip) fail.push(`${f}: ${(gzFile(f) / KB).toFixed(1)} kB of ${LIMITS.storyWordsGzip / KB} kB`);
+const storyIds = existsSync('dist/stories') ? readdirSync('dist/stories').filter(n => statSync(join('dist/stories', n)).isDirectory()) : [];
+const storyArt = Object.fromEntries(storyIds.map(id => [id, walk(`dist/stories/${id}`).reduce((s, f) => s + statSync(f).size, 0)]));
+for (const [id, size] of Object.entries(storyArt)) check(`pictures of the story ${id}`, size, LIMITS.storyArt);
+if (existsSync('dist/stories')) for (const f of walk('dist/stories')) if (f.includes('scene-')) fail.push(`${f}: a story's picture is named like a scene's file ("scene-")`);
 // No file loads a scene at once, nor the part the scenes share, but a scene its shared part: a file that did would make
 // whoever opens it fetch that scene (or every scene) with it. Scenes load nothing else the page has: a scene that
 // leaned on a piece of the heavy piece would pull that piece out of it. Only the shared files of the entry (`index-`,
@@ -204,7 +236,7 @@ for (const f of named(/\.js$/)) {
     const isScene = /^scene-/.test(f);
     for (const n of importsOf(f)) {
         if (/^scene-/.test(n)) fail.push(`${f} loads ${n} at once, which it must not (${sceneHint})`);
-        if (/^tune-/.test(n) && !isScene) fail.push(`${f} loads the scenes' shared part (${n}) at once, which only a scene may`);
+        if (/^tune-/.test(n) && !isScene && !/^beats-/.test(f)) fail.push(`${f} loads the scenes' shared part (${n}) at once, which only a scene or a story's beats may`);
         if (isScene && !/^(?:tune|index|link)-/.test(n)) fail.push(`${f} loads ${n}, which a scene must not`);
     }
     if (isScene || /^(?:index|link)-/.test(f)) continue;
@@ -299,6 +331,10 @@ const lines = [
     `giver's screens, gzipped: ${check("giver's screens (gzip)", screensGz, LIMITS.giverScreensGzip)}`,
     `a receiver's first open of a plain link in ${DEFAULT_ID}, every script and style, gzipped: ${(receiverOpen / KB).toFixed(0)} kB in ${closure.size + closureCss.size} files`,
     `a giver's first open of the create step, beyond the shop, gzipped: ${(createOpen / KB).toFixed(0)} kB in ${createStep.size} files`,
+    `story player, gzipped: ${storyFiles.length ? check('story player (gzip)', storyGz, LIMITS.storyGzip) : `none built (${LIMITS.storyGzip / KB} kB allowed)`}`,
+    `a story's beats, largest, gzipped: ${beatsFiles.length ? check("a story's beats (gzip)", beatsMax, LIMITS.beatsGzip) : `none built (${LIMITS.beatsGzip / KB} kB allowed)`}`,
+    `a story's words, largest language, gzipped: ${wordsFiles.length ? check("a story's words (gzip)", wordsMax, LIMITS.storyWordsGzip) : `none built (${LIMITS.storyWordsGzip / KB} kB allowed)`}`,
+    ...Object.entries(storyArt).map(([id, size]) => `pictures of the story ${id}: ${(size / KB).toFixed(0)} kB of ${LIMITS.storyArt / KB} kB`),
     `_headers rules: ${check('_headers rules', rules, LIMITS.headerRules, 'n')}`, `files: ${check('files in dist', files.length, LIMITS.files, 'n')}`,
 ];
 for (const id of readdirSync('dist/wrappers')) {
