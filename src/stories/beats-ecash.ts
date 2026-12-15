@@ -149,8 +149,8 @@ const beat2: BeatDef = {
 const walletA: LayerDef = { id: 'walleta', art: 'walleta.svg', box: [34, 317, 107, 70] };
 const walletB: LayerDef = { id: 'walletb', art: 'walletb.svg', box: [232, 57, 107, 70] };
 /** The warm clasps: which wallet holds the eCash. */
-const claspA: LayerDef = { id: 'claspa', art: 'claspa.svg', box: [123, 333, 9, 9] };
-const claspB: LayerDef = { id: 'claspb', art: 'claspb.svg', box: [321, 73, 9, 9] };
+const claspA: LayerDef = { id: 'claspa', art: 'claspa.svg', box: [121, 332, 12, 12] };
+const claspB: LayerDef = { id: 'claspb', art: 'claspb.svg', box: [319, 72, 12, 12] };
 /** The straight line from clasp to clasp, and the same line printed. Its box starts where it starts: at the first clasp. */
 const TRAIL: LayerDef['box'] = [125, 75, 203, 265];
 const trailOrigin: LayerDef['origin'] = [2.2 / 203, 262.6 / 265];

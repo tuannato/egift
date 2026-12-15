@@ -384,8 +384,11 @@ function smallWallet(name, cx, cy) {
     draw(name, pad([cx - 48, cy - 35, 107, 70]), inner);
     return c.clasp;
 }
-/** A warm dot over a clasp: the wallet holds eCash. */
-const warmClasp = (name, [x, y, rr]) => draw(name, pad([x - rr - 0.5, y - rr - 0.5, 2 * rr + 1, 2 * rr + 1]), `<circle cx="${f(x)}" cy="${f(y)}" r="${f(rr)}" fill="${C.warm}"/>`);
+/** A warm dot over a clasp, a little larger than it, so that it shows at a phone's size: the wallet holds eCash. */
+const warmClasp = (name, [x, y, r0]) => {
+    const rr = r0 + 1.4;
+    return draw(name, pad([x - rr - 0.5, y - rr - 0.5, 2 * rr + 1, 2 * rr + 1]), `<circle cx="${f(x)}" cy="${f(y)}" r="${f(rr)}" fill="${C.warm}"/>`);
+};
 
 /* ---- beat 1: the unit. Small plain discs, printed with both plates, waiting on lattice nodes round the clearing:
    uneven angles and distances, and never two level on either side of the mark ---- */
