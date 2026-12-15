@@ -26,8 +26,12 @@ const C = { paper: '#F5F0E4', speck: '#6F6553', blue: '#0074C2', cyan: '#00ABE7'
 const W = 360, H = 450, CX = 180, CY = 215;
 /** How far the cyan plate sits off the blue one: on the lattice, on the inked facets that overprint, on the front plane. */
 const REG = [2.1, 1.5], OREG = [4.4, 3.1], FREG = [3.2, 2.3];
-/** Where the travelling point waits, and where it leaves a small node behind: on its own straight line to the centre. */
-const PT = [300, 68], REST = [255, 123];
+/**
+ * Where the travelling point waits, and where it leaves a small node behind: on its own straight line to the centre.
+ * The node stands higher than the large front node on the left: two round nodes level either side of the hero
+ * read as eyes.
+ */
+const PT = [300, 68], REST = [264, 112.1];
 
 const f = n => String(Math.round(n * 10) / 10);
 const dist = (x, y) => Math.hypot(x - CX, y - CY);
@@ -140,6 +144,13 @@ function lattice(P, jit, deg, keep) {
                 if (keep(m)) cells.push(Object.assign(c, { m }));
             }
         }
+    // A cell that shares at most one edge with the rest stands out of the lattice as a spike (a chevron, or a fork
+    // where it meets a line): inside the frame, such cells are left out.
+    const key = (p, q) => (p.k < q.k ? p.k + '|' + q.k : q.k + '|' + p.k);
+    const uses = new Map();
+    for (const c of cells) for (let i = 0; i < 3; i++) uses.set(key(c[i], c[(i + 1) % 3]), (uses.get(key(c[i], c[(i + 1) % 3])) ?? 0) + 1);
+    const lone = c => c.every(q => inFrame(q.x, q.y, -10)) && [0, 1, 2].filter(i => uses.get(key(c[i], c[(i + 1) % 3])) > 1).length <= 1;
+    cells.splice(0, cells.length, ...cells.filter(c => !lone(c)));
     const edges = new Map(), nodes = new Map();
     for (const c of cells)
         for (let i = 0; i < 3; i++) {
@@ -179,32 +190,79 @@ for (const p of mesh.nodes) p.r = 1.2 + 2.6 * clamp(dist(p.x, p.y) / 280) * (0.5
 const solid = [], both = [];
 const apart = (list, c, d) => list.every(o => Math.hypot(o.x - c.m.x, o.y - c.m.y) > d);
 /**
- * Ink for some of the facets (`share` of them), a few of each kind: flat cyan, cyan screens of three dot sizes,
- * a blue screen, and both plates flat, which gives the deep tone with a cyan and a blue edge.
+ * The facet nearest to a place. A dark facet is a figure of its own, so for one of those the facet must also be
+ * turned neither tip nor side to the centre (such tips round the hero read as rays): its nearest corner lies about
+ * 30 degrees off the line to the centre. The nearest facet so turned, within reach of the place.
  */
-function ink(id, cells, share) {
+function near(cells, [x, y], turned) {
+    const offTurn = c => {
+        const toCentre = Math.atan2(CY - c.m.y, CX - c.m.x);
+        const off = Math.min(...c.map(p => Math.abs(((Math.atan2(p.y - c.m.y, p.x - c.m.x) - toCentre + 3 * Math.PI) % (2 * Math.PI)) - Math.PI)));
+        return Math.abs(off - Math.PI / 6);
+    };
+    // Two facets side by side are turned the same way to the centre, so a facet turned right is looked for a little
+    // further out (the way a facet is turned changes with its direction from the centre).
+    const d = c => Math.hypot(c.m.x - x, c.m.y - y);
+    const c = (turned ? cells.filter(c => d(c) < 48 && offTurn(c) < 0.2) : cells.filter(c => d(c) < 30)).sort((a, b) => d(a) - d(b))[0];
+    if (!c) throw new Error(`no facet near ${x},${y}`);
+    return c;
+}
+/**
+ * Ink for some of the facets (`share` of them), a few of each kind: flat cyan, cyan screens of three dot sizes,
+ * a blue screen, and both plates flat, which gives the deep tone with a cyan and a blue edge. The facets asked for
+ * by place (`placed`: [x, y, 'deep' | 'flat']) take theirs first; `chance` says whether any others may print deep.
+ */
+function ink(id, cells, share, placed = [], chance = true) {
+    const asked = { deep: [], flat: [] };
+    for (const [x, y, k] of placed) {
+        const c = near(cells.filter(c => !asked.deep.includes(c) && !asked.flat.includes(c)), [x, y], k === 'deep');
+        asked[k].push(c);
+        solid.push(c.m);
+        if (k === 'deep') both.push(c.m);
+    }
+    cells = cells.filter(c => !asked.deep.includes(c) && !asked.flat.includes(c));
     const kind = cells.map(() => r());
     const pick = (lo, hi) => cells.filter((c, i) => kind[i] >= lo * share && kind[i] < hi * share);
-    const over = pick(0.86, 1).filter(c => apart(both, c, 84) && apart(solid, c, 50) && both.push(c.m) && solid.push(c.m));
+    const over = chance ? pick(0.86, 1).filter(c => apart(both, c, 84) && apart(solid, c, 50) && both.push(c.m) && solid.push(c.m)) : [];
     const flat = pick(0, 0.32).filter(c => apart(solid, c, 50) && solid.push(c.m)), fine = pick(0.32, 0.48), coarse = pick(0.48, 0.62), mid = pick(0.62, 0.72), blue = pick(0.72, 0.86);
+    flat.push(...asked.flat);
+    over.push(...asked.deep);
     let s = facets(flat, C.cyan, REG) + dots(halftone(fine, 3.3, 30, 0.95), C.cyan, REG) + dots(halftone(coarse, 6.6, 30, 2.1), C.cyan, REG) + dots(halftone(mid, 4.6, 15, 1.3), C.cyan, REG);
     s += dots(halftone(blue, 4.6, 62, 1.15), C.blue) + overprint(id, polyD(over, OREG), polyD(over));
-    return { s, n: flat.length + fine.length + coarse.length + mid.length + blue.length + over.length };
+    const used = [...flat, ...fine, ...coarse, ...mid, ...blue, ...over];
+    return { s, n: used.length, used };
 }
-const first = ink('o0', mesh.cells.filter(c => dist(c.m.x, c.m.y) > 125), 0.09);
+/**
+ * Facets inked by place. Closed: one deep facet below right of the hero and one flat cyan one above left, so the ink
+ * is not all on one side. Open: two more deep ones, on the side the point came from and where a phone keeps the
+ * picture in view; no others are printed deep, so the dark facets never stand in a ring round the hero.
+ */
+const PLACED_CLOSED = [[262, 318, 'deep'], [100, 112, 'flat']], DEEP_OPEN = [[214, 78, 'deep'], [306, 206, 'deep']];
+const first = ink('o0', mesh.cells.filter(c => dist(c.m.x, c.m.y) > 125), 0.09, PLACED_CLOSED);
 svg('mid', [0, 0, W, H], first.s + lines(mesh.edges, C.cyan, 1, REG, 0.8) + dots(mesh.nodes, C.cyan, REG, 0.8) + lines(mesh.edges, C.blue, 1) + dots(mesh.nodes, C.blue));
 
 /* ---- lit: the ink that arrives in three passes from the centre outwards. It favours the upper part of the picture
    (the part a gift's page keeps in view once open) and leaves the lower third quiet; with the first facets, never
    more than a third of the lattice ---- */
 {
-    const zones = [[0, 150], [150, 222], [222, 999]], zbox = [[30, 65, 300, 300], [0, 0, W, 440], [0, 0, W, H]];
+    const zones = [[0, 150], [150, 222], [222, 999]];
     let lit = first.n;
     zones.forEach(([lo, hi], i) => {
-        const z = mesh.cells.filter(c => dist(c.m.x, c.m.y) >= lo && dist(c.m.x, c.m.y) < hi && r() < (c.m.y > 305 ? 0.3 : c.m.y > 255 ? 0.65 : 1));
-        const k = ink(`o${i + 1}`, z, 0.27);
+        const all = mesh.cells.filter(c => dist(c.m.x, c.m.y) >= lo && dist(c.m.x, c.m.y) < hi);
+        const z = all.filter(c => r() < (c.m.y > 305 ? 0.3 : c.m.y > 255 ? 0.65 : 1));
+        const deep = DEEP_OPEN.filter(([x, y]) => dist(x, y) >= lo && dist(x, y) < hi);
+        // A facet asked for by place takes ink even where the lower part is thinned out.
+        for (const at of deep) {
+            const c = near(all, at, true);
+            if (!z.includes(c)) z.push(c);
+        }
+        const k = ink(`o${i + 1}`, z, 0.27, deep, false);
         lit += k.n;
-        svg(`lit${i + 1}`, zbox[i], k.s);
+        // The layer's box: the inked facets, the cyan plate's offset and a dot's reach, inside the canvas.
+        const xs = k.used.flat().map(p => p.x), ys = k.used.flat().map(p => p.y);
+        const x0 = Math.max(0, Math.floor(Math.min(...xs) - 3)), y0 = Math.max(0, Math.floor(Math.min(...ys) - 3));
+        const x1 = Math.min(W, Math.ceil(Math.max(...xs) + OREG[0] + 3)), y1 = Math.min(H, Math.ceil(Math.max(...ys) + OREG[1] + 3));
+        svg(`lit${i + 1}`, [x0, y0, x1 - x0, y1 - y0], k.s);
     });
     if (lit * 3 > mesh.cells.length) throw new Error(`too many facets take ink: ${lit} of ${mesh.cells.length}`);
     console.log(`facets inked when open: ${lit} of ${mesh.cells.length}`);
@@ -229,7 +287,7 @@ svg('mid', [0, 0, W, H], first.s + lines(mesh.edges, C.cyan, 1, REG, 0.8) + dots
     };
     const plate = ([ox, oy]) =>
         // top left: a heavy strut through two nodes, and a lighter one beside it through one
-        strut([-24 + ox, 196 + oy], [150 + ox, -26 + oy], [[0.31, 13], [0.735, 8]], [7.5, 5.5, 4]) +
+        strut([-24 + ox, 196 + oy], [150 + ox, -26 + oy], [[0.24, 13], [0.735, 8]], [7.5, 5.5, 4]) +
         strut([-24 + ox, 92 + oy], [78 + ox, -26 + oy], [[0.745, 6.5]], [4.5, 4]) +
         // bottom right: the same, the other way up, at other distances
         strut([384 + ox, 262 + oy], [176 + ox, 478 + oy], [[0.26, 8], [0.635, 15]], [4, 6, 8]) +
@@ -245,7 +303,7 @@ svg('mid', [0, 0, W, H], first.s + lines(mesh.edges, C.cyan, 1, REG, 0.8) + dots
 
 /* ---- the warm ink: the track the point leaves, the small node that stays on it, and the point ---- */
 svg('track', [CX, PT[1], PT[0] - CX, CY - PT[1]], `<path d="M${PT[0]} ${PT[1]}L${CX} ${CY}" fill="none" stroke="${C.warm}" stroke-width="2"/>`);
-svg('rest', [REST[0] - 8, REST[1] - 8, 16, 16], `<circle cx="${REST[0]}" cy="${REST[1]}" r="7.5" fill="${C.paper}"/><circle cx="${REST[0]}" cy="${REST[1]}" r="4.6" fill="${C.warm}"/>`);
+svg('rest', [REST[0] - 10, REST[1] - 10, 20, 20], `<circle cx="${REST[0]}" cy="${REST[1]}" r="9.4" fill="${C.paper}"/><circle cx="${REST[0]}" cy="${REST[1]}" r="6" fill="${C.warm}"/>`);
 // The point waits on a patch of clear paper, so it reads on the dot field; the patch is a layer of its own and goes as the point leaves.
 svg('bed', [PT[0] - 16, PT[1] - 16, 32, 32], `<circle cx="${PT[0]}" cy="${PT[1]}" r="15.5" fill="${C.paper}"/>`);
 svg('point', [PT[0] - 11, PT[1] - 11, 22, 22], `<circle cx="${PT[0]}" cy="${PT[1]}" r="10" fill="${C.warm}"/>`);
