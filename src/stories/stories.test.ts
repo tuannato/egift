@@ -8,6 +8,9 @@ import { STORIES } from './index';
 import { STORY_LIMITS, motionEnd, storyMs, type StoryDef } from './format';
 import { BEAT_NAME, storyProblems, wordsProblems } from './validate';
 import { STORY_ART_VERSION } from './artVersion.gen';
+import { STORY_TUNE_LEVEL } from './tuneLevel.gen';
+import { STORY_LEVEL_DB, storyGain, storyTune } from './tuneLevel';
+import { TUNE_TRIM_MAX_DB, tuneSig } from '../wrappers/tuneLevel';
 // @ts-expect-error a plain script, without types
 import { storySource, storyVersions } from '../../scripts/art-version.mjs';
 // @ts-expect-error a plain script, without types
@@ -19,6 +22,7 @@ const DIR = join(process.cwd(), 'src/stories');
 const ART = join(process.cwd(), 'public/stories');
 const IDS = Object.keys(STORIES);
 const all = async (): Promise<StoryDef[]> => Promise.all(IDS.map(id => STORIES[id]!()));
+const AGAIN = 'Measure it again: start the dev server (pnpm dev) and run `node scripts/tune-levels.mjs`.';
 
 describe('every story', () => {
     it('is fetched on its own, from a beats file of its own, named in the list through import() only', () => {
@@ -103,5 +107,38 @@ describe("a story's pictures", () => {
         expect(readFileSync('src/stories/artVersion.gen.ts', 'utf8')).toBe(storySource());
         expect(STORY_ART_VERSION).toEqual(storyVersions());
         for (const id of IDS) expect(STORY_ART_VERSION[id], id).toMatch(/^[a-f0-9]{8}$/);
+    });
+});
+
+describe("a story's figures are brought to one loudness", () => {
+    it('each story with sound has a trim, measured on its figures as they are written now, within the limit', async () => {
+        for (const def of await all()) {
+            const s = storyTune(def);
+            if (!s) continue;
+            const e = STORY_TUNE_LEVEL[def.id];
+            expect(e, `${def.id} has no measured trim. ${AGAIN}`).toBeDefined();
+            expect(e!.sig, `${def.id}'s figures changed since they were measured. ${AGAIN}`).toBe(tuneSig(s));
+            expect(Math.abs(e!.trim), def.id).toBeLessThanOrEqual(TUNE_TRIM_MAX_DB);
+        }
+        for (const id of Object.keys(STORY_TUNE_LEVEL)) expect(IDS, `${id} is not a story any more. ${AGAIN}`).toContain(id);
+    });
+
+    it('the figures are laid out as densely as any language may play them, each after the one before', async () => {
+        const [def] = await all();
+        const score = storyTune(def!)!.score ?? [];
+        const figures = def!.beats.flatMap(b => b.figures ?? []);
+        expect(score.length).toBe(figures.reduce((n, f) => n + f.length, 0));
+        expect(score[figures[0]!.length]!.at).toBe(figures[1]![0]!.at + STORY_LIMITS.captionMs[0]);
+        expect(storyTune({ beats: def!.beats })).toBeNull();
+    });
+
+    it('a story plays under the standard: further under when it opened by itself', () => {
+        expect(STORY_LEVEL_DB.pressed).toBe(-6);
+        expect(STORY_LEVEL_DB.auto).toBe(-10);
+        const trim = STORY_TUNE_LEVEL.ecash?.trim ?? 0;
+        expect(storyGain('ecash', false)).toBeCloseTo(10 ** ((trim - 6) / 20), 6);
+        expect(storyGain('ecash', true)).toBeCloseTo(10 ** ((trim - 10) / 20), 6);
+        expect(storyGain('no-such-story', false)).toBeCloseTo(10 ** (-6 / 20), 6);
+        expect(storyGain('constructor', true)).toBeCloseTo(10 ** (-10 / 20), 6);
     });
 });
