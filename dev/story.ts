@@ -9,10 +9,14 @@
  *   ?play=1&lang=vi&level=pressed|auto[&still=1]     the whole story, live; sound after a press on "Sound"
  *   ?strip=2&ts=600,1200,end                          one beat at several moments side by side
  *   ?times=1                                         every language's times against the limit
+ *   ?player=1&lang=vi[&row=take|open|guard|over|second][&left=872][&still=1][&auto=1][&go=1]
+ *                                                    the player itself, as the page opens it, in the wrapper's theme:
+ *                                                    a press on "Open" (sound woken by it), or at once with go=1
  *   &id=ecash                                        which story (default: the first)
  *
- * The frame round the picture here is a stand-in for the player's sheet, to judge the pictures and the captions'
- * fit: it is not the sheet. The player is fetched and opened by the page's own entry, never from here.
+ * The frame round the picture in the other views is a stand-in for the player's sheet, to judge the pictures and the
+ * captions' fit. `?player=1` opens the player itself, handed the story and the words loaded here, as the page's entry
+ * hands them.
  */
 import '../src/styles/fonts.css';
 import { mountStage, type StageHandle, type WrapperDef } from '../src/stage';
@@ -23,6 +27,11 @@ import { STORY_LEVEL_DB, storyGain } from '../src/stories/tuneLevel';
 import { BEAT_NAME, storyProblems, wordsProblems } from '../src/stories/validate';
 import { WORDS } from '../src/ui/storyWords';
 import { isOn, score, setOn } from '../src/ui/sound';
+import { loadLang, setLang, t } from '../src/i18n';
+import { setLowGraphics } from '../src/ui/calm';
+import { storyPop } from '../src/ui/innerEntry';
+import { applyTheme } from '../src/ui/theme';
+import { ecash } from '../src/wrappers/ecash';
 
 type Lang = keyof (typeof WORDS)[string];
 const LANGS = Object.keys(Object.values(WORDS)[0]!) as Lang[];
@@ -221,6 +230,10 @@ function viewIndex(): void {
         ['?play=1&lang=vi&still=1', 'play, the still version'],
         ['?end=1&lang=vi', 'end card'],
         ['?times=1', 'times in every language'],
+        ['?player=1&lang=vi', 'the player, nothing held'],
+        ['?player=1&lang=vi&row=take', 'the player over an open gift'],
+        ['?player=1&lang=de&row=guard', 'the player over a guarded gift, its hold running'],
+        ['?player=1&lang=vi&still=1', 'the player, the still version'],
     ];
     for (const [href, text] of links) {
         const li = el('li', '');
@@ -299,6 +312,39 @@ function viewPlay(def: StoryDef, words: StoryWords): void {
     run();
 }
 
+/**
+ * The player, as the page opens it: in the wrapper's theme, over a stand-in of a gift's screen. The standing row's
+ * hold is a stand-in too: `guard` counts down from `left` seconds, `over` has run out, `second` was handed on second.
+ */
+async function viewPlayer(def: StoryDef, words: StoryWords): Promise<void> {
+    await Promise.all([import('../src/styles/frame.css'), import('../src/styles/theatre.css'), import('../src/styles/capsule.css')]);
+    await loadLang(lang);
+    setLang(lang);
+    applyTheme(ecash);
+    setLowGraphics(q.has('still'));
+    // The page's router asks the story first on every Back: so does this page.
+    window.addEventListener('popstate', () => void storyPop());
+    const { openStory } = await import('../src/ui/story');
+    const row = q.get('row');
+    const started = Date.now();
+    const left0 = Number(q.get('left') ?? 872);
+    const said = el('p', 'dev-said');
+    const hold =
+        row === 'guard' || row === 'over' || row === 'second'
+            ? () => {
+                  const left = row === 'over' ? 0 : Math.max(0, left0 - Math.floor((Date.now() - started) / 1000));
+                  return { left, runs: left > 0 && left <= 900, second: row === 'second' };
+              }
+            : undefined;
+    const held = row ? { label: row === 'open' ? ('open' as const) : ('take' as const), go: () => (said.textContent = `go: ${t(row === 'open' ? 'pkg.open' : 'pkg.take')}`), ...(hold ? { hold } : {}) } : undefined;
+    const open = el('button', 'btn main', 'Open');
+    root.replaceChildren(el('div', 'player-under'));
+    root.firstElementChild!.append(open, said);
+    const go = (): void => void openStory({ def, words, from: open, auto: q.has('auto'), ...(held ? { held } : {}) });
+    open.addEventListener('click', go);
+    if (q.has('go')) go();
+}
+
 async function main(): Promise<void> {
     const id = q.get('id') ?? Object.keys(STORIES)[0]!;
     if (!Object.prototype.hasOwnProperty.call(STORIES, id)) return fail('no such story');
@@ -312,6 +358,7 @@ async function main(): Promise<void> {
     if (q.has('beat')) return viewBeat(def, words);
     if (q.has('end')) return viewEnd(def, words);
     if (q.has('play')) return viewPlay(def, words);
+    if (q.has('player')) return viewPlayer(def, words);
     viewIndex();
 }
 

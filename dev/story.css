@@ -41,3 +41,7 @@ html, body { margin: 0; background: #0B1030; color: #F5F0E4; font: 15px/1.5 'Int
 .times td, .times th { border: 1px solid rgba(245, 240, 228, 0.2); padding: 4px 8px; text-align: left; }
 .times .over { color: #ffb4a8; }
 .strip { padding: 12px; width: max-content; }
+
+/* Under the player: a stand-in of the gift's screen, with the control that opens it. */
+.player-under { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 100vh; }
+.dev-said { font: 13px ui-monospace, Menlo, monospace; }
