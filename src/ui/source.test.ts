@@ -107,13 +107,14 @@ describe('source hygiene', () => {
         expect(s.match(/localStorage\.\w+\(([^,)]+)/g)?.every(c => c.endsWith('(GUARD_KEY'))).toBe(true);
         expect(s.match(/localStorage\.setItem\(/g)?.length).toBe(1);
         // What is written has been through the same reading as what is read.
-        expect(s).toContain('localStorage.setItem(GUARD_KEY, JSON.stringify(cleanPrefs(p)));');
+        expect(s).toContain('localStorage.setItem(GUARD_KEY, JSON.stringify({ v: PREFS_V, ...cleanPrefs(p, true) }));');
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|password\b|\.at\b|address|sats|wish/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
         // The fields it may hold, each read on its own: the choices of the panel, and what receivers may see as one of
-        // two words, and how long a gift is kept as one of the rule's own lengths.
+        // three words (the counts only, only where the way they are kept is marked), and how long a gift is kept as one
+        // of the rule's own lengths.
         expect([...s.matchAll(/\{ (\w+): r\.\1 \}/g)].map(m => m[1])).toEqual(['when', 'window', 'perNet', 'k', 'every', 'pwOn', 'board', 'hold']);
         expect(s).toContain('isHoldStep(r.hold) ? { hold: r.hold } : {}');
-        expect(s).toContain("r.board === 'given' || r.board === 'all' ? { board: r.board } : {}");
+        expect(s).toContain("r.board === 'given' || r.board === 'all' || (versioned && r.board === 'count') ? { board: r.board } : {}");
     });
 
     it('the file that keeps this browser\'s seat at guarded links writes one named key: sixteen random bytes, and nothing of a link, a gift or a password', () => {

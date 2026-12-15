@@ -383,9 +383,10 @@ password itself.
   minutes, 15 unless the giver chooses another. A draw's winner has the same
   time to come for the gift.
 - The password: see above.
-- What receivers may see of the gifts: only how many there are and how many
-  are left; or also the addresses of the gifts handed out; or the address of
-  every gift, each marked handed out or not. With an address anyone can read
+- What receivers may see of the gifts: the address of every gift, each
+  marked handed out or not, unless the giver chooses less; or only the
+  addresses of the gifts handed out; or only how many there are and how many
+  are left. A link of more than 100 gifts shows only the counts. With an address anyone can read
   on the chain what that gift holds, whether it was taken, and where it went.
   **This is shown to anyone who has the posted link, password or not.** The
   list names no seat, no network and no time. Whatever the giver chose, a
@@ -422,7 +423,8 @@ What the browser keeps:
 - A giver's browser: `gift.guard`, the choices last made, so that the next
   link starts the same way: the kind of "when", the draw's length, the number
   for one network, a round's size and gap, whether a password is wanted, how
-  long a handed gift is kept for its receiver, and what receivers may see. Never the two choices about rounds, the end, the
+  long a handed gift is kept for its receiver, what receivers may see, and a
+  version number. Never the two choices about rounds, the end, the
   password or a time. The record of a
   gift made (see "What others can see") also holds the rule, with its set
   time and whether a password is asked, and the day the guard forgets the

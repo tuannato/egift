@@ -181,8 +181,12 @@ describe('the summary of the rules', () => {
             if (w.kind === 'drip') expect(row('after')?.value, at).toBe(t(rule.after === 'free' ? 'guard.after.free' : rule.after === 'stop' ? 'guard.after.stop' : 'guard.after.stay'));
             else expect([row('after'), rule.after, rule.each], at).toEqual([undefined, undefined, undefined]);
             expect(row('pw')?.value, at).toBe(rule.password ? t('guard.pw.yes') : undefined);
-            expect(row('board')?.value, at).toBe(rule.board === undefined ? undefined : t(rule.board === 'all' ? 'guard.board.all' : 'guard.board.given'));
-            expect(s.quiet, at).toEqual([...(rule.password ? [] : ['pw']), ...(rule.board !== undefined ? [] : ['board'])]);
+            // What receivers see is a row wherever the link may have a board (the counts only too, not said by the
+            // read-back); above that, the counts only are a few quiet words.
+            const big = c.gifts > GIFTS_MAX;
+            expect(row('board')?.value, at).toBe(rule.board !== undefined ? t(rule.board === 'all' ? 'guard.board.all' : 'guard.board.given') : big ? undefined : t('guard.board.count'));
+            expect(row('board')?.said, at).toBe(rule.board !== undefined ? true : big ? undefined : false);
+            expect(s.quiet, at).toEqual([...(rule.password ? [] : ['pw']), ...(rule.board === undefined && big ? ['board'] : [])]);
             // (c) When the gifts go out is said by the cards: the chosen one is the rule's kind, or rounds of one round, a set time.
             const card = draft.guard.when;
             expect(w.kind === card || (card === 'drip' && w.kind === 'at' && Number(draft.guard.k) >= c.gifts), at).toBe(true);
@@ -251,9 +255,10 @@ describe('the summary of the rules', () => {
             ['hold', fmtSpan(900), false],
             ['pernet', '3', false],
             ['seat', t('guard.seat.one'), false],
+            ['board', t('guard.board.all'), false],
         ]);
-        expect(summary().quiet).toEqual(['pw', 'board']);
-        expect($('.guard-sum-quiet').textContent).toBe(`${t('guard.short.nopw')} · ${t('guard.short.board.count')}`);
+        expect(summary().quiet).toEqual(['pw']);
+        expect($('.guard-sum-quiet').textContent).toBe(t('guard.short.nopw'));
         expect(shown($('.guard-sum-mod'))).toBe(false);
         expect(shown($('#f-guard-sum-reset'))).toBe(false);
         expect($('#f-guard-sum-done').textContent).toBe('');
@@ -332,9 +337,9 @@ describe('"changed" and the way back to the defaults', () => {
         press('f-guard-each', 'round');
         press('f-guard-after', 'free');
         expect(edited()).toEqual(['window', 'pernet', 'seat', 'after']);
-        // The password and what receivers see become rows, marked.
+        // The password becomes a row, marked; what receivers see is one already, and marked once it is less than every gift.
         press('f-guard-pw-on', 'yes');
-        choose('f-guard-board', 'all');
+        choose('f-guard-board', 'count');
         expect(edited()).toEqual(['window', 'pernet', 'seat', 'after', 'pw', 'board']);
     });
 
@@ -369,6 +374,7 @@ describe('"changed" and the way back to the defaults', () => {
             ['pernet', '3', false],
             ['seat', t('guard.seat.one'), false],
             ['pw', `${t('guard.pw.yes')} — ${t('guard.sum.bad.empty')}`, true],
+            ['board', t('guard.board.all'), false],
         ]);
         expect(all('#f-guard-sum [data-bad="yes"]').map(r => r.dataset.fact)).toEqual(['pw']);
         expect(shown($('#f-guard-sum-fix'))).toBe(true);
@@ -455,7 +461,7 @@ describe('"changed" and the way back to the defaults', () => {
         expect($('#f-guard-sum-done').getAttribute('aria-live')).toBe('polite');
         expect(document.activeElement).toBe($('#f-guard-sum-name'));
         // Kept for the next gift as any change is: the kind and its rounds stay, the rows are the defaults.
-        expect(JSON.parse(localStorage.getItem('gift.guard')!)).toEqual({ when: 'drip', window: 0, perNet: 3, k: 2, every: 5, pwOn: false });
+        expect(JSON.parse(localStorage.getItem('gift.guard')!)).toEqual({ v: 2, when: 'drip', window: 0, perNet: 3, k: 2, every: 5, pwOn: false });
         // The next change takes the line away.
         press('f-guard-hold', '180');
         expect($('#f-guard-sum-done').textContent).toBe('');

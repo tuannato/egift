@@ -170,7 +170,7 @@ describe('the summary on the create step', () => {
         expect(create.disabled).toBe(false);
         submit();
         await until(() => all('.confirm-rule').length > 0);
-        expect(all('.confirm-rule').map(p => p.dataset.fact)).toEqual(['when', 'pernet', 'end', 'hold']);
+        expect(all('.confirm-rule').map(p => p.dataset.fact)).toEqual(['when', 'pernet', 'end', 'hold', 'board']);
         const hold = buttonByText(app!.root, t('create.confirm.hold'));
         app!.root.querySelector<HTMLInputElement>('#f-wrote')?.click();
         app!.guard.force = { refused: 'busy' };
@@ -178,7 +178,7 @@ describe('the summary on the create step', () => {
         hold.click();
         await until(() => app!.root.querySelector('.guard-fail') !== null);
         const sent = readRule(JSON.parse(madeBodies()[0]!).rule) as Rule;
-        expect(sent).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: expect.any(Number) });
+        expect(sent).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'all', end: expect.any(Number) });
     }, 60_000);
 
     it('above a hundred gifts: no draw, and the row says why; the board as the counts only', async () => {

@@ -163,7 +163,8 @@ export type SumKey = 'end' | 'window' | 'hold' | 'pernet' | 'seat' | 'after' | '
 /**
  * One row of the summary: a name and its value, a line under the value where one is needed. `said`: the rule holds
  * this part (`ruleFacts` has it, and the read-back says it); false: the row says what the rule leaves out, which is
- * the usual answer (no end, no draw, one gift for a browser, the limits kept after the rounds). `sig`: what is
+ * the usual answer (no end, no draw, one gift for a browser, the limits kept after the rounds) or the counts only of
+ * what receivers see. `sig`: what is
  * compared to tell an answer the giver changed: the value, without the moment it falls at.
  */
 export interface SumRow {
@@ -178,7 +179,7 @@ export interface SumRow {
 /**
  * A rule as the summary shows it, made from `ruleFacts` and from nothing else: each of its parts but when the
  * gifts go out (the cards above say that) is a row; a part the rule leaves out is the row's usual answer, or, for
- * the password and what receivers may see, a few words on one quiet line. `nowSec`: where an end of "right away"
+ * the password, and for what receivers see on a link too big for a board, a few words on one quiet line. `nowSec`: where an end of "right away"
  * is counted from; `offers`: the page offers the choice for a browser; `stale`: the rule is the nearest one while
  * something will not do, and the end says no moment nobody typed.
  */
@@ -218,8 +219,11 @@ export function ruleSum(rule: Rule, o: { gifts: number; offers: boolean; nowSec:
     }
     if (of('pw') !== undefined) row('pw', 'guard.pw.label', t('guard.pw.yes'), '', true);
     else quiet.push({ key: 'pw', text: t('guard.short.nopw') });
+    // What receivers see is a row wherever the link may have a board, the counts only too: a giver who chose them
+    // sees that answer marked as changed. Above the most a board may serve, the counts are all there is: a quiet line.
     const b = of('board');
     if (b !== undefined) row('board', 'guard.board.label', t(b.board === 'all' ? 'guard.board.all' : 'guard.board.given'), '', true);
+    else if (o.gifts <= GIFTS_MAX) row('board', 'guard.board.label', t('guard.board.count'), '', false);
     else quiet.push({ key: 'board', text: t('guard.short.board.count') });
     return { rows, quiet };
 }
@@ -469,7 +473,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
             const v = whole(s, 1, max);
             return v === null ? undefined : Math.min(v, keep);
         };
-        saveGuardPrefs({ when: g.when, window: g.window, perNet: n(g.perNet, netMax(), PER_NET_MAX), k: n(g.k, kMax(), DRIP_K_MAX), every: n(g.every, everyMax), pwOn: g.pwOn, ...(g.board !== 'count' ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { hold: g.hold } : {}) });
+        saveGuardPrefs({ when: g.when, window: g.window, perNet: n(g.perNet, netMax(), PER_NET_MAX), k: n(g.k, kMax(), DRIP_K_MAX), every: n(g.every, everyMax), pwOn: g.pwOn, ...(g.board !== 'all' ? { board: g.board } : {}), ...(g.hold !== HOLD_SEC ? { hold: g.hold } : {}) });
     };
     const changed = (): void => {
         hush();

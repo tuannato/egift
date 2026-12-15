@@ -131,6 +131,8 @@ const CASES: Record<string, { gifts: number; steps: readonly Step[] }> = {
     atMore: { gifts: 5, steps: [['f-guard-when', 'at'], ['f-guard-at', String(AT)], ['f-guard-window', '30'], ['f-guard-pernet', '1'], ['f-guard-board', 'given'], ['f-guard-hold', '180'], ['f-guard-end', '1d']] },
     dripMore: { gifts: 6, steps: [['f-guard-when', 'drip'], ['f-guard-at', String(AT)], ['f-guard-k', '2'], ['f-guard-every', '5'], ['f-guard-window', '60'], ['f-guard-pernet', '2'], ['f-guard-each', 'round'], ['f-guard-after', 'free'], ['f-guard-seat', 'any'], ['f-guard-pw-on', 'yes'], ['f-guard-pw', 'open sesame'], ['f-guard-pw2', 'open sesame']] },
     nowMore: { gifts: 3, steps: [['f-guard-end', 'none'], ['f-guard-pernet', '2'], ['f-guard-seat', 'any'], ['f-guard-board', 'all'], ['f-guard-hold', '1800']] },
+    // The counts only, chosen: the rule has no board, as every link had before every gift was the default.
+    atCount: { gifts: 4, steps: [['f-guard-when', 'at'], ['f-guard-at', String(AT)], ['f-guard-board', 'count']] },
     // Round the three, with what each left in the form: the rule is the last one's alone.
     roundTrip: { gifts: 4, steps: [['f-guard-when', 'drip'], ['f-guard-at', String(AT)], ['f-guard-k', '2'], ['f-guard-window', '30'], ['f-guard-when', 'at'], ['f-guard-when', 'now']] },
     roundTripAt: { gifts: 4, steps: [['f-guard-when', 'drip'], ['f-guard-at', String(AT)], ['f-guard-k', '2'], ['f-guard-after', 'free'], ['f-guard-when', 'now'], ['f-guard-when', 'at']] },
@@ -220,16 +222,17 @@ const DAY = 86400;
 /** The rule each case must make, written out: a new link's defaults for each kind, and every choice the steps make. */
 const RULES: Record<keyof typeof CASES, Rule> = {
     // As a new link starts: no draw for any kind; right away and a set time with an end three days on, rounds with
-    // none; rounds in one round are a set time.
-    now: { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: NOW / 1000 + 3 * DAY },
-    at: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false, end: AT + 3 * DAY },
-    drip: { v: 1, when: { kind: 'drip', t: AT, k: 2, everySec: 600 }, windowSec: 0, perNet: 3, password: false },
-    dripOneRound: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false },
+    // none; rounds in one round are a set time; receivers see every gift.
+    now: { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'all', end: NOW / 1000 + 3 * DAY },
+    at: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false, board: 'all', end: AT + 3 * DAY },
+    drip: { v: 1, when: { kind: 'drip', t: AT, k: 2, everySec: 600 }, windowSec: 0, perNet: 3, password: false, board: 'all' },
+    dripOneRound: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false, board: 'all' },
     atMore: { v: 1, when: { kind: 'at', t: AT }, windowSec: 30, perNet: 1, password: false, board: 'given', holdSec: 180, end: AT + DAY },
-    dripMore: { v: 1, when: { kind: 'drip', t: AT, k: 2, everySec: 300 }, windowSec: 60, perNet: 2, password: true, each: 'round', after: 'free', seat: 'any' },
+    dripMore: { v: 1, when: { kind: 'drip', t: AT, k: 2, everySec: 300 }, windowSec: 60, perNet: 2, password: true, board: 'all', each: 'round', after: 'free', seat: 'any' },
     nowMore: { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false, board: 'all', holdSec: 1800, seat: 'any' },
-    roundTrip: { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: NOW / 1000 + 3 * DAY },
-    roundTripAt: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false, end: AT + 3 * DAY },
+    atCount: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false, end: AT + 3 * DAY },
+    roundTrip: { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'all', end: NOW / 1000 + 3 * DAY },
+    roundTripAt: { v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false, board: 'all', end: AT + 3 * DAY },
 };
 
 describe('the same link, made through the rules page', () => {
@@ -266,5 +269,8 @@ describe('the same link, made through the rules page', () => {
         expect(rules.some(r => r.after !== undefined)).toBe(true);
         // Each kind as a new link starts it: no draw; the giver turns it on among the less used rules.
         expect([RULES.now.windowSec, RULES.at.windowSec, RULES.drip.windowSec]).toEqual([0, 0, 0]);
+        // Each kind as a new link starts it: receivers see every gift; the counts only and the gifts handed out are choices.
+        expect([RULES.now.board, RULES.at.board, RULES.drip.board]).toEqual(['all', 'all', 'all']);
+        expect(new Set(rules.map(r => r.board))).toEqual(new Set(['all', 'given', undefined]));
     });
 });

@@ -127,7 +127,7 @@ describe('the two choices about rounds, in the panel', () => {
         }
         pick('f-guard-when', 'drip');
         expect(seen('#f-guard-each') && seen('#f-guard-after')).toBe(true);
-        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false });
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, board: 'all' });
     }, 60_000);
 
     it('chosen: what comes of them, in figures; and the rule has them', async () => {
@@ -141,7 +141,7 @@ describe('the two choices about rounds, in the panel', () => {
         type(box('f-guard-pernet'), '8');
         expect(said('f-guard-each')).toBe(t('guard.each.hint', { rounds: 6, most: 30, n: 30 }));
         type(box('f-guard-pernet'), '3');
-        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, each: 'round', after: 'free' });
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, board: 'all', each: 'round', after: 'free' });
         // Each by itself.
         part('f-guard-each', 'link').click();
         expect(said('f-guard-each')).toBe('');
@@ -159,12 +159,12 @@ describe('the two choices about rounds, in the panel', () => {
         part('f-guard-after', 'free').click();
         type(box('f-guard-k'), '6');
         expect(seen('#f-guard-each') || seen('#f-guard-after')).toBe(false);
-        expect(await sends()).toEqual({ v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false });
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'at', t: AT }, windowSec: 0, perNet: 3, password: false, board: 'all' });
         // And another "when" the same.
         type(box('f-guard-k'), '2');
         pick('f-guard-when', 'now');
         // With "now" the end a new link starts with is sent; with rounds, never.
-        expect(await sends()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, end: expect.any(Number) });
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'all', end: expect.any(Number) });
         // Rounds again: as they were chosen.
         pick('f-guard-when', 'drip');
         expect([chosen('f-guard-each'), chosen('f-guard-after')]).toEqual([['round'], ['free']]);
@@ -174,7 +174,7 @@ describe('the two choices about rounds, in the panel', () => {
         await inRounds(6, 2);
         part('f-guard-each', 'round').click();
         part('f-guard-after', 'free').click();
-        expect(Object.keys(JSON.parse(localStorage.getItem('gift.guard')!)).sort()).toEqual(['every', 'k', 'perNet', 'pwOn', 'when', 'window']);
+        expect(Object.keys(JSON.parse(localStorage.getItem('gift.guard')!)).sort()).toEqual(['every', 'k', 'perNet', 'pwOn', 'v', 'when', 'window']);
         app!.stop();
         app = null;
         resetCreate();
@@ -341,7 +341,7 @@ describe('one gift per browser or no limit, and stop after the rounds', () => {
         expect(all('.guard-how dd').length).toBe(10);
         expect($('.guard-how dl').textContent).not.toContain(t('guard.how.seat'));
         expect($('.guard-how dl').textContent).not.toContain(t('guard.how.stop'));
-        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false });
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, board: 'all' });
     }, 60_000);
 
     it('offered: one gift per browser at first; no limit is greyed out with one per network', async () => {
@@ -354,7 +354,7 @@ describe('one gift per browser or no limit, and stop after the rounds', () => {
         expect(said('f-guard-seat')).toBe(t('guard.seat.any.hint'));
         part('f-guard-each', 'round').click();
         expect(said('f-guard-each')).toBe(t('guard.each.hint.any', { rounds: 6, most: 18, n: 30 }));
-        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, each: 'round', seat: 'any' });
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, board: 'all', each: 'round', seat: 'any' });
         type(box('f-guard-pernet'), '1');
         expect(part('f-guard-seat', 'any').disabled).toBe(true);
         expect(chosen('f-guard-seat')).toEqual(['one']);
@@ -370,7 +370,7 @@ describe('one gift per browser or no limit, and stop after the rounds', () => {
         await inRounds(6, 2);
         pick('f-guard-when', 'now');
         part('f-guard-seat', 'any').click();
-        expect(await sends()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, seat: 'any', end: expect.any(Number) });
+        expect(await sends()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'all', seat: 'any', end: expect.any(Number) });
         const quote = app!.guard.calls.filter(c => c.op === 'quote').at(-1)!;
         expect(JSON.parse(quote.body)).toMatchObject({ count: 6, rule: { seat: 'any' } });
         part('f-guard-seat', 'one').click();
@@ -386,7 +386,7 @@ describe('one gift per browser or no limit, and stop after the rounds', () => {
         part('f-guard-after', 'stop').click();
         expect(said('f-guard-after')).toBe(t('guard.after.stop.hint', { time: fmtWhen(AT + 3600), every: fmtSpan(600) }));
         const r = await sends();
-        expect(r).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, after: 'stop' });
+        expect(r).toEqual({ v: 1, when: { kind: 'drip', t: AT, k: 5, everySec: 600 }, windowSec: 0, perNet: 3, password: false, board: 'all', after: 'stop' });
         expect(ruleWords(r)).toContain(t('guard.rule.stop', { every: fmtSpan(600) }));
         expect(ruleShort(r, ', ', false)).toContain(t('guard.short.stop'));
         expect(ruleShort(r, ', ', false)).not.toContain(t('guard.short.free'));
