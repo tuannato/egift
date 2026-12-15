@@ -39,11 +39,13 @@ const open: Step[] = [
     // As the disc takes the point in, it turns to paper at the size it has closed, one plate at a time, so it never
     // passes through a grey: the blue plate lifts and leaves a cyan disc (the white mark stays on it); on the cyan the
     // white mark gives way to the gradient mark, at one size; then the cyan lifts too and leaves clear paper under it.
+    // The paper comes up at an even pace, not slowly at first: the gradient mark's lower part is the cyan's own
+    // colour, and it needs the paper under it soon to be seen.
     { kind: 'move', layer: 'cyan', at: 520, dur: 130, ease: 'inout', to: { opacity: 1 } },
     { kind: 'move', layer: 'white', at: 620, dur: 140, ease: 'inout', to: { opacity: 0 } },
     { kind: 'move', layer: 'mark', at: 620, dur: 140, ease: 'inout', to: { opacity: 1 } },
     { kind: 'move', layer: 'navy', at: 650, dur: 130, ease: 'linear', to: { opacity: 0 } },
-    { kind: 'move', layer: 'disc', at: 660, dur: 140, ease: 'in', to: { opacity: 1 } },
+    { kind: 'move', layer: 'disc', at: 660, dur: 140, ease: 'linear', to: { opacity: 1 } },
     { kind: 'move', layer: 'cyan', at: 800, dur: 30, ease: 'linear', to: { opacity: 0 } },
     // The track is gone before the ring shows.
     { kind: 'move', layer: 'track', at: 560, dur: 200, ease: 'out', to: { opacity: 0 } },

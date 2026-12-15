@@ -81,6 +81,31 @@ describe('the eCash wrapper, the disc turning to paper', () => {
         // The ring shows only once the paper is all there.
         expect(at('disc', Math.min(...of('ring').map(m => m.at))).opacity).toBe(1);
     });
+
+    it("the gradient mark's lower part, the cyan's own colour, is seen apart from the disc but for a short crossing", () => {
+        type RGB = [number, number, number];
+        const mix = (a: RGB, b: RGB, x: number): RGB => [0, 1, 2].map(i => a[i]! * x + b[i]! * (1 - x)) as RGB;
+        const lin = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        const lum = ([r, g, b]: RGB) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+        const ratio = (a: RGB, b: RGB) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+        // The pictures' colours: the cyan disc, the paper disc, the white mark, and the gradient mark 84% of the way
+        // down its gradient (between its stops #0074C2 at 53% and #00ABE7 at 100%), its lower third.
+        const CYAN: RGB = [0, 171, 231], PAPER: RGB = [245, 240, 228], WHITE: RGB = [255, 255, 255];
+        const LOW = mix([0, 171, 231], [0, 116, 194], (0.84 - 0.53) / 0.47);
+        let faint = 0;
+        for (let t = 600; t <= 900; t++) {
+            const c = at('cyan', t).opacity, p = at('disc', t).opacity, w = at('white', t).opacity, g = at('mark', t).opacity;
+            // Until the cyan is all there the navy shows under it: the swap is weighed from then on.
+            if (c < 1 && p < 1) continue;
+            const round = mix(PAPER, CYAN, p);
+            const inside = mix(LOW, mix(PAPER, mix(WHITE, CYAN, w), p), g);
+            if (ratio(inside, round) < 1.5) faint++;
+            // Once the gradient mark is all there, its lower part stands clear of the disc round it.
+            if (g === 1) expect(ratio(inside, round), `${t} ms`).toBeGreaterThanOrEqual(1.5);
+        }
+        // A lighter mark giving way to a darker one passes once through the disc's own brightness: kept short.
+        expect(faint).toBeLessThanOrEqual(45);
+    });
 });
 
 describe('the eCash wrapper, the warm ink', () => {
