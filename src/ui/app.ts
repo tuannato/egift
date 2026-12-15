@@ -23,7 +23,7 @@ import { onSlowPace, paceSettle } from './pace';
 import { applyTheme } from './theme';
 import { svg } from './dom';
 import { startWrapSize } from './wrapSize';
-import { dropRulesKey, onRulesEntry } from './innerEntry';
+import { dropRulesKey, onRulesEntry, storyHash, storyHome, storyPop, storyStart } from './innerEntry';
 import { newerScreen, offerReload, takeReloadMark, type Carry } from './staleBuild';
 import { chooseWrapper, chosenWrapper, draft } from './draft';
 import { scenesOf } from '../pieces';
@@ -137,6 +137,8 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
     // A page that opens fresh (a reload, a tab the system put away and brought back) has no rules page open: an entry
     // left from one is the create step's own again, so that one Back is one step.
     dropRulesKey();
+    // Nor a story's sheet: its entry, if one is in front, is stepped back out.
+    storyStart();
     // A page opened by the reload offered when a newer page is out (`staleBuild.ts`): on the create step, the wrapper
     // and look chosen before it are put back.
     const carried = takeReloadMark();
@@ -165,6 +167,9 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
                     window.addEventListener('popstate', () => ctx.nav.toHome(), { once: true });
                     return history.back();
                 }
+                // A story's entry, or a step back out of one still on its way, comes first: the way home goes on once it
+                // has come, so that the late step cannot bring a gift back over the home page.
+                if (storyHome(() => ctx.nav.toHome())) return;
                 const st = history.state as { gift?: string; from?: string } | null;
                 // The create screen was one step into the shop: go back out of it, so no dead entry is left behind.
                 if (!hasFragment() && st?.gift === 'create' && st.from === 'shop') history.back();
@@ -638,12 +643,15 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
     }
 
     const onHash = () => {
+        // A story's sheet and its history entry: what is its own is not the page's (`innerEntry.ts`).
+        if (storyHash()) return;
         // The created screen holds the only copy of a key: Back and a cleared fragment never take it away.
         route = hasFragment() ? { kind: 'package', link: linkFromHash(location.hash) } : hasMade() ? { kind: 'created' } : chooseRoute();
         render();
     };
     /** Back or Forward between the shop and the create screen: the address is the same, only the history entry differs. */
     const onPop = () => {
+        if (storyPop()) return;
         if (hasFragment()) return; // a gift link: `hashchange` handles it
         // Forward onto the rules page's entry where there is no such page now (the link was made plain in between):
         // the step is taken back, so that the next Back is not a press that changes nothing.
