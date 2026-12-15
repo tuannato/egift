@@ -3,8 +3,8 @@
  *
  * From the top: a row with the speaker, the beats' marks and Close; the picture; the caption band; and, while the
  * gift under the sheet is not home, the standing row at the foot. The band keeps the height of three lines of text
- * in every beat and on the end card, and the standing row keeps the room of its longest sentence from the start, so
- * the picture never moves while the story plays. The picture takes the room that is left: as wide as the screen at
+ * in every beat and on the end card, and on a guarded gift the standing row keeps the warning's room from the start,
+ * so the picture does not move when a hold runs out while the story plays. The picture takes the room that is left: as wide as the screen at
  * most, at the stories' proportion (360 x 450).
  */
 :root.story-on { overflow: hidden; }

@@ -182,9 +182,10 @@ export function openStory(o: StoryOptions): Promise<StoryHandle> {
         row = h('div', { class: 'story-row' });
         const hold = held.hold;
         if (hold) {
-            // The row keeps the room of its longest sentence from the start, so it never grows while the story plays.
+            // The row keeps the warning's room from the start, so it does not grow when a hold runs out while the
+            // story plays. (One handed the gift second is told so from the first reading, and the sentence stays.)
             const say = h('p', { class: 'story-say', 'aria-live': 'polite' });
-            const room = h('div', { class: 'story-room' }, h('p', { class: 'story-ghost', 'aria-hidden': 'true' }, t('gd.held.over')), h('p', { class: 'story-ghost', 'aria-hidden': 'true' }, t('gd.held.second')), say);
+            const room = h('div', { class: 'story-room' }, h('p', { class: 'story-ghost', 'aria-hidden': 'true' }, t('gd.held.over')), say);
             const figure = h('span', { class: 'story-fig', role: 'timer', 'aria-live': 'off' });
             const clock = h('div', { class: 'story-hold', hidden: true }, h('span', { class: 'story-hold-l' }, t('gd.held.run.label')), figure);
             line.append(clock);

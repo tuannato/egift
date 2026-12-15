@@ -506,10 +506,10 @@ describe('the standing row', () => {
         expect(r.clock.hidden).toBe(true);
     });
 
-    it('a guarded row keeps the room of its longest sentence from the start, out of reach of a screen reader', async () => {
+    it("a guarded row keeps the warning's room from the start, out of reach of a screen reader", async () => {
         const r = await holding(() => ({ left: 600, runs: true, second: false }));
         const ghosts = [...document.querySelectorAll('.story-ghost')];
-        expect(ghosts.map(g => g.textContent)).toEqual([t('gd.held.over'), t('gd.held.second')]);
+        expect(ghosts.map(g => g.textContent)).toEqual([t('gd.held.over')]);
         for (const g of ghosts) expect(g.getAttribute('aria-hidden')).toBe('true');
         expect(r.say.parentElement).toBe(ghosts[0]!.parentElement);
         open!.close();
