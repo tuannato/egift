@@ -33,6 +33,7 @@ const SHIPPED = [
     'wish', 'balloons', 'rings', 'aisle',
     'wafer', 'bauhaus',
     'claw', 'plushies', 'echan',
+    'ecash',
 ] as const;
 
 describe('links are forever', () => {

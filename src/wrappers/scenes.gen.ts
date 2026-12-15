@@ -78,5 +78,6 @@ export const SCENES: Readonly<Record<string, () => Promise<WrapperDef>>> = {
     "claw": () => import('./claw').then(m => m.claw),
     "plushies": () => import('./plushies').then(m => m.plushies),
     "echan": () => import('./echan').then(m => m.echan),
+    "ecash": () => import('./ecash').then(m => m.ecash),
     "lock": () => import('./lock').then(m => m.lock),
 };

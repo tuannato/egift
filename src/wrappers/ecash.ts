@@ -1,0 +1,107 @@
+import type { IdleStep, Step, WrapperDef } from '../stage/format';
+import { scaled, together, tune } from './tune';
+
+/**
+ * eCash — a two-ink print of a network, pulled a little off register: halftone-dot
+ * fields behind, a turned triangular lattice across the middle, a few heavy struts
+ * and nodes cropped by the frame in front; eCash blue and cyan on ivory paper, a
+ * deep third tone where the two inks overprint, and one warm ink.
+ * Closed: a navy disc carries the official eCash mark in white; a warm point waits
+ * on a patch of clear paper in the top right dot field. Opening: the point runs one straight line to the
+ * centre and its track fades; the disc turns into clear paper carrying the mark in
+ * its official blue gradient (two pairs of layers cross-fade and grow evenly
+ * together, so the mark is never stretched); one thin warm ring spreads once under
+ * the lattice and is gone before it reaches the frame; a halftone halo comes up
+ * round the mark and the lattice's facets take ink in three passes from the centre
+ * outwards. A small warm node stays on the point's line.
+ *
+ * Canvas 360x450. Art generated in canvas coordinates
+ * (scripts/art/ecash.gen.mjs); the boxes below are copied from its output.
+ */
+
+/** The white mark is 86 wide and the gradient mark 108: while they cross-fade, both pairs keep one size on screen. */
+const UP = 108 / 86, DOWN = 86 / 108;
+/** How hard the tune is played, levelled against the shelf. */
+const K = 1.35;
+const open: Step[] = [
+    // The point runs its straight line; the track grows from where it waited, at the same pace.
+    { kind: 'move', layer: 'point', at: 0, dur: 700, ease: 'inout', to: { x: -120, y: 147 } },
+    { kind: 'move', layer: 'bed', at: 0, dur: 240, ease: 'out', to: { opacity: 0 } },
+    { kind: 'move', layer: 'track', at: 0, dur: 700, ease: 'inout', to: { sx: 1, sy: 1 } },
+    // Over the disc the point shrinks and fades, so it is gone before it would lie on the mark.
+    { kind: 'move', layer: 'point', at: 330, dur: 130, ease: 'in', to: { sx: 0.4, sy: 0.4, opacity: 0 } },
+    // The track is gone before the ring shows.
+    { kind: 'move', layer: 'track', at: 700, dur: 200, ease: 'out', to: { opacity: 0 } },
+    // The navy disc and the white mark give way to clear paper and the gradient mark.
+    { kind: 'move', layer: 'navy', at: 900, dur: 400, ease: 'out', to: { sx: UP, sy: UP, opacity: 0 } },
+    { kind: 'move', layer: 'white', at: 900, dur: 400, ease: 'out', to: { sx: UP, sy: UP, opacity: 0 } },
+    { kind: 'move', layer: 'disc', at: 900, dur: 400, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
+    { kind: 'move', layer: 'mark', at: 900, dur: 400, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
+    // One ring, once: it fades as it grows, ends well inside the frame and is gone before the halo comes up.
+    { kind: 'move', layer: 'ring', at: 900, dur: 80, ease: 'linear', to: { opacity: 0.85 } },
+    { kind: 'move', layer: 'ring', at: 900, dur: 420, ease: 'out', to: { sx: 1.5, sy: 1.5 } },
+    { kind: 'move', layer: 'ring', at: 980, dur: 320, ease: 'inout', to: { opacity: 0 } },
+    // The halo, then the ink in three passes; the small warm node settles on the point's line.
+    { kind: 'move', layer: 'halo', at: 1300, dur: 500, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
+    { kind: 'move', layer: 'lit1', at: 1400, dur: 450, ease: 'out', to: { opacity: 1 } },
+    { kind: 'move', layer: 'rest', at: 1500, dur: 360, ease: 'back', to: { sx: 1, sy: 1, opacity: 1 } },
+    { kind: 'move', layer: 'lit2', at: 1750, dur: 450, ease: 'out', to: { opacity: 1 } },
+    { kind: 'move', layer: 'lit3', at: 2100, dur: 500, ease: 'out', to: { opacity: 1 } },
+];
+
+export const ecash: WrapperDef = {
+    id: 'ecash',
+    name: { vi: 'eCash', en: 'eCash' },
+    ambient: ['#273498', '#00ABE7', '#F5F0E4'],
+    blurb: {
+        vi: 'Bản in hai màu mực của một tấm lưới. Một điểm sáng chạy thẳng vào giữa, chiếc đĩa mở thành biểu tượng eCash, rồi mực lan dần khắp lưới.',
+        en: 'A two-ink print of a network. One bright point runs to the centre, the disc opens into the eCash mark, and ink spreads through the mesh.',
+    },
+    // A dark capsule on purpose: the picture is ivory, and a capsule of the paper's own colour would stand on it by its outline alone.
+    theme: { ground: '#0B1030', surface: '#141B4D', ink: '#F5F0E4', accent: '#00ABE7', onAccent: '#0B1030', material: 'lacquer', corner: 'soft', face: 'grotesk', voice: 'glass' },
+    focus: [0.5, 0.478],
+    size: [360, 450],
+    backdrop: '#F5F0E4',
+    layers: [
+        { id: 'paper', art: 'paper.svg', box: [0, 0, 360, 450] },
+        { id: 'ring', art: 'ring.svg', box: [79, 114, 202, 202], start: { sx: 0.9, sy: 0.9, opacity: 0 }, depth: 0.15 },
+        { id: 'mid', art: 'mid.svg', box: [0, 0, 360, 450], depth: 0.2 },
+        { id: 'lit1', art: 'lit1.svg', box: [30, 65, 300, 300], start: { opacity: 0 }, depth: 0.2 },
+        { id: 'lit2', art: 'lit2.svg', box: [0, 0, 360, 440], start: { opacity: 0 }, depth: 0.2 },
+        { id: 'lit3', art: 'lit3.svg', box: [0, 0, 360, 450], start: { opacity: 0 }, depth: 0.2 },
+        { id: 'front', art: 'front.svg', box: [0, 0, 360, 450], depth: 0.5 },
+        { id: 'halo', art: 'halo.svg', box: [38, 73, 284, 284], start: { sx: 0.88, sy: 0.88, opacity: 0 }, depth: 0.3 },
+        { id: 'bed', art: 'bed.svg', box: [284, 52, 32, 32], depth: 0.3 },
+        { id: 'track', art: 'track.svg', box: [180, 68, 120, 147], origin: [1, 0], start: { sx: 0, sy: 0 }, depth: 0.3 },
+        { id: 'rest', art: 'rest.svg', box: [247, 115, 16, 16], start: { sx: 0.4, sy: 0.4, opacity: 0 }, depth: 0.3 },
+        { id: 'navy', art: 'navy.svg', box: [109, 144, 145, 144], depth: 0.3 },
+        { id: 'white', art: 'white.svg', box: [137, 166.84, 86, 96.32], depth: 0.3 },
+        { id: 'disc', art: 'disc.svg', box: [92, 127, 176, 176], start: { sx: DOWN, sy: DOWN, opacity: 0 }, depth: 0.3 },
+        { id: 'mark', art: 'mark.svg', box: [126, 154.52, 108, 120.96], start: { sx: DOWN, sy: DOWN, opacity: 0 }, depth: 0.3 },
+        { id: 'point', art: 'point.svg', box: [289, 57, 22, 22], depth: 0.3 },
+    ],
+    // Before the tap: the point breathes, evenly.
+    idle: [
+        { layer: 'point', field: 'sx', amp: 0.09, period: 2600 },
+        { layer: 'point', field: 'sy', amp: 0.09, period: 2600 },
+    ] satisfies IdleStep[],
+    // After: the halo breathes a little and the small warm node with it. The mark stands still.
+    afterglow: [
+        { layer: 'halo', field: 'opacity', amp: 0.1, period: 5200 },
+        { layer: 'rest', field: 'sx', amp: 0.08, period: 3400 },
+        { layer: 'rest', field: 'sy', amp: 0.08, period: 3400 },
+    ] satisfies IdleStep[],
+    open,
+    revealAt: 1500,
+    sound: {
+        v: 1,
+        inst: 'glassy',
+        tonic: 72,
+        // One note as the point leaves, the fifth as it arrives; then a third, a fifth and the high home note, one for
+        // each pass of ink, the last left to ring. A low home note under it, opening to a fifth at the reveal.
+        score: scaled(K, together(
+            tune(171.43, 'C5/2 G5/2 | E5/4? G5/4? C6/2 | ~/2'),
+            tune(171.43, 'C3/1 | [C3 G3]/1', { inst: 'pad', gain: 0.3 }),
+        )),
+    },
+};

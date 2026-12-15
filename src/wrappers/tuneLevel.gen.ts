@@ -74,5 +74,6 @@ export const TUNE_LEVEL: Readonly<Record<string, { readonly trim: number; readon
     "claw": { trim: 4, sig: "6d9fd964" },
     "plushies": { trim: 5, sig: "644fd43f" },
     "echan": { trim: 2.6, sig: "b9eca9a2" },
+    "ecash": { trim: -2.5, sig: "0a6b8ffa" },
     "lock": { trim: 1.4, sig: "df8533f1" },
 };
