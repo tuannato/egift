@@ -12,12 +12,11 @@
 import type { Lang } from '../i18n';
 import { INSTRUMENT_NAMES, SOUND_LIMITS, type NoteDef, type Step } from '../stage/format';
 import { wrapperProblems } from '../stage/validate';
-import { STORY_LIMITS, captionMs, charsOf, motionEnd, storyMs, type BeatDef, type StoryDef } from './format';
+import { BEAT_NAME, STORY_LIMITS, captionMs, charsOf, motionEnd, storyMs, type BeatDef, type StoryDef } from './format';
 
 type Rec = Record<string, unknown>;
 
-/** The name a wrapped beat carries: plain, and none of the names reserved for the house. */
-export const BEAT_NAME = 'Story beat';
+export { BEAT_NAME };
 
 /** Markup, a control character or a line break: a caption is one plain line. */
 const UNSAFE = /[<>\u0000-\u001f\u007f\u2028\u2029]|(?:^|[^a-z])(?:javascript|vbscript|data|file|blob)\s*:/i;

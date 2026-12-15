@@ -14,7 +14,7 @@
  * and is never shorter than its moves and its notes (`beatMs`).
  */
 import type { Lang } from '../i18n';
-import type { IdleStep, Instrument, LayerDef, NoteDef, Step } from '../stage/format';
+import type { IdleStep, Instrument, LayerDef, NoteDef, Step, WrapperDef } from '../stage/format';
 
 export interface StoryDef {
     /** `[a-z0-9-]{1,24}`. Also the folder its pictures are in: `public/stories/<id>/`. */
@@ -143,4 +143,25 @@ export function beatMs(beat: Pick<BeatDef, 'open' | 'figures'>, times: readonly 
 export function storyMs(beats: readonly Pick<BeatDef, 'open' | 'figures'>[], words: Pick<StoryWords, 'msPerChar' | 'captions'>): number {
     const each = beats.map((b, i) => beatMs(b, (words.captions[i] ?? []).map(c => captionMs(c, words.msPerChar))));
     return each.reduce((a, n) => a + n, 0) + Math.max(0, beats.length - 1) * STORY_LIMITS.crossFadeMs;
+}
+
+/** The name a wrapped beat carries: plain, and none of the names reserved for the house. */
+export const BEAT_NAME = 'Story beat';
+
+/**
+ * A beat as the stage is handed it: a wrapper with the story's id and size, revealed when its movement ends, and no
+ * sound of its own (the player plays the beat's figures itself).
+ */
+export function beatWrapper(def: Pick<StoryDef, 'id' | 'size'>, beat: BeatDef): WrapperDef {
+    return {
+        id: def.id,
+        // The stage asks for a name in the languages a wrapper must name itself in; a beat's is never shown.
+        name: { vi: BEAT_NAME, en: BEAT_NAME } as WrapperDef['name'],
+        size: def.size,
+        backdrop: beat.backdrop,
+        layers: beat.layers,
+        open: beat.open,
+        ...(beat.afterglow ? { afterglow: beat.afterglow } : {}),
+        revealAt: motionEnd(beat.open),
+    };
 }
