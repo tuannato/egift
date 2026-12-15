@@ -44,7 +44,7 @@ export const RIDDLE_ROUNDS = 600_000;
 /**
  * The wrapper a link falls back to when it names one this build does not have. It also stands in for a paid
  * wrapper until its payment is read, as on a shared link's screen before a gift is chosen. It is always free
- * (`offerOf` in `wrappers/meta.ts`). `signal`, then `bauhaus` (the wrapper named "eCash") from 2026-12-13 (owner).
+ * (`offerOf` in `wrappers/meta.ts`). `signal`, then `bauhaus` from 2026-12-13 (owner).
  */
 export const DEFAULT_WRAPPER = 'bauhaus';
 

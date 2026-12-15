@@ -16,11 +16,13 @@ describe('validator', () => {
             d.name = { vi, en };
             return wrapperProblems(d).join(' ');
         };
-        expect(named('bauhaus', 'eCash')).not.toMatch(/reserved/);
+        expect(named('ecash', 'eCash')).not.toMatch(/reserved/);
         expect(named('lixi', 'eCash')).toMatch(/reserved/);
-        expect(named('bauhaus', 'eCash Pro')).toMatch(/reserved/);
-        expect(named('bauhaus', 'ECASH')).toMatch(/reserved/);
-        expect(named('bauhaus', 'eCash', 'eCash chính thức')).toMatch(/reserved/);
+        expect(named('bauhaus', 'eCash')).toMatch(/reserved/);
+        expect(named('ecash', 'eCash Pro')).toMatch(/reserved/);
+        expect(named('ecash', 'ECASH')).toMatch(/reserved/);
+        expect(named('ecash', 'eCash', 'eCash chính thức')).toMatch(/reserved/);
+        expect(named('bauhaus', 'Bauhaus')).toBe('');
     });
 
     it('a-wrapper-is-data-and-carries-no-script', () => {

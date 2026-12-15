@@ -6,10 +6,14 @@ vi.mock('../stage', async orig => {
     return { ...real, mountStage: fakeMountStage };
 });
 
-import { encodeLink, formatXec, newSecret, riddleRoot, takeFeeEstimate } from '../core';
+import { FIRST_WRAPPER, encodeLink, formatXec, newSecret, riddleRoot, takeFeeEstimate } from '../core';
 import { t } from '../i18n';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
 import { plainGift } from '../core/testkit';
+import { wrapperById } from '../wrappers';
+
+/** The name of the wrapper the form starts with, as the confirm line says it. */
+const START_NAME = wrapperById(FIRST_WRAPPER)!.name.en;
 
 let app: Booted | null = null;
 beforeEach(() => resetPage('en'));
@@ -60,14 +64,14 @@ describe('small things said or put right', () => {
         (app.root.querySelector('#f-confirm') as HTMLInputElement).click();
         submit();
         const step = app.root.querySelector('.confirm-step') as HTMLElement;
-        expect(step.textContent).toContain(t('create.confirm.body', { amount: formatXec(88800n + takeFeeEstimate(), 'en'), wrapper: 'eCash' }));
+        expect(step.textContent).toContain(t('create.confirm.body', { amount: formatXec(88800n + takeFeeEstimate(), 'en'), wrapper: START_NAME }));
         expect(step.textContent).toContain(feeLine);
         // Without the fee covered the figure is the one typed, and nothing is said of a fee.
         buttonByText(step, t('create.confirm.cancel')).click();
         cover.click();
         submit();
         const plain = app.root.querySelector('.confirm-step') as HTMLElement;
-        expect(plain.textContent).toContain(t('create.confirm.body', { amount: '888', wrapper: 'eCash' }));
+        expect(plain.textContent).toContain(t('create.confirm.body', { amount: '888', wrapper: START_NAME }));
         expect(plain.textContent).not.toContain(feeLine);
     });
 

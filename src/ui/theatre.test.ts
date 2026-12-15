@@ -10,7 +10,7 @@ vi.mock('../core', async orig => {
     return { ...real, newSecret: vi.fn(real.newSecret), deriveKey: vi.fn(real.deriveKey) };
 });
 
-import { deriveKey, newSecret } from '../core';
+import { FIRST_WRAPPER, deriveKey, newSecret } from '../core';
 import { t } from '../i18n';
 import { ambientColours } from './ambient';
 import { figureWidth } from './amount';
@@ -19,6 +19,10 @@ import { clamp01, tiltToLight } from './light';
 import { odometerLength, odometerPlan } from './odometer';
 import { getMade } from './session';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
+import { wrapperById } from '../wrappers';
+
+/** The name of the wrapper the form starts with, as the confirm line says it. */
+const START_NAME = wrapperById(FIRST_WRAPPER)!.name.en;
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -53,7 +57,7 @@ describe('the confirmation before creating', () => {
         expect(newSecret).not.toHaveBeenCalled();
         expect(getMade()).toBeNull();
         // The amount is restated before anything is made.
-        expect(app.root.textContent).toContain(t('create.confirm.body', { amount: '1,000,000', wrapper: 'eCash' }));
+        expect(app.root.textContent).toContain(t('create.confirm.body', { amount: '1,000,000', wrapper: START_NAME }));
         const hold = buttonByText(app.root, t('create.confirm.hold'));
         down(hold);
         vi.advanceTimersByTime(1300);

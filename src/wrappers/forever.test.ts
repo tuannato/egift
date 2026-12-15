@@ -49,8 +49,8 @@ describe('links are forever', () => {
         expect(WRAPPERS.length).toBeGreaterThanOrEqual(SHIPPED.length);
     });
 
-    // Set to `signal` on 2026-11-14, before the page went out. Changed to `bauhaus` (the wrapper named "eCash")
-    // on 2026-12-13 by the owner. Only the look changes: no link names its fallback, and no address or stamp reads it.
+    // Set to `signal` on 2026-11-14, before the page went out. Changed to `bauhaus` on 2026-12-13
+    // by the owner. Only the look changes: no link names its fallback, and no address or stamp reads it.
     it('the wrapper a gift falls back to has not changed', () => {
         expect(DEFAULT_WRAPPER).toBe('bauhaus');
         expect(wrapperById(DEFAULT_WRAPPER)).toBeDefined();

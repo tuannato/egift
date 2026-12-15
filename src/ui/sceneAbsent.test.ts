@@ -157,7 +157,7 @@ describe("a gift's screen with no scene", () => {
         await flush(12);
         expect(vi.mocked(entitlement).mock.calls.map(([a]) => a.wrapper)).toContain('mecha');
         expect(page().dataset.wears).toBe(DEFAULT_WRAPPER);
-        expect(plateName(app.root)).toBe('eCash');
+        expect(plateName(app.root)).toBe(wrapperById(DEFAULT_WRAPPER)!.name.en);
         expect(page().style.getPropertyValue('--th-accent')).toBe(wrapperById(DEFAULT_WRAPPER)!.theme!.accent);
     });
 
@@ -211,7 +211,7 @@ describe("a gift's screen with no scene", () => {
             expect(vi.mocked(entitlement).mock.calls.map(([a]) => a.wrapper)).toEqual(['mecha']);
             await expect(vi.mocked(entitlement).mock.results[0]!.value).resolves.toBe('paid');
             await flush(20);
-            expect(plateName(app.root)).toBe('eCash');
+            expect(plateName(app.root)).toBe(wrapperById(DEFAULT_WRAPPER)!.name.en);
             expect(main(app.root).querySelector('.stage--bare')).toBeNull();
         } finally {
             setTimedGiftsForTests(false);

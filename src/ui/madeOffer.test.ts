@@ -158,7 +158,7 @@ async function several(wrapper: string, n: number, kind: 'links' | 'open', split
 /** Every case, by name: free (wafer, and the default wrapper even with a price), paid (the table's, a dev price), licensed, unknown. */
 const CASES: Record<string, () => Promise<Rec>> = {
     'one free': () => one('wafer'),
-    'one default priced': () => (price('bauhaus', 'dev'), one('bauhaus')),
+    'one default priced': () => (price(DEFAULT_WRAPPER, 'dev'), one(DEFAULT_WRAPPER)),
     'one paid table': () => one('paperbag'),
     'one paid dev': () => (price('mecha', 'dev'), one('mecha')),
     'one licensed': () => (price('mecha', 'licence'), one('mecha')),

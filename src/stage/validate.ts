@@ -134,10 +134,11 @@ function nameText(v: unknown, what: string, p: string[]): void {
 }
 
 /**
- * The house's own wrapper named after eCash (owner, 2026-12-05): only this id, only this exact name. Every other
- * name, and this name on any other id, still meets the reserved list below.
+ * The house's own wrapper named after eCash: only this id, only this exact name (owner, 2026-12-05; the id set to
+ * `ecash` on 2026-12-15, when the wrapper that carried the name took its own name, "Bauhaus"). Every other name, and
+ * this name on any other id, still meets the reserved list below.
  */
-const HOUSE_NAMED = { id: 'bauhaus', name: 'eCash' } as const;
+const HOUSE_NAMED = { id: 'ecash', name: 'eCash' } as const;
 
 /** Names nobody but the house may sign with, compared without case, accents, spaces or punctuation. */
 const RESERVED = ['egift', 'egiftcash', 'gift', 'ecash', 'cashtab', 'bitcoinabc', 'stall', 'stallcash', 'agora', 'paybutton', 'chronik', 'avalanche', 'official', 'chinhthuc', 'support', 'hotro', 'admin'];
