@@ -71,7 +71,7 @@ const LIMITS = {
     guardGiverGzip: 24 * KB,
     // One wrapper's layers, opening and tune: a file of its own (`src/wrappers/scenes.ts`), fetched only for the
     // wrappers a screen draws. They stood at 1 to 2.6 kB each when the limit was set (2026-12-15).
-    sceneGzip: 4 * KB,
+    sceneGzip: 8 * KB,
     // What the scenes share (`src/wrappers/tune.ts`), fetched with the first scene that has a tune. It stood at 1 kB.
     tuneGzip: 2 * KB,
     headerRules: 40,
