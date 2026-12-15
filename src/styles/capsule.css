@@ -975,6 +975,18 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .pick-chev { flex: none; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
 .pick-change[aria-expanded="true"] .pick-chev { transform: translateY(2px) rotate(-135deg); }
 .pick-more { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* The preview and the chosen wrapper's story: one row, the second on a row of its own when both do not fit. */
+.pick-try { display: flex; flex-wrap: wrap; align-items: center; column-gap: 18px; row-gap: 12px; min-width: 0; }
+.pick-try .btn-preview { align-self: center; }
+/* The preview's label keeps the width of the longer of its two words, its arrow's room too, so nothing moves when it is pressed. */
+.btn-preview-text { display: inline-flex; flex-direction: column; }
+.btn-preview-text::after { content: attr(data-alt); height: 0; overflow: hidden; visibility: hidden; }
+.btn-preview.btn-back::after { content: "→"; visibility: hidden; }
+/* The story's button opens a sheet over the form: an open book in place of the forward arrow. */
+.btn-story { gap: 7px; min-height: 32px; }
+.btn-story-mark { flex: none; width: 14px; height: 14px; color: var(--accent); }
+.pick-try-say { font-size: 13px; line-height: 1.3; color: var(--dim); }
+.pick-try-say:empty { display: none; }
 .pick-price { font: 600 11px / 1 var(--mono); }
 .case-price { display: block; margin-top: -3px; font: 500 9.5px / 1.2 var(--mono); letter-spacing: 0.04em; text-align: center; white-space: nowrap; color: var(--mute); }
 .case[aria-checked="true"] .case-price { color: var(--ink); }

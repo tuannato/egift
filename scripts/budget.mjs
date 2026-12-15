@@ -218,6 +218,13 @@ if (eager.some(f => /\/(?:story|beats|storyWords)-/.test(f))) fail.push('the sho
 for (const f of walk('dist').filter(f => f.endsWith('.html'))) if (/\/assets\/(?:story|beats|storyWords)-/.test(readFileSync(f, 'utf8'))) fail.push(`${f} names a story's file`);
 for (const f of storyParts) for (const n of importsOf(f)) if (!/^(?:index|link|tune|story|beats|storyWords)-/.test(n)) fail.push(`${f} loads ${n}, which a story's file must not`);
 for (const f of [...heavyFiles, ...screensFiles]) if (readFileSync(`dist/assets/${f}`, 'utf8').includes(STORY_NAME)) fail.push(`${f} holds the story player's code ("${STORY_NAME}")`);
+// The giver's screens open a story through the shop's own entry: they load none of a story's files at once and name
+// none, so only the entry can fetch one.
+for (const f of screensFiles) {
+    for (const n of importsOf(f)) if (/^(?:story|beats|storyWords)-/.test(n)) fail.push(`${f} loads a story's file (${n}) at once`);
+    const code = readFileSync(`dist/assets/${f}`, 'utf8');
+    for (const n of storyParts) if (code.includes(n)) fail.push(`${f} names a story's file (${n}), so it may fetch it; only the shop's entry may`);
+}
 for (const f of storyFiles) if (!readFileSync(`dist/assets/${f}`, 'utf8').includes(STORY_NAME)) fail.push(`story player: "${STORY_NAME}" not found in ${f}, so the check that the heavy piece holds none of its code looks for nothing (choose another name of the player's)`);
 // From the moment the page reaches a story, exactly: one player; one beats file for each story of the list of stories
 // (`src/stories/index.ts`); one words file for each of those stories in each language of the page (`src/i18n/index.ts`).

@@ -44,7 +44,7 @@ import { setReloadForTests, type Ask } from './staleBuild';
 import { LIVE, closeStory, isStoryOpen, setStoryLoaders, storyMay, watchStory, type Kind, type Step, type StoryEnv, type StoryFacts, type StoryLoaders, type StoryMay } from './storyEntry';
 import { words as en } from './storyWords/storyWords-ecash-en';
 import { words as vi_ } from './storyWords/storyWords-ecash-vi';
-import { boot, flush, resetPage, type Booted } from './testkit';
+import { boot, createGift, flush, resetPage, type Booted } from './testkit';
 import { STORY_KEY } from './innerEntry';
 import { encodeLink, newSecret } from '../core';
 import * as sound from './sound';
@@ -423,6 +423,11 @@ const wear = async (a: Booted, id: string): Promise<void> => {
     await flush();
 };
 const watchBtn = (a: Booted): HTMLButtonElement | null => a.root.querySelector('.home-watch');
+const pickStory = (a: Booted): HTMLButtonElement => a.root.querySelector('.btn-story') as HTMLButtonElement;
+const choose = async (a: Booted, id: string): Promise<void> => {
+    (a.root.querySelector(`.pick.case[data-id="${id}"]`) as HTMLButtonElement).click();
+    await flush();
+};
 /** A wrapper on the shelf that carries no story. */
 const PLAIN = SHELF.find(d => storyOf(d) === undefined)!.id;
 const CSS = (name: string): string => readFileSync(join(process.cwd(), 'src/styles', name), 'utf8');
@@ -460,7 +465,7 @@ describe('the shelf: a wrapper that carries a story wears an open book beside it
             expect(watch.length, lang).toBeGreaterThan(0);
             expect([...watch].length, lang).toBeLessThanOrEqual(12);
             expect(t('story.tag').length, lang).toBeGreaterThan(0);
-            for (const k of ['home.preview.play', 'home.preview.reset', 'home.all', 'story.cta.ecash'] as const) expect(watch, `${lang} ${k}`).not.toBe(t(k));
+            for (const k of ['home.preview.play', 'home.preview.reset', 'create.preview.play', 'create.preview.reset', 'home.all', 'story.cta.ecash'] as const) expect(watch, `${lang} ${k}`).not.toBe(t(k));
         }
     });
 });
@@ -553,6 +558,117 @@ describe('the shop: the worn wrapper\'s story beside "watch it open"', () => {
         const css = CSS('home.css');
         expect(css).toMatch(/\.home-play-text::after \{ content: attr\(data-alt\); height: 0; overflow: hidden; visibility: hidden; \}/);
         expect(css).toMatch(/\.home-row \{[^}]*flex-wrap: wrap/);
+    });
+});
+
+describe('the picker: the chosen wrapper\'s story beside the preview', () => {
+    it('in one row with the preview, which wraps; shown only while a wrapper with a story is chosen', async () => {
+        app = boot();
+        await flush();
+        await choose(app, 'ecash');
+        const b = pickStory(app);
+        const row = b.parentElement!;
+        expect(row.classList.contains('pick-try')).toBe(true);
+        expect(row.firstElementChild!.classList.contains('btn-preview')).toBe(true);
+        expect(b.hidden).toBe(false);
+        expect(b.textContent).toBe(t('story.watch'));
+        expect(b.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+        // It opens a sheet over the form, so it carries the book and no forward arrow.
+        expect(b.classList.contains('btn-back')).toBe(true);
+        await choose(app, PLAIN);
+        expect(pickStory(app).hidden).toBe(true);
+        await choose(app, 'ecash');
+        expect(pickStory(app).hidden).toBe(false);
+        expect(CSS('capsule.css')).toMatch(/\.pick-try \{ display: flex; flex-wrap: wrap;/);
+    });
+
+    it('the preview keeps the width of its longer label, its arrow\'s room included, when it is pressed', async () => {
+        app = boot();
+        await flush();
+        const pv = app.root.querySelector('.btn-preview') as HTMLButtonElement;
+        const text = pv.querySelector('.btn-preview-text') as HTMLElement;
+        expect([text.textContent, text.dataset.alt]).toEqual([t('create.preview.play'), t('create.preview.reset')]);
+        pv.hidden = false;
+        pv.click();
+        await flush();
+        const now = app.root.querySelector('.btn-preview .btn-preview-text') as HTMLElement;
+        expect(now.dataset.alt === t('create.preview.play') || now.dataset.alt === t('create.preview.reset')).toBe(true);
+        expect(now.dataset.alt).not.toBe(now.textContent);
+        const css = CSS('capsule.css');
+        expect(css).toMatch(/\.btn-preview-text::after \{ content: attr\(data-alt\); height: 0; overflow: hidden; visibility: hidden; \}/);
+        expect(css).toMatch(/\.btn-preview\.btn-back::after \{ content: "→"; visibility: hidden; \}/);
+    });
+
+    for (const way of ['Close', 'Escape'] as const) {
+        it(`opened and closed by ${way} over a filled form: the form is the same, the draft stays, the focus comes back`, async () => {
+            setStoryLoaders(null);
+            app = boot();
+            await flush();
+            await choose(app, 'ecash');
+            const form = app.root.querySelector('form')!;
+            const amount = app.root.querySelector('#f-amount') as HTMLInputElement;
+            const wish = app.root.querySelector('#f-wish') as HTMLTextAreaElement;
+            amount.value = '1234';
+            amount.dispatchEvent(new Event('input', { bubbles: true }));
+            wish.value = 'A wish kept';
+            wish.dispatchEvent(new Event('input', { bubbles: true }));
+            const b = pickStory(app);
+            b.click();
+            await vi.waitFor(() => expect(sheet()).not.toBeNull(), { timeout: 4000 });
+            expect(app.root.hasAttribute('inert')).toBe(true);
+            if (way === 'Close') (document.querySelector('.story-close') as HTMLButtonElement).click();
+            else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            await flush();
+            expect(sheet()).toBeNull();
+            expect(app.root.querySelector('form')).toBe(form);
+            expect((app.root.querySelector('#f-amount') as HTMLInputElement).value).toBe('1234');
+            expect((app.root.querySelector('#f-wish') as HTMLTextAreaElement).value).toBe('A wish kept');
+            expect(document.activeElement).toBe(b);
+            expect(app.root.querySelector('.pick.case[data-id="ecash"]')!.getAttribute('aria-checked')).toBe('true');
+        });
+    }
+
+    it('a failed fetch says so for four seconds and the next press tries again; no newer page is ever offered', async () => {
+        const asked: string[] = [];
+        setReloadForTests(() => undefined, async url => {
+            asked.push(url);
+            return new Response('<!doctype html><script type="module" src="/assets/index-NEW2.js"></script>', { status: 200, headers: { 'content-type': 'text/html' } });
+        });
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        app = boot();
+        await flush();
+        await choose(app, 'ecash');
+        const note = (): string => app!.root.querySelector('.pick-try-say')?.textContent ?? '';
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            for (let i = 0; i < 3; i++) {
+                pickStory(app).click();
+                l.answer(false);
+                await vi.advanceTimersByTimeAsync(0);
+                await vi.advanceTimersByTimeAsync(0);
+                expect(note()).toBe(t('pkg.neterr'));
+            }
+            expect(l.calls.length).toBe(9);
+            await vi.advanceTimersByTimeAsync(4000);
+            expect(note()).toBe('');
+        } finally {
+            vi.useRealTimers();
+        }
+        await flush();
+        expect(asked).toEqual([]);
+        expect(document.querySelector('.newer-box, .screen-newer')).toBeNull();
+    });
+
+    it('never on the screens after Create', async () => {
+        app = boot();
+        await flush();
+        await choose(app, 'ecash');
+        await createGift(app.root, '25');
+        await vi.waitFor(() => expect(app!.root.querySelector('.screen-create')).toBeNull());
+        await flush();
+        expect(app.root.querySelector('.btn-story, .home-watch, .home-story, .door-story')).toBeNull();
+        expect(app.root.textContent).not.toContain(t('story.watch'));
     });
 });
 

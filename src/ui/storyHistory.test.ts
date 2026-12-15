@@ -23,7 +23,9 @@ import { plainGift } from '../core/testkit';
 import { t } from '../i18n';
 import { destroyCapsules } from './capsule';
 import { forgetGuarded, setGuardJitterForTests } from './guardReceiver';
-import { STORY_KEY, onStoryEntry, storyClosed, storyDone, storyOpened } from './innerEntry';
+import { RULES_KEY, STORY_KEY, onStoryEntry, storyClosed, storyDone, storyOpened } from './innerEntry';
+import { RELOAD_KEY } from './staleBuild';
+import { closeStory, setStoryLoaders } from './storyEntry';
 import { boot, buttonByText, fakeGuard, flush, resetPage, type, type Booted, type FakeGuard } from './testkit';
 
 interface Travel {
@@ -154,6 +156,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     if (sheet.open) closeSheet();
+    closeStory();
     storyDone(undefined);
     app?.stop();
     app = null;
@@ -267,6 +270,41 @@ describe("a story's entry, where no gift is", () => {
             expect(screen(), way).toBe(create);
             await tr.back();
             expect(screen()?.className, way).toContain('screen-home');
+        }
+    });
+
+    it('the real sheet from the picker, with the rules key and the reload key on the entry: closed by Close, Escape or Back, the entry is as it was and the draft stays', async () => {
+        for (const way of ['Close', 'Escape', 'Back'] as const) {
+            app?.stop();
+            resetPage('en');
+            setStoryLoaders(null);
+            tr.restore();
+            tr = travel();
+            app = boot();
+            await flush();
+            (main().querySelector('.pick.case[data-id="ecash"]') as HTMLButtonElement).click();
+            await flush();
+            type(main().querySelector('#f-amount') as HTMLInputElement, '4321');
+            type(main().querySelector('#f-wish') as HTMLTextAreaElement, 'kept');
+            history.replaceState({ ...(history.state as object), [RULES_KEY]: true, [RELOAD_KEY]: { wrapper: 'ecash', recipe: '' } }, '');
+            const before = history.state as object;
+            const at = tr.at;
+            const create = screen();
+            const btn = main().querySelector('.btn-story') as HTMLButtonElement;
+            btn.click();
+            await until(() => document.querySelector('.story') !== null);
+            expect([tr.at, onStoryEntry()], way).toEqual([at + 1, true]);
+            if (way === 'Back') await tr.back();
+            else {
+                if (way === 'Close') (document.querySelector('.story-close') as HTMLButtonElement).click();
+                else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                await settle();
+            }
+            expect(document.querySelector('.story'), way).toBeNull();
+            expect([tr.at, history.state], way).toEqual([at, before]);
+            expect(screen(), way).toBe(create);
+            expect((main().querySelector('#f-amount') as HTMLInputElement).value, way).toBe('4321');
+            expect((main().querySelector('#f-wish') as HTMLTextAreaElement).value, way).toBe('kept');
         }
     });
 

@@ -4,7 +4,8 @@ import type { Recipe, RecipeFace } from '../../core';
 import { coversFee, oneLinkPref, setCoversFee, setShowAmountPref, showAmountPref } from '../prefs';
 import { CAP_SATS, CONFIRM_SATS, DEFAULT_WRAPPER, FIRST_WRAPPER, FLOOR_SATS, GIFTS_MAX, REQUEST_MAX, RIDDLE_MAX_BYTES, WISH_MAX_BYTES, cryptoRandom, deriveKey, placeOf, encodeLink, formatRecipe, formatXec, newSecret, parseRecipe, shuffled, takeFeeEstimate, normaliseAnswer, parseXec, riddleBytes, riddleRoot, whyNotXec, wishBytes } from '../../core';
 import { need, sceneIfHere } from '../../wrappers/scenes';
-import { offerOf, inLang } from '../../wrappers/meta';
+import { offerOf, inLang, storyOf } from '../../wrappers/meta';
+import { bookMark, closeStory, watchStory } from '../storyEntry';
 import { nextPick } from '../../wrappers/picks';
 import { thumbUrl } from '../../wrappers/artUrl';
 import { SHELF as WRAPPERS, shelfById, shelfLook, type ShelfDef } from '../../wrappers/shelf';
@@ -764,7 +765,36 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const stageHost = h('div', { class: 'showroom-stage' });
     let show: StageCard | null = null;
     let previewing = false;
-    const previewBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-preview' }, t('create.preview.play'));
+    // Its label is as wide as the longer of its two, so that nothing beside it moves when it is pressed.
+    const previewText = h('span', { class: 'btn-preview-text' });
+    const previewBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-preview' }, previewText);
+    const previewLabel = (): void => {
+        previewText.textContent = t(previewing ? 'create.preview.reset' : 'create.preview.play');
+        previewText.dataset.alt = t(previewing ? 'create.preview.play' : 'create.preview.reset');
+    };
+    previewLabel();
+    // The chosen wrapper's story, beside the preview, when the wrapper carries one: a quiet button with an open book. It
+    // opens over the form, which stays as it is. A fetch that fails says so beside it for a few seconds; the next press
+    // tries again.
+    const storyBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-back btn-story' }, bookMark('btn-story-mark'), h('span', null, t('story.watch')));
+    const storySay = h('span', { class: 'pick-try-say', role: 'status' });
+    let storyNote: ReturnType<typeof setTimeout> | undefined;
+    const storyHere = (): void => {
+        storyBtn.hidden = storyOf({ id: draft.wrapper }) === undefined;
+    };
+    storyBtn.addEventListener('click', () => {
+        const id = draft.wrapper;
+        const story = storyOf({ id })?.story;
+        if (story === undefined) return;
+        const here = (): boolean => !disposed && storyBtn.isConnected && draft.wrapper === id;
+        clearTimeout(storyNote);
+        storySay.textContent = '';
+        watchStory({ story, from: storyBtn, may: here }).catch(() => {
+            if (!here()) return;
+            storySay.textContent = t('pkg.neterr');
+            storyNote = setTimeout(() => (storySay.textContent = ''), 4000);
+        });
+    });
     const tabs: HTMLButtonElement[] = [];
     /** The little cases of the picker. A case's scene is put up (as a still) only when the case comes into view. */
     const cases: { def: ShelfDef; art: HTMLElement; card: StageCard | null }[] = [];
@@ -1029,9 +1059,10 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         if (dir !== 0 && !prefersReducedMotion()) fig.classList.add(dir > 0 ? 'car-in-next' : 'car-in-prev');
         stageHost.replaceChildren(fig);
         previewing = false;
-        previewBtn.textContent = t('create.preview.play');
+        previewLabel();
         previewBtn.classList.remove('btn-back');
         previewBtn.hidden = !show.handle;
+        storyHere();
     }
     function select(id: string, dir: -1 | 0 | 1 = 0, focus = false): void {
         const changed = draft.wrapper !== id;
@@ -1069,7 +1100,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
             return;
         }
         previewing = true;
-        previewBtn.textContent = t('create.preview.reset');
+        previewLabel();
         // Closing it again is a way back: it carries no forward arrow.
         previewBtn.classList.add('btn-back');
         // As the gift will sound: the wrapper's tune, or only the small opening sound when the giver chose quiet.
@@ -1199,7 +1230,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 h('span', { class: 'case-name' }, t('create.workshop.name'), h('span', { class: 'pick-soon' }, t('create.workshop.soon'))),
             ),
         )),
-        previewBtn,
+        h('div', { class: 'pick-try' }, previewBtn, storyBtn, storySay),
         dress,
     );
     // The chosen case is brought into view once the strip is on the page (it was chosen before the strip existed).
@@ -1670,6 +1701,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     validate();
     return () => {
         disposed = true;
+        clearTimeout(storyNote);
+        closeStory();
         people.stop();
         timed?.stop();
         seen?.disconnect();

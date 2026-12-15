@@ -75,8 +75,8 @@ describe('the giver dresses the wrapper', () => {
         expect(dress(app).querySelector('.warning')).toBeNull();
         const safety = new Set(SAFETY_KEYS.map(k => t(k).trim()));
         expect([...dress(app).querySelectorAll('*')].filter(el => safety.has((el.textContent ?? '').trim()))).toEqual([]);
-        // It sits in the picker, right after the preview button; nothing in it is a link.
-        expect(dress(app).previousElementSibling?.classList.contains('btn-preview')).toBe(true);
+        // It sits in the picker, right after the preview button's row; nothing in it is a link.
+        expect(dress(app).previousElementSibling?.firstElementChild?.classList.contains('btn-preview')).toBe(true);
         expect(dress(app).querySelector('a')).toBeNull();
         // Opened, it stays open across a language change.
         dress(app).open = true;
