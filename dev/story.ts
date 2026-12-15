@@ -32,7 +32,7 @@ const root = document.getElementById('root')!;
 const lang = (LANGS.includes(q.get('lang') as Lang) ? q.get('lang') : 'vi') as Lang;
 const vi = lang === 'vi';
 /** A frame that shows the movement at its liveliest, per beat. */
-const MID = [1700, 2700, 2100, 800, 450];
+const MID = [1500, 700, 2100, 1000, 900];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
