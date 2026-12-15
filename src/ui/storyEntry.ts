@@ -11,12 +11,17 @@
  * story is fetched before that press. This file is the one place of the page that names the player, the list of
  * stories and the list of words.
  */
-import { getLang, type Lang } from '../i18n';
+import type { PackageLink } from '../core';
+import { getLang, t, type Lang } from '../i18n';
 import { STORIES } from '../stories';
 import type { StoryDef, StoryWords } from '../stories/format';
-import { OPEN_STORY, storyOf } from '../wrappers/meta';
-import { svg } from './dom';
-import { storyShown } from './innerEntry';
+import { OPEN_STORY, STORY_CTA, storyAfter, storyOf } from '../wrappers/meta';
+import { isBusy, onBusyChange } from './busy';
+import { lowGraphics } from './calm';
+import { onCapsulesGone } from './capsule';
+import { h, svg } from './dom';
+import { storyDone, storyShown } from './innerEntry';
+import { prefersReducedMotion } from './stageCard';
 import { wake } from './sound';
 import type { StoryHandle, StoryOpening, StoryOptions } from './story';
 import { WORDS } from './storyWords';
@@ -74,8 +79,17 @@ export interface StoryMay {
     readonly auto: boolean;
 }
 
-/** The kinds of link on whose screens the control is shown. None yet. */
-export const LIVE: ReadonlySet<Step> = new Set<Step>();
+/** The kinds of link on whose screens the control is shown: the "done" screen of a plain or a shared link. */
+export const LIVE: ReadonlySet<Step> = new Set<Step>(['done:plain', 'done:shared']);
+let live: ReadonlySet<Step> = LIVE;
+
+/** For the tests: other live steps, or the page's own again (`null`). */
+export function setStoryLiveForTests(steps: Iterable<Step> | null): void {
+    live = steps === null ? LIVE : new Set(steps);
+}
+
+/** The kind of a link, from the link alone. */
+export const kindOf = (link: PackageLink): Kind => (link.guarded !== undefined ? 'guarded' : link.many === true ? 'shared' : 'plain');
 
 const OFF: StoryMay = { control: 'off', mode: 'free', row: null, auto: false };
 const DISABLED: StoryMay = { control: 'disabled', mode: 'free', row: null, auto: false };
@@ -220,6 +234,8 @@ export function watchStory(o: WatchOptions): Promise<StoryHandle | null> {
             showing = true;
             return opening.finally(() => {
                 if (last === opening) showing = false;
+                // Shown, not only asked for: the story counts as seen on this page.
+                if (storyShown()) seen = true;
             });
         },
         (err: unknown) => {
@@ -229,7 +245,7 @@ export function watchStory(o: WatchOptions): Promise<StoryHandle | null> {
     );
 }
 
-/** For the tests: nothing on its way, the real loaders. */
+/** For the tests: nothing on its way, the real loaders, a page just loaded. */
 export function resetStoryEntry(): void {
     closeStory();
     fetching = false;
@@ -237,6 +253,218 @@ export function resetStoryEntry(): void {
     last = null;
     cancel = null;
     loaders = REAL;
+    live = LIVE;
+    seen = false;
+    quiet = false;
+    spent = 0;
+    from = 0;
+    clearTimeout(tick);
+    clearTimeout(noteTimer);
+    pill = null;
+    facts = null;
+    started = false;
+    mine = null;
+    owed = false;
+    landed = null;
+}
+
+/* ------------------------------------------------------------------ the control on a gift's screen */
+
+/** A story was shown on this page. */
+let seen = false;
+
+/** The control's first time: expanded this long (counted while the page is seen), its soft pulse for the first part. */
+const NEW_MS = 10_000;
+const PULSE_MS = 5_000;
+/** How long the control says that a fetch failed. */
+const NOTE_MS = 4000;
+
+/** The control in the page's frame, its line for a screen reader, the kind of its link. */
+let pill: HTMLButtonElement | null = null;
+let pillSay: HTMLElement | null = null;
+let pillKind: Kind = 'plain';
+/** What the gift's screen last said of its gift (null: a screen with no gift state of its own). */
+let facts: StoryFacts | null = null;
+/** A screen has spoken since the control was put in: until then it stays hidden. */
+let started = false;
+/** The answer the open sheet was asked for under, when the control asked for it. */
+let mine: StoryMay | null = null;
+/** The sheet was closed by a change of the screen: the screen's next drawing puts the focus on its main line. */
+let owed = false;
+/** The line the focus was put on then. */
+let landed: HTMLElement | null = null;
+/** The first time is over on this page: the control stays small (on a phone) and still. */
+let quiet = false;
+/** How much of the first time has been counted, and since when it is counting now (0: not counting). */
+let spent = 0;
+let from = 0;
+let tick: ReturnType<typeof setTimeout> | undefined;
+let noteTimer: ReturnType<typeof setTimeout> | undefined;
+let noted = false;
+
+const still = (): boolean => prefersReducedMotion() || lowGraphics();
+const answer = (): StoryMay =>
+    storyMay(pillKind, facts, { live, still: still(), hidden: document.hidden, seen, tried: new Set() });
+const same = (a: StoryMay, b: StoryMay): boolean => a.control === b.control && a.mode === b.mode && a.row === b.row;
+
+/** Counts the first time while the control is shown, pressable, given room and seen; sets its classes. */
+function count(): void {
+    if (from !== 0) spent += Date.now() - from;
+    from = 0;
+    clearTimeout(tick);
+    if (spent >= NEW_MS || seen) quiet = true;
+    const p = pill;
+    if (!p) return;
+    p.classList.toggle('is-new', !quiet && spent < PULSE_MS && !still());
+    p.classList.toggle('is-small', quiet && !noted);
+    p.classList.toggle('is-note', noted);
+    if (quiet || p.hidden || p.disabled || document.hidden || !p.isConnected || document.documentElement.dataset.capHigh !== undefined) return;
+    from = Date.now();
+    tick = setTimeout(count, (spent < PULSE_MS ? PULSE_MS : NEW_MS) - spent);
+}
+
+/** The control shows what the screen allows now. */
+function paint(): void {
+    const p = pill;
+    if (!p) return;
+    const may = answer();
+    p.hidden = !started || may.control === 'off';
+    p.disabled = may.control !== 'on' || isBusy();
+    count();
+}
+
+/** A sheet asked for by the control closes when the screen it was asked for is no longer the same. */
+function settle(): void {
+    if (mine && isStoryOpen() && !same(answer(), mine)) {
+        mine = null;
+        closeStory();
+        owed = true;
+    }
+}
+
+function press(): void {
+    const p = pill;
+    if (!p || p.disabled || isStoryOpen()) return;
+    const under = answer();
+    if (under.control !== 'on') return;
+    quiet = true;
+    noted = false;
+    clearTimeout(noteTimer);
+    if (pillSay) pillSay.textContent = '';
+    count();
+    mine = under;
+    const story = storyAfter(facts?.drawn);
+    // Asked again once the files are here: the screen under it may have changed meanwhile.
+    const may = (): boolean => p === pill && p.isConnected && !isBusy() && same(answer(), under);
+    watchStory({ story, from: p, may }).catch(() => {
+        if (mine === under) mine = null;
+        if (p !== pill || !p.isConnected) return;
+        noted = true;
+        if (pillSay) pillSay.textContent = t('pkg.neterr');
+        count();
+        noteTimer = setTimeout(() => {
+            noted = false;
+            if (pillSay) pillSay.textContent = '';
+            count();
+        }, NOTE_MS);
+    });
+}
+
+let hooked = false;
+function hook(): void {
+    if (hooked) return;
+    hooked = true;
+    document.addEventListener('visibilitychange', count);
+    // No room for it (`data-cap-high`): not seen, so not counted.
+    document.addEventListener('cap:high', count);
+    // The focus moved on by the person: it is theirs again.
+    document.addEventListener('focusin', e => {
+        if (e.target !== landed) landed = null;
+    });
+    // The focus moved on by the person: it is theirs again.
+    document.addEventListener('focusin', e => {
+        if (e.target !== landed) landed = null;
+    });
+    onBusyChange(paint);
+    // The screen under it is being replaced: the control's sheet closes, the control rests until the next screen speaks.
+    onCapsulesGone(() => {
+        if (mine && isStoryOpen()) closeStory();
+        mine = null;
+        owed = false;
+        landed = null;
+        facts = null;
+        started = false;
+        storyDone(undefined);
+        paint();
+    });
+}
+
+/**
+ * The control that opens the story on a gift's screen ("What is eCash?"), for a link of this kind: the button and its
+ * line for a screen reader. It starts hidden; the gift's screen shows it (`storyAllow`, `storyScreen`).
+ */
+export function storyPill(kind: Kind): HTMLElement[] {
+    hook();
+    clearTimeout(tick);
+    if (from !== 0) spent += Date.now() - from;
+    from = 0;
+    pillKind = kind;
+    facts = null;
+    started = false;
+    noted = false;
+    clearTimeout(noteTimer);
+    const p = h(
+        'button',
+        { type: 'button', class: 'story-pill', hidden: true, onclick: press },
+        h('span', { class: 'story-pill-mark' }, ecashMark('story-pill-svg')),
+        h('span', { class: 'story-pill-text' }, t(STORY_CTA[OPEN_STORY]!)),
+    );
+    pill = p;
+    pillSay = h('span', { class: 'story-pill-say', role: 'status' });
+    count();
+    return [p, pillSay];
+}
+
+/**
+ * A gift's screen draws: what it knows of its gift. Called first, before anything is drawn, so that a sheet that no
+ * longer fits is gone before the screen speaks. True while the focus is owed to the screen (`storyLand`).
+ */
+export function storyAllow(f: StoryFacts): boolean {
+    facts = f;
+    started = true;
+    storyDone(f.doneHash);
+    settle();
+    paint();
+    return owed;
+}
+
+/** After the screen has drawn: a sheet that closed by itself hands the focus to the screen's main line, once there is one. */
+export function storyLand(below: HTMLElement): void {
+    // Landed before, and that line was drawn again under the focus: the focus goes to the new one.
+    const again = landed !== null && !landed.isConnected && (document.activeElement === null || document.activeElement === document.body);
+    if (!owed && !again) return;
+    const to = below.querySelector<HTMLElement>('.swap-note, .state-title, .result, .done') ?? [...below.querySelectorAll<HTMLButtonElement>('button')].find(b => !b.disabled) ?? null;
+    // Nothing to land on yet (the gift is being read again): the next drawing gets it.
+    if (!to) return;
+    owed = false;
+    landed = to;
+    if (to.tabIndex < 0 && !to.hasAttribute('tabindex')) to.setAttribute('tabindex', '-1');
+    to.focus({ preventScroll: true });
+    to.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+}
+
+/** A screen with no gift state of its own draws (a riddle's question, a waiting room): only the link's kind counts. */
+export function storyScreen(): void {
+    facts = null;
+    started = true;
+    settle();
+    paint();
+}
+
+/** The gift's screen is left: a sheet the control asked for closes first. */
+export function storyLeave(): void {
+    if (mine && isStoryOpen()) closeStory();
+    mine = null;
 }
 
 /* ------------------------------------------------------------------ the mark */

@@ -117,9 +117,13 @@ describe('storyMay: the state table', () => {
         }
     }
 
-    it('as the page is now: no kind of link is live, so every cell of a gift screen is hidden', () => {
-        expect([...LIVE]).toEqual([]);
-        for (const kind of KINDS) for (const s of STATES) expect(storyMay(kind, s.facts && { ...s.facts, kind }, { ...env([]), live: LIVE }), s.name).toEqual(OFF);
+    it('as the page is now: only the "done" screen of a plain or a shared link shows the control; every other cell is hidden', () => {
+        expect([...LIVE]).toEqual(['done:plain', 'done:shared']);
+        for (const kind of KINDS)
+            for (const s of STATES) {
+                const want = s.done && kind !== 'guarded' ? s.row : OFF;
+                expect(storyMay(kind, s.facts && { ...s.facts, kind }, { ...env([]), live: LIVE }), `${kind} ${s.name}`).toEqual(want);
+            }
     });
 
     it('opens by itself only when every condition holds', () => {

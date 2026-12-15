@@ -24,6 +24,7 @@ import { applyTheme } from './theme';
 import { svg } from './dom';
 import { startWrapSize } from './wrapSize';
 import { dropRulesKey, onRulesEntry, storyHash, storyHome, storyPop, storyStart } from './innerEntry';
+import { kindOf, storyPill } from './storyEntry';
 import { newerScreen, offerReload, takeReloadMark, type Carry } from './staleBuild';
 import { chooseWrapper, chosenWrapper, draft } from './draft';
 import { scenesOf } from '../pieces';
@@ -549,6 +550,8 @@ export function startApp(root: HTMLElement, chain: Chain, demo: DemoCtx | undefi
                 wrapSize.button(),
                 banner ? h('div', { class: 'banner-wrap' }, banner) : null,
                 main,
+                // On a gift's screen, "What is eCash?" stands in the frame beside it, hidden until the screen shows it.
+                ...(route.kind === 'package' && typeof route.link === 'object' && route.link !== null ? storyPill(kindOf(route.link)) : []),
                 h(
                     'footer',
                     { class: 'footer' },

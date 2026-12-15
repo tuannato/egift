@@ -32,13 +32,14 @@ import { autoKeep, downloadKeepsake, dressOf, isKept, keep, keepableWish, keptId
 import type { Kept, KeptToken } from '../kept';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
-import { giveDraft, lostTries, pressedHere, previewSweep, resetTakeChoice, takeDraft, takeHolds, takeHomePanel, takeLost, wentToEntered } from './takeHome';
+import { giveDraft, lostTries, pressedHere, previewSweep, resetTakeChoice, takeDraft, takeHolds, takeHomePanel, takeLost, takenHere, wentToEntered } from './takeHome';
 import { autoFailed, autoLive, autoStarted, goneAtMount, lostAt, makeGroup, note, seenTaken, settledAt, switching, ticket } from './switch';
 import type { Carry, Group, GroupView } from './switch';
 import { forgetClock, timedWatch } from '../timed';
 import { barFeed, sharedView } from '../barFeed';
 import { boardEntryFor, closeBoardFor } from '../boardEntry';
 import { STORY_KEY, onStoryEntry } from '../innerEntry';
+import { kindOf, storyAllow, storyLand, storyLeave, storyScreen } from '../storyEntry';
 import type { BoardEntry, BoardGift, BoardSource } from '../boardEntry';
 import type { SharedView } from '../barFeed';
 import type { BarState, StatusBar } from '../statusBar';
@@ -231,6 +232,7 @@ function lockedPage(root: HTMLElement, ctx: Ctx, link: PackageLink, onUnlocked: 
     // Every locked gift wears the same wrapper before the answer, a lock: the giver's own comes after it.
     const def = lockOf();
     const card = stageCard(def);
+    storyScreen();
     let disposed = false;
     let working = false;
     /** News the watch brought while an answer was being tried: looked at once the try is over. */
@@ -1317,6 +1319,7 @@ function timedGate(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
 
     /** The sealed wrapper and the time. `k`: the gift's key, when known; then the page also looks whether the gift is there. */
     const waitPage = (k: PackageKey | undefined): Dispose => {
+        storyScreen();
         const keys = k !== undefined ? [k] : link.riddle === undefined && link.many === true ? Array.from({ length: giftsOf(link) }, (_, i) => deriveKey(link.secret, i)) : [];
         const netKeys = netOf(keys);
         noteSameLink(link, netKeys);
@@ -2116,6 +2119,7 @@ function sharedPage(root: HTMLElement, ctx: Ctx, link: PackageLink): Dispose {
         inner();
         destroyCapsules();
         clear(root);
+        storyScreen();
         screen = kind;
         const card = stageCard(free);
         root.append(h('section', { class: 'screen screen-package' }, layout({ kind: 'package', plate: plate(card, free), body })));
@@ -2483,6 +2487,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
 
     /** The fragment this screen was opened with: the only one it may ever remove from the address bar. */
     const mountedHash = location.hash;
+    /** This screen took its fragment out of the address once the gift was home. */
+    let stripped = false;
     /** The sweeps already counted into the receipt. */
     const counted = new Set<string>();
     const mem: PkgMemory = memory.get(place.address) ?? { panel: null, finished: false, lastFunded: null };
@@ -2773,7 +2779,10 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                     // So it does where the link may hand this person another gift: the page loaded again is still that link's.
                     // Only this gift's own link, and only while this screen is the one on the page.
                     // A story's entry in front keeps its key, so a later Forward onto it is stepped back out to "Done".
-                    if (left === 0 && !tokenLeft && !disposed && part?.keeps?.() !== true && location.hash === mountedHash) history.replaceState(onStoryEntry() ? { [STORY_KEY]: true } : null, '', location.pathname + location.search);
+                    if (left === 0 && !tokenLeft && !disposed && part?.keeps?.() !== true && location.hash === mountedHash) {
+                        history.replaceState(onStoryEntry() ? { [STORY_KEY]: true } : null, '', location.pathname + location.search);
+                        stripped = true;
+                    }
                     renderBelow();
                     // One of several gifts: the count on the panel's edge says one fewer (`took`). A guarded link's has
                     // no such read: its count is the guard's, which may still count this gift (see `renderBelow`).
@@ -3135,7 +3144,30 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         });
     }
 
+    /** What the story's control is told each time the screen draws: what this screen knows of its gift. */
     function renderBelow(): void {
+        storyAllow({
+            kind: kindOf(link),
+            addr: place.address,
+            state: loading ? 'loading' : state === null ? 'unread' : state.kind,
+            opened,
+            revealed,
+            finished,
+            whole: mem.whole === true,
+            tookHere: takenHere(place.address) !== null,
+            locked: locked || (!finished && takeHolds(place.address)) || (grp !== undefined && switching(grp)),
+            autoTake: carry?.auto !== undefined,
+            final: state?.allFinal !== false,
+            token: state?.hasToken === true,
+            named: link.wrapper ?? '',
+            drawn: def?.id ?? '',
+            ...(stripped ? { doneHash: mountedHash } : {}),
+        });
+        drawBelow();
+        storyLand(below);
+    }
+
+    function drawBelow(): void {
         // A slide torn down mid-drag never hears the thumb leave: stop its note here.
         cue.scrubEnd();
         clear(below);
@@ -3411,6 +3443,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         reread = setTimeout(() => void load(true), SEED_REREAD_MS);
     } else void load(true);
     function leave(): void {
+        storyLeave();
         disposed = true;
         // The receivers' board opened from this screen (a riddle's answer has no shared page to close it) goes with it.
         if (grp !== undefined) closeBoardFor(grp);

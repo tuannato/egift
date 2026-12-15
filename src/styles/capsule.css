@@ -1171,6 +1171,45 @@ button.wordmark { appearance: none; -webkit-appearance: none; border: 0; margin:
 /* A wide screen shows the wrapper whole beside the card: nothing to step out of the way. */
 @media (min-width: 960px) { .look-btn { display: none; } }
 @media (prefers-reduced-motion: reduce) { .look-btn { transition: none; } }
+
+/* "What is eCash?" on a gift's screen: dark glass like the button above, at the left screen edge, just over the capsule
+   (on a wide screen, under the wrapper's lower left corner). Expanded, then on a phone the mark alone. */
+.story-pill {
+    position: fixed; z-index: 5; left: calc(var(--edge) + 8px); bottom: calc(var(--cap-h) + var(--kb, 0px) + max(var(--edge), env(safe-area-inset-bottom)) + 14px);
+    height: 44px; min-width: 44px; box-sizing: border-box; margin: 0; padding: 0 16px 0 12px; border: 0; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 8px; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent;
+    font: 600 14px / 1 var(--text); letter-spacing: -0.005em;
+    color: #f4f1ea; background: rgba(8, 9, 12, 0.58); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 8px 20px -8px rgba(0, 0, 0, 0.8);
+    transition: bottom 640ms var(--bounce), width 300ms var(--spring), padding 300ms var(--spring);
+}
+.story-pill[hidden] { display: none; }
+.story-pill-mark { flex: none; display: grid; place-items: center; width: 18px; height: 20px; }
+.story-pill-svg { display: block; width: 18px; height: 20px; }
+/* A press just beside it is meant for it: under it the whole picture may be the press that opens the gift. */
+.story-pill::after { content: ""; position: absolute; inset: -8px; border-radius: inherit; }
+/* The first seconds: a ring of ivory with a dark hairline outside it, seen on light art and dark, coming and going. */
+.story-pill::before { content: ""; position: absolute; inset: -4px; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: 0 0 0 2px #f5f0e4, 0 0 0 3px rgba(8, 9, 12, 0.82); }
+@keyframes story-pill-pulse { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+.story-pill.is-new::before { animation: story-pill-pulse 2500ms ease-in-out 2; }
+.story-pill:focus-visible { outline: 2px solid #f4f1ea; outline-offset: 2px; }
+.story-pill:active { transform: scale(0.96); }
+.story-pill[disabled] { opacity: 0.42; cursor: default; }
+.story-pill-say { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* No room between the wrapper's name and the capsule, or a field being typed in: not shown, not reached. */
+:root[data-cap-high] .story-pill { visibility: hidden; }
+:root[data-kb-move] .story-pill { transition-duration: 240ms; transition-timing-function: cubic-bezier(0.2, 0, 0, 1); }
+@media (max-width: 959px) {
+    /* The mark alone, a 44 px disc; the words stay for a screen reader. Also while the capsule is stepped down. */
+    :is(.story-pill.is-small, :root[data-cap-low] .story-pill:not(.is-note)) { width: 44px; padding: 0; gap: 0; justify-content: center; }
+    :is(.story-pill.is-small, :root[data-cap-low] .story-pill:not(.is-note)) .story-pill-text { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (min-width: 960px) {
+    .story-pill { left: var(--edge); bottom: 16px; height: 40px; }
+    /* The wrapper's name stands in the same corner: it steps up while the control is there. */
+    .shell:has(> .story-pill:not([hidden])) .plate-caption { translate: 0 -52px; }
+}
+@media (prefers-reduced-motion: reduce) { .story-pill, .story-pill::before { animation: none; transition: none; } }
+:root[data-gfx="low"] .story-pill::before { animation: none; }
 .capsule.is-low .cap-clasp, .capsule.is-low::before { display: none; }
 
 /* ---------- Dress the wrapper: an accent, a face, quiet (the create step) ---------- */
