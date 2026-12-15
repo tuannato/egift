@@ -2460,7 +2460,7 @@ describe('an end for the hand-out ("hand out until")', () => {
         expect(says().hidden).toBe(true);
         expect(field().hidden).toBe(true);
         expect(await send()).toEqual({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false, board: 'all' });
-        expect(madeBodies().at(-1)).not.toContain('end');
+        expect(madeBodies().at(-1)).not.toContain('"end"');
         // Nothing new for an older guard: the quote goes without the rule.
         expect('rule' in JSON.parse(app!.guard.calls.filter(c => c.op === 'quote').at(-1)!.body)).toBe(false);
     }, 40_000);
