@@ -276,8 +276,9 @@ const beat4: BeatDef = {
 
 /* ---- beat 5: yours, held by you ---- */
 
-/** Your wallet from beat 2, closed, smaller, in the lower right corner: its pictures drawn into boxes moved there. */
-const HELD = { x: 296, y: 396, s: 0.67 };
+/** Your wallet from beat 2, closed, smaller, in the lower right corner, low enough that the frame cuts its lower
+ *  edge and corner while its clasp stays well inside: its pictures drawn into boxes moved there. */
+const HELD = { x: 296, y: 406, s: 0.67 };
 const held = (b: Box): Box => {
     const r = (v: number): number => Math.round(v * 100) / 100;
     return [r(HELD.x + HELD.s * (b[0] - WALLET.cx)), r(HELD.y + HELD.s * (b[1] - WALLET.cy)), r(HELD.s * b[2]), r(HELD.s * b[3])];
