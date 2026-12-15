@@ -5,7 +5,7 @@
  * waits on one or reads one.
  *
  * - `need(ids)` fetches the scenes a screen will draw, each once. It always resolves: a scene that could not be fetched
- *   is simply not here, and the next ask tries it again.
+ *   is simply not here; it is asked for again once `RETRY_AFTER_MS` have passed, the network is back, or on a new page.
  * - `sceneIfHere(id)` is the scene now, or undefined while it is not here.
  * - `scene(id)` waits for it (undefined when it cannot be fetched).
  * - `scenesFor(link)` is what a gift link's screens may draw.
@@ -37,17 +37,28 @@ type Loader = (id: string) => Promise<WrapperDef> | WrapperDef | undefined;
 const fromFiles: Loader = id => SCENES[id]!();
 let loader: Loader = fromFiles;
 
+/** How long a scene that could not be fetched is not asked for again, in ms: repeated presses do not re-ask a missing file. */
+export const RETRY_AFTER_MS = 30_000;
+
 const here = new Map<string, WrapperDef>();
 const asked = new Map<string, Promise<void>>();
+/** When each scene last could not be fetched. */
+const failedAt = new Map<string, number>();
+// The network is back: what failed may be asked for at once (the shop asks again for its worn door then).
+if (typeof window !== 'undefined') window.addEventListener('online', () => failedAt.clear());
 
 function fetchOne(id: string): Promise<void> {
     if (!isScene(id) || here.has(id)) return Promise.resolve();
     const was = asked.get(id);
     if (was) return was;
+    const failed = failedAt.get(id);
+    if (failed !== undefined && Date.now() - failed < RETRY_AFTER_MS) return Promise.resolve();
+    failedAt.delete(id);
     let got: Promise<WrapperDef> | WrapperDef | undefined;
     try {
         got = loader(id);
     } catch {
+        failedAt.set(id, Date.now());
         return Promise.resolve();
     }
     // A loader that has it at once (the tests' own) puts it here at once.
@@ -62,8 +73,9 @@ function fetchOne(id: string): Promise<void> {
             if (def && def.id === id) here.set(id, def);
         },
         () => {
-            // Forgotten: the next ask fetches again.
+            // Not asked for again until `RETRY_AFTER_MS` have passed.
             if (asked.get(id) === p) asked.delete(id);
+            failedAt.set(id, Date.now());
         },
     );
     asked.set(id, p);
@@ -149,8 +161,9 @@ export function setSceneLoader(next: Loader | null): void {
     loader = next ?? fromFiles;
 }
 
-/** For tests only: forget every scene that arrived and every fetch under way. */
+/** For tests only: forget every scene that arrived, every fetch under way and every failure. */
 export function forgetScenes(): void {
     here.clear();
     asked.clear();
+    failedAt.clear();
 }

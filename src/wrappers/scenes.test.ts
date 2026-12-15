@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_WRAPPER } from '../core/limits';
 import type { WrapperDef } from '../stage/format';
-import { LOCK_WRAPPER, wrapperById } from './index';
+import { LOCK_WRAPPER, WRAPPERS, wrapperById } from './index';
 import { offerOf } from './meta';
-import { LOCK_ID, allHere, capped, forgetScenes, isScene, need, scene, sceneIfHere, sceneIds, scenesFor, setSceneLoader } from './scenes';
+import { LOCK_ID, RETRY_AFTER_MS, allHere, capped, forgetScenes, isScene, need, scene, sceneIfHere, sceneIds, scenesFor, setSceneLoader } from './scenes';
 
 const defOf = (id: string): WrapperDef => (id === LOCK_ID ? LOCK_WRAPPER : wrapperById(id)!);
 
@@ -21,6 +21,7 @@ function slow() {
 }
 
 afterEach(() => {
+    vi.useRealTimers();
     setSceneLoader(null);
     forgetScenes();
 });
@@ -43,7 +44,8 @@ describe('fetching a scene', () => {
         expect(calls).toEqual(['wafer', 'bauhaus']);
     });
 
-    it('a fetch that failed resolves all the same, leaves nothing, and is tried again on the next ask', async () => {
+    it('a fetch that failed resolves all the same, leaves nothing, is not asked for again for a while, then is', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
         const { calls, waiting } = slow();
         const first = need(['mecha']);
         const asked = scene('mecha');
@@ -51,19 +53,47 @@ describe('fetching a scene', () => {
         await expect(first).resolves.toBeUndefined();
         await expect(asked).resolves.toBeUndefined();
         expect(sceneIfHere('mecha')).toBeUndefined();
+        // Asked again and again soon after: no new fetch, each ask answered at once.
+        vi.advanceTimersByTime(RETRY_AFTER_MS - 1);
+        await expect(need(['mecha', 'mecha'])).resolves.toBeUndefined();
+        await expect(scene('mecha')).resolves.toBeUndefined();
+        expect(calls).toEqual(['mecha']);
+        // Another scene is not held back by it.
+        void need(['wafer']);
+        expect(calls).toEqual(['mecha', 'wafer']);
+        vi.advanceTimersByTime(1);
         const again = need(['mecha']);
-        expect(calls).toEqual(['mecha', 'mecha']);
+        expect(calls).toEqual(['mecha', 'wafer', 'mecha']);
         waiting.get('mecha')!.ok();
         await again;
         expect(sceneIfHere('mecha')).toBe(defOf('mecha'));
     });
 
+    it('a failed scene is asked for at once when the network is back', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const { calls, waiting } = slow();
+        const first = need(['mecha']);
+        waiting.get('mecha')!.fail();
+        await first;
+        await need(['mecha']);
+        expect(calls).toEqual(['mecha']);
+        window.dispatchEvent(new Event('online'));
+        void need(['mecha']);
+        expect(calls).toEqual(['mecha', 'mecha']);
+    });
+
     it('a loader that throws at once, or never answers with the right wrapper, leaves nothing and rejects nothing', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        let thrown = 0;
         setSceneLoader(() => {
+            thrown++;
             throw new Error('no');
         });
         await expect(need(['wafer'])).resolves.toBeUndefined();
+        await expect(need(['wafer'])).resolves.toBeUndefined();
+        expect(thrown).toBe(1);
         expect(sceneIfHere('wafer')).toBeUndefined();
+        vi.advanceTimersByTime(RETRY_AFTER_MS);
         setSceneLoader(() => Promise.resolve(defOf('bauhaus')));
         await need(['wafer']);
         expect(sceneIfHere('wafer')).toBeUndefined();
@@ -81,7 +111,7 @@ describe('fetching a scene', () => {
     });
 
     it('knows the shelf and the lock, and no other id: an id from a link is a key, never a path or a property of the list', async () => {
-        expect(sceneIds().length).toBe(73);
+        expect(sceneIds().length).toBe(WRAPPERS.length + 1);
         let asked = 0;
         setSceneLoader(id => {
             asked++;
@@ -164,7 +194,7 @@ describe('in the source', () => {
     const MAY_READ_ALL = new Set([INDEX, resolve('src/ui/testkit.ts')]);
 
     it('no file of the page loads the registry of every wrapper, nor one wrapper\'s definition: only the list of scenes names them, and only through import()', () => {
-        expect(DEFS.size).toBe(73);
+        expect(DEFS.size).toBe(WRAPPERS.length + 1);
         const wrong: string[] = [];
         for (const f of FILES) {
             if (MAY_READ_ALL.has(f) || DEFS.has(f)) continue;
