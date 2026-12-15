@@ -53,7 +53,7 @@ import { setLowGraphics } from './calm';
 import { destroyCapsules } from './capsule';
 import { h } from './dom';
 import * as ALL from './screens/all';
-import { LIVE, closeStory, isStoryOpen, resetStoryEntry, setStoryLiveForTests, setStoryLoaders, storyAllow, storyPill, type StoryFacts, type StoryLoaders } from './storyEntry';
+import { LIVE, closeStory, isStoryOpen, resetStoryEntry, setStoryLiveForTests, setStoryLoaders, storyAllow, storyPill, watchStory, type StoryFacts, type StoryLoaders } from './storyEntry';
 import { words as en } from './storyWords/storyWords-ecash-en';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
 import { setReloadForTests } from './staleBuild';
@@ -225,6 +225,22 @@ describe('the control in the frame', () => {
         told.length = 0;
         await done('shared');
         expect(told.at(-1)).toMatchObject({ kind: 'shared', finished: true, whole: true, tookHere: true });
+    });
+
+    it('"done" painted again (the language changes): the fragment the screen took out is still told, and the control still shown', async () => {
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        const frag = location.hash;
+        await unwrap();
+        await takeHome();
+        expect((told.at(-1) as StoryFacts).doneHash).toBe(frag);
+        told.length = 0;
+        setLang('de');
+        await flush(12);
+        expect(isDone()).toBe(true);
+        expect(told.length).toBeGreaterThan(0);
+        expect((told as StoryFacts[]).every(f => f.doneHash === frag)).toBe(true);
+        expect(pill()!.hidden).toBe(false);
     });
 
     it('a take in flight makes it not pressable, without hiding it', async () => {
@@ -513,5 +529,122 @@ describe('its first seconds', () => {
         closeStory();
         document.body.replaceChildren();
         expect(cls(bare())).toBe('is-small');
+    });
+
+    it('a story shown from anywhere else on the page (not this control): a control drawn after it starts small and still', async () => {
+        setStoryLoaders(loaders());
+        void watchStory({ from: null });
+        await until(() => sheet() !== null);
+        closeStory();
+        expect(cls(bare())).toBe('is-small');
+    });
+
+    it('not counted while it is hidden: shown only later, it is new then', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        const shell = h('div', { class: 'shell' }, h('main', null));
+        shell.append(...storyPill('plain'));
+        document.body.append(shell);
+        // The screen speaks, but its state does not show the control (a gift not yet home).
+        storyAllow({ ...DONE, finished: false, whole: false, tookHere: false, locked: false });
+        const p = pill()!;
+        expect(p.hidden).toBe(true);
+        await vi.advanceTimersByTimeAsync(30_000);
+        storyAllow(DONE);
+        expect(p.hidden).toBe(false);
+        expect(cls(p)).toBe('is-new');
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(cls(p)).toBe('');
+    });
+});
+
+describe('what it never does', () => {
+    const DONE: StoryFacts = { kind: 'plain', addr: 'ecash:qa', state: 'funded', opened: true, revealed: true, finished: true, whole: true, tookHere: true, locked: true, autoTake: false, final: true, token: false, named: 'lixi', drawn: 'lixi' };
+    const ALL_STEPS = [...LIVE, 'plain', 'shared', 'guarded', 'done:guarded'] as const;
+    function frame(): HTMLButtonElement {
+        const shell = h('div', { class: 'shell' }, h('main', null));
+        shell.append(...storyPill('plain'));
+        document.body.append(shell);
+        return pill()!;
+    }
+
+    it('shows itself before a screen has spoken, even when something else makes it look again (an operation starts)', async () => {
+        setStoryLiveForTests(ALL_STEPS);
+        const p = frame();
+        let end!: () => void;
+        void track(new Promise<void>(r => (end = r)));
+        expect(p.hidden).toBe(true);
+        end();
+        await flush();
+        expect(p.hidden).toBe(true);
+    });
+
+    it('counts its first seconds while hidden before a screen has spoken: shown later, it is new then', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        setStoryLiveForTests(ALL_STEPS);
+        const p = frame();
+        // Something makes it look again while no screen has spoken: hidden, and not disabled.
+        let end!: () => void;
+        void track(new Promise<void>(r => (end = r)));
+        end();
+        await vi.advanceTimersByTimeAsync(0);
+        expect([p.hidden, p.disabled]).toEqual([true, false]);
+        await vi.advanceTimersByTimeAsync(30_000);
+        storyAllow(DONE);
+        expect(p.classList.contains('is-new')).toBe(true);
+        expect(p.classList.contains('is-small')).toBe(false);
+    });
+
+    it('stays shown once its screen is replaced: it rests hidden until the next screen speaks', async () => {
+        setStoryLiveForTests(ALL_STEPS);
+        const p = frame();
+        storyAllow(DONE);
+        expect(p.hidden).toBe(false);
+        destroyCapsules();
+        expect(p.hidden).toBe(true);
+        let end!: () => void;
+        void track(new Promise<void>(r => (end = r)));
+        expect(p.hidden).toBe(true);
+        end();
+        await flush();
+        expect(p.hidden).toBe(true);
+    });
+
+    it('opens a sheet when what it was pressed under has changed by the time the files are here', async () => {
+        const l = loaders(true);
+        setStoryLoaders(l);
+        const p = frame();
+        storyAllow(DONE);
+        p.click();
+        expect(l.calls).toBe(3);
+        // The rules change while the files come; nothing draws the screen again meanwhile.
+        setStoryLiveForTests([]);
+        l.answer(true);
+        await flush(12);
+        expect(sheet()).toBeNull();
+        expect(isStoryOpen()).toBe(false);
+    });
+
+    it('opens a sheet for a control that is no longer the page\'s (another was put in while the files came)', async () => {
+        const l = loaders(true);
+        setStoryLoaders(l);
+        const p = frame();
+        storyAllow(DONE);
+        p.click();
+        frame();
+        storyAllow(DONE);
+        l.answer(true);
+        await flush(12);
+        expect(sheet()).toBeNull();
+    });
+
+    it('fetches anything when pressed while its screen does not allow it, whatever its own state says', () => {
+        const l = loaders(true);
+        setStoryLoaders(l);
+        const p = frame();
+        storyAllow({ ...DONE, token: true });
+        expect(p.disabled).toBe(true);
+        p.disabled = false;
+        p.click();
+        expect(l.calls).toBe(0);
     });
 });

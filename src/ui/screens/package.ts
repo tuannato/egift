@@ -72,6 +72,8 @@ interface PkgMemory {
     autoKept?: boolean;
     /** This tab saw the gift there: if it is then gone without a take from here, it went from somewhere else just now. */
     seen?: boolean;
+    /** The fragment the gift's screen took out of the address once the gift was home. */
+    doneHash?: string;
 }
 const memory = new Map<string, PkgMemory>();
 
@@ -2487,8 +2489,6 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
 
     /** The fragment this screen was opened with: the only one it may ever remove from the address bar. */
     const mountedHash = location.hash;
-    /** This screen took its fragment out of the address once the gift was home. */
-    let stripped = false;
     /** The sweeps already counted into the receipt. */
     const counted = new Set<string>();
     const mem: PkgMemory = memory.get(place.address) ?? { panel: null, finished: false, lastFunded: null };
@@ -2781,7 +2781,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                     // A story's entry in front keeps its key, so a later Forward onto it is stepped back out to "Done".
                     if (left === 0 && !tokenLeft && !disposed && part?.keeps?.() !== true && location.hash === mountedHash) {
                         history.replaceState(onStoryEntry() ? { [STORY_KEY]: true } : null, '', location.pathname + location.search);
-                        stripped = true;
+                        mem.doneHash = mountedHash;
                     }
                     renderBelow();
                     // One of several gifts: the count on the panel's edge says one fewer (`took`). A guarded link's has
@@ -3161,7 +3161,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             token: state?.hasToken === true,
             named: link.wrapper ?? '',
             drawn: def?.id ?? '',
-            ...(stripped ? { doneHash: mountedHash } : {}),
+            ...(mem.doneHash !== undefined ? { doneHash: mem.doneHash } : {}),
         });
         drawBelow();
         storyLand(below);

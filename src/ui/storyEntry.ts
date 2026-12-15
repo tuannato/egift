@@ -381,10 +381,6 @@ function hook(): void {
     document.addEventListener('focusin', e => {
         if (e.target !== landed) landed = null;
     });
-    // The focus moved on by the person: it is theirs again.
-    document.addEventListener('focusin', e => {
-        if (e.target !== landed) landed = null;
-    });
     onBusyChange(paint);
     // The screen under it is being replaced: the control's sheet closes, the control rests until the next screen speaks.
     onCapsulesGone(() => {
