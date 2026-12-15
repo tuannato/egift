@@ -936,16 +936,17 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--th-ink) 10%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 30px 70px -24px rgba(0, 0, 0, 0.9);
 }
 
-/* ---------- The islands at the top: one bright face on every wrapper, the same as the shelf arrows ---------- */
-/* They are the page's own controls, not part of a wrapper, so no wrapper's material repaints them. */
+/* ---------- The islands at the top: one bright face on every wrapper, as the shelf arrows ---------- */
+/* They are the page's own controls, not part of a wrapper, so no wrapper's material repaints them. Their edge is a thin
+   deep-navy line, not a light halo: a halo is lost on a light wrapper, and the line shows on light and dark alike. */
 :root:root:root :is(.wordmark, .topbar-tools) {
     --ink: #14151a; --dim: #3b3b42; --mute: #6a6861; --fill: rgba(20, 21, 26, 0.08); --fill-2: rgba(20, 21, 26, 0.16); --line-strong: rgba(20, 21, 26, 0.3); --accent: #14151a;
     color: #14151a; background: #f4f1ea; -webkit-backdrop-filter: none; backdrop-filter: none;
     border-radius: 999px; clip-path: none; outline: 0;
-    box-shadow: 0 0 0 5px rgba(244, 241, 234, 0.18), 0 14px 30px -10px rgba(0, 0, 0, 0.85);
+    box-shadow: 0 0 0 1px rgba(11, 16, 48, 0.85), 0 14px 30px -10px rgba(0, 0, 0, 0.85);
     transition: background-color 160ms linear, box-shadow 180ms linear;
 }
-:root:root:root :is(.wordmark, .topbar-tools):hover { background: #ffffff; box-shadow: 0 0 0 7px rgba(244, 241, 234, 0.24), 0 16px 34px -10px rgba(0, 0, 0, 0.9); }
+:root:root:root :is(.wordmark, .topbar-tools):hover { background: #ffffff; box-shadow: 0 0 0 1px rgba(11, 16, 48, 0.85), 0 16px 34px -10px rgba(0, 0, 0, 0.9); }
 :root:root:root .topbar-tools :is(.sound, .sound[aria-pressed="false"], .lang-pick) { color: #14151a; }
 :root:root:root .topbar-tools :is(.sound, .lang-pick) svg { stroke-width: 1.9; }
 :root:root:root .topbar-tools .lang-caret { color: #14151a; }
