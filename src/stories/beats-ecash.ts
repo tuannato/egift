@@ -25,8 +25,9 @@ import type { BeatDef, StoryDef } from './format';
  *    wallet, and one warm ring spreads once round it.
  * 5. One coin stands in the centre of the inked lattice; your wallet lies open, low on the right. Three coins come
  *    into it from lattice nodes, one by one; it folds, your seal is pressed on and it sinks into the corner, still in
- *    view. Then the centre coin opens as the wrapper does: the paper takes the warm disc's place, the white mark gives
- *    way to the gradient mark at one size, and they grow evenly to the wrapper's open picture, its halo coming up.
+ *    view. Then the centre coin opens as the wrapper does: the white mark gives way to the gradient mark at one size,
+ *    a paper disc grows out from the centre over the warm one, and they grow evenly to the wrapper's open picture, its
+ *    halo coming up.
  *
  * A coin that goes into a pocket grows smaller and fades at its mouth: it is never cut by the pocket's edge.
  * Each beat's last frame says both its captions on its own: the still version shows only it.
@@ -344,9 +345,9 @@ const MOUTH5 = { x: r2(HELD.x + MOUTH.x * LEAF.w * HELD.s), y: r2(HELD.y + MOUTH
 const HELD_LAYERS = ['rinside', 'key', 'rslots', 'wouter', 'seal'];
 /** When your seal is pressed on here: it lands with the figure's last note. */
 const SEALED_AT5 = 2240;
-/** The centre coin opens as the wrapper's disc does, from this moment: the paper disc (88 open) and the gradient mark
- *  (108 wide open) come in at the coin's own size and at its white mark's. */
-const OPEN_AT = 2860;
+/** The centre coin opens as the wrapper's disc does, from this moment: the gradient mark (108 wide open) comes in at
+ *  the white mark's size, and the paper disc (88 open) grows to the coin's own size. */
+const OPEN_AT = 2800;
 const DISC_AT = CENTRE_R / 88, MARK_AT = (COIN_C.mark * CENTRE_R) / COIN_C.r / 108;
 
 const beat5: BeatDef = {
@@ -366,7 +367,7 @@ const beat5: BeatDef = {
         { id: 'seal', art: 'seal.svg', box: placed(SEAL, HELD), origin: SEAL_ORIGIN, start: { sx: PRESS.from, sy: PRESS.from, opacity: 0 } },
         // The coin in the centre; the paper disc and the gradient mark come over it at its own size.
         { id: 'centre', art: 'coin.svg', box: coinAt(CX, CY, CENTRE_R), origin: COIN_ORIGIN },
-        { ...disc, start: { sx: DISC_AT, sy: DISC_AT, opacity: 0 } },
+        { ...disc, start: { sx: 0, sy: 0 } },
         { ...mark, start: { sx: MARK_AT, sy: MARK_AT, opacity: 0 } },
     ],
     open: [
@@ -380,13 +381,14 @@ const beat5: BeatDef = {
         { kind: 'move', layer: 'wouter', at: 1820, dur: 260, ease: 'out', to: { sx: 1 } },
         ...pressed('seal', SEALED_AT5, ['rinside', 'key', 'rslots', 'wouter']),
         ...HELD_LAYERS.map((layer): Step => ({ kind: 'move', layer, at: 2500, dur: 300, ease: 'inout', to: { y: SINK } })),
-        // The centre coin opens as the wrapper does: the paper comes over the warm disc as the gradient mark comes over
-        // the white one, at one size; then the paper and the mark grow evenly to their open size, the halo with them.
-        { kind: 'move', layer: 'disc', at: OPEN_AT, dur: 160, ease: 'linear', to: { opacity: 1 } },
-        { kind: 'move', layer: 'mark', at: OPEN_AT, dur: 160, ease: 'inout', to: { opacity: 1 } },
-        { kind: 'move', layer: 'disc', at: OPEN_AT + 220, dur: 520, ease: 'out', to: { sx: 1, sy: 1 } },
-        { kind: 'move', layer: 'mark', at: OPEN_AT + 220, dur: 520, ease: 'out', to: { sx: 1, sy: 1 } },
-        { kind: 'move', layer: 'halo', at: OPEN_AT + 150, dur: 600, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
+        // The centre coin opens as the wrapper does: the gradient mark comes over the white one at its size; then a
+        // paper disc grows out from the centre, under the mark, over the warm disc to the coin's edge; then the paper
+        // and the mark grow evenly to their open size, the halo with them.
+        { kind: 'move', layer: 'mark', at: OPEN_AT, dur: 120, ease: 'inout', to: { opacity: 1 } },
+        { kind: 'move', layer: 'disc', at: OPEN_AT + 100, dur: 180, ease: 'out', to: { sx: DISC_AT, sy: DISC_AT } },
+        { kind: 'move', layer: 'disc', at: OPEN_AT + 280, dur: 520, ease: 'out', to: { sx: 1, sy: 1 } },
+        { kind: 'move', layer: 'mark', at: OPEN_AT + 280, dur: 520, ease: 'out', to: { sx: 1, sy: 1 } },
+        { kind: 'move', layer: 'halo', at: OPEN_AT + 210, dur: 590, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
     ],
     afterglow: breath,
     figures: [
