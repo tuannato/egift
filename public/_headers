@@ -58,4 +58,7 @@
   Cache-Control: public, max-age=86400
 /thumbs/*
   Cache-Control: public, max-age=86400
+# A story's pictures, kept like a wrapper's: fixed names, asked for with the version of the story's pictures.
+/stories/*
+  Cache-Control: public, max-age=86400
 
