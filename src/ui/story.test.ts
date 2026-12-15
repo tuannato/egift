@@ -206,6 +206,47 @@ describe('the story sheet, as a dialog', () => {
         expect(document.querySelectorAll('.story').length).toBe(1);
     });
 
+    it('closed while its pictures are awaited, it is never shown, nothing is put out of reach, and no entry is added', async () => {
+        const inert = vi.spyOn(Element.prototype, 'setAttribute');
+        const p = openStory({ def: ecash, words: vi_, from, auto: false });
+        p.close();
+        await vi.advanceTimersByTimeAsync(2000);
+        await p;
+        expect(sheet()).toBeNull();
+        expect(inert.mock.calls.filter(c => c[0] === 'inert')).toEqual([]);
+        expect(page.hasAttribute('inert')).toBe(false);
+        expect(document.documentElement.classList.contains('story-on')).toBe(false);
+        expect(history.state).toBeNull();
+        expect(document.activeElement).toBe(from);
+        vi.advanceTimersByTime(60_000);
+        expect(start).not.toHaveBeenCalled();
+        inert.mockRestore();
+        // The next one opens as usual.
+        await play();
+        expect(sheet()).not.toBeNull();
+    });
+
+    it('asked once more before it is shown: a page that changed meanwhile gets no sheet', async () => {
+        const inert = vi.spyOn(Element.prototype, 'setAttribute');
+        const may = vi.fn(() => false);
+        const p = openStory({ def: ecash, words: vi_, from, auto: true, may });
+        await vi.advanceTimersByTimeAsync(2000);
+        await p;
+        expect(may).toHaveBeenCalledTimes(1);
+        expect(sheet()).toBeNull();
+        expect(inert.mock.calls.filter(c => c[0] === 'inert')).toEqual([]);
+        expect(history.state).toBeNull();
+        vi.advanceTimersByTime(60_000);
+        expect(start).not.toHaveBeenCalled();
+        inert.mockRestore();
+        const yes = vi.fn(() => true);
+        const q = openStory({ def: ecash, words: vi_, from, auto: true, may: yes });
+        await vi.advanceTimersByTimeAsync(0);
+        open = await q;
+        expect(yes).toHaveBeenCalledTimes(1);
+        expect(sheet()).not.toBeNull();
+    });
+
     it('words that are missing open no sheet', async () => {
         await expect(openStory({ def: ecash, words: undefined as unknown as StoryWords, from, auto: false })).rejects.toThrow();
         await expect(openStory({ def: ecash, words: { ...vi_, captions: vi_.captions.slice(1) }, from, auto: true })).rejects.toThrow();

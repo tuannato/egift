@@ -59,12 +59,20 @@ export interface StoryOptions {
     /** The sheet opened by itself, not by a press. */
     readonly auto: boolean;
     readonly held?: StoryHeld;
+    /**
+     * Asked once more when the pictures are here, just before the sheet is shown: false, and nothing is shown. The page
+     * under it may have changed while the pictures came.
+     */
+    may?(): boolean;
 }
 
 export interface StoryHandle {
-    /** Close the sheet from outside: the focus is left where the page puts it. */
+    /** Close the sheet from outside: the focus is left where the page puts it. Before it is shown, it never will be. */
     close(): void;
 }
+
+/** The sheet on its way: it resolves once shown (or given up), and may be closed at once, before it is shown. */
+export type StoryOpening = Promise<StoryHandle> & StoryHandle;
 
 /** The longest a step of the player's clock may be, in ms. */
 const STEP_MOST_MS = 250;
@@ -133,17 +141,17 @@ function timeline(def: StoryDef, words: StoryWords): { cues: Cue[]; starts: numb
     return { cues, starts, end: at - STORY_LIMITS.crossFadeMs };
 }
 
-let current: { handle: StoryHandle; ready: Promise<StoryHandle> } | null = null;
+let current: { handle: StoryHandle; ready: StoryOpening } | null = null;
 
 /**
  * Open the sheet over the page. Resolves once the first beat's pictures are here (or after 1.5 s) and the sheet is
  * shown. Rejects, and shows nothing, when the words do not fit the story. One sheet at a time: asked again while one
- * is open, the open one is returned.
+ * is open or on its way, that one is returned. Closed while its pictures are awaited, it is never shown.
  */
-export function openStory(o: StoryOptions): Promise<StoryHandle> {
+export function openStory(o: StoryOptions): StoryOpening {
     if (current) return current.ready;
     const { def, words, held } = o;
-    if (!words || !Array.isArray(words.captions) || words.captions.length !== def.beats.length) return Promise.reject(new Error('These words do not fit this story.'));
+    if (!words || !Array.isArray(words.captions) || words.captions.length !== def.beats.length) return Object.assign(Promise.reject(new Error('These words do not fit this story.')), { close: () => undefined });
 
     const still = reducedMotion() || lowGraphics();
     const plan = timeline(def, words);
@@ -417,8 +425,12 @@ export function openStory(o: StoryOptions): Promise<StoryHandle> {
     const handle: StoryHandle = { close: () => shut(false) };
 
     prepared = mount(0);
-    const ready = pictures(pic, ART_WAIT_MS).then(() => {
+    const opening = pictures(pic, ART_WAIT_MS).then(() => {
         if (gone) return handle;
+        if (o.may && !o.may()) {
+            shut(false);
+            return handle;
+        }
         behind = [...document.body.children].filter(el => !el.hasAttribute('inert'));
         for (const el of behind) el.setAttribute('inert', '');
         document.documentElement.classList.add('story-on');
@@ -437,6 +449,7 @@ export function openStory(o: StoryOptions): Promise<StoryHandle> {
         run();
         return handle;
     });
+    const ready: StoryOpening = Object.assign(opening, handle);
     current = { handle, ready };
     return ready;
 }
