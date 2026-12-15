@@ -3,5 +3,5 @@
 
 /** A short hash of each story's pictures: asked for as `?v=`, so that pictures drawn again are fetched again. */
 export const STORY_ART_VERSION: Readonly<Record<string, string>> = {
-    ecash: 'acfbd1a1',
+    ecash: '5f87c0c2',
 };

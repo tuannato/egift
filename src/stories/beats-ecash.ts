@@ -9,13 +9,13 @@ import type { BeatDef, StoryDef } from './format';
  *
  * The characters stand out from the network: a wide clearing of paper under the front plane, so the lattice steps back
  * from them; a narrow bed of clear paper round each; a soft shadow printed as a halftone in the deep ink; and a deep
- * plate a little off its own edge. One wallet all
- * through: a bifold seen flat from the front, in the cyan plate, with a dashed seam; closed, its fold side rounder and
- * its open side showing both leaves' edges. A wallet is locked with its owner's key, its bow a plain ring; the seal
- * pressed on the middle of the closed wallet is a solid disc with that key on it. Yours is a navy seal with a light
- * key, theirs a light seal with a navy key. The seal lands with a little give, the wallet shakes once and a short note
- * sounds. The coin is the wrapper's disc made small: the official mark in its blue gradient, untouched, on a face of
- * clear paper inside a deep-navy rim.
+ * plate a little off its own edge. One wallet all through: a bifold seen flat from the front, in the cyan plate, with a
+ * dashed seam; closed, its fold side rounder and its open side showing both leaves' edges. Open, it holds its owner's
+ * key, its bow a plain ring; the key goes into the pocket before the wallet is closed, and the closed wallet shows only
+ * its seal, a solid disc pressed on its middle with that key on it. Yours is a navy seal with a light key, theirs a
+ * light seal with a navy key. The seal lands with a little give, the wallet shakes once and a short note sounds. The
+ * coin is the wrapper's disc made small: the official mark in its blue gradient, untouched, on a face of clear paper
+ * inside a deep-navy rim.
  *
  * The network is never still and never the same twice: each beat has its own state of it.
  * 1. The network comes alive: the lattice inks up from faint, a glow spreads out from the clearing over its nodes, and
@@ -23,8 +23,8 @@ import type { BeatDef, StoryDef } from './format';
  *    nodes round it: eCash, and its unit.
  * 2. The network steps back as a stage: a veil of paper comes over it, thickest round your wallet. The wallet lies
  *    open and large: your key stands in its right leaf, bow above the edge. A coin comes down into the right leaf's
- *    slot; the left leaf folds over; the closed wallet comes to the middle and your seal is pressed on. The bow still
- *    shows above it.
+ *    slot and the key goes into the pocket; the left leaf folds over; the closed wallet comes to the middle and your
+ *    seal is pressed on.
  * 3. Your sealed wallet low on the left, another, sealed with another key, high on the right, both large: a lane of
  *    two dotted rails opens across the clearing from yours to theirs, and the coin leaves your wallet's mouth and runs
  *    straight along it to theirs, leaving a warm track; a very small warm disc leaves it for a lattice node. The coin
@@ -33,7 +33,8 @@ import type { BeatDef, StoryDef } from './format';
  *    clearing along it and takes ink in three waves, the fee sinks into its node, the strut's two nodes close on it as
  *    the coin goes into their wallet, and one warm ring spreads once round it.
  * 5. The inked network; one coin stands in the centre; your wallet lies open, low on the right. Three coins come into
- *    it from lattice nodes, one by one; it folds, your seal is pressed on and it sinks into the corner, still in view.
+ *    it from lattice nodes, one by one, and the key goes into the pocket; it folds, your seal is pressed on and it
+ *    sinks into the corner, still in view.
  *    The glow gathers in from the edges towards the centre, and the centre coin opens into the wrapper's own picture:
  *    its paper face grows over its rim to the wrapper's paper disc, the mark with it, the halo coming up. Then the
  *    story closes: the halo is completed by an outer band, your seal catches the light once, and the network settles.
@@ -141,14 +142,14 @@ const placed = (b: Box, p: Place): Box => [r2(p.x + p.s * (b[0] - LEAF.x)), r2(p
 /**
  * The right leaf open (with its bed of paper and its shadow), the slots over the key, the left leaf open (its own bed
  * and shadow with it), the front once closed; the wide clearing of paper round a closed wallet, which lies under the
- * front plane; for beats 3 and 4, each wallet closed whole, with its bed, its shadow, its key and its seal.
+ * front plane; for beats 3 and 4, each wallet closed whole, with its bed, its shadow and its seal.
  */
 const RINSIDE: Box = [174, 229, 171, 143];
 const RSLOTS: Box = [184, 297, 145, 55];
 const LINSIDE: Box = [24, 229, 168, 143];
 const WOUTER: Box = [179, 234, 151, 124];
 const GROUND: Box = [139, 200, 232, 190];
-const WALLET: Box = [174, 204, 171, 168];
+const WALLET: Box = [174, 229, 171, 143];
 /** Your key; your seal. */
 const KEY: Box = [201, 204, 46, 119];
 const SEAL: Box = [224, 266, 60, 60];
@@ -172,6 +173,12 @@ const LINSIDE_ORIGIN: LayerDef['origin'] = [r4((LEAF.x - LINSIDE[0]) / LINSIDE[2
 const WOUTER_ORIGIN: LayerDef['origin'] = [r4((LEAF.x - WOUTER[0]) / WOUTER[2]), 0.5];
 /** The first slot's mouth in the right leaf, from the leaf's top, and where a coin goes in along it. */
 const MOUTH = { y: 64, x: 0.7 };
+/**
+ * The key goes into the pocket before the wallet is closed: it goes this far down behind the slots and fades, so the
+ * closed wallet shows only its seal.
+ */
+const KEY_IN = { dur: 260, by: 28 };
+const keyIn = (at: number, s: number): Step => ({ kind: 'move', layer: 'key', at, dur: KEY_IN.dur, ease: 'in', to: { y: r2(KEY_IN.by * s), opacity: 0 } });
 
 /* ---- beat 1: eCash, and its unit ---- */
 
@@ -265,16 +272,17 @@ const beat2: BeatDef = {
         { kind: 'move', layer: 'veil', at: 0, dur: 900, ease: 'out', to: { opacity: 1 } },
         ...['mid', 'fill1', 'fill2'].map((layer): Step => ({ kind: 'move', layer, at: 0, dur: 900, ease: 'out', to: { opacity: BACK.lattice } })),
         { kind: 'move', layer: 'front', at: 0, dur: 900, ease: 'out', to: { opacity: BACK.front } },
-        // The coin comes down to the right leaf's first slot and goes in.
+        // The coin comes down to the right leaf's first slot and goes in; the key goes into the pocket after it.
         { kind: 'move', layer: 'coin', at: 300, dur: 700, ease: 'inout', to: { y: DROP } },
         goesIn('coin', 1000, { x: 0, y: DROP }),
+        keyIn(1130, 1),
         // The left leaf folds over the right one about the fold, flat: its inside goes, its outside comes.
         { kind: 'move', layer: 'linside', at: 1400, dur: 300, ease: 'in', to: { sx: 0 } },
         { kind: 'move', layer: 'wouter', at: 1700, dur: 300, ease: 'out', to: { sx: 1 } },
-        // Closed, it comes to the middle, the key's bow still above it.
-        ...['rinside', 'key', 'rslots', 'wouter'].map((layer): Step => ({ kind: 'move', layer, at: 2100, dur: 500, ease: 'inout', to: { x: TO_MIDDLE } })),
+        // Closed, it comes to the middle.
+        ...['rinside', 'rslots', 'wouter'].map((layer): Step => ({ kind: 'move', layer, at: 2100, dur: 500, ease: 'inout', to: { x: TO_MIDDLE } })),
         // Your seal is pressed on.
-        ...pressed('seal', SEALED_AT, ['rinside', 'key', 'rslots', 'wouter']),
+        ...pressed('seal', SEALED_AT, ['rinside', 'rslots', 'wouter']),
     ],
     // Behind the stage, the network breathes a little.
     afterglow: [{ layer: 'veil', field: 'opacity', amp: 0.07, period: 6100 }],
@@ -292,7 +300,7 @@ const beat2: BeatDef = {
 const LARGE = 0.95;
 const YOURS: Place = { x: 16, y: 302, s: LARGE };
 const THEIRS: Place = { x: 202, y: 58, s: LARGE };
-/** Under the front plane: each wallet's clearing. Over the line: each wallet, its key behind it and its seal on it. */
+/** Under the front plane: each wallet's clearing. Over the line: each wallet, its seal on it. */
 const grounds: LayerDef[] = [
     { id: 'grounda', art: 'ground.svg', box: placed(GROUND, YOURS) },
     { id: 'groundb', art: 'ground.svg', box: placed(GROUND, THEIRS) },
@@ -301,7 +309,7 @@ const wallets: LayerDef[] = [
     { id: 'walleta', art: 'walleta.svg', box: placed(WALLET, YOURS) },
     { id: 'walletb', art: 'walletb.svg', box: placed(WALLET, THEIRS) },
 ];
-/** The mouths: on your wallet's top edge away from your key's bow, on theirs near its fold side. The coin runs between. */
+/** The mouths: on your wallet's top edge towards its open side, on theirs near its fold side. The coin runs between. */
 const FROM = { x: 118.6, y: 302 }, TO = { x: 219.1, y: 58 };
 const RUN_COIN_R = 18;
 /** The straight line from mouth to mouth. Its box starts where it starts. */
@@ -449,7 +457,7 @@ const ARRIVALS = [
 ] as const;
 /** Where a coin goes in: its centre just above the right leaf's first slot's mouth. */
 const MOUTH5 = { x: r2(HELD.x + MOUTH.x * LEAF.w * HELD.s), y: r2(HELD.y + MOUTH.y * HELD.s - 6) };
-const HELD_LAYERS = ['ground', 'rinside', 'key', 'rslots', 'wouter', 'seal'];
+const HELD_LAYERS = ['ground', 'rinside', 'rslots', 'wouter', 'seal'];
 /** When your seal is pressed on here: it lands with the figure's last note. */
 const SEALED_AT5 = 2240;
 /**
@@ -495,10 +503,11 @@ const beat5: BeatDef = {
             const to = { x: r2(MOUTH5.x - p.x), y: r2(MOUTH5.y - p.y) };
             return [{ kind: 'move', layer: `coin${i + 1}`, at: p.at, dur: p.ms, ease: 'inout', to }, goesIn(`coin${i + 1}`, p.at + p.ms, to)];
         }),
-        // It folds, your seal is pressed on, and it sinks into the corner, still in view.
+        // The key goes into the pocket; it folds, your seal is pressed on, and it sinks into the corner, still in view.
+        keyIn(1300, HELD.s),
         { kind: 'move', layer: 'linside', at: 1560, dur: 260, ease: 'in', to: { sx: 0 } },
         { kind: 'move', layer: 'wouter', at: 1820, dur: 260, ease: 'out', to: { sx: 1 } },
-        ...pressed('seal', SEALED_AT5, ['rinside', 'key', 'rslots', 'wouter']),
+        ...pressed('seal', SEALED_AT5, ['rinside', 'rslots', 'wouter']),
         ...HELD_LAYERS.map((layer): Step => ({ kind: 'move', layer, at: 2500, dur: 300, ease: 'inout', to: { y: SINK } })),
         // The glow gathers in from the edges towards the centre as the network comes a little nearer.
         { kind: 'move', layer: 'glow', at: 2150, dur: 500, ease: 'out', to: { opacity: 1 } },

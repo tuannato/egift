@@ -6,8 +6,8 @@
 // script stops if one does not). The story keeps a copy of each it uses in its own folder.
 // The second part draws the story's own pictures on that geometry: the coin, the wrapper's disc made small (the
 // official mark in its blue gradient on a paper face inside a deep-navy rim); one bifold wallet seen flat from the
-// front (each leaf open, the slots of the right one, the front once closed); two keys with plain bows, and the seal of
-// each, a solid disc with its key on it; each wallet closed whole, with its key and its seal; what makes a character
+// front (each leaf open, the slots of the right one, the front once closed); your key with a plain bow, and two
+// seals, each a solid disc with its owner's key on it; each wallet closed whole, with its seal; what makes a character
 // stand out (a wide clearing of paper, a narrow bed of paper, a halftone shadow, a deep plate off its edge); the states
 // of the network (a glow on its nodes, the lattice fully inked as one picture, a veil of paper); the lane's two dotted
 // rails, the straight line from one wallet to another and the fee; the lattice that closes over the clearing, the ink
@@ -358,11 +358,6 @@ function draw(name, box, inner) {
     own.push(name);
 }
 const pad = b => [Math.floor(b[0]), Math.floor(b[1]), Math.ceil(b[0] + b[2]) - Math.floor(b[0]), Math.ceil(b[1] + b[3]) - Math.floor(b[1])];
-/** The smallest box holding all of these boxes. */
-const union = (...bs) => {
-    const x0 = Math.min(...bs.map(b => b[0])), y0 = Math.min(...bs.map(b => b[1]));
-    return [x0, y0, Math.max(...bs.map(b => b[0] + b[2])) - x0, Math.max(...bs.map(b => b[1] + b[3])) - y0];
-};
 /** Random numbers of the story's own, so the wrapper's are never drawn from here. */
 const rs = rng(1215);
 
@@ -520,10 +515,10 @@ const leafReach = b => {
     draw('ground', pad(haloBox(rightB)), paperHalo('hg', rightB.cx, rightB.cy, HALO.rx, HALO.ry, HALO.knee));
 }
 
-/* ---- the key and the seal. Each wallet holds its owner's key, standing in the right leaf, its bow a plain ring above
-   the leaf's top edge. Closed, the wallet is sealed: a solid round seal in the middle of its front, the same key
-   drawn on it, slanted. Yours is a navy seal with the key in clear paper, its key navy (both plates); theirs the other
-   way round, a paper seal with a navy key, its key the blue plate alone. No letters, no padlock, no keyhole ---- */
+/* ---- the key and the seal. Your open wallet holds your key, standing in the right leaf, its bow a plain ring above
+   the leaf's top edge; it goes into the pocket before the wallet is closed. Closed, a wallet shows only its seal: a
+   solid round seal in the middle of its front, its owner's key drawn on it, slanted. Yours is a navy seal with the key
+   in clear paper; theirs the other way round, a paper seal with a navy key. No letters, no padlock, no keyhole ---- */
 const BOW = { R: 19, hole: 8 };
 /** The plain ring, its outer edge clockwise and its hole the other way round, so the hole stays open. */
 const ringD = (cx, cy) => `M${f(cx)} ${f(cy - BOW.R)}A${BOW.R} ${BOW.R} 0 0 1 ${f(cx)} ${f(cy + BOW.R)}A${BOW.R} ${BOW.R} 0 0 1 ${f(cx)} ${f(cy - BOW.R)}Z` + circleD(cx, cy, BOW.hole);
@@ -538,8 +533,8 @@ function keyD(cx, cy, [ox, oy] = [0, 0], len = KEY.len) {
         KEY.teeth.map(([at, w, h]) => roundD(x + hw - 1, top + at, w + 1, h, 1.5, [0, 1, 1, 0])).join('')
     );
 }
-/** Your key's bow sits above the right leaf's top edge, near the fold; theirs, further out. */
-const KEY_A = { x: LEAF.x + 0.3 * LEAF.w, y: LEAF.y - 7 }, KEY_B = { x: LEAF.x + 0.74 * LEAF.w, y: LEAF.y - 7 };
+/** Your key's bow sits above the right leaf's top edge, near the fold. */
+const KEY_A = { x: LEAF.x + 0.3 * LEAF.w, y: LEAF.y - 7 };
 /** The seal: in the middle of the closed front, its diameter 45 % of the wallet's height. */
 const SEAL = { x: LEAF.x + (LEAF.w - SHOW) / 2, y: LEAF.y + LEAF.h / 2, R: 27 };
 /** The key on the seal: shorter in the shank, scaled to lie across the seal, slanted, its bow to the upper left. */
@@ -552,7 +547,6 @@ function bowBed(id, at) {
 }
 const keyBox = at => pad([at.x - BOW.R - 5, at.y - BOW.R - 5, BOW.R + 5 + KEY.shank / 2 + 11 + REG[0] + FREG[0], BOW.R + KEY.len + 5 + FREG[1]]);
 const keyA = () => bowBed('kb', KEY_A) + overprint('k', keyD(KEY_A.x, KEY_A.y, FREG), keyD(KEY_A.x, KEY_A.y));
-const keyB = () => bowBed('kbb', KEY_B) + moved(keyD(KEY_B.x, KEY_B.y), FREG) + `<path d="${keyD(KEY_B.x, KEY_B.y)}" fill="${C.blue}"/>`;
 // The key on the seal: drawn with its middle (from the bow's top to the shank's end) at 0, 0, then scaled and turned
 // onto the seal's centre.
 const emblemD = keyD(0, -(SEAL_KEY.len - 3) / 2, [0, 0], SEAL_KEY.len);
@@ -566,12 +560,11 @@ const sealB = () => sealDisc(C.blue, C.paper, C.deep) + emblem(C.deep);
 draw('key', keyBox(KEY_A), keyA());
 draw('seal', sealBox, sealA());
 {
-    // Each wallet closed whole, for beats 3 and 4: its bed and shadow, its key behind it, the right leaf's deep plate
-    // and leather, the front and its seal.
-    const body = underPlate(rightD) + leather(rightD) + frontFace(2);
-    const box = k => pad(union(keyBox(k), leafReach(rightB)));
-    draw('walleta', box(KEY_A), under(rightD, rightB) + keyA() + body + sealA());
-    draw('walletb', box(KEY_B), under(rightD, rightB) + keyB() + body + sealB());
+    // Each wallet closed whole, for beats 3 and 4: its bed and shadow, the right leaf's deep plate and leather, the
+    // front and its seal.
+    const body = under(rightD, rightB) + underPlate(rightD) + leather(rightD) + frontFace(2);
+    draw('walleta', pad(leafReach(rightB)), body + sealA());
+    draw('walletb', pad(leafReach(rightB)), body + sealB());
 }
 
 /* ---- the coin: the official mark in its own blue gradient, untouched, on a face of clear paper inside a deep-navy
@@ -625,7 +618,7 @@ const units = [[255, 150], [345, 148], [148, 160], [62, 158]].map(([deg, rad]) =
 });
 
 /* ---- beats 3 and 4: your wallet, closed and sealed, low on the left; another, sealed with another key, high on the
-   right; the clearing between. The coin leaves your wallet's mouth (its top edge, away from the bow) and runs one
+   right; the clearing between. The coin leaves your wallet's mouth (its top edge, towards the open side) and runs one
    straight line to the other's mouth, between the two rails of a lane that opens across the clearing ---- */
 /** Where the closed wallets stand: the closed wallet's top left corner, and its scale to beat 2's. */
 const SMALL = 0.95;
@@ -766,7 +759,6 @@ console.log(
         coin: COIN,
         coinMark: r1((2 * FACE * COIN.R) / 1.63),
         keyA: KEY_A,
-        keyB: KEY_B,
         seal: SEAL,
         fee: { x: r1(FEE.x), y: r1(FEE.y), from: { x: r1(PS.x), y: r1(PS.y) } },
         line: { from: P0, to: P1 },
