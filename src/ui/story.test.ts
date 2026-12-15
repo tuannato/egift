@@ -315,7 +315,9 @@ describe('the story runs by itself', () => {
         start.mockClear();
         const mounts = vi.mocked(mountStage).mock.calls.length;
         const replay = [...document.querySelectorAll<HTMLButtonElement>('.story-ends button')].find(b => b.textContent === vi_.replay)!;
+        replay.focus();
         replay.click();
+        expect(document.activeElement).toBe(document.querySelector('.story-close'));
         expect(sound.wake).toHaveBeenCalledTimes(1);
         expect(endsShown()).toBe(false);
         expect(caption()).toBe(vi_.captions[0]![0]);
@@ -586,6 +588,13 @@ describe('the standing row', () => {
         now = null;
         vi.advanceTimersByTime(1000);
         expect(r.clock.hidden).toBe(true);
+        // Once the warning is shown it stays, as on the gift's screen: a hold that ran out is over for good.
+        now = { left: 0, runs: false, second: false };
+        vi.advanceTimersByTime(1000);
+        expect(r.say.textContent).toBe(t('gd.held.over'));
+        now = null;
+        vi.advanceTimersByTime(1000);
+        expect(r.say.textContent).toBe(t('gd.held.over'));
     });
 
     it("a guarded row keeps the warning's room from the start, out of reach of a screen reader", async () => {

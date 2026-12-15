@@ -205,7 +205,8 @@ export function openStory(o: StoryOptions): StoryOpening {
                     return;
                 }
                 const says = now.second ? t('gd.held.second') : now.left === 0 ? t('gd.held.over') : '';
-                // Set only when it changes, so it is announced once.
+                // Set only when it changes, so it is announced once. A sentence once shown stays, whatever a later
+                // reading says: as on the gift's own screen, a hold that has run out is over for good.
                 if (says !== '' && say.textContent !== says) say.textContent = says;
                 const runs = !now.second && now.left > 0 && now.runs;
                 clock.hidden = !runs;
@@ -354,6 +355,8 @@ export function openStory(o: StoryOptions): StoryOpening {
         for (const tm of timers) clearTimeout(tm);
         timers = [];
         from(0);
+        // Replay is hidden with the end card: the focus goes to Close rather than being lost.
+        closeBtn.focus({ preventScroll: true });
     });
     link?.addEventListener('click', () => openOut(ECASH_URL));
     closeBtn.addEventListener('click', () => shut(true));
