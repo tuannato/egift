@@ -292,12 +292,20 @@ describe('the story runs by itself', () => {
         });
     }
 
-    it('counts at most 250 ms a step: a page frozen without notice does not skip a beat', async () => {
+    it('counts at most 250 ms a step: a page frozen without notice does not skip a beat, nor stand still', async () => {
         await play();
-        vi.setSystemTime(Date.now() + 60_000);
-        vi.advanceTimersByTime(100);
+        const first = captionMs(vi_.captions[0]![0]!, vi_.msPerChar);
+        // Each step comes after the clock jumped a minute: each counts 250 ms, no more and no less.
+        const frozen = (): void => {
+            vi.setSystemTime(Date.now() + 60_000);
+            vi.advanceTimersByTime(100);
+        };
+        const steps = Math.floor((first - 1) / 250);
+        for (let i = 0; i < steps; i++) frozen();
         expect(caption()).toBe(vi_.captions[0]![0]);
         expect(document.querySelectorAll('.story-mark')[0]!.classList.contains('is-now')).toBe(true);
+        frozen();
+        expect(caption()).toBe(vi_.captions[0]![1]);
     });
 
     it('Replay plays it again from the first beat, with sound, fetching nothing again', async () => {
@@ -439,7 +447,7 @@ describe("the story's sound", () => {
         ['the row', () => document.querySelector<HTMLButtonElement>('.story-go')!.click()],
         ['the page', h => h.close()],
     ];
-    for (const [way, shut] of ways)
+    for (const [way, shut] of ways) {
         it(`every way out ends the figure at once, and none sounds after the sheet is gone (${way})`, async () => {
             const h = await play({ held: { label: 'take', go: () => undefined } });
             vi.advanceTimersByTime(1000);
@@ -453,6 +461,34 @@ describe("the story's sound", () => {
             expect(sound.setSound).not.toHaveBeenCalled();
             open = null;
         });
+
+        it(`nothing of the sheet is left reading or listening after it is gone (${way})`, async () => {
+            const hold = vi.fn((): StoryHold => ({ left: 600, runs: true, second: false }));
+            const h = await play({ held: { label: 'take', go: () => undefined, hold } });
+            vi.advanceTimersByTime(2000);
+            expect(hold).toHaveBeenCalled();
+            expect(snd.listeners.size).toBe(1);
+            shut(h);
+            open = null;
+            hold.mockClear();
+            vi.advanceTimersByTime(10_000);
+            // The hold is no longer read.
+            expect(hold).not.toHaveBeenCalled();
+            // The sound's switch has no listener of the sheet's.
+            expect(snd.listeners.size).toBe(0);
+            // A page hidden and shown again finds nothing to stop or play.
+            stop.mockClear();
+            start.mockClear();
+            const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+            document.dispatchEvent(new Event('visibilitychange'));
+            hidden.mockReturnValue(false);
+            document.dispatchEvent(new Event('visibilitychange'));
+            hidden.mockRestore();
+            vi.advanceTimersByTime(10_000);
+            expect(stop).not.toHaveBeenCalled();
+            expect(start).not.toHaveBeenCalled();
+        });
+    }
 });
 
 describe('the standing row', () => {
