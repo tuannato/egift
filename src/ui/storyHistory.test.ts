@@ -320,6 +320,21 @@ describe("a story's entry, where no gift is", () => {
         expect([tr.at, sheet.open, sheet.byBack]).toEqual([1, false, 1]);
     });
 
+    it('opened and closed twice before the late step came: one step back in all, and the page stays where it was', async () => {
+        app = boot();
+        await flush();
+        const create = screen();
+        tr.mode = 'later';
+        openSheet();
+        closeSheet();
+        openSheet();
+        closeSheet();
+        await tr.answer();
+        tr.mode = 'now';
+        await settle();
+        expect([tr.at, onStoryEntry(), screen()]).toEqual([1, false, create]);
+    });
+
     it('the way home while a step back of the story is owed: it waits for it; home stands after the late step, with no gift and no key', async () => {
         const { link: l, chain } = await link('plain');
         const frag = openLink(l, chain);
@@ -484,6 +499,47 @@ describe("a story's entry over a gift", () => {
         await settle();
         expect(screen()).not.toBe(node);
         expect(isDone()).toBe(false);
+    });
+
+    it('a new link pasted in the moment after a step that sends only `popstate`: the link is opened', async () => {
+        const { link: l, chain } = await link('plain');
+        const frag = openLink(l, chain);
+        await unwrap();
+        openSheet();
+        await closeBy('Back');
+        await takeHome();
+        storyDone(frag);
+        const node = screen();
+        tr.popOnly = true;
+        const other = await link('plain');
+        const url = encodeLink(other.link, location.origin);
+        // Forward onto the story's old entry: "Done" stays, and its moment begins.
+        history.forward();
+        await new Promise(r => setTimeout(r, 5));
+        await flush();
+        expect(screen()).toBe(node);
+        // Inside that moment, another link pasted into the address bar.
+        history.pushState(null, '', '/' + url.slice(url.indexOf('#')));
+        window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        await settle();
+        expect(screen()).not.toBe(node);
+        expect(isDone()).toBe(false);
+    });
+
+    it('a new link pasted while the sheet is open, with only `hashchange` sent: the sheet closes and the link is opened', async () => {
+        const { link: l, chain } = await link('plain');
+        openLink(l, chain);
+        await unwrap();
+        const node = screen();
+        openSheet();
+        const other = await link('plain');
+        const url = encodeLink(other.link, location.origin);
+        history.pushState(null, '', '/' + url.slice(url.indexOf('#')));
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        await settle();
+        expect(sheet.open).toBe(false);
+        expect(screen()).not.toBe(node);
     });
 
     it('T-swallow: after its moment, the address changed by hand is the page\'s again', async () => {
