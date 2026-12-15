@@ -7,7 +7,10 @@
  * of a lift to keep one element in view. The page behind it never scrolls.
  *
  * It also tells the page how tall it is (`--cap-h`), so the gift can stand in
- * the room that is left, and it stays above an on-screen keyboard.
+ * the room that is left, and it stays above an on-screen keyboard. Beside a
+ * gift that is open it may rest lower than usual, so as not to cover the
+ * gift's middle; the gift is placed as if it did not (`--cap-art`), so it stays
+ * where it is and only the capsule gives way.
  */
 import { h } from './dom';
 import { isBusy, onBusyChange } from './busy';
@@ -29,6 +32,24 @@ const PEEK_PX = 76;
 const FIT_CLEAR = 28;
 /** The room left under an element the capsule had to rise for: the fade and a little air, so that what follows shows its edge. */
 const FIT_GAP = 52;
+
+/** How high the capsule rests on a narrow screen, as a share of what is visible. */
+const REST = 0.6;
+/** Beside an open gift: the box kept clear, each side of the gift's focus, as a share of the gift's width. */
+const CLEAR_SHARE = 0.245;
+
+/**
+ * The resting limit on a narrow screen: 60% of the visible height. Beside an open gift (`cap:clear`, with the gift's
+ * width `art`) it is lower wherever 60% would cover the gift's middle. The gift stands where it stands beside a capsule
+ * at 60%, its focus at 20% of the height and 30 px; the capsule's rim, with 16 px more for its clasp, stays under a box
+ * of 24.5% of the gift's width each side of that focus. So it rests at most at 80% of the height less that share of
+ * the width and 46 px. A tall screen keeps 60%. Pure.
+ */
+export function restLimit(vh: number, art: number): number {
+    const rest = vh * REST;
+    if (!(art > 0)) return rest;
+    return Math.min(rest, vh * 0.8 - (art * CLEAR_SHARE + 46));
+}
 
 /** The height the capsule takes: its content plus chrome, up to the limit. Pure. */
 export function capsuleHeight(content: number, chrome: number, limit: number): number {
@@ -92,6 +113,8 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     let fitTo: HTMLElement | null = null;
     /** The person has pressed the grabber: the height is theirs from then on, and no element lifts the capsule again. */
     let held = false;
+    /** The open gift whose middle the capsule keeps clear while it rests (`cap:clear`), if any. */
+    let clearOf: HTMLElement | null = null;
 
     /** What is really visible (above an on-screen keyboard), and whether the screen is a wide one, with one limit only. */
     const room = (): { vh: number; wide: boolean } => {
@@ -103,10 +126,13 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         if (held || !fitTo || !inner.contains(fitTo)) return null;
         return fitTo.getBoundingClientRect().bottom - inner.getBoundingClientRect().top;
     };
-    const limit = (chrome: number): number => {
+    /** Where the capsule rests on a narrow screen `vh` high: 60% of it, or lower beside an open gift (`restLimit`). */
+    const rest = (vh: number): number => restLimit(vh, clearOf?.isConnected ? clearOf.offsetWidth : 0);
+    /** The limit of a capsule that rests at `at`, `need` being what `fitNeed` read for this measure. */
+    const limit = (chrome: number, need: number | null, at: number): number => {
         const { vh, wide } = room();
         if (wide) return vh * 0.86;
-        return tall ? vh * 0.9 : fitLimit(fitNeed(), chrome, vh * 0.6, vh * 0.9);
+        return tall ? vh * 0.9 : fitLimit(need, chrome, at, vh * 0.9);
     };
 
     /** The page's height and width when `--room-art` was last set. */
@@ -138,17 +164,20 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
             el.classList.remove('is-scroll');
             el.style.setProperty('height', `${PEEK_PX}px`);
             root.style.setProperty('--cap-h', `${PEEK_PX}px`);
+            root.style.setProperty('--cap-art', `${PEEK_PX}px`);
             return;
         }
         const content = inner.offsetHeight;
         if (content === 0 && !inner.isConnected) return;
         const chrome = grab.isConnected ? grab.offsetHeight : 0;
-        const lim = limit(chrome);
+        const { vh, wide } = room();
+        const need = wide || tall ? null : fitNeed();
+        const at = rest(vh);
+        const lim = limit(chrome, need, at);
         const hgt = capsuleHeight(content, chrome, lim);
         // Something to scroll, or lifted: the grabber shows so the limit can be changed.
         // On a wide screen the capsule has one limit only, so there is nothing for a grabber to change.
-        const { vh, wide } = room();
-        const overflow = !wide && content + chrome > vh * 0.6 + 1;
+        const overflow = !wide && content + chrome > at + 1;
         if (grab.isConnected !== overflow) {
             if (overflow) el.insertBefore(grab, scroller);
             else grab.remove();
@@ -164,6 +193,10 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
             first = false;
         } else el.style.setProperty('height', `${hgt}px`);
         root.style.setProperty('--cap-h', `${hgt}px`);
+        // The gift is placed against the height the capsule would have at its usual rest: beside an open gift the
+        // capsule gives way, and the gift does not move.
+        const usual = at < vh * REST ? capsuleHeight(content, chrome, limit(chrome, need, vh * REST)) : hgt;
+        root.style.setProperty('--cap-art', `${usual}px`);
     }
     function schedule(): void {
         if (raf !== 0) return;
@@ -173,7 +206,8 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     grab.addEventListener('click', () => {
         // One rule for the grabber: a capsule standing above its resting height comes down, one at rest goes up.
         // So a capsule that rose for an element comes down at the first press; and it does not rise for it again.
-        const risen = !tall && limit(grab.offsetHeight) > room().vh * 0.6 + 1;
+        const at = rest(room().vh);
+        const risen = !tall && limit(grab.offsetHeight, fitNeed(), at) > at + 1;
         held = true;
         if (!risen) tall = !tall;
         el.classList.toggle('is-tall', tall);
@@ -183,6 +217,15 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     // Asked once; every later measure (the content changed height, the screen turned) reads the element again.
     el.addEventListener('cap:fit', e => {
         fitTo = e.target instanceof HTMLElement && e.target !== el ? e.target : null;
+        schedule();
+    });
+    // Keep an open gift's middle clear while resting (`cap:clear`, with the gift's element; none lets it go). The gift's
+    // width is watched too: it is what the resting height is worked out from, and it changes when the screen turns.
+    el.addEventListener('cap:clear', e => {
+        const art = (e as CustomEvent<{ art?: HTMLElement | null }>).detail?.art;
+        if (clearOf) ro?.unobserve(clearOf);
+        clearOf = art instanceof HTMLElement ? art : null;
+        if (clearOf) ro?.observe(clearOf);
         schedule();
     });
     // Step down to a strip or back up. `text` is what the strip says; `label` and `run` give it one button, which

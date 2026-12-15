@@ -2594,6 +2594,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         svg('svg', { viewBox: '0 0 24 24', width: 20, height: 20, 'aria-hidden': 'true', focusable: 'false' }, svg('path', { d: 'M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6' })),
     );
     let lookHost: HTMLElement | null = null;
+    /** Whether the capsule was last asked to keep the open gift's middle clear (`syncLook`). */
+    let clearing = false;
     const capOf = (host: HTMLElement | null): Element | null => host?.querySelector('.capsule') ?? null;
     const plateEl = plate(card, def);
 
@@ -3094,6 +3096,12 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         else if (!look && lookBtn.isConnected) {
             capOf(lookHost)?.dispatchEvent(new CustomEvent('cap:low', { detail: { on: false } }));
             lookBtn.remove();
+        }
+        // Beside a gift that is open, the capsule rests where it leaves the gift's middle in view (`cap:clear`).
+        const cap = capOf(lookHost);
+        if (cap && look !== clearing) {
+            clearing = look;
+            cap.dispatchEvent(new CustomEvent('cap:clear', { detail: { art: look ? plateEl : null } }));
         }
     }
 
