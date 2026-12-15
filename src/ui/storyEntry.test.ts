@@ -26,11 +26,11 @@ import { STORIES } from '../stories';
 import { story as ecash } from '../stories/beats-ecash';
 import { SHELF } from '../wrappers/shelf';
 import { OPEN_STORY, STORY_CTA, storyAfter, storyOf } from '../wrappers/meta';
-import { setReloadForTests } from './staleBuild';
+import { setReloadForTests, type Ask } from './staleBuild';
 import { LIVE, closeStory, isStoryOpen, setStoryLoaders, storyMay, watchStory, type Kind, type Step, type StoryEnv, type StoryFacts, type StoryLoaders, type StoryMay } from './storyEntry';
 import { words as en } from './storyWords/storyWords-ecash-en';
 import { words as vi_ } from './storyWords/storyWords-ecash-vi';
-import { flush, resetPage, type Booted } from './testkit';
+import { boot, flush, resetPage, type Booted } from './testkit';
 import * as sound from './sound';
 import * as player from './story';
 
@@ -191,6 +191,9 @@ function spyLoaders(): StoryLoaders & { calls: string[]; opened: ReturnType<type
     return l;
 }
 
+const cta = (a: Booted): HTMLButtonElement | null => a.root.querySelector('.home-story');
+const say = (a: Booted): string => a.root.querySelector('.home-story-say')?.textContent ?? '';
+const sheet = (): HTMLElement | null => document.querySelector('.story');
 
 let app: Booted | null = null;
 let entryTag: HTMLScriptElement | null = null;
@@ -245,6 +248,157 @@ describe('watchStory', () => {
         expect(close).toHaveBeenCalled();
     });
 });
+
+describe('"What is eCash?" on the home page', () => {
+    it('stands under the title and its lead, before the button that wraps a gift, with the eCash mark; gone while a wrapper is worn', async () => {
+        app = boot(undefined, { stay: true });
+        await flush();
+        const b = cta(app)!;
+        expect(b).not.toBeNull();
+        expect(b.textContent).toBe(t('story.cta.ecash'));
+        expect(b.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+        const body = app.root.querySelector('.home-body')!;
+        const kids = [...body.children];
+        const at = kids.indexOf(b.parentElement!);
+        expect(kids[at - 1]!.classList.contains('lead')).toBe(true);
+        expect(kids[at - 2]!.classList.contains('home-title')).toBe(true);
+        expect(kids.findIndex(k => k.classList.contains('home-go'))).toBeGreaterThan(at);
+        (app.root.querySelector('.door[data-id="wafer"] .door-btn') as HTMLButtonElement).click();
+        await flush();
+        expect(cta(app)).toBeNull();
+    });
+
+    it('in Vietnamese, says it in Vietnamese', async () => {
+        resetPage('vi');
+        app = boot(undefined, { stay: true });
+        await flush();
+        expect(cta(app)!.textContent).toBe(vi_.title);
+    });
+
+    it('nothing of a story is fetched before a press; the press wakes the sound first, then asks for the three files at once', async () => {
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        app = boot(undefined, { stay: true });
+        await flush();
+        expect(l.calls).toEqual([]);
+        expect(sound.wake).not.toHaveBeenCalled();
+        cta(app)!.click();
+        // In the press itself, before any answer: woken, then all three asked. (The counter's own press wakes it too.)
+        expect(order.slice(-4)).toEqual(['wake', 'player', 'story ecash', 'words ecash en']);
+        expect(isStoryOpen()).toBe(true);
+        // A second press while they come asks for nothing more.
+        cta(app)!.click();
+        expect(l.calls.length).toBe(3);
+        l.answer(true);
+        await vi.waitFor(() => expect(sheet()).not.toBeNull());
+        expect(document.querySelector('.story-row')).toBeNull();
+        expect(isStoryOpen()).toBe(true);
+    });
+
+    it('the real files: the sheet opens, closes, and the focus goes back to the button', async () => {
+        setStoryLoaders(null);
+        app = boot(undefined, { stay: true });
+        await flush();
+        const b = cta(app)!;
+        b.click();
+        await vi.waitFor(() => expect(sheet()).not.toBeNull(), { timeout: 4000 });
+        expect(document.querySelector('.story-cap')!.textContent).toBe(en.captions[0]![0]);
+        expect(app.root.hasAttribute('inert')).toBe(true);
+        (document.querySelector('.story-close') as HTMLButtonElement).click();
+        expect(sheet()).toBeNull();
+        expect(isStoryOpen()).toBe(false);
+        expect(document.activeElement).toBe(b);
+    });
+
+    it('the language changes while the files come: nothing is shown', async () => {
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        app = boot(undefined, { stay: true });
+        await flush();
+        cta(app)!.click();
+        setLang('de');
+        l.answer(true);
+        await flush(10);
+        expect(sheet()).toBeNull();
+        expect(isStoryOpen()).toBe(false);
+    });
+
+    it('closed while the files come: nothing is shown', async () => {
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        app = boot(undefined, { stay: true });
+        await flush();
+        cta(app)!.click();
+        closeStory();
+        l.answer(true);
+        await flush(10);
+        expect(l.opened).not.toHaveBeenCalled();
+        expect(sheet()).toBeNull();
+        expect(isStoryOpen()).toBe(false);
+    });
+
+    it('a failed fetch says so; the next press tries again; only the second failure asks whether a newer page is out', async () => {
+        const dom = (window as unknown as { happyDOM?: { settings: { disableJavaScriptFileLoading: boolean; handleDisabledFileLoadingAsSuccess: boolean } } }).happyDOM;
+        if (dom) Object.assign(dom.settings, { disableJavaScriptFileLoading: true, handleDisabledFileLoadingAsSuccess: true });
+        entryTag = document.createElement('script');
+        entryTag.type = 'module';
+        entryTag.setAttribute('src', '/assets/index-OLD1.js');
+        document.head.append(entryTag);
+        const asked: string[] = [];
+        const ask: Ask = async url => {
+            asked.push(url);
+            const main = new URL(url, location.href).pathname === '/';
+            return main
+                ? new Response('<!doctype html><script type="module" src="/assets/index-NEW2.js"></script>', { status: 200, headers: { 'content-type': 'text/html' } })
+                : new Response('gone', { status: 404, headers: { 'content-type': 'text/html' } });
+        };
+        setReloadForTests(() => undefined, ask);
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        app = boot(undefined, { stay: true });
+        await flush();
+        cta(app)!.click();
+        l.answer(false);
+        await flush();
+        expect(say(app)).toBe(t('pkg.neterr'));
+        expect(asked).toEqual([]);
+        expect(isStoryOpen()).toBe(false);
+        cta(app)!.click();
+        expect(l.calls.length).toBe(6);
+        expect(say(app)).toBe('');
+        l.answer(false);
+        await vi.waitFor(() => expect(app!.root.querySelector('.home-story-row .newer-box')).not.toBeNull());
+        expect(asked.length).toBeGreaterThan(0);
+        expect(sheet()).toBeNull();
+    });
+
+    it('a failed fetch with no newer page out keeps the button, and the note goes after four seconds', async () => {
+        setReloadForTests(() => undefined, () => Promise.reject(new TypeError('Failed to fetch')));
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        app = boot(undefined, { stay: true });
+        await flush();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            for (let i = 0; i < 2; i++) {
+                cta(app)!.click();
+                l.answer(false);
+                await vi.advanceTimersByTimeAsync(0);
+                await vi.advanceTimersByTimeAsync(0);
+            }
+            expect(say(app)).toBe(t('pkg.neterr'));
+            await vi.advanceTimersByTimeAsync(4000);
+            expect(say(app)).toBe('');
+        } finally {
+            vi.useRealTimers();
+        }
+        await flush();
+        expect(cta(app)).not.toBeNull();
+        expect(app.root.querySelector('.newer-box')).toBeNull();
+    });
+});
+
+/* ------------------------------------------------------------------ the source */
 
 describe('in the source', () => {
     const SRC = join(process.cwd(), 'src');

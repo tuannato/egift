@@ -208,7 +208,7 @@ for (const f of screensFiles) if (!readFileSync(`dist/assets/${f}`, 'utf8').incl
 // the shop at once and no page names one; they load at once only the shop's shared files, the scenes' shared part (the
 // beats write their notes with it) and each other, never the heavy piece, the signing core, the giver's screens or a
 // scene. The heavy piece and the giver's screens hold none of the player's code: one name of its own is looked for. Each
-// rule holds over no files: until the page reaches a story, none is built.
+// rule holds over no files as well.
 const storyFiles = named(/^story-.*\.js$/);
 const beatsFiles = named(/^beats-.*\.js$/);
 const wordsFiles = named(/^storyWords-.*\.js$/);
@@ -219,6 +219,23 @@ for (const f of walk('dist').filter(f => f.endsWith('.html'))) if (/\/assets\/(?
 for (const f of storyParts) for (const n of importsOf(f)) if (!/^(?:index|link|tune|story|beats|storyWords)-/.test(n)) fail.push(`${f} loads ${n}, which a story's file must not`);
 for (const f of [...heavyFiles, ...screensFiles]) if (readFileSync(`dist/assets/${f}`, 'utf8').includes(STORY_NAME)) fail.push(`${f} holds the story player's code ("${STORY_NAME}")`);
 for (const f of storyFiles) if (!readFileSync(`dist/assets/${f}`, 'utf8').includes(STORY_NAME)) fail.push(`story player: "${STORY_NAME}" not found in ${f}, so the check that the heavy piece holds none of its code looks for nothing (choose another name of the player's)`);
+// From the moment the page reaches a story, exactly: one player; one beats file for each story of the list of stories
+// (`src/stories/index.ts`); one words file for each of those stories in each language of the page (`src/i18n/index.ts`).
+const STORY_IDS = [...readFileSync('src/stories/index.ts', 'utf8').matchAll(/^\s*'?([a-z0-9-]{1,24})'?: \(\) => import\('\.\/beats-/gm)].map(m => m[1]);
+const PAGE_LANGS = JSON.parse(/ALL_LANGS = (\[[^\]]*\])/.exec(readFileSync('src/i18n/index.ts', 'utf8'))[1].replace(/'/g, '"')).map(l => l.replace('-', ''));
+if (STORY_IDS.length === 0) fail.push('no story found in src/stories/index.ts: the count of its files checks nothing');
+if (PAGE_LANGS.length !== 13) fail.push(`the page's languages read from src/i18n/index.ts: ${PAGE_LANGS.length}, not 13`);
+if (storyFiles.length !== 1) fail.push(`story player: ${storyFiles.length} files (story-*.js), not exactly one`);
+if (beatsFiles.length !== STORY_IDS.length) fail.push(`stories' beats: ${beatsFiles.length} files (beats-*.js) for ${STORY_IDS.length} stories`);
+if (wordsFiles.length !== STORY_IDS.length * PAGE_LANGS.length) fail.push(`stories' words: ${wordsFiles.length} files (storyWords-*.js), not ${STORY_IDS.length * PAGE_LANGS.length}`);
+for (const id of STORY_IDS) {
+    const beats = beatsFiles.filter(f => f.startsWith(`beats-${id}-`));
+    if (beats.length !== 1) fail.push(`story ${id}: ${beats.length} beats files, not one`);
+    for (const l of PAGE_LANGS) {
+        const words = wordsFiles.filter(f => f.startsWith(`storyWords-${id}-${l}-`));
+        if (words.length !== 1) fail.push(`story ${id}: ${words.length} words files in ${l}, not one`);
+    }
+}
 const storyGz = [...storyFiles, ...named(/^story-.*\.css$/)].reduce((s, f) => s + gzFile(f), 0);
 const beatsMax = Math.max(0, ...beatsFiles.map(gzFile));
 const wordsMax = Math.max(0, ...wordsFiles.map(gzFile));

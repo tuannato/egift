@@ -8,7 +8,7 @@ import type { BigSent } from '../bigSent';
 import type { CardOfLink } from '../sentTakeAll';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
-import { isHoliday, offerOf, inLang } from '../../wrappers/meta';
+import { isHoliday, offerOf, inLang, OPEN_STORY, STORY_CTA } from '../../wrappers/meta';
 import { SHELF as WRAPPERS, shelfById as wrapperById, type ShelfDef } from '../../wrappers/shelf';
 import { fullWrapper, need, scene, sceneIfHere } from '../../wrappers/scenes';
 import { picked } from '../../wrappers/picks';
@@ -37,6 +37,7 @@ import { ribbon } from '../ribbon';
 import { cue, score } from '../sound';
 import { DEFAULT_CREDIT } from '../plate';
 import { chooseWrapper, chosenWrapper } from '../draft';
+import { closeStory, ecashMark, watchStory } from '../storyEntry';
 
 type View = 'shelf' | 'how' | 'about' | 'workshop' | 'market' | 'kept' | 'sent' | 'support';
 
@@ -118,6 +119,9 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     /** The "watch it open" button on the counter, while it is in view: shown once the worn door's scene is mounted. */
     let playBtn: HTMLButtonElement | null = null;
     let disposed = false;
+    /** The presses on "What is eCash?" whose files could not be fetched, while this page is up. */
+    let storyFails = 0;
+    let storyNote: ReturnType<typeof setTimeout> | undefined;
     /**
      * The boxes of the way back on "Gifts sent", by their fold's key, for as long as this page is up: a list drawn
      * again (a page come back to after a while, a forgotten card, a record that arrived) puts the same box back, with
@@ -481,12 +485,41 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         return el;
     }
 
+    /**
+     * "What is eCash?": a quiet button under the title, which names eCash, that opens the page's own story. A fetch that
+     * fails says so beside it for a few seconds, and the next press tries again; from the second failure a newer page,
+     * if one is out, is offered instead.
+     */
+    function storyRow(): HTMLElement {
+        const say = h('span', { class: 'home-story-say', role: 'status' });
+        const btn = h('button', { type: 'button', class: 'home-story' }, ecashMark('home-story-mark'), h('span', null, t(STORY_CTA[OPEN_STORY]!)));
+        const row = h('div', { class: 'home-story-row' }, btn, say);
+        const here = (): boolean => !disposed && view === 'shelf' && worn === null && btn.isConnected;
+        btn.addEventListener('click', () => {
+            clearTimeout(storyNote);
+            say.textContent = '';
+            watchStory({ from: btn, may: here }).catch((err: unknown) => {
+                storyFails += 1;
+                if (!here()) return;
+                say.textContent = t('pkg.neterr');
+                storyNote = setTimeout(() => (say.textContent = ''), 4000);
+                if (storyFails < 2) return;
+                // A newer page may be out (`staleBuild.ts`): then a reload, which lands on the shop, is offered instead.
+                void offerReload(err).then(newer => {
+                    if (newer && here()) row.replaceChildren(h('div', { class: 'newer-box', role: 'alert' }, ...newerParts()));
+                });
+            });
+        });
+        return row;
+    }
+
     function shelf(): Node[] {
         const def = worn ? wrapperById(worn) : undefined;
         if (!def) {
             return [
                 h('h1', { class: 'home-title' }, ...rich('home.title')),
                 h('p', { class: 'lead' }, t('home.lead')),
+                storyRow(),
                 h('p', { class: 'guide home-hint' }, ribbon('bow'), h('span', null, t('home.hint'))),
                 h('button', { type: 'button', class: 'btn btn-primary home-go', onclick: go }, t('home.go')),
                 shelfFilter(),
@@ -1346,6 +1379,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     document.addEventListener('visibilitychange', onSight);
     return () => {
         disposed = true;
+        clearTimeout(storyNote);
+        closeStory();
         document.removeEventListener('visibilitychange', onSight);
         window.removeEventListener('online', retry);
         score.stop();
