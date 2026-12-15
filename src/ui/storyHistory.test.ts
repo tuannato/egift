@@ -400,6 +400,23 @@ describe("a story's entry over a gift", () => {
         expect([tr.at, onStoryEntry(), screen(), isDone(), location.hash]).toEqual([0, false, node, true, '']);
     });
 
+    for (const way of ['Back', 'Close'] as const)
+        it(`a gift taken home with the sheet open, its entry in front: closed by ${way}, then Forward steps back out; "Done" stays`, async () => {
+            const { link: l, chain } = await link('plain');
+            const frag = openLink(l, chain);
+            await unwrap();
+            openSheet();
+            await takeHome();
+            // The page took the link out of the entry in front, the story's: the entry keeps its key.
+            expect([location.hash, onStoryEntry()]).toEqual(['', true]);
+            storyDone(frag);
+            const node = screen();
+            await closeBy(way);
+            expect([screen(), isDone(), location.hash]).toEqual([node, true, '']);
+            await tr.forward();
+            expect([screen(), isDone(), location.hash, onStoryEntry()]).toEqual([node, true, '', false]);
+        }, 60_000);
+
     for (const kind of ['plain', 'shared', 'guarded'] as const)
         for (const way of WAYS)
             it(`${kind}: the entry pushed before the take, closed by ${way}, the gift then taken home; then Forward and Back: "Done" stays, the link never comes back`, async () => {

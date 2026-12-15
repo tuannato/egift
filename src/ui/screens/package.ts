@@ -38,6 +38,7 @@ import type { Carry, Group, GroupView } from './switch';
 import { forgetClock, timedWatch } from '../timed';
 import { barFeed, sharedView } from '../barFeed';
 import { boardEntryFor, closeBoardFor } from '../boardEntry';
+import { STORY_KEY, onStoryEntry } from '../innerEntry';
 import type { BoardEntry, BoardGift, BoardSource } from '../boardEntry';
 import type { SharedView } from '../barFeed';
 import type { BarState, StatusBar } from '../statusBar';
@@ -2771,7 +2772,8 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                     // While a token is still at the package the link is still its only key: it stays.
                     // So it does where the link may hand this person another gift: the page loaded again is still that link's.
                     // Only this gift's own link, and only while this screen is the one on the page.
-                    if (left === 0 && !tokenLeft && !disposed && part?.keeps?.() !== true && location.hash === mountedHash) history.replaceState(null, '', location.pathname + location.search);
+                    // A story's entry in front keeps its key, so a later Forward onto it is stepped back out to "Done".
+                    if (left === 0 && !tokenLeft && !disposed && part?.keeps?.() !== true && location.hash === mountedHash) history.replaceState(onStoryEntry() ? { [STORY_KEY]: true } : null, '', location.pathname + location.search);
                     renderBelow();
                     // One of several gifts: the count on the panel's edge says one fewer (`took`). A guarded link's has
                     // no such read: its count is the guard's, which may still count this gift (see `renderBelow`).
