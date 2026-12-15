@@ -228,6 +228,9 @@ describe('the time of a caption, a beat and a story', () => {
         expect(beatMs({ open: [{ kind: 'move' as const, layer: 'a', at: 2000, dur: 4000, to: {} }] }, [3500])).toBe(6500);
         // The second figure starts with the second caption.
         expect(beatMs({ open: [], figures: [[{ at: 0, pitch: 60, dur: 100 }], [{ at: 0, pitch: 60, dur: 3200 }]] }, [3500, 3500])).toBe(3500 + 3200 + 300);
+        // A figure that outlasts its caption: the beat waits for it.
+        expect(beatMs({ open: [], figures: [[{ at: 0, pitch: 60, dur: 6000 }]] }, [3500])).toBe(6000 + 300);
+        expect(beatMs({ open: [], figures: [[], [{ at: 0, pitch: 60, dur: 6000 }]] }, [3500, 3500])).toBe(3500 + 6000 + 300);
     });
 
     it('a story is its beats one after another, with a cross-fade of 400 ms between two', () => {
