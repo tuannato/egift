@@ -26,7 +26,7 @@ import { STORY_LIMITS, beatMs, captionMs, motionEnd, storyMs, type BeatDef, type
 import { STORY_LEVEL_DB, storyGain } from '../src/stories/tuneLevel';
 import { BEAT_NAME, storyProblems, wordsProblems } from '../src/stories/validate';
 import { WORDS } from '../src/ui/storyWords';
-import { isOn, score, setOn } from '../src/ui/sound';
+import { isOn, score, setOn, wake } from '../src/ui/sound';
 import { loadLang, setLang, t } from '../src/i18n';
 import { setLowGraphics } from '../src/ui/calm';
 import { storyPop } from '../src/ui/innerEntry';
@@ -341,7 +341,12 @@ async function viewPlayer(def: StoryDef, words: StoryWords): Promise<void> {
     root.replaceChildren(el('div', 'player-under'));
     root.firstElementChild!.append(open, said);
     const go = (): void => void openStory({ def, words, from: open, auto: q.has('auto'), ...(held ? { held } : {}) });
-    open.addEventListener('click', go);
+    /** A press opens the player as the page's own controls will: the sound is woken inside the press, first. */
+    function press(): void {
+        wake();
+        go();
+    }
+    open.addEventListener('click', press);
     if (q.has('go')) go();
 }
 

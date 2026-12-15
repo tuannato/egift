@@ -7,10 +7,11 @@
  * visit. Once switched off by hand, a touch on the capsule does not bring it
  * back. Nothing is written to storage.
  *
- * A story's sheet lies over the capsule, so it is the one other place that
- * may wake the sound, and only inside a press of its own: the press that
- * opened it, Replay, and its own speaker. A sheet that opened by itself never
- * wakes it: it plays only if the sound is already on.
+ * A story's sheet lies over the capsule, so a story is the one other place
+ * that may wake the sound, and only inside a press: the press that opens the
+ * sheet (its own handler, before anything is fetched), and the sheet's Replay
+ * and speaker. A sheet that opened by itself never wakes it: it plays only if
+ * the sound is already on.
  *
  * Every wrapper names a voice (`theme.voice`): the same few cues, played by a
  * different instrument — glass (neutral), chime (bells), servo (a machine),

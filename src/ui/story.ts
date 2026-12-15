@@ -15,7 +15,8 @@
  * same times and with the same sound.
  *
  * Sound: one short figure of notes per caption, played through the page's one tune (`score`), and only while the
- * page's sound is on. Opened by a press, the sheet wakes the sound inside that press; opened by itself it never does.
+ * page's sound is on. Opening the sheet never wakes the sound: a press that opens it wakes it itself, inside the press
+ * and before anything is fetched. Replay and the sheet's speaker wake it inside their own presses.
  * Every way the sheet goes ends the figure at once.
  *
  * `held`: the gift under the sheet is not home yet. A standing row at the foot carries one button that closes the
@@ -143,8 +144,6 @@ export function openStory(o: StoryOptions): Promise<StoryHandle> {
     if (current) return current.ready;
     const { def, words, held } = o;
     if (!words || !Array.isArray(words.captions) || words.captions.length !== def.beats.length) return Promise.reject(new Error('These words do not fit this story.'));
-    // Opened by a press: the press may start the sound (it does nothing when sound was switched off by hand).
-    if (!o.auto) wake();
 
     const still = reducedMotion() || lowGraphics();
     const plan = timeline(def, words);

@@ -364,12 +364,17 @@ describe("the story's sound", () => {
         expect(seen).toEqual([...vi_.captions.flat(), vi_.end]);
     });
 
-    it('opened by itself it never wakes the sound; opened by a press it wakes it once, inside the press', async () => {
+    it('opening never wakes the sound, by itself or after a press: the press does that itself, before any fetch', async () => {
         await play({ auto: true });
-        expect(sound.wake).not.toHaveBeenCalled();
         open!.close();
         await play();
-        expect(sound.wake).toHaveBeenCalledTimes(1);
+        expect(sound.wake).not.toHaveBeenCalled();
+    });
+
+    it("the dev page's press wakes the sound first, then opens the player", () => {
+        const dev = readFileSync(join(process.cwd(), 'dev/story.ts'), 'utf8');
+        expect(dev).toMatch(/function press\(\): void \{\s*wake\(\);\s*go\(\);\s*\}/);
+        expect(dev).toContain("open.addEventListener('click', press);");
     });
 
     it('the speaker wakes the sound in its press and switches the page\'s one switch', async () => {
