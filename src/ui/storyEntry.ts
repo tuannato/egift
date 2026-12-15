@@ -178,6 +178,8 @@ export function isStoryOpen(): boolean {
 export function closeStory(): void {
     cancel?.();
     last?.close();
+    // A sheet closed before its pictures came is never shown: it is no longer on its way.
+    showing = false;
 }
 
 export interface WatchOptions {

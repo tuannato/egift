@@ -2,10 +2,24 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+/* The stage, stood in for. While `art.hold` is set, each stage drawn carries a picture that has not arrived yet, so the
+   sheet waits for it until a test lets it arrive. */
+const art = vi.hoisted(() => ({ hold: false, imgs: [] as HTMLImageElement[] }));
 vi.mock('../stage', async orig => {
     const real = await orig<typeof import('../stage')>();
     const { fakeMountStage } = await import('./fakestage');
-    return { ...real, mountStage: fakeMountStage };
+    return {
+        ...real,
+        mountStage: (host: HTMLElement, def: unknown, opts: { onReveal?: () => void }) => {
+            if (art.hold) {
+                const img = document.createElement('img');
+                Object.defineProperty(img, 'complete', { value: false });
+                host.append(img);
+                art.imgs.push(img);
+            }
+            return fakeMountStage(host, def, opts);
+        },
+    };
 });
 /* The page's sound, its calls seen: what is woken, and when. */
 const order = vi.hoisted(() => [] as string[]);
@@ -31,6 +45,8 @@ import { LIVE, closeStory, isStoryOpen, setStoryLoaders, storyMay, watchStory, t
 import { words as en } from './storyWords/storyWords-ecash-en';
 import { words as vi_ } from './storyWords/storyWords-ecash-vi';
 import { boot, flush, resetPage, type Booted } from './testkit';
+import { STORY_KEY } from './innerEntry';
+import { encodeLink, newSecret } from '../core';
 import * as sound from './sound';
 import * as player from './story';
 
@@ -199,6 +215,8 @@ let app: Booted | null = null;
 let entryTag: HTMLScriptElement | null = null;
 beforeEach(() => {
     resetPage('en');
+    art.hold = false;
+    art.imgs.length = 0;
     order.length = 0;
     vi.mocked(sound.wake).mockClear();
 });
@@ -399,6 +417,87 @@ describe('"What is eCash?" on the home page', () => {
 });
 
 /* ------------------------------------------------------------------ the source */
+
+describe('"What is eCash?": the page is left while a press is on its way', () => {
+    /** Three ways off the shelf: a wrapper worn, the "how" page opened, a gift link arriving in the address. */
+    const WAYS = {
+        wear: (a: Booted): void => (a.root.querySelector('.door[data-id="wafer"] .door-btn') as HTMLButtonElement).click(),
+        how: (a: Booted): void => [...a.root.querySelectorAll<HTMLButtonElement>('.home-tab')].find(b => b.textContent === t('home.nav.how'))!.click(),
+        link: (): void => {
+            const link = encodeLink({ version: 1, secret: newSecret(), wrapper: 'lixi' }, location.origin);
+            history.replaceState(null, '', '/' + link.slice(link.indexOf('#')));
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+        },
+    } as const;
+
+    /** Nothing of the sheet is left: none on the page, nothing inert, no story entry in the history. */
+    function nothingLeft(entries: number): void {
+        expect(sheet()).toBeNull();
+        expect(document.querySelectorAll('[inert]').length).toBe(0);
+        expect((history.state as Record<string, unknown> | null)?.[STORY_KEY]).not.toBe(true);
+        expect(history.length).toBe(entries);
+        expect(isStoryOpen()).toBe(false);
+    }
+
+    for (const phase of ['files', 'pictures'] as const) {
+        for (const way of Object.keys(WAYS) as (keyof typeof WAYS)[]) {
+            it(`${way}, while the ${phase} come: no sheet is ever shown`, async () => {
+                const l = spyLoaders();
+                setStoryLoaders(l);
+                art.hold = phase === 'pictures';
+                app = boot(undefined, { stay: true });
+                await flush();
+                const entries = history.length;
+                cta(app)!.click();
+                if (phase === 'pictures') {
+                    l.answer(true);
+                    await flush();
+                    expect(l.opened).toHaveBeenCalledTimes(1);
+                    expect(art.imgs.length).toBeGreaterThan(0);
+                    expect(sheet()).toBeNull();
+                }
+                WAYS[way](app);
+                await flush();
+                // Once the shelf itself is gone, the sheet on its way goes with it at once.
+                if (way === 'link' && phase === 'pictures') expect(isStoryOpen()).toBe(false);
+                if (phase === 'files') l.answer(true);
+                else for (const img of art.imgs) img.dispatchEvent(new Event('load'));
+                await flush(10);
+                nothingLeft(entries);
+                if (way === 'wear') expect(cta(app)).toBeNull();
+            });
+        }
+    }
+
+    for (const way of Object.keys(WAYS) as (keyof typeof WAYS)[]) {
+        it(`${way}, then the files fail: nothing is said off the shelf, and no newer page is asked about`, async () => {
+            const asked: string[] = [];
+            setReloadForTests(() => undefined, async url => {
+                asked.push(url);
+                return new Response('gone', { status: 404, headers: { 'content-type': 'text/html' } });
+            });
+            const l = spyLoaders();
+            setStoryLoaders(l);
+            app = boot(undefined, { stay: true });
+            await flush();
+            // One failure on the shelf first, so the next one would ask about a newer page.
+            cta(app)!.click();
+            l.answer(false);
+            await flush();
+            expect(say(app)).toBe(t('pkg.neterr'));
+            const note = app.root.querySelector('.home-story-say')!;
+            cta(app)!.click();
+            WAYS[way](app);
+            await flush();
+            l.answer(false);
+            await flush(10);
+            expect(note.textContent).toBe('');
+            expect([...document.querySelectorAll('.home-story-say')].map(e => e.textContent)).not.toContain(t('pkg.neterr'));
+            expect(asked).toEqual([]);
+            expect(document.querySelector('.newer-box')).toBeNull();
+        });
+    }
+});
 
 describe('in the source', () => {
     const SRC = join(process.cwd(), 'src');
