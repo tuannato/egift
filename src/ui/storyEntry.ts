@@ -491,22 +491,27 @@ export function storyAllow(f: StoryFacts): boolean {
     storyDone(f.doneHash);
     settle();
     paint();
-    if (answer().auto) autoPlay(f.addr);
+    // The first time this gift's "done" is drawn decides, once: whether it opens by itself, from then on 2 s. A later
+    // drawing (light graphics switched off, the page seen again) never starts it.
+    if (ruleOf(f) === 6 && !tried.has(f.addr)) {
+        const auto = answer().auto;
+        tried.add(f.addr);
+        if (auto) autoPlay(f.addr);
+    }
     return owed;
 }
 
 /**
- * The story opens by itself on this "done" screen: once per gift address on this page, 2 s from now, unless the person
+ * The story opens by itself on this "done" screen (its address already marked tried), 2 s from now, unless the person
  * touches, presses a key or scrolls meanwhile, and only if all of it is here within 6 s and the screen still allows it.
  * The sound is not woken for it. A fetch that fails shows and keeps nothing.
  */
 function autoPlay(addr: string): void {
-    tried.add(addr);
     autoEnd?.();
     const p = pill;
     let dropped = false;
     let coming = false;
-    const ok = (): boolean => !dropped && p !== null && p === pill && p.isConnected && facts?.addr === addr && answer(true).auto;
+    const ok = (): boolean => !dropped && !isBusy() && p !== null && p === pill && p.isConnected && facts?.addr === addr && answer(true).auto;
     const stop = (): void => {
         if (dropped) return;
         dropped = true;
@@ -528,11 +533,10 @@ function autoPlay(addr: string): void {
         const done = (): void => {
             coming = false;
             stop();
+            // Not shown after all: nothing was opened under this answer.
+            if (mine === under && !isStoryOpen()) mine = null;
         };
-        watchStory({ story: storyNow(), from: p, auto: true, may: ok }).then(done, () => {
-            if (mine === under) mine = null;
-            done();
-        });
+        watchStory({ story: storyNow(), from: p, auto: true, may: ok }).then(done, done);
     }, AUTO_WAIT_MS);
 }
 

@@ -6,10 +6,23 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+/* The stage, stood in for. While `art.hold` is set, each stage carries a picture that has not arrived yet. */
+const art = vi.hoisted(() => ({ hold: false, imgs: [] as HTMLImageElement[] }));
 vi.mock('../stage', async orig => {
     const real = await orig<typeof import('../stage')>();
     const { fakeMountStage } = await import('./fakestage');
-    return { ...real, mountStage: fakeMountStage };
+    return {
+        ...real,
+        mountStage: (host: HTMLElement, def: unknown, opts: { onReveal?: () => void }) => {
+            if (art.hold) {
+                const img = document.createElement('img');
+                Object.defineProperty(img, 'complete', { value: false });
+                host.append(img);
+                art.imgs.push(img);
+            }
+            return fakeMountStage(host, def, opts);
+        },
+    };
 });
 const woken = vi.hoisted(() => ({ n: 0 }));
 vi.mock('./sound', async orig => {
@@ -32,7 +45,8 @@ import { story as ecash } from '../stories/beats-ecash';
 import { setLowGraphics } from './calm';
 import { destroyCapsules } from './capsule';
 import { h } from './dom';
-import { closeStory, isStoryOpen, resetStoryEntry, setStoryLiveForTests, setStoryLoaders, storyAllow, storyPill, storySeen, type StoryFacts, type StoryLoaders } from './storyEntry';
+import { track } from './busy';
+import { closeStory, isStoryOpen, resetStoryEntry, setStoryLiveForTests, setStoryLoaders, storyAllow, storyLeave, storyPill, storySeen, type StoryFacts, type StoryLoaders } from './storyEntry';
 import { words as en } from './storyWords/storyWords-ecash-en';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
 
@@ -44,6 +58,8 @@ beforeAll(async () => {
 beforeEach(() => {
     resetPage('en');
     woken.n = 0;
+    art.hold = false;
+    art.imgs.length = 0;
 });
 afterEach(() => {
     vi.useRealTimers();
@@ -61,10 +77,11 @@ afterEach(() => {
 });
 
 /** Loaders that answer at once, or when a test says so; what the player was asked to open is kept. */
-function loaders(held = false): StoryLoaders & { calls: number; autos: boolean[]; answer(ok: boolean): void } {
+function loaders(held = false, fails?: 'player' | 'story' | 'words'): StoryLoaders & { calls: number; autos: boolean[]; answer(ok: boolean): void } {
     const waiting: { ok: () => void; bad: (e: unknown) => void }[] = [];
-    const later = <T,>(v: () => T | Promise<T>): Promise<T> => {
+    const later = <T,>(v: () => T | Promise<T>, which?: string): Promise<T> => {
         l.calls += 1;
+        if (which !== undefined && which === fails) return Promise.reject(new TypeError('Failed to fetch'));
         if (!held) return Promise.resolve(v());
         return new Promise<T>((ok, bad) => waiting.push({ ok: () => ok(v()), bad }));
     };
@@ -72,14 +89,14 @@ function loaders(held = false): StoryLoaders & { calls: number; autos: boolean[]
         calls: 0,
         autos: [] as boolean[],
         player: () =>
-            later(() => import('./story')).then(m => ({
+            later(() => import('./story'), 'player').then(m => ({
                 openStory: (o: Parameters<typeof m.openStory>[0]) => {
                     l.autos.push(o.auto);
                     return m.openStory(o);
                 },
             })),
-        story: () => later(() => ecash),
-        words: () => later(() => en),
+        story: () => later(() => ecash, 'story'),
+        words: () => later(() => en, 'words'),
         answer(ok: boolean) {
             for (const w of waiting.splice(0)) (ok ? w.ok() : w.bad(new TypeError('Failed to fetch')));
         },
@@ -186,6 +203,88 @@ describe('the wait and the fetch', () => {
         expect(l.calls).toBe(3);
     });
 
+    for (const one of ['player', 'story', 'words'] as const) {
+        it(`the ${one} alone cannot be fetched: nothing is shown, said or kept`, async () => {
+            vi.useFakeTimers(FAKE);
+            const l = loaders(false, one);
+            setStoryLoaders(l);
+            frame();
+            await vi.advanceTimersByTimeAsync(2100);
+            expect(l.calls).toBe(3);
+            expect(sheet()).toBeNull();
+            expect(isStoryOpen()).toBe(false);
+            expect(document.querySelector('.story-pill-say')!.textContent).toBe('');
+            expect(localStorage.getItem('gift.story')).toBeNull();
+            expect(storySeen('ecash')).toBe(false);
+        });
+    }
+
+    it('the first picture never arrives in time: nothing is shown, and it is not counted as seen', async () => {
+        vi.useFakeTimers(FAKE);
+        art.hold = true;
+        const l = loaders();
+        setStoryLoaders(l);
+        frame();
+        await vi.advanceTimersByTimeAsync(2010);
+        expect(l.calls).toBe(3);
+        // Dropped by a touch while its pictures come.
+        document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        for (const img of art.imgs) img.dispatchEvent(new Event('load'));
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(sheet()).toBeNull();
+        expect(storySeen('ecash')).toBe(false);
+        expect(localStorage.getItem('gift.story')).toBeNull();
+    });
+
+    it('an operation in flight when the files are here: not opened', async () => {
+        vi.useFakeTimers(FAKE);
+        const l = loaders(true);
+        setStoryLoaders(l);
+        frame();
+        await vi.advanceTimersByTimeAsync(2000);
+        let end!: () => void;
+        void track(new Promise<void>(r => (end = r)));
+        l.answer(true);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(sheet()).toBeNull();
+        end();
+    });
+
+    it('the gift\'s screen is left during the wait: nothing is fetched', async () => {
+        vi.useFakeTimers(FAKE);
+        const l = loaders();
+        setStoryLoaders(l);
+        frame();
+        await vi.advanceTimersByTimeAsync(1000);
+        storyLeave();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(l.calls).toBe(0);
+    });
+
+    it('its fetch dropped, a press starts another: the late answer of the first does not end the second', async () => {
+        vi.useFakeTimers(FAKE);
+        const l = loaders(true);
+        setStoryLoaders(l);
+        const p = frame();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(l.calls).toBe(3);
+        document.body.dispatchEvent(new Event('keydown', { bubbles: true }));
+        expect(isStoryOpen()).toBe(false);
+        const l2 = loaders(true);
+        setStoryLoaders(l2);
+        p.click();
+        expect(l2.calls).toBe(3);
+        // The first fetch's files come late; the press's are still coming.
+        l.answer(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(isStoryOpen()).toBe(true);
+        p.click();
+        expect(l2.calls).toBe(3);
+        l2.answer(true);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(sheet()).not.toBeNull();
+    });
+
     it('the screen is left during the wait: nothing is fetched', async () => {
         vi.useFakeTimers(FAKE);
         const l = loaders();
@@ -204,6 +303,8 @@ describe('each condition, removed in turn', () => {
         ['a link that names the wrapper, drawn in another (a fallback)', () => {}, { ...DONE, drawn: 'bauhaus' }],
         ['not "done": open, not home', () => setStoryLiveForTests(['done:plain', 'done:shared', 'plain']), { ...DONE, finished: false, whole: false, tookHere: false, locked: false }],
         ['home, but something left', () => {}, { ...DONE, whole: false }],
+        ['taken home, but not in this tab', () => {}, { ...DONE, tookHere: false }],
+        ['a token gift', () => {}, { ...DONE, token: true }],
         ['a guarded link (not live)', () => {}, { ...DONE, kind: 'guarded' }],
         ['reduced motion', () => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} })), DONE],
         ['light graphics', () => setLowGraphics(true), DONE],
@@ -225,6 +326,45 @@ describe('each condition, removed in turn', () => {
             expect(sheet()).toBeNull();
         });
     }
+
+    it('light graphics on at "done", switched off later (the screen drawn again): never opened', async () => {
+        vi.useFakeTimers(FAKE);
+        const l = loaders();
+        setStoryLoaders(l);
+        setLowGraphics(true);
+        frame();
+        await vi.advanceTimersByTimeAsync(60_000);
+        setLowGraphics(false);
+        storyAllow(DONE);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
+    });
+
+    it('the page hidden at "done", seen again and drawn again: never opened', async () => {
+        vi.useFakeTimers(FAKE);
+        const l = loaders();
+        setStoryLoaders(l);
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        frame();
+        await vi.advanceTimersByTimeAsync(30_000);
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+        document.dispatchEvent(new Event('visibilitychange'));
+        storyAllow(DONE);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(l.calls).toBe(0);
+    });
+
+    it('"done" drawn again during the wait: the 2 s still count from the first "done"', async () => {
+        vi.useFakeTimers(FAKE);
+        const l = loaders();
+        setStoryLoaders(l);
+        frame();
+        await vi.advanceTimersByTimeAsync(1500);
+        storyAllow(DONE);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(l.calls).toBe(3);
+    });
 
     it('the page hidden during the wait: not opened', async () => {
         vi.useFakeTimers(FAKE);
@@ -376,6 +516,21 @@ describe('on a gift\'s "done" screen', () => {
         expect(sheet()).toBeNull();
         expect(isStoryOpen()).toBe(false);
         expect([...document.body.children].some(e => e.hasAttribute('inert'))).toBe(false);
+        expect(localStorage.getItem('gift.story')).toBeNull();
+    });
+
+    it('light graphics on when the gift comes home, switched off a moment later: the sheet never opens', async () => {
+        const l = loaders();
+        setStoryLoaders(l);
+        setLowGraphics(true);
+        await homeIn('ecash');
+        await wait(500);
+        setLowGraphics(false);
+        await flush(12);
+        expect(main().querySelector('.done')).not.toBeNull();
+        await wait(3000);
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
     });
 
     it('cancelled by a touch, then the language changed (or light graphics switched): never tried again for that gift', async () => {
