@@ -1006,8 +1006,6 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     let strip: HTMLElement | null = null;
     /** The last stage put up: a scene that arrives late is put up only for the stage that waited for it. */
     let showing = 0;
-    /** The small still picture the cases show, standing on the stage while the chosen wrapper's scene is on its way. */
-    const stillCard = (id: string): StageCard => ({ el: h('div', { class: 'stage-card' }, h('img', { class: 'door-still', src: thumbUrl(id), alt: '', decoding: 'async', draggable: 'false' })), handle: null, overlay: h('div', null), destroy() {} });
     function mountShow(dir: -1 | 0 | 1 = 0): void {
         // A preview's tune ends with its stage.
         if (previewing) score.stop();
@@ -1015,7 +1013,8 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
         const id = draft.wrapper;
         const here = sceneOf() !== undefined;
         const def = worn();
-        show = here ? stageCard(def && nextPick(def)) : stillCard(id);
+        // While the scene is on its way: the shelf's look, the wrapper's still picture in a frame of the scene's size.
+        show = stageCard(def && (here ? nextPick(def) : def));
         const fig = plate(show, def);
         const ask = ++showing;
         if (!here) {

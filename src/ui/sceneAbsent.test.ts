@@ -113,6 +113,8 @@ describe("a gift's screen with no scene", () => {
         expect(asked).toContain('snowbox');
         expect(sceneIfHere('snowbox')).toBeUndefined();
         expect(main(app.root).querySelector('.stage--bare')).not.toBeNull();
+        // The wrapper's own still picture stands in for its scene.
+        expect(main(app.root).querySelector('.stage--bare .stage-still')?.getAttribute('src')).toMatch(/^\/thumbs\/snowbox\.webp/);
         expect(plateName(app.root)).toBe('Snow box');
         expect(page().dataset.wears).toBe('snowbox');
         expect(page().style.getPropertyValue('--th-accent')).toBe(wrapperById('snowbox')!.theme!.accent);
@@ -226,6 +228,9 @@ describe("a gift's screen with no scene", () => {
         await until(() => main(app!.root).querySelector('.screen-locked') !== null);
         expect(page().dataset.wears).toBe(LOCK_WRAPPER.id);
         expect(plateName(app.root)).toBe(LOCK_WRAPPER.name.en);
+        // The lock has no still picture of its own: its ribbon alone, and no picture is asked for.
+        expect(main(app.root).querySelector('.stage--bare .ribbon')).not.toBeNull();
+        expect(main(app.root).querySelector('.stage-still')).toBeNull();
         expect(main(app.root).textContent).toContain('What says meow?');
         type(main(app.root).querySelector('#rd-answer') as HTMLInputElement, 'cat');
         (main(app.root).querySelector('.riddle-form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -286,8 +291,10 @@ describe('the create step with no scene', () => {
         expect(asked).toContain('snowbox');
         expect(draft.recipe).toBe('1cdftsq');
         const show = app.root.querySelector('.showroom') as HTMLElement;
-        expect(show.querySelector('.door-still')?.getAttribute('src')).toContain('snowbox');
-        expect(show.querySelector('.stage')).toBeNull();
+        expect(show.querySelector('.stage-still')?.getAttribute('src')).toContain('snowbox');
+        // A frame of the scene's size from the start, the ribbon under the picture.
+        expect(show.querySelector('.stage--bare .ribbon')).not.toBeNull();
+        expect((show.querySelector('.stage--bare') as HTMLElement).style.getPropertyValue('aspect-ratio')).toBe(`${wrapperById('snowbox')!.size[0]} / ${wrapperById('snowbox')!.size[1]}`);
         expect((app.root.querySelector('.btn-preview') as HTMLElement).hidden).toBe(true);
         expect((show.querySelector('.plate-name')?.textContent ?? '').trim()).toBe('Snow box');
         const dress = app.root.querySelector('details.dress') as HTMLElement;
@@ -304,34 +311,34 @@ describe('the create step with no scene', () => {
     it('a scene that arrives for a wrapper no longer chosen puts up nothing; the one still chosen is put up when it comes', async () => {
         draft.wrapper = 'snowbox';
         app = boot();
-        await until(() => app!.root.querySelector('.screen-create .showroom .stage') !== null);
+        await until(() => app!.root.querySelector('.screen-create .showroom .stage:not(.stage--bare)') !== null);
         const net = heldScenes();
         const pick = (id: string): void => (app!.root.querySelector(`.pick[data-id="${id}"]`) as HTMLButtonElement).click();
         const show = () => app!.root.querySelector('.showroom') as HTMLElement;
         pick('lixi');
         expect(net.asked).toContain('lixi');
-        expect(show().querySelector('.door-still')?.getAttribute('src')).toContain('lixi');
+        expect(show().querySelector('.stage-still')?.getAttribute('src')).toContain('lixi');
         pick('mecha');
-        expect(show().querySelector('.door-still')?.getAttribute('src')).toContain('mecha');
+        expect(show().querySelector('.stage-still')?.getAttribute('src')).toContain('mecha');
         const plateEl = show().querySelector('.plate');
         net.give('lixi');
         await flush(8);
         expect(sceneIfHere('lixi')).toBeDefined();
         // Nothing was put up again: the same plate stands.
         expect(show().querySelector('.plate')).toBe(plateEl);
-        expect(show().querySelector('.stage')).toBeNull();
-        expect(show().querySelector('.door-still')?.getAttribute('src')).toContain('mecha');
+        expect(show().querySelector('.stage--bare')).not.toBeNull();
+        expect(show().querySelector('.stage-still')?.getAttribute('src')).toContain('mecha');
         expect(draft.wrapper).toBe('mecha');
         net.give('mecha');
-        await until(() => show().querySelector('.stage') !== null);
-        expect(show().querySelector('.door-still')).toBeNull();
+        await until(() => show().querySelector('.stage:not(.stage--bare)') !== null);
+        expect(show().querySelector('.stage-still')).toBeNull();
         expect((show().querySelector('.plate-name')?.textContent ?? '').trim()).toBe('Mecha capsule');
         expect((app.root.querySelector('.btn-preview') as HTMLElement).hidden).toBe(false);
         // A scene asked for earlier that comes after the chosen one was put up changes nothing.
         pick('fold');
         pick('cake');
         net.give('cake');
-        await until(() => (show().querySelector('.plate-name')?.textContent ?? '').trim() === 'Cake box' && show().querySelector('.stage') !== null);
+        await until(() => (show().querySelector('.plate-name')?.textContent ?? '').trim() === 'Cake box' && show().querySelector('.stage:not(.stage--bare)') !== null);
         const shown = show().querySelector('.plate');
         net.give('fold');
         await flush(8);
@@ -341,12 +348,12 @@ describe('the create step with no scene', () => {
     it('a scene that never comes leaves the still, and the gift is made all the same', async () => {
         draft.wrapper = 'snowbox';
         app = boot();
-        await until(() => app!.root.querySelector('.screen-create .showroom .stage') !== null);
+        await until(() => app!.root.querySelector('.screen-create .showroom .stage:not(.stage--bare)') !== null);
         const net = heldScenes();
         (app.root.querySelector('.pick[data-id="lixi"]') as HTMLButtonElement).click();
         net.fail('lixi');
         await flush(8);
-        expect(app.root.querySelector('.showroom .door-still')?.getAttribute('src')).toContain('lixi');
+        expect(app.root.querySelector('.showroom .stage-still')?.getAttribute('src')).toContain('lixi');
         await createGift(app.root, '20');
         expect(getMade()!.wrapper).toBe('lixi');
         expect(app.root.querySelector('.screen-created')).not.toBeNull();
@@ -416,6 +423,7 @@ describe('the screen after Create never waits for a scene', () => {
         await until(() => main(root).querySelector('.screen-created') !== null);
         expect(retry(root)).toBeNull();
         expect(main(root).querySelector('.stage--bare')).not.toBeNull();
+        expect(main(root).querySelector('.stage--bare .stage-still')?.getAttribute('src')).toMatch(new RegExp(`^/thumbs/${getMade()!.wrapper}\\.webp`));
         expect(getMade()).not.toBeNull();
     });
 });

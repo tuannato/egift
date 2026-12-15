@@ -1,7 +1,7 @@
 import { mountStage } from '../stage';
 import type { StageHandle, WrapperDef } from '../stage';
-import { artBase, artQuery } from '../wrappers/artUrl';
-import { isBare } from '../wrappers/shelf';
+import { artBase, artQuery, thumbUrl } from '../wrappers/artUrl';
+import { isBare, shelfById } from '../wrappers/shelf';
 import { lowGraphics } from './calm';
 import { paceFrame } from './pace';
 import { h } from './dom';
@@ -16,6 +16,13 @@ export interface StageCard {
     readonly overlay: HTMLElement;
     destroy(): void;
 }
+
+/**
+ * What stands in for a wrapper whose scene is not here: its own still picture, laid over the bare ribbon in its sized
+ * frame (`'still'`), or the bare ribbon alone (`'ribbon'`). The ribbon shows until the picture arrives, and stays if
+ * the picture cannot be had either.
+ */
+const STAND_IN = 'still' as 'still' | 'ribbon';
 
 export function prefersReducedMotion(): boolean {
     try {
@@ -51,6 +58,12 @@ export function stageCard(def: WrapperDef | undefined, opts: { onReveal?: () => 
     if (!handle) {
         host.classList.add('stage--bare');
         host.append(ribbon('bow'));
+        // The wrapper's still picture (the one the shop and the picker show), over the ribbon. The lock has none.
+        if (def && isBare(def) && STAND_IN === 'still' && shelfById(def.id)) {
+            const still = h('img', { class: 'stage-still', src: thumbUrl(def.id), alt: '', decoding: 'async', draggable: 'false' });
+            still.addEventListener('error', () => still.remove(), { once: true });
+            host.append(still);
+        }
     }
     return {
         el,
