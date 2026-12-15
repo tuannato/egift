@@ -70,6 +70,17 @@ describe('the eCash wrapper, the disc turning to paper', () => {
         for (const t of TIMES) if (at('halo', t).opacity < 0.5) expect(radius(t), `${t} ms`).toBeLessThanOrEqual(75);
         expect(endScale('disc')).toBe(1);
     });
+
+    it('the disc turns to paper one plate at a time: the navy is never seen half through ivory, a lavender grey', () => {
+        // Navy half over cyan is the blue ink, and cyan half over ivory a pale cyan; navy half over ivory is grey.
+        for (const t of TIMES) {
+            const n = at('navy', t).opacity, c = at('cyan', t).opacity, p = at('disc', t).opacity;
+            const navy = n * (1 - c) * (1 - p), ivory = p + (1 - n) * (1 - c) * (1 - p);
+            expect(navy * ivory, `${t} ms`).toBe(0);
+        }
+        // The ring shows only once the paper is all there.
+        expect(at('disc', Math.min(...of('ring').map(m => m.at))).opacity).toBe(1);
+    });
 });
 
 describe('the eCash wrapper, the warm ink', () => {

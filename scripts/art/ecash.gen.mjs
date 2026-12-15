@@ -309,6 +309,7 @@ svg('bed', [PT[0] - 16, PT[1] - 16, 32, 32], `<circle cx="${PT[0]}" cy="${PT[1]}
 svg('point', [PT[0] - 11, PT[1] - 11, 22, 22], `<circle cx="${PT[0]}" cy="${PT[1]}" r="10" fill="${C.warm}"/>`);
 
 /* ---- the hero. Closed: a navy disc (both plates, so a hair of cyan at its rim) carrying the official mark in white.
+   Opening: the blue plate lifts first, leaving a cyan disc; then the cyan lifts too, leaving clear paper.
    Open: clear paper carrying the official mark in its blue gradient. Path and gradient are copied exactly ---- */
 const GRAD = '<linearGradient id="ecash-blue" x1="40.73" y1="-42.34" x2="163.57" y2="245.29" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#273498"/><stop offset="0.53" stop-color="#0074c2"/><stop offset="1" stop-color="#00abe7"/></linearGradient>';
 const MARK_D = 'M58.19,86.51c15.68-9.09,31.51-18.17,47.19-27.26a15,15,0,0,1,15.25,0l23.3,13.34a2.06,2.06,0,0,1,0,3.52l-57,32.83a4.68,4.68,0,0,0-2.34,4.1V140.6a4.45,4.45,0,0,0,2.34,4l23.9,13.78a4.23,4.23,0,0,0,4.54,0l98.49-56.72c16.71-9.68,16.71-37.52,0-47.2l-88.52-51a23.66,23.66,0,0,0-24.48,0l-88.53,51A24.2,24.2,0,0,0,0,75.67c0,34.15.15,68.15,0,102.15a24.22,24.22,0,0,0,12.31,21.26l88.53,51.15a24.4,24.4,0,0,0,24.48,0l88.52-51.15A23.92,23.92,0,0,0,226,177.82V133.41l-105.38,61a15,15,0,0,1-15.25,0l-47-27.27a14.91,14.91,0,0,1-7.62-13.19V99.56a15,15,0,0,1,7.48-13Z';
@@ -319,6 +320,8 @@ function mark(name, w, white) {
     svg(name, box, `${white ? '' : `<defs>${GRAD}</defs>`}<path fill-rule="evenodd" fill="${white ? '#FFFFFF' : 'url(#ecash-blue)'}" transform="translate(${box[0]} ${box[1]}) scale(${Math.round(s * 1e5) / 1e5})" d="${MARK_D}"/>`);
 }
 svg('navy', [CX - 71, CY - 71, 145, 144], `<circle cx="${CX + REG[0]}" cy="${CY + REG[1]}" r="70" fill="${C.cyan}"/><circle cx="${CX}" cy="${CY}" r="70" fill="${C.deep}"/>`);
+// A hair wider than the navy disc, so no dark edge of it is left round the cyan.
+svg('cyan', [CX - 71, CY - 71, 142, 142], `<circle cx="${CX}" cy="${CY}" r="71" fill="${C.cyan}"/>`);
 mark('white', 86, true);
 svg('disc', [CX - 88, CY - 88, 176, 176], `<circle cx="${CX}" cy="${CY}" r="88" fill="${C.paper}"/>`);
 mark('mark', 108, false);

@@ -9,8 +9,9 @@ import { scaled, together, tune } from './tune';
  * Closed: a navy disc carries the official eCash mark in white; a warm point waits
  * on a patch of clear paper in the top right dot field. Opening: the point runs one straight line to the
  * centre and its track fades; as the disc takes the point in, it turns into clear paper carrying the mark in
- * its official blue gradient, at the size it has closed (two pairs of layers cross-fade at one size, so the
- * mark is never stretched); then one thin warm ring leaves the paper disc's edge, spreads once under the
+ * its official blue gradient, at the size it has closed and one plate at a time: the blue plate lifts and
+ * leaves cyan, the white mark gives way to the gradient mark (at one size, so the mark is never stretched),
+ * then the cyan lifts; then one thin warm ring leaves the paper disc's edge, spreads once under the
  * lattice and is gone before it reaches the frame; a halftone halo comes up round the mark, and under it the
  * paper disc and the mark grow evenly to their open size; the lattice's facets take ink in three passes from
  * the centre outwards. A small warm node stays on the point's line.
@@ -35,19 +36,22 @@ const open: Step[] = [
     { kind: 'move', layer: 'track', at: 0, dur: 700, ease: 'inout', to: { sx: 1, sy: 1 } },
     // Over the disc the point shrinks and fades, so it is gone before it would lie on the mark.
     { kind: 'move', layer: 'point', at: 330, dur: 130, ease: 'in', to: { sx: 0.4, sy: 0.4, opacity: 0 } },
-    // As soon as the point is taken in, the navy disc and the white mark give way to clear paper and the gradient
-    // mark at the size they have closed: the two marks cross-fade at one size, so the mark is never stretched.
-    { kind: 'move', layer: 'navy', at: 520, dur: 260, ease: 'out', to: { opacity: 0 } },
-    { kind: 'move', layer: 'white', at: 520, dur: 360, ease: 'out', to: { opacity: 0 } },
-    { kind: 'move', layer: 'disc', at: 520, dur: 360, ease: 'out', to: { opacity: 1 } },
-    { kind: 'move', layer: 'mark', at: 520, dur: 360, ease: 'out', to: { opacity: 1 } },
+    // As the disc takes the point in, it turns to paper at the size it has closed, one plate at a time, so it never
+    // passes through a grey: the blue plate lifts and leaves a cyan disc (the white mark stays on it); on the cyan the
+    // white mark gives way to the gradient mark, at one size; then the cyan lifts too and leaves clear paper under it.
+    { kind: 'move', layer: 'cyan', at: 520, dur: 130, ease: 'inout', to: { opacity: 1 } },
+    { kind: 'move', layer: 'white', at: 620, dur: 140, ease: 'inout', to: { opacity: 0 } },
+    { kind: 'move', layer: 'mark', at: 620, dur: 140, ease: 'inout', to: { opacity: 1 } },
+    { kind: 'move', layer: 'navy', at: 650, dur: 130, ease: 'linear', to: { opacity: 0 } },
+    { kind: 'move', layer: 'disc', at: 660, dur: 140, ease: 'in', to: { opacity: 1 } },
+    { kind: 'move', layer: 'cyan', at: 800, dur: 30, ease: 'linear', to: { opacity: 0 } },
     // The track is gone before the ring shows.
     { kind: 'move', layer: 'track', at: 560, dur: 200, ease: 'out', to: { opacity: 0 } },
     // One ring, once, when the disc is already clear paper: it leaves the disc's edge, fades as it grows, ends well
     // inside the frame and is gone before the halo comes up.
-    { kind: 'move', layer: 'ring', at: 780, dur: 80, ease: 'linear', to: { opacity: 0.75 } },
-    { kind: 'move', layer: 'ring', at: 780, dur: 300, ease: 'out', to: { sx: 1.24, sy: 1.24 } },
-    { kind: 'move', layer: 'ring', at: 840, dur: 240, ease: 'inout', to: { opacity: 0 } },
+    { kind: 'move', layer: 'ring', at: 800, dur: 80, ease: 'linear', to: { opacity: 0.75 } },
+    { kind: 'move', layer: 'ring', at: 800, dur: 300, ease: 'out', to: { sx: 1.24, sy: 1.24 } },
+    { kind: 'move', layer: 'ring', at: 860, dur: 220, ease: 'inout', to: { opacity: 0 } },
     // Only once the halo is half up do the paper disc and the mark grow to their open size together: the disc's edge
     // reaches the lattice's nearest lines under the halo's dots, so no line is ever seen cut short.
     { kind: 'move', layer: 'disc', at: 1170, dur: 540, ease: 'out', to: { sx: 1, sy: 1 } },
@@ -86,6 +90,7 @@ export const ecash: WrapperDef = {
         { id: 'track', art: 'track.svg', box: [180, 68, 120, 147], origin: [1, 0], start: { sx: 0, sy: 0 }, depth: 0.3 },
         { id: 'rest', art: 'rest.svg', box: [254, 102.1, 20, 20], start: { sx: 0.4, sy: 0.4, opacity: 0 }, depth: 0.3 },
         { id: 'navy', art: 'navy.svg', box: [109, 144, 145, 144], depth: 0.3 },
+        { id: 'cyan', art: 'cyan.svg', box: [109, 144, 142, 142], start: { opacity: 0 }, depth: 0.3 },
         { id: 'white', art: 'white.svg', box: [137, 166.84, 86, 96.32], depth: 0.3 },
         { id: 'disc', art: 'disc.svg', box: [92, 127, 176, 176], start: { sx: PAPER, sy: PAPER, opacity: 0 }, depth: 0.3 },
         { id: 'mark', art: 'mark.svg', box: [126, 154.52, 108, 120.96], start: { sx: DOWN, sy: DOWN, opacity: 0 }, depth: 0.3 },
