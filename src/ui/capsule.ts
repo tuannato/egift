@@ -8,9 +8,9 @@
  *
  * It also tells the page how tall it is (`--cap-h`), so the gift can stand in
  * the room that is left, and it stays above an on-screen keyboard. Beside a
- * gift that is open it may rest lower than usual, so as not to cover the
- * gift's middle; the gift is placed as if it did not (`--cap-art`), so it stays
- * where it is and only the capsule gives way.
+ * gift that is open, on a phone held upright, it may rest lower than usual, so
+ * as not to cover the gift's middle; the gift is placed as if it did not
+ * (`--cap-art`), so it stays where it is and only the capsule gives way.
  */
 import { h } from './dom';
 import { isBusy, onBusyChange } from './busy';
@@ -37,13 +37,20 @@ const FIT_GAP = 52;
 const REST = 0.6;
 /** Beside an open gift: the box kept clear, each side of the gift's focus, as a share of the gift's width. */
 const CLEAR_SHARE = 0.245;
+/** A page narrower than this, and taller than wide, is a phone held upright. */
+const PHONE_MAX = 600;
+
+/** Whether a page `w` wide and `h` high is a phone held upright: the only screen whose capsule rests lower beside an open gift. Pure. */
+export function uprightPhone(w: number, h: number): boolean {
+    return w > 0 && w < PHONE_MAX && h > w;
+}
 
 /**
  * The resting limit on a narrow screen: 60% of the visible height. Beside an open gift (`cap:clear`, with the gift's
- * width `art`) it is lower wherever 60% would cover the gift's middle. The gift stands where it stands beside a capsule
- * at 60%, its focus at 20% of the height and 30 px; the capsule's rim, with 16 px more for its clasp, stays under a box
- * of 24.5% of the gift's width each side of that focus. So it rests at most at 80% of the height less that share of
- * the width and 46 px. A tall screen keeps 60%. Pure.
+ * width `art`), on a phone held upright (`uprightPhone`), it is lower wherever 60% would cover the gift's middle. The
+ * gift stands where it stands beside a capsule at 60%, its focus at 20% of the height and 30 px; the capsule's rim,
+ * with 16 px more for its clasp, stays under a box of 24.5% of the gift's width each side of that focus. So it rests
+ * at most at 80% of the height less that share of the width and 46 px. A tall phone keeps 60%. Pure.
  */
 export function restLimit(vh: number, art: number): number {
     const rest = vh * REST;
@@ -126,8 +133,12 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         if (held || !fitTo || !inner.contains(fitTo)) return null;
         return fitTo.getBoundingClientRect().bottom - inner.getBoundingClientRect().top;
     };
-    /** Where the capsule rests on a narrow screen `vh` high: 60% of it, or lower beside an open gift (`restLimit`). */
-    const rest = (vh: number): number => restLimit(vh, clearOf?.isConnected ? clearOf.offsetWidth : 0);
+    /**
+     * Where the capsule rests on a narrow screen `vh` high: 60% of it, or lower beside an open gift on a phone held
+     * upright (`restLimit`). A tablet, a phone turned on its side and a wide screen rest as ever.
+     */
+    const rest = (vh: number): number =>
+        restLimit(vh, clearOf?.isConnected && uprightPhone(window.innerWidth, window.innerHeight) ? clearOf.offsetWidth : 0);
     /** The limit of a capsule that rests at `at`, `need` being what `fitNeed` read for this measure. */
     const limit = (chrome: number, need: number | null, at: number): number => {
         const { vh, wide } = room();

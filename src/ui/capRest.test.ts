@@ -1,7 +1,7 @@
 /**
  * Beside a gift that is open, on a short phone, the capsule rests a little lower, so that it does not cover the gift's
- * middle; the gift itself stays where it stood (owner, 2026-12-15). Taller phones, wide screens and every other
- * screen are as they were.
+ * middle; the gift itself stays where it stood (owner, 2026-12-15). Taller phones, tablets, phones turned on their
+ * side, wide screens and every other screen are as they were.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDemoChain, encodeLink, newSecret } from '../core';
 import { plainGift } from '../core/testkit';
 import { t } from '../i18n';
-import { destroyCapsules, makeCapsule, restLimit } from './capsule';
+import { destroyCapsules, makeCapsule, restLimit, uprightPhone } from './capsule';
 import { h } from './dom';
 import { boot, flush, resetPage, type Booted } from './testkit';
 
@@ -32,7 +32,7 @@ function phone(w: number, vh: number, wide = false): void {
     vi.stubGlobal('visualViewport', undefined);
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('min-width: 960px') ? wide : false, media: q, addEventListener() {}, removeEventListener() {} }));
 }
-/** The gift's width on the receiver's screen of a phone (`min(112vw, 84% of the height × 360/450)`). */
+/** The gift's width on the receiver's screen of a narrow page (`min(112vw, 84% of the height × 360/450)`). */
 const artOf = (w: number, vh: number): number => Math.min(w * 1.12, vh * 0.84 * 0.8);
 const settle = async (): Promise<void> => {
     for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 20));
@@ -45,6 +45,14 @@ const PHONES: [w: number, vh: number, was: number, open: number][] = [
     [375, 667, 400, 384],
     [375, 812, 487, 487],
     [390, 844, 506, 506],
+    [414, 736, 441, 429],
+];
+/** Pages that are not a phone held upright: a tablet, and phones on their side. Their capsule rests as ever. */
+const OTHERS: [w: number, vh: number, rest: number][] = [
+    [768, 1024, 614],
+    [740, 360, 216],
+    [667, 375, 225],
+    [568, 320, 192],
 ];
 
 describe('the rule', () => {
@@ -58,6 +66,15 @@ describe('the rule', () => {
         expect(restLimit(844, 436.8)).toBeCloseTo(844 * 0.6, 6);
         // Never higher than 60%, whatever the gift.
         for (const vh of [480, 568, 640, 812, 1024]) for (const art of [1, 200, 400, 900]) expect(restLimit(vh, art)).toBeLessThanOrEqual(vh * 0.6);
+    });
+
+    it('only on a phone held upright: narrower than 600 and taller than wide', () => {
+        for (const [w, vh] of PHONES) expect(uprightPhone(w, vh), `${w}x${vh}`).toBe(true);
+        for (const [w, vh] of OTHERS) expect(uprightPhone(w, vh), `${w}x${vh}`).toBe(false);
+        expect(uprightPhone(599, 900)).toBe(true);
+        expect(uprightPhone(600, 900)).toBe(false);
+        expect(uprightPhone(400, 400)).toBe(false);
+        expect(uprightPhone(0, 0)).toBe(false);
     });
 });
 
@@ -94,6 +111,36 @@ describe('a capsule beside an open gift', () => {
             c.cap.destroy();
         });
     }
+
+    for (const [w, vh, rest] of OTHERS) {
+        it(`${w} by ${vh}, not a phone held upright: ${rest} beside the open gift as before it`, async () => {
+            const c = capsuleOn(w, vh);
+            await settle();
+            expect(c.height()).toBe(rest);
+            c.clear(true);
+            await settle();
+            expect(c.height()).toBe(rest);
+            expect([prop('--cap-h'), prop('--cap-art')]).toEqual([`${rest}px`, `${rest}px`]);
+            c.cap.destroy();
+        });
+    }
+
+    it('a phone turned while the gift is open: on its side the capsule rests as ever, upright again it gives way again', async () => {
+        const c = capsuleOn(360, 640);
+        c.clear(true);
+        await settle();
+        expect(c.height()).toBe(367);
+        phone(640, 360);
+        window.dispatchEvent(new Event('resize'));
+        await settle();
+        expect(c.height()).toBe(216);
+        expect(prop('--cap-art')).toBe('216px');
+        phone(360, 640);
+        window.dispatchEvent(new Event('resize'));
+        await settle();
+        expect(c.height()).toBe(367);
+        c.cap.destroy();
+    });
 
     it('the grabber still lifts it all the way and brings it back to the lower rest; lifted, the gift moves up with it as before', async () => {
         const c = capsuleOn(360, 640);
@@ -184,7 +231,7 @@ describe('the receiver screen', () => {
         return { height, open };
     }
 
-    for (const [w, vh, was, open] of PHONES.slice(0, 4)) {
+    for (const [w, vh, was, open] of [...PHONES.slice(0, 4), ...OTHERS.slice(0, 2).map(([w, vh, rest]) => [w, vh, rest, rest] as const)]) {
         it(`${w} by ${vh}: the sealed gift's capsule as before; once open, ${open}, and the gift stays where it was`, async () => {
             const r = await receiver(w, vh);
             expect(r.height()).toBe(was);
