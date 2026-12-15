@@ -121,6 +121,9 @@ export function storyOpened(close: () => void): void {
     if (!owed) push();
 }
 
+/** A sheet is open over the page. */
+export const storyShown = (): boolean => sheet !== null;
+
 /** The sheet was closed by Close, Escape or its own button, or by the page: its entry is taken back out. */
 export function storyClosed(): void {
     if (sheet === null) return;

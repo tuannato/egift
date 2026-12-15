@@ -15,6 +15,7 @@ import { forgetSeat } from './guardSeat';
 import { resetCreate } from './screens/create';
 import { resetHome } from './screens/home';
 import { resetSound } from './sound';
+import { resetStoryEntry, setStoryLoaders, type StoryLoaders } from './storyEntry';
 import { resetLowGraphics } from './calm';
 import { resetPace } from './pace';
 import { resetBusy } from './busy';
@@ -188,6 +189,16 @@ export function scenesAsAsked(): void {
     setSceneLoader(id => (id === LOCK_WRAPPER.id ? LOCK_WRAPPER : wrapperById(id)));
 }
 
+/**
+ * The story's files as the tests have them unless a test asks for the real ones: asked for, and never answering. So a
+ * test that presses or reaches a story fetches nothing, shows no sheet and leaves the page as it was.
+ */
+export const NEVER_STORY: StoryLoaders = {
+    player: () => new Promise(() => {}),
+    story: () => new Promise(() => {}),
+    words: () => new Promise(() => {}),
+};
+
 export function resetPage(lang: Lang = 'en'): void {
     scenesAsAsked();
     setSceneWaitForTests(null);
@@ -213,6 +224,8 @@ export function resetPage(lang: Lang = 'en'): void {
     forgetSeat();
     resetCreate();
     resetHome();
+    resetStoryEntry();
+    setStoryLoaders(NEVER_STORY);
     resetSound();
     resetLowGraphics();
     resetPace();

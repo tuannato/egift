@@ -1,0 +1,271 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../stage', async orig => {
+    const real = await orig<typeof import('../stage')>();
+    const { fakeMountStage } = await import('./fakestage');
+    return { ...real, mountStage: fakeMountStage };
+});
+/* The page's sound, its calls seen: what is woken, and when. */
+const order = vi.hoisted(() => [] as string[]);
+vi.mock('./sound', async orig => {
+    const real = await orig<typeof import('./sound')>();
+    return {
+        ...real,
+        wake: vi.fn(() => {
+            order.push('wake');
+            return real.wake();
+        }),
+    };
+});
+
+import '../i18n/all';
+import { ALL_LANGS, setLang, t } from '../i18n';
+import { STORIES } from '../stories';
+import { story as ecash } from '../stories/beats-ecash';
+import { SHELF } from '../wrappers/shelf';
+import { OPEN_STORY, STORY_CTA, storyAfter, storyOf } from '../wrappers/meta';
+import { setReloadForTests } from './staleBuild';
+import { LIVE, closeStory, isStoryOpen, setStoryLoaders, storyMay, watchStory, type Kind, type Step, type StoryEnv, type StoryFacts, type StoryLoaders, type StoryMay } from './storyEntry';
+import { words as en } from './storyWords/storyWords-ecash-en';
+import { words as vi_ } from './storyWords/storyWords-ecash-vi';
+import { flush, resetPage, type Booted } from './testkit';
+import * as sound from './sound';
+import * as player from './story';
+
+/* ------------------------------------------------------------------ the table */
+
+const BASE: StoryFacts = {
+    kind: 'plain',
+    addr: 'ecash:qa',
+    state: 'funded',
+    opened: false,
+    revealed: false,
+    finished: false,
+    whole: false,
+    tookHere: false,
+    locked: false,
+    autoTake: false,
+    final: true,
+    token: false,
+    named: 'ecash',
+    drawn: 'ecash',
+};
+const OPEN = { opened: true, revealed: true };
+
+const OFF: StoryMay = { control: 'off', mode: 'free', row: null, auto: false };
+const ON: StoryMay = { control: 'on', mode: 'free', row: null, auto: false };
+const DIS: StoryMay = { control: 'disabled', mode: 'free', row: null, auto: false };
+
+/** Each state of a gift's screen, and what it gives when its kind of link is live. `done` marks the one "done" row. */
+const STATES: readonly { name: string; facts: StoryFacts | null; row: StoryMay; done?: true }[] = [
+    { name: '1 no gift state (question, waiting room, guard scene)', facts: null, row: ON },
+    { name: '2 a token gift, wrapped', facts: { ...BASE, token: true }, row: OFF },
+    { name: '2 a token gift, done', facts: { ...BASE, ...OPEN, token: true, finished: true, whole: true, tookHere: true, locked: true }, row: OFF },
+    { name: '3 being read', facts: { ...BASE, state: 'loading' }, row: ON },
+    { name: '3 no answer', facts: { ...BASE, state: 'unread' }, row: ON },
+    { name: '4 empty', facts: { ...BASE, state: 'empty' }, row: ON },
+    { name: '4 taken', facts: { ...BASE, state: 'taken' }, row: ON },
+    { name: '5 deposit not final', facts: { ...BASE, final: false }, row: OFF },
+    { name: '6 done', facts: { ...BASE, ...OPEN, finished: true, whole: true, tookHere: true, locked: true }, row: { ...ON, auto: true }, done: true },
+    { name: '7 home, something left', facts: { ...BASE, ...OPEN, finished: true, whole: false, tookHere: true }, row: DIS },
+    { name: '8 a take running', facts: { ...BASE, ...OPEN, locked: true }, row: DIS },
+    { name: '9 a take about to start by itself', facts: { ...BASE, ...OPEN, autoTake: true }, row: DIS },
+    { name: '10 the opening playing', facts: { ...BASE, opened: true, revealed: false }, row: DIS },
+    { name: '11 wrapped', facts: BASE, row: { control: 'on', mode: 'held', row: 'open', auto: false } },
+    { name: '12 open, not home', facts: { ...BASE, ...OPEN }, row: { control: 'on', mode: 'held', row: 'take', auto: false } },
+];
+const KINDS: readonly Kind[] = ['plain', 'shared', 'guarded'];
+/** The live steps at each stage of the work. */
+const STAGES: Readonly<Record<string, readonly Step[]>> = {
+    none: [],
+    doneOnly: ['done:plain', 'done:shared'],
+    plain: ['done:plain', 'done:shared', 'plain'],
+    shared: ['done:plain', 'done:shared', 'plain', 'shared'],
+    all: ['done:plain', 'done:shared', 'plain', 'shared', 'guarded', 'done:guarded'],
+};
+const env = (live: Iterable<Step>, more: Partial<StoryEnv> = {}): StoryEnv => ({ live: new Set(live), still: false, hidden: false, seen: false, tried: new Set(), ...more });
+
+describe('storyMay: the state table', () => {
+    for (const [stage, live] of Object.entries(STAGES)) {
+        for (const kind of KINDS) {
+            it(`${stage}, ${kind} links`, () => {
+                for (const s of STATES) {
+                    const facts = s.facts === null ? null : { ...s.facts, kind };
+                    const want = live.includes(kind) ? s.row : s.done && live.includes(`done:${kind}`) ? s.row : OFF;
+                    expect(storyMay(kind, facts, env(live)), s.name).toEqual(want);
+                }
+            });
+        }
+    }
+
+    it('as the page is now: no kind of link is live, so every cell of a gift screen is hidden', () => {
+        expect([...LIVE]).toEqual([]);
+        for (const kind of KINDS) for (const s of STATES) expect(storyMay(kind, s.facts && { ...s.facts, kind }, { ...env([]), live: LIVE }), s.name).toEqual(OFF);
+    });
+
+    it('opens by itself only when every condition holds', () => {
+        const done = STATES.find(s => s.done)!.facts!;
+        const all = env(STAGES.all!);
+        expect(storyMay('plain', done, all).auto).toBe(true);
+        expect(storyMay('plain', { ...done, drawn: 'wafer' }, all).auto).toBe(false);
+        expect(storyMay('plain', { ...done, named: 'wafer', drawn: 'wafer' }, all).auto).toBe(false);
+        expect(storyMay('plain', { ...done, named: 'constructor', drawn: 'constructor' }, all).auto).toBe(false);
+        expect(storyMay('plain', done, { ...all, still: true }).auto).toBe(false);
+        expect(storyMay('plain', done, { ...all, hidden: true }).auto).toBe(false);
+        expect(storyMay('plain', done, { ...all, seen: true }).auto).toBe(false);
+        expect(storyMay('plain', done, { ...all, tried: new Set([done.addr]) }).auto).toBe(false);
+        expect(storyMay('plain', done, { ...all, tried: new Set(['ecash:qb']) }).auto).toBe(true);
+        // Whatever stops it, the control stays.
+        expect(storyMay('plain', done, { ...all, seen: true }).control).toBe('on');
+    });
+});
+
+/* ------------------------------------------------------------------ the wrappers' stories */
+
+describe('which wrapper carries which story', () => {
+    it('every story named is in the list of stories; every wrapper that carries one is on the shelf; each has its words', () => {
+        const ids = SHELF.map(w => w.id);
+        const carrying = ids.filter(id => storyOf({ id }) !== undefined);
+        expect(carrying).toEqual(['ecash']);
+        for (const id of carrying) expect(Object.keys(STORIES)).toContain(storyOf({ id })!.story);
+        expect(Object.keys(STORIES)).toContain(OPEN_STORY);
+        for (const id of Object.keys(STORIES)) {
+            expect(STORY_CTA[id], id).toBeDefined();
+            for (const l of ALL_LANGS) {
+                setLang(l);
+                expect(t(STORY_CTA[id]!).trim(), `${id} ${l}`).not.toBe('');
+            }
+        }
+        setLang('en');
+    });
+
+    it('reads its own keys only, and after the take falls back to the page\'s own story', () => {
+        expect(storyOf({ id: 'constructor' })).toBeUndefined();
+        expect(storyOf({ id: '__proto__' })).toBeUndefined();
+        expect(storyAfter('ecash')).toBe('ecash');
+        expect(storyAfter('wafer')).toBe(OPEN_STORY);
+        expect(storyAfter(undefined)).toBe(OPEN_STORY);
+    });
+
+    it('the words of the control, in every language: short, the same as the sheet\'s title, never the gift\'s own buttons', () => {
+        for (const l of ALL_LANGS) {
+            setLang(l);
+            const s = t('story.cta.ecash');
+            expect(s.length, l).toBeLessThanOrEqual(24);
+            expect(s, l).not.toBe(t('pkg.take'));
+            expect(s, l).not.toBe(t('pkg.open'));
+        }
+        setLang('vi');
+        expect(t('story.cta.ecash')).toBe(vi_.title);
+        setLang('en');
+        expect(t('story.cta.ecash')).toBe(en.title);
+    });
+});
+
+/* ------------------------------------------------------------------ opening a story */
+
+/** Loaders whose every call is seen, answered when a test says so. */
+function spyLoaders(): StoryLoaders & { calls: string[]; opened: ReturnType<typeof vi.fn>; answer(ok: boolean): void } {
+    const opened = vi.fn((o: Parameters<typeof player.openStory>[0]) => player.openStory(o));
+    const waiting: { ok: () => void; bad: (e: unknown) => void }[] = [];
+    const later = <T>(name: string, value: () => T): Promise<T> => {
+        order.push(name);
+        l.calls.push(name);
+        return new Promise<T>((ok, bad) => waiting.push({ ok: () => ok(value()), bad }));
+    };
+    const l = {
+        calls: [] as string[],
+        player: () => later('player', () => ({ openStory: opened })),
+        opened,
+        story: (id: string) => later(`story ${id}`, () => ecash),
+        words: (id: string, lang: string) => later(`words ${id} ${lang}`, () => (lang === 'vi' ? vi_ : en)),
+        answer(ok: boolean) {
+            for (const w of waiting.splice(0)) {
+                if (ok) w.ok();
+                else w.bad(new TypeError(`Failed to fetch dynamically imported module: ${location.origin}/assets/story-OLD1.js`));
+            }
+        },
+    };
+    return l;
+}
+
+
+let app: Booted | null = null;
+let entryTag: HTMLScriptElement | null = null;
+beforeEach(() => {
+    resetPage('en');
+    order.length = 0;
+    vi.mocked(sound.wake).mockClear();
+});
+afterEach(() => {
+    closeStory();
+    app?.stop();
+    app = null;
+    entryTag?.remove();
+    entryTag = null;
+    setReloadForTests(null);
+    setStoryLoaders(null);
+    setLang('en');
+});
+
+describe('watchStory', () => {
+    it('opening from anywhere wakes the sound itself, before the three files are asked for in the same moment', () => {
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        void watchStory({ from: null });
+        expect(order).toEqual(['wake', 'player', 'story ecash', 'words ecash en']);
+        void watchStory({ from: null, story: 'ecash' });
+        expect(order.length).toBe(4);
+    });
+
+    it('the language changes while the files come, wherever the press was: the player is not even asked', async () => {
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        const p = watchStory({ from: null });
+        setLang('de');
+        l.answer(true);
+        expect(await p).toBeNull();
+        expect(l.opened).not.toHaveBeenCalled();
+        expect(isStoryOpen()).toBe(false);
+    });
+
+    it('while its pictures come the sheet counts as open; closed then, it is closed', async () => {
+        const l = spyLoaders();
+        const close = vi.fn();
+        l.opened.mockImplementation(() => Object.assign(new Promise(() => {}), { close }));
+        setStoryLoaders(l);
+        void watchStory({ from: null });
+        l.answer(true);
+        await flush();
+        expect(l.opened).toHaveBeenCalledTimes(1);
+        expect(isStoryOpen()).toBe(true);
+        closeStory();
+        expect(close).toHaveBeenCalled();
+    });
+});
+
+describe('in the source', () => {
+    const SRC = join(process.cwd(), 'src');
+    const pageModules = (d = ''): string[] =>
+        readdirSync(join(SRC, d)).flatMap(n => {
+            const p = join(d, n);
+            return statSync(join(SRC, p)).isDirectory() ? pageModules(p) : n.endsWith('.ts') && !n.endsWith('.test.ts') ? [p] : [];
+        });
+    const read = (f: string): string => readFileSync(join(SRC, f), 'utf8');
+
+    it('among the page\'s modules only the entry imports the player, the list of stories and the list of words', () => {
+        const all = pageModules().filter(f => f !== 'ui/testkit.ts');
+        const player = all.filter(f => /import\(['"]\.\/story['"]\)|^import (?!type)[^;]*from ['"](?:\.\.?\/)+(?:ui\/)?story['"]/m.test(read(f)));
+        expect(player).toEqual(['ui/storyEntry.ts']);
+        const stories = all.filter(f => f !== 'stories/index.ts' && /from '[./]*(?:stories)(?:\/index)?'|import\('[./]*(?:stories)(?:\/index)?'\)|beats-[a-z0-9-]+'/.test(read(f)));
+        expect(stories).toEqual(['ui/storyEntry.ts']);
+        const words = all.filter(f => !f.startsWith('ui/storyWords/') && /from '[./]*(?:ui\/)?storyWords(?:\/index)?'|import\('[./]*(?:ui\/)?storyWords(?:\/index)?'\)/.test(read(f)));
+        expect(words).toEqual(['ui/storyEntry.ts']);
+    });
+
+    it('the entry never reaches the reload', () => {
+        expect(read('ui/storyEntry.ts')).not.toMatch(/staleBuild|offerReload|mayOfferReload/);
+    });
+});

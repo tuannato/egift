@@ -1,4 +1,5 @@
 import type { WrapperDef } from '../stage/format';
+import type { Key } from '../i18n';
 import { DEFAULT_WRAPPER } from '../core/limits';
 import { isValidOffer } from '../core/offer';
 import type { WrapperOffer } from '../core';
@@ -51,3 +52,28 @@ export function inLang(text: Readonly<Record<'vi' | 'en', string>>, lang: string
     return lang === 'vi' ? text.vi : text.en;
 }
 
+
+/**
+ * The wrappers that carry a story, by wrapper id. `story`: the story's id. `auto`: it plays by itself once a gift whose
+ * link names this wrapper is home. `early`: it may be watched before the gift is home. `tokens`: it fits a gift that
+ * holds a token.
+ */
+const STORY: Readonly<Record<string, { readonly story: string; readonly auto: boolean; readonly early: boolean; readonly tokens: boolean }>> = {
+    ecash: { story: 'ecash', auto: true, early: true, tokens: false },
+};
+
+/** The story a wrapper carries, read by its own id only (never a name inherited from the object's prototype). */
+export function storyOf(def: Pick<WrapperDef, 'id'>): (typeof STORY)[string] | undefined {
+    return Object.prototype.hasOwnProperty.call(STORY, def.id) ? STORY[def.id] : undefined;
+}
+
+/** The story the page's own "What is eCash?" opens. */
+export const OPEN_STORY = 'ecash';
+
+/** The words of the control that opens each story, by story id. */
+export const STORY_CTA: Readonly<Record<string, Key>> = { ecash: 'story.cta.ecash' };
+
+/** After a gift is home: the story of the wrapper it is drawn in, if it has one, else the page's own. */
+export function storyAfter(drawn: string | undefined): string {
+    return (drawn !== undefined ? storyOf({ id: drawn })?.story : undefined) ?? OPEN_STORY;
+}

@@ -381,6 +381,7 @@ export const es: Record<keyof typeof vi, string> = {
 
     'home.title': "eCash, envuelto en un enlace.",
     'home.lead': "Escoge un envoltorio, pon XEC dentro, envía el enlace. Quien lo abra se lleva el dinero a su billetera en segundos.",
+    'story.cta.ecash': "¿Qué es eCash?",
     'home.hint': "Toca un envoltorio para probarlo. Desliza para ver más.",
     'created.withtoken.next': "Elegiste añadir un token. Envíalo al paquete en el paso 2, arriba, antes de enviar el enlace.",
     'home.shelf.label': "El estante de envoltorios",

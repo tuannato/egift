@@ -381,6 +381,7 @@ export const ja: Record<keyof typeof vi, string> = {
 
     'home.title': "eCash を、ひとつのリンクに包んで。",
     'home.lead': "ラッピングを選び、XEC を入れ、リンクを送ります。開いた人は数秒でお金をウォレットに移せます。",
+    'story.cta.ecash': "eCash とは?",
     'home.hint': "ラッピングをタップして試着。スワイプで他も見られます。",
     'created.withtoken.next': "トークンを添える設定です。リンクを送る前に、上のステップ2でトークンをパッケージに送ってください。",
     'home.shelf.label': "ラッピングの棚",
