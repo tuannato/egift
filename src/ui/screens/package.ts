@@ -2784,6 +2784,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                         mem.doneHash = mountedHash;
                     }
                     renderBelow();
+                    // "Done" is read from its top: where the take panel was scrolled to is not kept.
+                    const scroller = below.closest<HTMLElement>('.cap-scroll');
+                    if (scroller !== null) scroller.scrollTop = 0;
                     // One of several gifts: the count on the panel's edge says one fewer (`took`). A guarded link's has
                     // no such read: its count is the guard's, which may still count this gift (see `renderBelow`).
                     part?.took?.();
