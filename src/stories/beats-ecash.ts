@@ -17,14 +17,16 @@ import type { BeatDef, StoryDef } from './format';
  * coin is the wrapper's disc made small: the official mark in its blue gradient, untouched, on a face of clear paper
  * inside a deep-navy rim.
  *
- * The network is never still and never the same twice: each beat has its own state of it.
- * 1. The network comes alive: the lattice inks up from faint, a glow spreads out from the clearing over its nodes, and
- *    the mark comes up on its paper disc in the clearing; then four coins of the mark appear, one by one, on lattice
- *    nodes round it: eCash, and its unit.
- * 2. The network steps back as a stage: a veil of paper comes over it, thickest round your wallet. The wallet lies
- *    open and large: your key stands in its right leaf, bow above the edge. A coin comes down into the right leaf's
- *    slot and the key goes into the pocket; the left leaf folds over; the closed wallet comes to the middle and your
- *    seal is pressed on.
+ * The network is never still and never the same twice: each beat has its own state of it. Its deep ink is never shown
+ * faded or veiled (it would turn lavender): where the network steps back, only its light lattice does, and the deep ink
+ * is printed on whole or left out.
+ * 1. The network comes alive: the light lattice inks up from faint, a glow spreads out from the clearing over its
+ *    nodes, the mark comes up on its paper disc in the clearing, and the front plane and the deep facet are printed on;
+ *    then four coins of the mark appear, one by one, on lattice nodes round it: eCash, and its unit.
+ * 2. The network steps back as a stage: the front plane is left out, and a veil of paper comes over the light lattice,
+ *    thickest round your wallet. The wallet lies open and large: your key stands in its right leaf, bow above the edge.
+ *    A coin comes down into the right leaf's slot and the key goes into the pocket; the left leaf folds over; the
+ *    closed wallet comes to the middle and your seal is pressed on.
  * 3. Your sealed wallet low on the left, another, sealed with another key, high on the right, both large: a lane of
  *    two dotted rails opens across the clearing from yours to theirs, and the coin leaves your wallet's mouth and runs
  *    straight along it to theirs, leaving a warm track; a very small warm disc leaves it for a lattice node. The coin
@@ -65,8 +67,11 @@ const FULL: Box = [0, 0, 360, 450];
 /** The network, as the wrapper prints it: paper, the lattice, the front plane's struts. */
 const paper: LayerDef = { id: 'paper', art: 'paper.svg', box: FULL };
 const mid: LayerDef = { id: 'mid', art: 'mid.svg', box: FULL };
+/** The lattice without its one deep facet, for where it is faded or veiled; and that facet, printed on whole. */
+const midlight: LayerDef = { id: 'midlight', art: 'midlight.svg', box: FULL };
+const middeep: LayerDef = { id: 'middeep', art: 'middeep.svg', box: FULL };
 const front: LayerDef = { id: 'front', art: 'front.svg', box: FULL };
-/** The lattice fully inked (the lattice and the three passes of ink, as one picture). */
+/** The lattice fully inked (the light lattice and the three passes of ink, as one picture; its deep facet is apart). */
 const inked: LayerDef = { id: 'inked', art: 'inked.svg', box: FULL };
 /** A soft glow round about half the lattice's nodes. */
 const glow: LayerDef = { id: 'glow', art: 'glow.svg', box: FULL };
@@ -87,7 +92,9 @@ const heroUp = (at: number): Step[] => [
     // The paper disc is opaque at once, so nothing under it shows through the mark as it comes up.
     { kind: 'move', layer: 'disc', at, dur: 200, to: { opacity: 1 } },
     { kind: 'move', layer: 'disc', at, dur: 700, ease: 'out', to: { sx: 1, sy: 1 } },
-    { kind: 'move', layer: 'mark', at, dur: 900, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
+    // The mark's deep ink is never seen faded: it is there at once, and grows.
+    { kind: 'move', layer: 'mark', at, dur: 140, to: { opacity: 1 } },
+    { kind: 'move', layer: 'mark', at, dur: 900, ease: 'out', to: { sx: 1, sy: 1 } },
     { kind: 'move', layer: 'halo', at: at + 400, dur: 900, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
 ];
 
@@ -192,8 +199,10 @@ const UNITS = [
 const UNIT_R = 18;
 const UNIT_ORDER = [1, 2, 0, 3];
 const UNITS_AT = 1700, UNITS_GAP = 330;
-/** The network as it wakes: the lattice and its front plane breathe about the centre as they ink up. */
-const wake = aboutPoint([mid, front], CX, CY);
+/** The network as it wakes: the lattice and its front plane settle about the centre as they ink up. */
+const wake = aboutPoint([midlight, middeep, front], CX, CY);
+/** When the front plane and the deep facet are printed on, whole, once the light lattice has inked up. */
+const PRINT_AT = 1100;
 
 const beat1: BeatDef = {
     backdrop: PAPER,
@@ -202,19 +211,20 @@ const beat1: BeatDef = {
         { ...wake[0]!, start: { opacity: 0.25, sx: 1.03, sy: 1.03 } },
         // The glow comes out from the clearing over the nodes.
         { ...glow, origin: about(FULL, CX, CY), start: { opacity: 0, sx: 0.93, sy: 0.93 } },
-        { ...wake[1]!, start: { opacity: 0.35, sx: 1.06, sy: 1.06 } },
+        { ...wake[1]!, start: { opacity: 0, sx: 1.03, sy: 1.03 } },
+        { ...wake[2]!, start: { opacity: 0, sx: 1.06, sy: 1.06 } },
         halo,
         disc,
         mark,
         ...UNITS.map((u, i): LayerDef => ({ id: `unit${i + 1}`, art: 'coin.svg', box: coinAt(u.x, u.y, UNIT_R), origin: COIN_ORIGIN, start: { sx: 0.2, sy: 0.2, opacity: 0 } })),
     ],
     open: [
-        // The network wakes: the lattice and its struts ink up from faint and settle into place, and a glow spreads
-        // out over the nodes from the clearing, then rests.
-        { kind: 'move', layer: 'mid', at: 0, dur: 1300, ease: 'inout', to: { opacity: 1 } },
-        { kind: 'move', layer: 'mid', at: 0, dur: 1900, ease: 'out', to: { sx: 1, sy: 1 } },
-        { kind: 'move', layer: 'front', at: 100, dur: 1100, ease: 'inout', to: { opacity: 1 } },
-        { kind: 'move', layer: 'front', at: 0, dur: 1900, ease: 'out', to: { sx: 1, sy: 1 } },
+        // The network wakes: the light lattice inks up from faint and settles into place, a glow spreads out over the
+        // nodes from the clearing, then rests, and the struts and the deep facet are printed on, at once and whole, as
+        // they settle: deep ink is never seen part-way.
+        { kind: 'move', layer: 'midlight', at: 0, dur: 1300, ease: 'inout', to: { opacity: 1 } },
+        ...['midlight', 'middeep', 'front'].map((layer): Step => ({ kind: 'move', layer, at: 0, dur: 1900, ease: 'out', to: { sx: 1, sy: 1 } })),
+        ...['middeep', 'front'].map((layer): Step => ({ kind: 'move', layer, at: PRINT_AT, dur: 0, to: { opacity: 1 } })),
         { kind: 'move', layer: 'glow', at: 250, dur: 900, ease: 'in', to: { opacity: 1 } },
         { kind: 'move', layer: 'glow', at: 250, dur: 1100, ease: 'out', to: { sx: 1, sy: 1 } },
         { kind: 'move', layer: 'glow', at: 1600, dur: 1300, ease: 'inout', to: { opacity: 0.6 } },
@@ -243,19 +253,18 @@ const TO_MIDDLE = -75;
 const DROP = LEAF.y + MOUTH.y - 8 - COIN_C.y;
 /** When your seal is pressed on. */
 const SEALED_AT = 2650;
-/** How far the network steps back behind the wallet. */
-const BACK = { lattice: 0.62, front: 0.4 };
+/** How far the light lattice steps back behind the wallet. */
+const BACK = 0.62;
 
 const beat2: BeatDef = {
     backdrop: PAPER,
     layers: [
         paper,
-        mid,
-        // Behind your wallet, the network whole.
+        // Behind your wallet, the light lattice whole; the front plane is left out.
+        midlight,
         fill1,
         fill2,
-        front,
-        // The veil of paper that comes over the network as it steps back.
+        // The veil of paper that comes over the lattice as it steps back.
         { id: 'veil', art: 'veil.svg', box: FULL, start: { opacity: 0 } },
         { id: 'rinside', art: 'rinside.svg', box: placed(RINSIDE, BIG) },
         { id: 'key', art: 'key.svg', box: placed(KEY, BIG) },
@@ -268,10 +277,9 @@ const beat2: BeatDef = {
         { id: 'seal', art: 'seal.svg', box: placed(SEAL, { ...BIG, x: BIG.x + TO_MIDDLE }), origin: SEAL_ORIGIN, start: { sx: PRESS.from, sy: PRESS.from, opacity: 0 } },
     ],
     open: [
-        // The network steps back as a stage: a veil of paper comes over it and its lines grow lighter.
+        // The network steps back as a stage: a veil of paper comes over the light lattice and its lines grow lighter.
         { kind: 'move', layer: 'veil', at: 0, dur: 900, ease: 'out', to: { opacity: 1 } },
-        ...['mid', 'fill1', 'fill2'].map((layer): Step => ({ kind: 'move', layer, at: 0, dur: 900, ease: 'out', to: { opacity: BACK.lattice } })),
-        { kind: 'move', layer: 'front', at: 0, dur: 900, ease: 'out', to: { opacity: BACK.front } },
+        ...['midlight', 'fill1', 'fill2'].map((layer): Step => ({ kind: 'move', layer, at: 0, dur: 900, ease: 'out', to: { opacity: BACK } })),
         // The coin comes down to the right leaf's first slot and goes in; the key goes into the pocket after it.
         { kind: 'move', layer: 'coin', at: 300, dur: 700, ease: 'inout', to: { y: DROP } },
         goesIn('coin', 1000, { x: 0, y: DROP }),
@@ -284,7 +292,7 @@ const beat2: BeatDef = {
         // Your seal is pressed on.
         ...pressed('seal', SEALED_AT, ['rinside', 'rslots', 'wouter']),
     ],
-    // Behind the stage, the network breathes a little.
+    // Behind the stage, the lattice breathes a little.
     afterglow: [{ layer: 'veil', field: 'opacity', amp: 0.07, period: 6100 }],
     figures: [
         // A low, warm note as the coin comes down; two notes that settle; one short note as the seal lands.
@@ -387,9 +395,10 @@ const beat4: BeatDef = {
         // The lattice that closes over the clearing: first along the line, then the rest.
         { ...fill1, start: { opacity: 0 } },
         { ...fill2, start: { opacity: 0 } },
+        // Under the passes that carry deep ink, so no clearing of paper ever lies over it.
+        ...grounds,
         { id: 'pathink', art: 'pathink.svg', box: [97, 99, 152, 202], start: { opacity: 0 } },
         ...lit(),
-        ...grounds,
         front,
         // The lane, printed as a strut of the front plane: the warm line held in it, and the strut's two nodes.
         ...lanes(true),
@@ -403,14 +412,16 @@ const beat4: BeatDef = {
         { id: 'coin', art: 'coin.svg', box: coinAt(TO.x, TO.y, RUN_COIN_R), origin: COIN_ORIGIN },
     ],
     open: [
-        // The lane is printed: a strut of the network's own comes up under the warm line and holds it, as the rails go.
-        { kind: 'move', layer: 'strut', at: 150, dur: 550, ease: 'inout', to: { opacity: 1 } },
-        { kind: 'move', layer: 'lane1', at: 150, dur: 550, ease: 'inout', to: { opacity: 0 } },
-        { kind: 'move', layer: 'lane2', at: 150, dur: 550, ease: 'inout', to: { opacity: 0 } },
-        // Three waves of ink, from near to far: the lattice closes over the clearing along the line, then the rest.
+        // The lane is printed: as the rails go, a strut of the network's own is printed on, whole, under the warm line
+        // and holds it.
+        { kind: 'move', layer: 'lane1', at: 150, dur: 500, ease: 'inout', to: { opacity: 0 } },
+        { kind: 'move', layer: 'lane2', at: 150, dur: 500, ease: 'inout', to: { opacity: 0 } },
+        { kind: 'move', layer: 'strut', at: 400, dur: 0, to: { opacity: 1 } },
+        // Three waves of ink, from near to far: the lattice closes over the clearing along the line, then the rest. The
+        // passes that carry deep ink are printed on, whole; the light ones come up.
         { kind: 'move', layer: 'fill1', at: 450, dur: 450, ease: 'out', to: { opacity: 1 } },
-        { kind: 'move', layer: 'pathink', at: 450, dur: 450, ease: 'out', to: { opacity: 1 } },
-        { kind: 'move', layer: 'lit1', at: 450, dur: 450, ease: 'out', to: { opacity: 1 } },
+        { kind: 'move', layer: 'pathink', at: 450, dur: 0, to: { opacity: 1 } },
+        { kind: 'move', layer: 'lit1', at: 450, dur: 0, to: { opacity: 1 } },
         { kind: 'move', layer: 'fill2', at: 800, dur: 450, ease: 'out', to: { opacity: 1 } },
         { kind: 'move', layer: 'lit2', at: 800, dur: 450, ease: 'out', to: { opacity: 1 } },
         { kind: 'move', layer: 'lit3', at: 1150, dur: 500, ease: 'out', to: { opacity: 1 } },
@@ -425,10 +436,10 @@ const beat4: BeatDef = {
         { kind: 'move', layer: 'echo', at: 1550, dur: 1100, ease: 'out', to: { sx: 1.3, sy: 1.3 } },
         { kind: 'move', layer: 'echo', at: 1630, dur: 1020, ease: 'inout', to: { opacity: 0 } },
     ],
-    // The ink breathes, one pass against the other.
+    // The light ink breathes, one pass against the other.
     afterglow: [
         { layer: 'lit2', field: 'opacity', amp: 0.12, period: 5600 },
-        { layer: 'lit1', field: 'opacity', amp: 0.1, period: 4700, phase: 0.5 },
+        { layer: 'lit3', field: 'opacity', amp: 0.1, period: 4700, phase: 0.5 },
     ],
     figures: [
         // Three notes widening with the three waves, then the home note held with the ring.
@@ -469,7 +480,7 @@ const OPEN_AT = 2800;
 const FACE_AT = r4((0.8 * CENTRE_R) / 88);
 /** The close: the halo is completed, your seal catches the light once, the network settles. */
 const CLOSE_AT = 3950;
-const settled = aboutPoint([inked, front], CX, CY);
+const settled = aboutPoint([inked, middeep, front], CX, CY);
 
 const beat5: BeatDef = {
     backdrop: PAPER,
@@ -478,9 +489,10 @@ const beat5: BeatDef = {
         settled[0]!,
         // The glow comes in from beyond the frame, towards the centre.
         { ...glow, origin: about(FULL, CX, CY), start: { opacity: 0, sx: 1.3, sy: 1.3 } },
-        // Your wallet's clearing, under the front plane.
+        // Your wallet's clearing, under the deep facet and the front plane.
         { id: 'ground', art: 'ground.svg', box: placed(GROUND, HELD) },
         settled[1]!,
+        settled[2]!,
         halo,
         { id: 'halo2', art: 'halo2.svg', box: [6, 41, 348, 348], start: { sx: 0.94, sy: 0.94, opacity: 0 } },
         { id: 'rinside', art: 'rinside.svg', box: placed(RINSIDE, HELD) },

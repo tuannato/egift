@@ -601,11 +601,24 @@ const FACE = 0.8, COIN_CLEAR = 6;
             lit.map(p => `<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${f(p.g)}" fill="url(#g)"/>`).join(''),
     );
 }
-/* ---- the network fully inked, as one picture: the lattice and the ink of its three passes, printed in the order the
-   wrapper prints them. The last beat shows it whole ---- */
+/* ---- the lattice split by ink. The deep ink is never shown faded or under a veil of paper (it turns lavender): where
+   the lattice is faded or veiled, it is the lattice without its one deep facet, and that facet is a picture of its
+   own, printed on whole. And the network fully inked, as one picture: that light lattice and the ink of its three
+   passes, printed in the order the wrapper prints them; the last beat shows it whole, with the deep facet over the
+   clearing round your wallet ---- */
 {
     const inner = name => made.get(name).replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '');
-    draw('inked', [0, 0, W, H], ['mid', 'lit1', 'lit2', 'lit3'].map(inner).join(''));
+    const mid = inner('mid');
+    const deep = [...mid.matchAll(new RegExp(`<path d="([^"]*)" fill="${C.deep}" clip-path="url\\(#(\\w+)\\)"/>`, 'g'))];
+    if (deep.length !== 1) throw new Error(`the lattice has ${deep.length} deep facets, not one`);
+    const [whole, , id] = deep[0];
+    const clip = new RegExp(`<clipPath id="${id}">.*?</clipPath>`).exec(mid)?.[0];
+    if (!clip) throw new Error(`no clip ${id} for the deep facet`);
+    const light = mid.replace(whole, '').replace(clip, '').replace('<defs></defs>', '');
+    draw('midlight', [0, 0, W, H], light);
+    // On the whole canvas, as the lattice is, so that it can move about the canvas's centre with it.
+    draw('middeep', [0, 0, W, H], `<defs>${clip}</defs>${whole}`);
+    draw('inked', [0, 0, W, H], light + ['lit1', 'lit2', 'lit3'].map(inner).join(''));
 }
 
 /* ---- beat 1: the unit. Four coins of the official mark, each on a lattice node round the clearing: uneven angles and
