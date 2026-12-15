@@ -23,8 +23,8 @@ vi.mock('../core', async orig => {
     return { ...real, entitlement: vi.fn(real.entitlement) };
 });
 
-import { DEFAULT_WRAPPER, createDemoChain, decodeFragment, encodeLink, entitlement, newSecret, stampOpReturnRaw, unlockKey, type DemoChain, type PackageLink } from '../core';
-import { plainGift, plainOf } from '../core/testkit';
+import { DEFAULT_WRAPPER, createDemoChain, decodeFragment, deriveKey, encodeLink, entitlement, lockedPlace, newSecret, setTimedGiftsForTests, stampOpReturnRaw, unlockKey, type DemoChain, type PackageLink } from '../core';
+import { T_2027, plainGift, plainOf } from '../core/testkit';
 import { setLang, t } from '../i18n';
 import { pieces } from '../pieces';
 import { LOCK_WRAPPER, WRAPPERS, giftNumber, offerOf, pickOf, picked, setOfferForDev, wrapperById } from '../wrappers';
@@ -36,6 +36,7 @@ import { draft } from './draft';
 import { loadKept } from './kept';
 import * as ALL from './screens/all';
 import { getMade } from './session';
+import { LAG_SECONDS, setClockSource } from './timed';
 import { boot, buttonByText, createGift, flush, resetPage, type, type Booted } from './testkit';
 
 const TABLE = WRAPPERS.map(w => [w.id, offerOf(w)] as const);
@@ -180,6 +181,40 @@ describe("a gift's screen with no scene", () => {
         await flush(20);
         expect(page().dataset.wears).toBe(DEFAULT_WRAPPER);
         expect(main(app.root).querySelector('.stage--bare')).toBeNull();
+    });
+
+    it("a timed gift whose payment is seen before its time keeps the default wrapper drawn, when the paid wrapper's scene is not here", async () => {
+        setTimedGiftsForTests(true);
+        try {
+            forgetScenes();
+            setSceneLoader(id => (id === DEFAULT_WRAPPER ? defOf(id) : Promise.reject(new Error('gone'))));
+            const maker = plainGift(new Uint8Array(16).fill(0x35));
+            const offer = { sats: 50_000n, payTo: maker.address };
+            setOfferForDev('mecha', offer);
+            // Three days before the time: the gift waits, its wrapper on the stage.
+            const T = T_2027;
+            const tip = T + LAG_SECONDS - 3 * 86400;
+            const chain = createDemoChain({ delayMs: 1 });
+            chain.setClock(Array.from({ length: 11 }, (_, i) => tip - (10 - i) * 600), 900_000);
+            setClockSource(async () => (await chain.chainTime()).time);
+            const secret = newSecret();
+            const at = lockedPlace(deriveKey(secret), T);
+            const p2sh = 'a914' + [...at.hash].map(b => b.toString(16).padStart(2, '0')).join('') + '87';
+            chain.fund(at.address, 8888n, {
+                tx: { inputs: ['76a914' + '11'.repeat(20) + '88ac'], outputs: [{ sats: 0n, script: '6a' + stampOpReturnRaw('mecha', at.hash) }, { sats: 8888n, script: p2sh }, { sats: offer.sats, script: p2pkh(maker.pkh) }] },
+            });
+            app = openLink({ version: 1, secret, wrapper: 'mecha', opensAt: T }, chain);
+            await until(() => main(app!.root).querySelector('.plate') !== null);
+            await until(() => vi.mocked(entitlement).mock.calls.length >= 1);
+            expect(vi.mocked(entitlement).mock.calls.map(([a]) => a.wrapper)).toEqual(['mecha']);
+            await expect(vi.mocked(entitlement).mock.results[0]!.value).resolves.toBe('paid');
+            await flush(20);
+            expect(plateName(app.root)).toBe('eCash');
+            expect(main(app.root).querySelector('.stage--bare')).toBeNull();
+        } finally {
+            setTimedGiftsForTests(false);
+            setClockSource(null);
+        }
     });
 
     it("a riddle with no lock's scene: the lock's shelf look, the question, and the right answer opens the gift", async () => {
