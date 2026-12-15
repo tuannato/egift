@@ -5,24 +5,29 @@ import type { BeatDef, StoryDef } from './format';
 /**
  * The eCash story: what eCash is, in five beats, drawn in the same two-ink print as the wrapper `ecash` (ivory paper,
  * eCash blue and cyan a little off register, a deep third tone where they overprint, one warm ink) and on the same
- * network. The warm ink is what holds value all story long: a wallet's snap in warm ink holds eCash. One wallet shape
- * all through: a snap wallet seen flat from the front, its flap hinged on top, the snap at the middle of its curved
- * edge.
+ * network. The warm ink is what holds value all story long. One wallet all through: a bifold seen flat from the front,
+ * in the cyan plate, with a dashed seam; closed, its fold side rounder and its open side showing both leaves' edges.
+ * A wallet is locked with its owner's key: the key's bow is a ring notched in a pattern of its own, and the seal
+ * pressed on the closed wallet is the same ring, embossed in the key's colour. The coin is the official mark in white,
+ * untouched, on a disc in the warm ink inside a separate rim.
  *
  * 1. The mark comes up on its paper disc in the lattice's clearing; three small plain discs in the warm ink slide out
  *    from under it onto the lattice's nodes: eCash, and its unit.
- * 2. Your wallet, large and cropped by the frame: the flap turns up about its hinge, flat, and shows its lining; the
- *    key rises out of the pocket; its copy, printed as dots alone, comes out from behind it and is tucked into the
- *    pocket beside it. Nothing leaves the wallet.
- * 3. Your wallet in one corner, another in the far one, the lattice between: the warm point leaves your wallet's snap
- *    and runs one straight line to the other's, through the empty clearing; a very small disc leaves it for a lattice
- *    node. Your snap is empty now, theirs warm.
+ * 2. Your wallet, open and large: your key stands in its right leaf, bow above the edge. A coin comes down into the
+ *    right leaf's slot; the left leaf folds over; the closed wallet comes to the middle and your seal is pressed on.
+ *    The bow still shows above it.
+ * 3. Your sealed wallet in one corner, another, sealed with another key, in the far one, the lattice between: the coin
+ *    leaves your wallet's mouth and runs one straight line to the other's mouth, through the empty clearing; a very
+ *    small disc leaves it for a lattice node. The coin rests at their mouth.
  * 4. The network takes the payment in: the line is printed as a strut of the front plane, the lattice closes over the
- *    clearing along it and takes ink in three waves, the strut's two nodes close on it, and one warm ring spreads once
- *    round the wallet that received.
- * 5. The mark comes back on its paper disc in the inked lattice; your wallet from beat 2, closed, its snap warm, comes
- *    up into the lower right corner: yours, held by you.
+ *    clearing along it and takes ink in three waves, the strut's two nodes close on it as the coin goes into their
+ *    wallet, and one warm ring spreads once round it.
+ * 5. One coin stands in the centre of the inked lattice; your wallet lies open, low on the right. Three coins come
+ *    into it from lattice nodes, one by one; it folds, your seal is pressed on and it sinks into the corner, still in
+ *    view. Then the centre coin opens as the wrapper does: the paper takes the warm disc's place, the white mark gives
+ *    way to the gradient mark at one size, and they grow evenly to the wrapper's open picture, its halo coming up.
  *
+ * A coin that goes into a pocket grows smaller and fades at its mouth: it is never cut by the pocket's edge.
  * Each beat's last frame says both its captions on its own: the still version shows only it.
  *
  * One instrument for the whole story, in the wrapper's key, slow, single notes and open fifths: one short figure per
@@ -38,6 +43,7 @@ const BPM = 76;
 const PAPER = '#F5F0E4';
 
 type Box = LayerDef['box'];
+const r2 = (v: number): number => Math.round(v * 100) / 100;
 
 /** The network, as the wrapper prints it: paper, the lattice, the front plane's struts. */
 const paper: LayerDef = { id: 'paper', art: 'paper.svg', box: [0, 0, 360, 450] };
@@ -105,23 +111,56 @@ const beat1: BeatDef = {
     ],
 };
 
-/* ---- beat 2: your wallet holds your key, and the key's copy stays in it ---- */
+/* ---- the wallet, the key, the seal and the coin, as the generator draws them ---- */
 
-/** Your wallet, as beat 2 draws it: its centre and its hinge (the body's top edge). */
-const WALLET = { cx: 180, cy: 352, hinge: 271 };
-const LINING: Box = [30, 160, 304, 111];
-const BACK: Box = [30, 271, 304, 171];
-const POCKET: Box = [36, 340, 292, 96];
-const FLAP: Box = [34, 271, 296, 110];
-const CLASP: Box = [166, 347, 30, 30];
-/** The key's box; its copy is drawn in the same box. */
-const KEY: Box = [65, 266, 204, 49];
-/** How far down the key starts, out of sight in the pocket. */
-const KEY_DOWN = 76;
-/** How far the flap turns up: it leans back past upright, so its lining shows foreshortened. */
-const LEANS = 1;
-/** Where the copy comes to rest beside the key: lower and to the right, its lower edge in the pocket. */
-const COPY_AT = { x: 30, y: 32 };
+/**
+ * The wallet's pictures are drawn for beat 2's open wallet, its right leaf's top left corner at LEAF; a wallet
+ * elsewhere is the same pictures, their boxes moved so that corner is at `x, y` and scaled by `s`.
+ */
+const LEAF = { x: 180, y: 235, w: 150, h: 120 };
+interface Place {
+    readonly x: number;
+    readonly y: number;
+    readonly s: number;
+}
+const placed = (b: Box, p: Place): Box => [r2(p.x + p.s * (b[0] - LEAF.x)), r2(p.y + p.s * (b[1] - LEAF.y)), r2(p.s * b[2]), r2(p.s * b[3])];
+/** The right leaf open, the slots over the key, the left leaf open, the front once closed, the wallet closed whole. */
+const RINSIDE: Box = [175, 230, 163, 132];
+const RSLOTS: Box = [184, 297, 145, 55];
+const LINSIDE: Box = [25, 230, 171, 132];
+const WOUTER: Box = [179, 234, 151, 124];
+const WCLOSED: Box = [175, 230, 163, 132];
+/** Your key and theirs; your seal and theirs (one box, the same place on the front). */
+const KEY: Box = [201, 204, 46, 119];
+const KEYB: Box = [267, 204, 46, 119];
+const SEAL: Box = [277, 274, 44, 44];
+/** The seal's centre in its box: it is pressed on about it. */
+const SEAL_ORIGIN: LayerDef['origin'] = [(298.5 - SEAL[0]) / SEAL[2], (295 - SEAL[1]) / SEAL[3]];
+/** The left leaf folds over about the fold (x 180); the front comes over about it. */
+const LINSIDE_ORIGIN: LayerDef['origin'] = [(LEAF.x - LINSIDE[0]) / LINSIDE[2], 0.5];
+const WOUTER_ORIGIN: LayerDef['origin'] = [(LEAF.x - WOUTER[0]) / WOUTER[2], 0.5];
+/** The first slot's mouth in the right leaf, from the leaf's top, and where a coin goes in along it. */
+const MOUTH = { y: 64, x: 0.7 };
+
+/** The coin, drawn round (285, 140) with a radius of 22; the mark's width on it. */
+const COIN: Box = [262, 117, 49, 48];
+const COIN_C = { x: 285, y: 140, r: 22, mark: 23.21 };
+const COIN_ORIGIN: LayerDef['origin'] = [(COIN_C.x - COIN[0]) / COIN[2], (COIN_C.y - COIN[1]) / COIN[3]];
+/** The coin with its centre at x, y and a radius of r. */
+const coinAt = (x: number, y: number, r: number): Box => {
+    const s = r / COIN_C.r;
+    return [r2(x + s * (COIN[0] - COIN_C.x)), r2(y + s * (COIN[1] - COIN_C.y)), r2(s * COIN[2]), r2(s * COIN[3])];
+};
+/** A coin going into a pocket: it goes a little further down as it grows smaller and fades at the mouth. */
+const goesIn = (layer: string, at: number, from: { x: number; y: number }): Step => ({ kind: 'move', layer, at, dur: 240, ease: 'in', to: { x: from.x, y: from.y + 12, sx: 0.4, sy: 0.4, opacity: 0 } });
+
+/* ---- beat 2: your wallet holds your key; a coin goes in; it is closed and sealed with your seal ---- */
+
+/** The open wallet where it is drawn; closed, it comes this far to stand in the middle. */
+const BIG: Place = { x: LEAF.x, y: LEAF.y, s: 1 };
+const TO_MIDDLE = -75;
+/** The coin waits above the right leaf and comes down until its centre is just above the slot's mouth. */
+const DROP = LEAF.y + MOUTH.y - 8 - COIN_C.y;
 
 const beat2: BeatDef = {
     backdrop: PAPER,
@@ -132,30 +171,31 @@ const beat2: BeatDef = {
         fill1,
         fill2,
         front,
-        // The flap's lining, drawn turned up above the hinge: it grows out of the hinge as the flap passes it.
-        { id: 'wlining', art: 'wlining.svg', box: LINING, origin: [0.5, (WALLET.hinge - LINING[1]) / LINING[3]], start: { sy: 0 } },
-        { id: 'wback', art: 'wback.svg', box: BACK },
-        // Behind the key, so it comes out from behind it.
-        { id: 'copy', art: 'copy.svg', box: KEY, start: { y: KEY_DOWN, opacity: 0 } },
-        { id: 'key', art: 'key.svg', box: KEY, start: { y: KEY_DOWN } },
-        { id: 'wpocket', art: 'wpocket.svg', box: POCKET },
-        // Drawn closed; its box's top edge is the hinge, and it folds up over it.
-        { id: 'wflap', art: 'wflap.svg', box: FLAP, origin: [0.5, (WALLET.hinge - FLAP[1]) / FLAP[3]] },
-        { id: 'clasp', art: 'clasp.svg', box: CLASP },
+        { id: 'rinside', art: 'rinside.svg', box: placed(RINSIDE, BIG) },
+        { id: 'key', art: 'key.svg', box: placed(KEY, BIG) },
+        { id: 'rslots', art: 'rslots.svg', box: placed(RSLOTS, BIG) },
+        // Over the slots, so that it is never cut by their edge.
+        { id: 'coin', art: 'coin.svg', box: COIN, origin: COIN_ORIGIN },
+        { id: 'linside', art: 'linside.svg', box: placed(LINSIDE, BIG), origin: LINSIDE_ORIGIN },
+        { id: 'wouter', art: 'wouter.svg', box: placed(WOUTER, BIG), origin: WOUTER_ORIGIN, start: { sx: 0 } },
+        // Drawn where the closed wallet ends, in the middle.
+        { id: 'seal', art: 'seal.svg', box: placed(SEAL, { ...BIG, x: BIG.x + TO_MIDDLE }), origin: SEAL_ORIGIN, start: { sx: 1.12, sy: 1.12, opacity: 0 } },
     ],
     open: [
-        // The flap folds up over its hinge, flat: its face goes, its lining comes.
-        { kind: 'move', layer: 'wflap', at: 300, dur: 350, ease: 'in', to: { sy: 0 } },
-        { kind: 'move', layer: 'wlining', at: 650, dur: 380, ease: 'out', to: { sy: LEANS } },
-        // The key rises out of the pocket, its copy hidden behind it.
-        { kind: 'move', layer: 'key', at: 950, dur: 900, ease: 'out', to: { y: 0 } },
-        { kind: 'move', layer: 'copy', at: 950, dur: 900, ease: 'out', to: { y: 0 } },
-        // The copy comes out from behind the key and is tucked into the pocket beside it.
-        { kind: 'move', layer: 'copy', at: 1950, dur: 80, to: { opacity: 1 } },
-        { kind: 'move', layer: 'copy', at: 2000, dur: 950, ease: 'inout', to: { x: COPY_AT.x, y: COPY_AT.y } },
+        // The coin comes down to the right leaf's first slot and goes in.
+        { kind: 'move', layer: 'coin', at: 300, dur: 700, ease: 'inout', to: { y: DROP } },
+        goesIn('coin', 1000, { x: 0, y: DROP }),
+        // The left leaf folds over the right one about the fold, flat: its inside goes, its outside comes.
+        { kind: 'move', layer: 'linside', at: 1400, dur: 300, ease: 'in', to: { sx: 0 } },
+        { kind: 'move', layer: 'wouter', at: 1700, dur: 300, ease: 'out', to: { sx: 1 } },
+        // Closed, it comes to the middle, the key's bow still above it.
+        ...['rinside', 'key', 'rslots', 'wouter'].map((layer): Step => ({ kind: 'move', layer, at: 2100, dur: 500, ease: 'inout', to: { x: TO_MIDDLE } })),
+        // Your seal is pressed on.
+        { kind: 'move', layer: 'seal', at: 2650, dur: 80, to: { opacity: 1 } },
+        { kind: 'move', layer: 'seal', at: 2650, dur: 300, ease: 'out', to: { sx: 1, sy: 1 } },
     ],
     figures: [
-        // A low, warm note as the flap folds up; two notes that settle.
+        // A low, warm note as the coin comes down; two notes that settle.
         tune(BPM, '-/8 C4/4. G4/8 E4/4.', { gain: 0.5 }),
         // The same two a step lower, left unresolved.
         tune(BPM, 'F4/8 D4/4.', { gain: 0.42 }),
@@ -164,22 +204,30 @@ const beat2: BeatDef = {
 
 /* ---- beats 3 and 4: from your wallet to another ---- */
 
-const walletA: LayerDef = { id: 'walleta', art: 'walleta.svg', box: [24, 317, 118, 72] };
-const walletB: LayerDef = { id: 'walletb', art: 'walletb.svg', box: [222, 57, 118, 72] };
-/** The warm snaps: which wallet holds the eCash. */
-const claspA: LayerDef = { id: 'claspa', art: 'claspa.svg', box: [76, 349, 12, 12] };
-const claspB: LayerDef = { id: 'claspb', art: 'claspb.svg', box: [274, 89, 12, 12] };
-/** The straight line from snap to snap. Its box starts where it starts: at the first snap. */
-const TRAIL: Box = [80, 93, 202, 265];
-const trailOrigin: LayerDef['origin'] = [2 / 202, 262.3 / 265];
-/** The way from the one snap to the other. */
-const RUN = { x: 198, y: -260 };
-/** Where the fee leaves the point (at 45 % of the way, in the clearing) and the node at the clearing's rim it settles on. */
-const FEE = { box: [220, 309, 11, 11], from: { x: 171.1 - 225.6, y: 238.3 - 314.3 } } as const;
+/** The two small wallets, closed: yours low on the left, theirs high on the right. */
+const SMALL = 2 / 3;
+const YOURS: Place = { x: 24, y: 318, s: SMALL };
+const THEIRS: Place = { x: 226, y: 96, s: SMALL };
+const smallWallets: LayerDef[] = [
+    { id: 'keya', art: 'key.svg', box: placed(KEY, YOURS) },
+    { id: 'walleta', art: 'wclosed.svg', box: placed(WCLOSED, YOURS) },
+    { id: 'seala', art: 'seal.svg', box: placed(SEAL, YOURS) },
+    { id: 'keyb', art: 'keyb.svg', box: placed(KEYB, THEIRS) },
+    { id: 'walletb', art: 'wclosed.svg', box: placed(WCLOSED, THEIRS) },
+    { id: 'sealb', art: 'sealb.svg', box: placed(SEAL, THEIRS) },
+];
+/** The mouths: on your wallet's top edge away from your key's bow, on theirs near its fold side. The coin runs between. */
+const FROM = { x: 96, y: 318 }, TO = { x: 238, y: 96 };
+const RUN_COIN_R = 16;
+/** The straight line from mouth to mouth. Its box starts where it starts. */
+const TRAIL: Box = [94, 94, 146, 226];
+const trailOrigin: LayerDef['origin'] = [(FROM.x - TRAIL[0]) / TRAIL[2], (FROM.y - TRAIL[1]) / TRAIL[3]];
+/** Where the fee leaves the coin (at 45 % of the way, in the clearing) and the node at the clearing's rim it settles on. */
+const FEE = { box: [269, 254, 11, 11], from: { x: r2(159.9 - 274.9), y: r2(218.1 - 259) } } as const;
 const fee: LayerDef = { id: 'fee', art: 'fee.svg', box: FEE.box };
 
 const RUN_AT = 700, RUN_MS = 2000;
-/** When the point is 45 % of the way along: the run eases in and out (`inout`, 4t³ in its first half). */
+/** When the coin is 45 % of the way along: the run eases in and out (`inout`, 4t³ in its first half). */
 const SPLIT_AT = RUN_AT + Math.round(RUN_MS * Math.cbrt(0.45 / 4));
 
 const beat3: BeatDef = {
@@ -191,27 +239,19 @@ const beat3: BeatDef = {
         // Under the wallets: the line comes out from under the one and goes in under the other.
         { id: 'trail', art: 'trail.svg', box: TRAIL, origin: trailOrigin, start: { sx: 0, sy: 0 } },
         { ...fee, start: { x: FEE.from.x, y: FEE.from.y, opacity: 0 } },
-        walletA,
-        walletB,
-        claspA,
-        { ...claspB, start: { opacity: 0 } },
-        { id: 'mover', art: 'mover.svg', box: [73, 346, 18, 19], start: { sx: 0.6, sy: 0.6, opacity: 0 } },
+        ...smallWallets,
+        { id: 'coin', art: 'coin.svg', box: coinAt(FROM.x, FROM.y, RUN_COIN_R), origin: COIN_ORIGIN, start: { sx: 0.4, sy: 0.4, opacity: 0 } },
     ],
     open: [
-        // The warm snap of your wallet becomes the point, which leaves it.
-        { kind: 'move', layer: 'mover', at: 400, dur: 80, to: { opacity: 1 } },
-        { kind: 'move', layer: 'mover', at: 400, dur: 300, ease: 'out', to: { sx: 1, sy: 1 } },
-        { kind: 'move', layer: 'claspa', at: 450, dur: 250, ease: 'out', to: { opacity: 0 } },
-        // One straight line, snap to snap; the trail grows with it.
-        { kind: 'move', layer: 'mover', at: RUN_AT, dur: RUN_MS, ease: 'inout', to: { x: RUN.x, y: RUN.y } },
+        // The coin comes out of your wallet's mouth.
+        { kind: 'move', layer: 'coin', at: 400, dur: 80, to: { opacity: 1 } },
+        { kind: 'move', layer: 'coin', at: 400, dur: 300, ease: 'out', to: { sx: 1, sy: 1 } },
+        // One straight line, mouth to mouth; the trail grows with it.
+        { kind: 'move', layer: 'coin', at: RUN_AT, dur: RUN_MS, ease: 'inout', to: { x: TO.x - FROM.x, y: TO.y - FROM.y } },
         { kind: 'move', layer: 'trail', at: RUN_AT, dur: RUN_MS, ease: 'inout', to: { sx: 1, sy: 1 } },
         // The fee: a very small disc leaves it and settles on a lattice node.
         { kind: 'move', layer: 'fee', at: SPLIT_AT, dur: 60, to: { opacity: 1 } },
         { kind: 'move', layer: 'fee', at: SPLIT_AT, dur: 800, ease: 'out', to: { x: 0, y: 0 } },
-        // It goes into the other wallet's snap.
-        { kind: 'move', layer: 'mover', at: RUN_AT + RUN_MS, dur: 250, ease: 'in', to: { sx: 0.6, sy: 0.6 } },
-        { kind: 'move', layer: 'claspb', at: RUN_AT + RUN_MS + 100, dur: 200, ease: 'out', to: { opacity: 1 } },
-        { kind: 'move', layer: 'mover', at: RUN_AT + RUN_MS + 180, dur: 100, to: { opacity: 0 } },
     ],
     figures: [
         // One note as it leaves; its fifth exactly as it arrives.
@@ -229,19 +269,18 @@ const beat4: BeatDef = {
         // The lattice that closes over the clearing: first along the line, then the rest.
         { ...fill1, start: { opacity: 0 } },
         { ...fill2, start: { opacity: 0 } },
-        { id: 'pathink', art: 'pathink.svg', box: [85, 120, 191, 215], start: { opacity: 0 } },
+        { id: 'pathink', art: 'pathink.svg', box: [85, 99, 164, 211], start: { opacity: 0 } },
         ...lit(false),
         front,
         // The line, printed as a strut of the front plane, the warm line held in it, and the strut's two nodes.
-        { id: 'strut', art: 'strut.svg', box: [71, 84, 224, 285], start: { opacity: 0 } },
+        { id: 'strut', art: 'strut.svg', box: [85, 85, 168, 247], start: { opacity: 0 } },
         { id: 'trail', art: 'trail.svg', box: TRAIL },
-        { id: 'rivet1', art: 'rivet1.svg', box: [125, 261, 36, 35], start: { sx: 0, sy: 0 } },
-        { id: 'rivet2', art: 'rivet2.svg', box: [208, 160, 29, 29], start: { sx: 0, sy: 0 } },
+        { id: 'rivet1', art: 'rivet1.svg', box: [122, 235, 36, 35], start: { sx: 0, sy: 0 } },
+        { id: 'rivet2', art: 'rivet2.svg', box: [182, 150, 30, 28], start: { sx: 0, sy: 0 } },
         fee,
-        { id: 'echo', art: 'echo.svg', box: [230, 45, 100, 101], start: { sx: 0.7, sy: 0.7, opacity: 0 } },
-        walletA,
-        walletB,
-        claspB,
+        { id: 'echo', art: 'echo.svg', box: [212, 74, 125, 124], start: { sx: 0.7, sy: 0.7, opacity: 0 } },
+        ...smallWallets,
+        { id: 'coin', art: 'coin.svg', box: coinAt(TO.x, TO.y, RUN_COIN_R), origin: COIN_ORIGIN },
     ],
     open: [
         // The line is printed: a strut of the network's own comes up under the warm line and holds it.
@@ -253,13 +292,14 @@ const beat4: BeatDef = {
         { kind: 'move', layer: 'fill2', at: 800, dur: 450, ease: 'out', to: { opacity: 1 } },
         { kind: 'move', layer: 'lit2', at: 800, dur: 450, ease: 'out', to: { opacity: 1 } },
         { kind: 'move', layer: 'lit3', at: 1150, dur: 500, ease: 'out', to: { opacity: 1 } },
-        // The strut's nodes close on it: it is held.
+        // The strut's nodes close on it, and the coin goes into their wallet: it is held.
         { kind: 'move', layer: 'rivet1', at: 1300, dur: 360, ease: 'back', to: { sx: 1, sy: 1 } },
         { kind: 'move', layer: 'rivet2', at: 1400, dur: 360, ease: 'back', to: { sx: 1, sy: 1 } },
+        goesIn('coin', 1300, { x: 0, y: 0 }),
         // One ring, once, round the wallet that received.
-        { kind: 'move', layer: 'echo', at: 1500, dur: 80, to: { opacity: 0.9 } },
-        { kind: 'move', layer: 'echo', at: 1500, dur: 1100, ease: 'out', to: { sx: 1.35, sy: 1.35 } },
-        { kind: 'move', layer: 'echo', at: 1580, dur: 1020, ease: 'inout', to: { opacity: 0 } },
+        { kind: 'move', layer: 'echo', at: 1550, dur: 80, to: { opacity: 0.9 } },
+        { kind: 'move', layer: 'echo', at: 1550, dur: 1100, ease: 'out', to: { sx: 1.3, sy: 1.3 } },
+        { kind: 'move', layer: 'echo', at: 1630, dur: 1020, ease: 'inout', to: { opacity: 0 } },
     ],
     figures: [
         // Three notes widening with the three waves, then the home note held with the ring.
@@ -276,21 +316,23 @@ const beat4: BeatDef = {
 
 /* ---- beat 5: yours, held by you ---- */
 
-/** Your wallet from beat 2, closed, smaller, in the lower right corner, low enough that the frame cuts its lower
- *  edge and corner while its clasp stays well inside: its pictures drawn into boxes moved there. */
-const HELD = { x: 296, y: 406, s: 0.67 };
-const held = (b: Box): Box => {
-    const r = (v: number): number => Math.round(v * 100) / 100;
-    return [r(HELD.x + HELD.s * (b[0] - WALLET.cx)), r(HELD.y + HELD.s * (b[1] - WALLET.cy)), r(HELD.s * b[2]), r(HELD.s * b[3])];
-};
-/** How far below its place it starts: out of the frame. */
-const HELD_DOWN = 120;
-const HELD_LAYERS: [string, Box][] = [
-    ['wback', BACK],
-    ['wpocket', POCKET],
-    ['wflap', FLAP],
-    ['clasp', CLASP],
-];
+/** Your wallet, open and smaller, low on the right; closed, it sinks this far, so the frame cuts its foot. */
+const HELD: Place = { x: 222, y: 318, s: 118 / 150 };
+const SINK = 60;
+/** The coin in the centre, and the three that come into your wallet from lattice nodes (the generator's output). */
+const CENTRE_R = 40, SMALL_R = 13;
+const ARRIVALS = [
+    { x: 287.4, y: 225.4, at: 0, ms: 360 },
+    { x: 306.4, y: 146.3, at: 380, ms: 460 },
+    { x: 240.5, y: 124.9, at: 760, ms: 520 },
+] as const;
+/** Where a coin goes in: its centre just above the right leaf's first slot's mouth. */
+const MOUTH5 = { x: r2(HELD.x + MOUTH.x * LEAF.w * HELD.s), y: r2(HELD.y + MOUTH.y * HELD.s - 6) };
+const HELD_LAYERS = ['rinside', 'key', 'rslots', 'wouter', 'seal'];
+/** The centre coin opens as the wrapper's disc does, from this moment: the paper disc (88 open) and the gradient mark
+ *  (108 wide open) come in at the coin's own size and at its white mark's. */
+const OPEN_AT = 2860;
+const DISC_AT = CENTRE_R / 88, MARK_AT = (COIN_C.mark * CENTRE_R) / COIN_C.r / 108;
 
 const beat5: BeatDef = {
     backdrop: PAPER,
@@ -300,14 +342,37 @@ const beat5: BeatDef = {
         ...lit(true),
         front,
         halo,
-        ...HELD_LAYERS.map(([id, box]): LayerDef => ({ id, art: `${id}.svg`, box: held(box), start: { y: HELD_DOWN } })),
-        disc,
-        mark,
+        { id: 'rinside', art: 'rinside.svg', box: placed(RINSIDE, HELD) },
+        { id: 'key', art: 'key.svg', box: placed(KEY, HELD) },
+        { id: 'rslots', art: 'rslots.svg', box: placed(RSLOTS, HELD) },
+        ...ARRIVALS.map((p, i): LayerDef => ({ id: `coin${i + 1}`, art: 'coin.svg', box: coinAt(p.x, p.y, SMALL_R), origin: COIN_ORIGIN })),
+        { id: 'linside', art: 'linside.svg', box: placed(LINSIDE, HELD), origin: LINSIDE_ORIGIN },
+        { id: 'wouter', art: 'wouter.svg', box: placed(WOUTER, HELD), origin: WOUTER_ORIGIN, start: { sx: 0 } },
+        { id: 'seal', art: 'seal.svg', box: placed(SEAL, HELD), origin: SEAL_ORIGIN, start: { sx: 1.12, sy: 1.12, opacity: 0 } },
+        // The coin in the centre; the paper disc and the gradient mark come over it at its own size.
+        { id: 'centre', art: 'coin.svg', box: coinAt(CX, CY, CENTRE_R), origin: COIN_ORIGIN },
+        { ...disc, start: { sx: DISC_AT, sy: DISC_AT, opacity: 0 } },
+        { ...mark, start: { sx: MARK_AT, sy: MARK_AT, opacity: 0 } },
     ],
     open: [
-        ...heroUp(0),
-        // Your wallet comes up into its corner, closed, its snap warm from the first: it holds yours.
-        ...HELD_LAYERS.map(([id]): Step => ({ kind: 'move', layer: id, at: 500, dur: 1000, ease: 'out', to: { y: 0 } })),
+        // Three coins come into your wallet, one by one, and go into its first slot.
+        ...ARRIVALS.flatMap((p, i): Step[] => {
+            const to = { x: r2(MOUTH5.x - p.x), y: r2(MOUTH5.y - p.y) };
+            return [{ kind: 'move', layer: `coin${i + 1}`, at: p.at, dur: p.ms, ease: 'inout', to }, goesIn(`coin${i + 1}`, p.at + p.ms, to)];
+        }),
+        // It folds, your seal is pressed on, and it sinks into the corner, still in view.
+        { kind: 'move', layer: 'linside', at: 1560, dur: 260, ease: 'in', to: { sx: 0 } },
+        { kind: 'move', layer: 'wouter', at: 1820, dur: 260, ease: 'out', to: { sx: 1 } },
+        { kind: 'move', layer: 'seal', at: 2120, dur: 80, to: { opacity: 1 } },
+        { kind: 'move', layer: 'seal', at: 2120, dur: 280, ease: 'out', to: { sx: 1, sy: 1 } },
+        ...HELD_LAYERS.map((layer): Step => ({ kind: 'move', layer, at: 2420, dur: 400, ease: 'inout', to: { y: SINK } })),
+        // The centre coin opens as the wrapper does: the paper comes over the warm disc as the gradient mark comes over
+        // the white one, at one size; then the paper and the mark grow evenly to their open size, the halo with them.
+        { kind: 'move', layer: 'disc', at: OPEN_AT, dur: 160, ease: 'linear', to: { opacity: 1 } },
+        { kind: 'move', layer: 'mark', at: OPEN_AT, dur: 160, ease: 'inout', to: { opacity: 1 } },
+        { kind: 'move', layer: 'disc', at: OPEN_AT + 220, dur: 520, ease: 'out', to: { sx: 1, sy: 1 } },
+        { kind: 'move', layer: 'mark', at: OPEN_AT + 220, dur: 520, ease: 'out', to: { sx: 1, sy: 1 } },
+        { kind: 'move', layer: 'halo', at: OPEN_AT + 150, dur: 600, ease: 'out', to: { sx: 1, sy: 1, opacity: 1 } },
     ],
     afterglow: breath,
     figures: [

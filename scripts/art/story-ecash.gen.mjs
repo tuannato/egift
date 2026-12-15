@@ -4,9 +4,10 @@
 // random numbers, so the lattice, its nodes and its facets are exactly the wrapper's: the pictures the story shares
 // with the wrapper are drawn again here and must come out byte for byte as they are in public/wrappers/ecash/ (the
 // script stops if one does not). The story keeps a copy of each it uses in its own folder.
-// The second part draws the story's own pictures on that geometry: small plain discs for the unit; one snap wallet
-// seen flat from the front, large (its flap, the flap's lining, its inside, its pocket, its snap) and small; a key,
-// and its copy printed as a screen of dots; the straight line from one wallet to another and the fee; the lattice
+// The second part draws the story's own pictures on that geometry: small plain discs for the unit; one bifold wallet
+// seen flat from the front (each leaf open, the slots of the right one, the front once closed, and the whole wallet
+// closed); two keys whose bows are milled rings, and the seal of each, the same ring embossed; the coin, the official
+// mark in white on a warm disc inside a rim; the straight line from one wallet to another and the fee; the lattice
 // that closes over the clearing, the ink along the line, the line printed as a strut with its two nodes, and one
 // ring.
 // No picture holds a letter, a digit, a face, a hand or a building. The mark is the official one, copied exactly.
@@ -382,53 +383,172 @@ const seg = (a, b, step) => {
     return Array.from({ length: n + 1 }, (_, i) => ({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n }));
 };
 
-/* ---- the wallet: one snap wallet, seen flat from the front: large in beats 2 and 5, small in beats 3 and 4.
-   In its own units about its centre: the body is 84 x 58 with round corners; the hinge is its top edge; the pocket's
-   mouth runs 20 below it. The flap hangs from the hinge over the mouth, straight down its sides and then in one
-   curve to its tip; the snap sits at the middle of that curve. Turned up about the hinge, the flap stands above the
-   body with its lining out. Body and pocket are printed with both plates, the flap with the cyan plate ---- */
-const WAL = { hw: 48, hinge: -27, mouth: -4, side: -2, tip: 8, top: 3, corner: 11, snapY: 3, snap: 3.2, rim: 4.3 };
-function walletD(cx, cy, k, [ox, oy] = [0, 0]) {
-    const X = v => cx + v * k + ox, Y = v => cy + v * k + oy;
-    const t = WAL.top, hw = WAL.hw, hh = -WAL.hinge, cw = hw * 0.57;
-    /** The flap: `dir` 1 hangs down over the front, -1 is turned up above the hinge (the same shape, mirrored). */
-    const flap = dir => {
-        const y = v => Y(WAL.hinge + dir * (v - WAL.hinge));
-        const sw = dir > 0 ? 1 : 0, rr = f(t * k);
-        return (
-            `M${f(X(-hw))} ${f(y(WAL.hinge + t))}A${rr} ${rr} 0 0 ${sw} ${f(X(-hw + t))} ${f(y(WAL.hinge))}H${f(X(hw - t))}A${rr} ${rr} 0 0 ${sw} ${f(X(hw))} ${f(y(WAL.hinge + t))}` +
-            `V${f(y(WAL.side))}C${f(X(hw))} ${f(y(WAL.side + 5))} ${f(X(cw))} ${f(y(WAL.tip))} ${f(X(0))} ${f(y(WAL.tip))}C${f(X(-cw))} ${f(y(WAL.tip))} ${f(X(-hw))} ${f(y(WAL.side + 5))} ${f(X(-hw))} ${f(y(WAL.side))}Z`
-        );
-    };
-    /** A seam of small stitches just inside the flap's free edge. */
-    const stitches = (dir, inset, step) => {
-        const P = (x, v) => ({ x: X(x), y: Y(WAL.hinge + dir * (v - WAL.hinge)) });
-        const s = hw - inset, tip = WAL.tip - inset, top = WAL.hinge + inset + 2;
-        return [
-            ...seg(P(-s, top), P(-s, WAL.side), step * k),
-            ...along(P(-s, WAL.side), P(-s, WAL.side + 5 - inset * 0.6), P(-cw + inset * 0.4, tip), P(0, tip), step * k).slice(1),
-            ...along(P(0, tip), P(cw - inset * 0.4, tip), P(s, WAL.side + 5 - inset * 0.6), P(s, WAL.side), step * k).slice(1),
-            ...seg(P(s, WAL.side), P(s, top), step * k).slice(1),
-        ];
-    };
-    /** The body: small corners at the hinge, round ones below. */
-    const bodyD = () => {
-        const x = X(-hw), y = Y(-hh), w = 2 * hw * k, h = 2 * hh * k, a = t * k, b = WAL.corner * k;
-        return `M${f(x + a)} ${f(y)}H${f(x + w - a)}A${f(a)} ${f(a)} 0 0 1 ${f(x + w)} ${f(y + a)}V${f(y + h - b)}A${f(b)} ${f(b)} 0 0 1 ${f(x + w - b)} ${f(y + h)}H${f(x + b)}A${f(b)} ${f(b)} 0 0 1 ${f(x)} ${f(y + h - b)}V${f(y + a)}A${f(a)} ${f(a)} 0 0 1 ${f(x + a)} ${f(y)}Z`;
-    };
-    return {
-        body: bodyD(),
-        pocket: roundD(X(-hw), Y(WAL.mouth), 2 * hw * k, (hh - WAL.mouth) * k, WAL.corner * k, [0, 0, 1, 1]),
-        flap,
-        stitches,
-        snap: [X(0), Y(WAL.snapY)],
-        /** Where the snap's other half sits on the lining, once the flap is turned up. */
-        stud: [X(0), Y(2 * WAL.hinge - WAL.snapY)],
-        X,
-        Y,
-    };
+/** A rectangle with a radius of its own at each corner (tl, tr, br, bl), drawn clockwise. */
+function cornersD(x, y, w, h, [a, b, c, d]) {
+    const arc = (k, ex, ey) => (k ? `A${f(k)} ${f(k)} 0 0 1 ${f(ex)} ${f(ey)}` : '');
+    return `M${f(x + a)} ${f(y)}H${f(x + w - b)}${arc(b, x + w, y + b)}V${f(y + h - c)}${arc(c, x + w - c, y + h)}H${f(x + d)}${arc(d, x, y + h - d)}V${f(y + a)}${arc(a, x + a, y)}Z`;
 }
-const SMALL_REG = [2.2, 1.6];
+/** A shape moved by an offset: the other plate, printed a little off register. */
+const moved = (d, [ox, oy]) => `<path d="${d}" fill="${C.cyan}" transform="translate(${ox} ${oy})"/>`;
+
+/* ---- the wallet: one bifold wallet, seen flat from the front, landscape (1.25 to 1), printed as the network is: its
+   leather in the cyan plate with the blue plate's edge a little off it, a dashed seam of blue stitches inside its
+   edge, a lining of clear paper shaded by a cyan screen under its top edge. Drawn once, open and large as beat 2 has
+   it (the right leaf at x 180..330, the left leaf at 30..180, the fold between them); the other beats draw the same
+   pictures into boxes scaled from these. Closed, the left leaf lies over the right one: the front's fold side has
+   rounder corners, and on the open side the right leaf's edge shows beside the front's, two edges. No snap, flap,
+   zip or handle. Inside, stitched slots for cards at uneven heights, all empty ---- */
+const LEAF = { x: 180, y: 235, w: 150, h: 120 };
+/** The corners: round on the fold side, small on the open side. */
+const FOLD_R = 11, OPEN_R = 4.5;
+/** The front, once closed, is this much narrower on the open side, so the leaf behind it shows its edge there. */
+const SHOW = 3.5;
+/** The lining's inset; the seam's. */
+const MARGIN = 8, SEAM = 4.2;
+/** The slots' mouths, measured from the leaf's top: uneven, the lower ones in front. */
+const SLOTS_R = [64, 86], SLOTS_L = [40, 61, 85];
+/** How far the left leaf's leather runs on past the fold, under nothing: the open wallet's two leaves meet with no notch. */
+const PAST = 8;
+const BED_W = 5;
+
+const rightD = cornersD(LEAF.x, LEAF.y, LEAF.w, LEAF.h, [FOLD_R, OPEN_R, OPEN_R, FOLD_R]);
+const leftD = cornersD(LEAF.x - LEAF.w, LEAF.y, LEAF.w + PAST, LEAF.h, [OPEN_R, FOLD_R, FOLD_R, OPEN_R]);
+const frontD = cornersD(LEAF.x, LEAF.y, LEAF.w - SHOW, LEAF.h, [FOLD_R, OPEN_R, OPEN_R, FOLD_R]);
+const bedOf = d => `<path d="${d}" fill="${C.paper}" stroke="${C.paper}" stroke-width="${2 * BED_W}" stroke-linejoin="round"/>`;
+/** Leather: the cyan plate a little off the blue plate's edge. */
+const leather = (d, edge = 2.2) => moved(d, REG) + `<path d="${d}" fill="none" stroke="${C.blue}" stroke-width="${edge}"/>`;
+/** A dashed seam of blue stitches along a path. */
+const seam = (d, w = 1.3, dash = '4.2 3') => `<path d="${d}" fill="none" stroke="${C.blue}" stroke-width="${w}" stroke-dasharray="${dash}" stroke-linecap="round"/>`;
+/** The inside of a leaf from x0, w wide: its lining, shaded under the top edge, and its seam. */
+function lining(name, x0, w, corners) {
+    const x = x0 + MARGIN, y = LEAF.y + MARGIN, lw = w - 2 * MARGIN, lh = LEAF.h - 2 * MARGIN;
+    const d = cornersD(x, y, lw, lh, corners.map(k => Math.max(2, k - MARGIN + 2)));
+    const shade = screen(4.4, 30, (px, py) => (px > x - 2 && px < x + lw + 2 && py > y - 2 && py < y + lh ? 1.55 * clamp(1 - (py - y) / 46) : 0));
+    const s = SEAM;
+    return (
+        seam(cornersD(x0 + s, LEAF.y + s, w - 2 * s, LEAF.h - 2 * s, corners.map(k => Math.max(1, k - s)))) +
+        `<defs><clipPath id="${name}"><path d="${d}"/></clipPath></defs><path d="${d}" fill="${C.paper}"/>` +
+        `<g clip-path="url(#${name})">${dots(shade, C.cyan, [0, 0], 0.85)}</g><path d="${d}" fill="none" stroke="${C.deep}" stroke-width="1.2"/>`
+    );
+}
+/** The slots for cards inside a leaf from x0, w wide: each from its mouth to the lining's foot, the lower in front. */
+function slots(x0, w, mouths) {
+    const x = x0 + MARGIN - 2.5, sw = w - 2 * MARGIN + 5, foot = LEAF.y + LEAF.h - MARGIN + 2;
+    return mouths
+        .map(m => {
+            const y = LEAF.y + m, d = cornersD(x, y, sw, foot - y, [0, 0, 4, 4]);
+            return leather(d, 1.6) + lines([[{ x: x + 1, y }, { x: x + sw - 1, y }]], C.deep, 1.8) + seam(`M${f(x + 4)} ${f(y + 4)}H${f(x + sw - 4)}`, 1.1, '3.4 2.6');
+        })
+        .join('');
+}
+{
+    const R = LEAF;
+    // The right leaf, open: its leather on a bed of clear paper, its lining. The key stands in it; the slots are drawn
+    // over the key.
+    draw('rinside', pad([R.x - BED_W, R.y - BED_W, R.w + 2 * BED_W + REG[0], R.h + 2 * BED_W + REG[1]]), bedOf(rightD) + leather(rightD) + lining('lr', R.x, R.w, [FOLD_R, OPEN_R, OPEN_R, FOLD_R]));
+    draw('rslots', pad([R.x + MARGIN - 4, R.y + SLOTS_R[0] - 2, R.w - 2 * MARGIN + 8 + REG[0], R.h - SLOTS_R[0] - MARGIN + 5 + REG[1]]), slots(R.x, R.w, SLOTS_R));
+    // The left leaf, open: the same, its slots at other heights, and the fold where it meets the right leaf. It folds
+    // over about the fold, so its box's right part runs on past it.
+    const L = R.x - R.w;
+    draw(
+        'linside',
+        pad([L - BED_W, R.y - BED_W, R.w + PAST + 2 * BED_W + REG[0], R.h + 2 * BED_W + REG[1]]),
+        // Its bed of clear paper stops at the fold, so it never lies over the right leaf.
+        `<defs><clipPath id="lb"><path d="M${L - 20} ${R.y - 20}H${R.x}V${R.y + R.h + 20}H${L - 20}Z"/></clipPath></defs><g clip-path="url(#lb)">${bedOf(leftD)}</g>` +
+            leather(leftD) + lining('ll', L, R.w, [OPEN_R, FOLD_R, FOLD_R, OPEN_R]) + slots(L, R.w, SLOTS_L) + lines([[{ x: R.x, y: R.y + 2 }, { x: R.x, y: R.y + R.h - 2 }]], C.blue, 1.4),
+    );
+    // The front, closed: the left leaf's outer face, lying over the right leaf. Its seam runs all round; a cyan screen
+    // shades the rounder fold side.
+    const inFace = (px, py) => px > R.x && px < R.x + R.w - SHOW && py > R.y && py < R.y + R.h;
+    const fold = screen(3.6, 30, (px, py) => (inFace(px, py) ? 1.5 * clamp(1 - (px - R.x) / 24) : 0));
+    // A blue screen that comes up towards the lower right of the face, the print's own shading.
+    const grit = screen(4.6, 62, (px, py) => (inFace(px, py) ? 1.25 * clamp((px - R.x + (py - R.y) * 1.4 - 150) / 120) : 0));
+    const front = (k = 1) =>
+        moved(frontD, REG) +
+        `<defs><clipPath id="fr${k}"><path d="${frontD}"/></clipPath></defs><g clip-path="url(#fr${k})">${dots(fold, C.blue, [0, 0], 0.6)}${dots(grit, C.blue, [0, 0], 0.5)}</g>` +
+        `<path d="${frontD}" fill="none" stroke="${C.blue}" stroke-width="2.2"/>` +
+        seam(cornersD(R.x + 5.5, R.y + 5.5, R.w - SHOW - 11, R.h - 11, [FOLD_R - 4, OPEN_R - 4, OPEN_R - 4, FOLD_R - 4]));
+    draw('wouter', pad([R.x - 1, R.y - 1, R.w - SHOW + 2 + REG[0], R.h + 2 + REG[1]]), front(1));
+    // The wallet closed, as one picture: the right leaf's leather behind, its edge showing on the open side, and the
+    // front. Beats 3 and 4 draw it small.
+    draw('wclosed', pad([R.x - BED_W, R.y - BED_W, R.w + 2 * BED_W + REG[0], R.h + 2 * BED_W + REG[1]]), bedOf(rightD) + leather(rightD) + front(2));
+}
+
+/* ---- the seal and the key. A wallet is locked with its owner's key: the key's bow is a ring whose outer edge is
+   milled like a coin's, finely, the milling left out in a few places in a pattern of its own; the seal pressed on the
+   closed wallet is the same ring, embossed in the key's colour (its shadow below and to the right, light on the far
+   wall of its hole). Your key and seal are deep, both plates; theirs is the blue plate alone, in another pattern. No
+   letters, no padlock, no keyhole ---- */
+const BOW = { R: 19, hole: 8, notch: 1.7 };
+/** The milling round the ring, from the top, clockwise: 1 a notch, 0 none. Fine, so the ring never reads as a cog. */
+const milled = (n, gaps) => Array.from({ length: n }, (_, i) => (gaps.includes(i) ? 0 : 1));
+const YOURS = milled(36, [0, 1, 2, 9, 10, 19, 26, 27, 28, 29]), THEIRS = milled(36, [4, 5, 13, 14, 15, 16, 23, 31, 32]);
+/** The notched ring's outer edge, clockwise, and its hole the other way round. */
+function ringD(cx, cy, pattern) {
+    const n = pattern.length, span = (2 * Math.PI) / n, P = (a, rr) => `${f(cx + rr * Math.sin(a))} ${f(cy - rr * Math.cos(a))}`;
+    let d = `M${P(0, BOW.R)}`;
+    pattern.forEach((k, i) => {
+        const a0 = i * span, a1 = a0 + span * 0.25, a2 = a0 + span * 0.75, a3 = a0 + span;
+        if (k === 0) d += `A${BOW.R} ${BOW.R} 0 0 1 ${P(a3, BOW.R)}`;
+        else {
+            const rr = BOW.R - BOW.notch;
+            d += `A${BOW.R} ${BOW.R} 0 0 1 ${P(a1, BOW.R)}L${P(a1, rr)}A${f(rr)} ${f(rr)} 0 0 1 ${P(a2, rr)}L${P(a2, BOW.R)}A${BOW.R} ${BOW.R} 0 0 1 ${P(a3, BOW.R)}`;
+        }
+    });
+    // The hole is drawn the other way round from the outer edge, so it stays open.
+    return d + 'Z' + circleD(cx, cy, BOW.hole);
+}
+/** A key standing up in the right leaf, bow above the leaf's top edge: the ring, a collar, the shank, two teeth. */
+const KEY = { shank: 11, len: 92, collar: [17, 5], teeth: [[22, 9, 10], [36, 6, 8]] };
+function keyD(cx, cy, pattern, [ox, oy] = [0, 0]) {
+    const x = cx + ox, y = cy + oy, top = y + BOW.R - 3, hw = KEY.shank / 2;
+    return (
+        ringD(x, y, pattern) +
+        roundD(x - KEY.collar[0] / 2, top + 1, KEY.collar[0], KEY.collar[1], 1.5) +
+        roundD(x - hw, top, KEY.shank, KEY.len, 3, [0, 0, 1, 1]) +
+        KEY.teeth.map(([at, w, h]) => roundD(x + hw - 1, top + at, w + 1, h, 1.5, [0, 1, 1, 0])).join('')
+    );
+}
+/** Your key's bow sits above the right leaf's top edge, near the fold; theirs, further out. */
+const KEY_A = { x: LEAF.x + 0.3 * LEAF.w, y: LEAF.y - 7 }, KEY_B = { x: LEAF.x + 0.74 * LEAF.w, y: LEAF.y - 7 };
+/** The seal: on the front's open side, half way down, a little over its edge. */
+const SEAL = { x: LEAF.x + LEAF.w - SHOW - BOW.R - 9, y: LEAF.y + LEAF.h / 2 };
+/** The emboss's shadow, below and to the right, in the other plate; its light, inside the ring's hole. */
+const EMBOSS = [1.4, 1.4];
+/** Clear paper behind the bow where it stands above the leaf, so the lattice's lines stay off it. */
+function bowBed(id, at) {
+    return `<defs><clipPath id="${id}"><path d="M${f(at.x - 40)} ${f(at.y - 40)}H${f(at.x + 40)}V${f(LEAF.y)}H${f(at.x - 40)}Z"/></clipPath></defs><circle cx="${f(at.x)}" cy="${f(at.y)}" r="${BOW.R + 4}" fill="${C.paper}" clip-path="url(#${id})"/>`;
+}
+{
+    const box = at => pad([at.x - BOW.R - 5, at.y - BOW.R - 5, BOW.R + 5 + KEY.shank / 2 + 11 + REG[0] + FREG[0], BOW.R + KEY.len + 5 + FREG[1]]);
+    draw('key', box(KEY_A), bowBed('kb', KEY_A) + overprint('k', keyD(KEY_A.x, KEY_A.y, YOURS, FREG), keyD(KEY_A.x, KEY_A.y, YOURS)));
+    draw('keyb', box(KEY_B), bowBed('kbb', KEY_B) + moved(keyD(KEY_B.x, KEY_B.y, THEIRS), FREG) + `<path d="${keyD(KEY_B.x, KEY_B.y, THEIRS)}" fill="${C.blue}"/>`);
+    const sbox = pad([SEAL.x - BOW.R - 2, SEAL.y - BOW.R - 2, 2 * BOW.R + 4 + EMBOSS[0], 2 * BOW.R + 4 + EMBOSS[1]]);
+    /** The light falls on the hole's far wall: a thin arc of paper inside it, below and to the right. */
+    const a = (deg, rr) => `${f(SEAL.x + rr * Math.cos((deg * Math.PI) / 180))} ${f(SEAL.y + rr * Math.sin((deg * Math.PI) / 180))}`;
+    const light = `<path d="M${a(-10, BOW.hole - 0.9)}A${f(BOW.hole - 0.9)} ${f(BOW.hole - 0.9)} 0 0 1 ${a(100, BOW.hole - 0.9)}" fill="none" stroke="${C.paper}" stroke-width="1.3" stroke-linecap="round"/>`;
+    const ring = (pattern, shadow, ink) => `<path d="${ringD(SEAL.x + EMBOSS[0], SEAL.y + EMBOSS[1], pattern)}" fill="${shadow}"/><path d="${ringD(SEAL.x, SEAL.y, pattern)}" fill="${ink}"/>`;
+    draw('seal', sbox, ring(YOURS, C.blue, C.deep) + light);
+    draw('sealb', sbox, ring(THEIRS, C.deep, C.blue) + light);
+}
+
+/* ---- the coin: the official mark in white, untouched, on a disc in the warm ink, inside a separate rim printed with
+   both plates. The disc is 1.63 times the mark's width, as the wrapper's paper disc is to its mark, so the rim never
+   comes near the mark. Drawn once, 22 units in radius; every beat scales it ---- */
+const COIN = { x: 285, y: 140, R: 22 };
+{
+    const { x, y, R } = COIN, face = 0.86 * R, w = (2 * face) / 1.63, s = w / 226.37, h = 253.53 * s;
+    const mx = x - w / 2, my = y - h / 2;
+    draw(
+        'coin',
+        pad([x - R - 1, y - R - 1, 2 * R + 2 + REG[0], 2 * R + 2 + REG[1]]),
+        overprint('cr', circleD(x + REG[0], y + REG[1], R), circleD(x, y, R)) +
+            `<circle cx="${f(x)}" cy="${f(y)}" r="${f(face)}" fill="${C.warm}"/>` +
+            `<path fill-rule="evenodd" fill="#FFFFFF" transform="translate(${Math.round(mx * 100) / 100} ${Math.round(my * 100) / 100}) scale(${Math.round(s * 1e5) / 1e5})" d="${MARK_D}"/>`,
+    );
+}
+/** The coin's face and mark, for the beats: the mark's width at the coin's own size. */
+const COIN_MARK = (2 * 0.86 * COIN.R) / 1.63;
 
 /* ---- beat 1: the unit. Three small plain discs in the warm ink, each on a lattice node round the clearing, at the
    size of the wrapper's own warm node: uneven angles and distances, and never two level on either side of the mark ---- */
@@ -436,125 +556,22 @@ const UNIT_R = 6.4;
 const units = [[262, 150], [345, 128], [128, 160]].map(([deg, rad], i) => {
     const a = (deg * Math.PI) / 180, tx = CX + rad * Math.cos(a), ty = CY + rad * Math.sin(a);
     const n = mesh.nodes.filter(p => inFrame(p.x, p.y, -16)).sort((p, q) => Math.hypot(p.x - tx, p.y - ty) - Math.hypot(q.x - tx, q.y - ty))[0];
-    // A plain disc in the warm ink, as the point that runs in beat 3 and the fee are: no ring, no sign on it.
+    // A plain disc in the warm ink, as the fee is: no ring, no sign on it.
     draw(`unit${i + 1}`, pad([n.x - UNIT_R - 0.5, n.y - UNIT_R - 0.5, 2 * UNIT_R + 1, 2 * UNIT_R + 1]), `<circle cx="${f(n.x)}" cy="${f(n.y)}" r="${UNIT_R}" fill="${C.warm}"/>`);
     return { x: Math.round(n.x * 10) / 10, y: Math.round(n.y * 10) / 10 };
 });
 
-/* ---- beat 2: your wallet, large, at the foot of the frame. The flap turns up about its hinge and shows its lining;
-   the key rises out of the pocket; its copy, printed as dots alone, comes out from behind it and is tucked into the
-   pocket beside it. Nothing leaves the wallet ---- */
-const BIG = { cx: 180, cy: 352, k: 3 };
-const BED = 6;
-{
-    const { cx, cy, k } = BIG, w = walletD(cx, cy, k), c = walletD(cx, cy, k, FREG);
-    const hw = WAL.hw, left = w.X(-hw), width = 2 * hw * k;
-    const hinge = w.Y(WAL.hinge), mouth = w.Y(WAL.mouth), bottom = w.Y(-WAL.hinge);
-    // The lining of the flap, turned up: blue dots on clear paper, a seam of cyan stitches, edged by both plates; the
-    // snap's other half, a stud, at its tip.
-    {
-        const shape = w.flap(-1), top = w.Y(WAL.hinge - (WAL.tip - WAL.hinge));
-        const lining = screen(5.6, 62, (x, y) => (y > top - 4 && y < hinge + 2 && x > left - 2 && x < left + width + 2 ? 1.3 : 0));
-        const [sx, sy] = w.stud, sr = 2.2 * k;
-        draw(
-            'wlining',
-            pad([left - BED, top - BED, width + 2 * BED + FREG[0], hinge - top + BED]),
-            `<defs><clipPath id="wl"><path d="${shape}"/></clipPath></defs>` +
-                `<path d="${shape}" fill="${C.paper}" stroke="${C.paper}" stroke-width="${2 * BED}" stroke-linejoin="round"/>` +
-                `<g clip-path="url(#wl)">${dots(lining, C.blue)}</g>` +
-                dots(w.stitches(-1, 3.4, 2.4).map(p => ({ ...p, r: 1.15 })), C.cyan) +
-                `<path d="${c.flap(-1)}" fill="none" stroke="${C.cyan}" stroke-width="3.2"/><path d="${shape}" fill="none" stroke="${C.deep}" stroke-width="3.2"/>` +
-                `<circle cx="${f(sx)}" cy="${f(sy)}" r="${f(sr + 3)}" fill="${C.paper}"/>` + overprint('ws', circleD(sx + REG[0], sy + REG[1], sr), circleD(sx, sy, sr)),
-        );
-    }
-    // The body's inside, on its bed of clear paper: paper, a cyan screen as shade under the hinge, edged by both plates.
-    {
-        const shade = screen(4.6, 30, (x, y) => (y > hinge && y < mouth + 4 ? 1.6 * clamp(1 - (y - hinge) / 46) : 0));
-        const bed = roundD(left - BED, hinge, width + 2 * BED, bottom - hinge + BED, WAL.corner * k + BED, [0, 0, 1, 1]);
-        draw(
-            'wback',
-            pad([left - BED, hinge, width + 2 * BED + FREG[0], bottom - hinge + BED + FREG[1]]),
-            `<defs><clipPath id="wb"><path d="${w.body}"/></clipPath></defs><path d="${bed}" fill="${C.paper}"/>` +
-                `<g clip-path="url(#wb)">${dots(shade, C.cyan, REG)}</g>` +
-                `<path d="${c.body}" fill="none" stroke="${C.cyan}" stroke-width="3.2"/><path d="${w.body}" fill="none" stroke="${C.deep}" stroke-width="3.2"/>` +
-                lines([[{ x: w.X(-hw + WAL.top), y: hinge }, { x: w.X(hw - WAL.top), y: hinge }]], C.deep, 3.2),
-        );
-    }
-    // The pocket's front: both plates, with a cyan screen coming up towards its lower right, and its mouth's edge.
-    {
-        const grit = screen(5.4, 30, (x, y) => (y > mouth && y < bottom + 4 ? 1.9 * clamp((x - w.X(-30) + (y - mouth) * 1.2) / 300) : 0));
-        draw(
-            'wpocket',
-            pad([left, mouth, width + FREG[0], bottom - mouth + FREG[1]]),
-            overprint('wp', c.pocket, w.pocket) + `<g clip-path="url(#wp)">${dots(grit, C.cyan, [0, 0], 0.7)}</g>` + lines([[{ x: left + 1.5, y: mouth + 2.4 }, { x: left + width - 1.5, y: mouth + 2.4 }]], C.cyan, 2.4),
-        );
-    }
-    // The flap, closed: the cyan plate, the blue plate's edge a little off it, a seam of blue stitches. Its box's top
-    // edge is the hinge: it folds up over it.
-    {
-        const shape = w.flap(1), tip = w.Y(WAL.tip);
-        draw(
-            'wflap',
-            pad([left - 2, hinge, width + 4 + FREG[0], tip - hinge + 2 + FREG[1]]),
-            `<path d="${c.flap(1)}" fill="${C.cyan}"/><path d="${shape}" fill="none" stroke="${C.blue}" stroke-width="2.4"/>` + dots(w.stitches(1, 3.4, 2.4).map(p => ({ ...p, r: 1.15 })), C.blue),
-        );
-    }
-    // The snap, in the warm ink, on a deep rim: this wallet holds eCash. On the flap's tip while it is closed, on the
-    // pocket's front once it is turned up.
-    {
-        const [x, y] = w.snap, rim = WAL.rim * k, dot = WAL.snap * k;
-        draw('clasp', pad([x - rim - 1, y - rim - 1, 2 * rim + 2 + REG[0], 2 * rim + 2 + REG[1]]), `<circle cx="${f(x + REG[0])}" cy="${f(y + REG[1])}" r="${f(rim)}" fill="${C.cyan}"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(rim)}" fill="${C.deep}"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(dot)}" fill="${C.warm}"/>`);
-    }
-}
-
-/** The key: a ring for a bow, a straight shank, two teeth of different lengths. Printed like the struts. */
-const KEYS = { bow: 22, hole: 9, len: 176, shank: 13, teeth: [[124, 13, 18], [146, 11, 12]] };
-const KEY = { x: 88, y: 289 };
-/** Where the copy rests once tucked in beside the key: lower, to the right, half in the pocket. */
-const COPY = { x: 30, y: 32 };
-function keyD(x, y) {
-    const { bow, hole, len, shank, teeth } = KEYS;
-    return circleD(x, y, bow) + holeD(x, y, hole) + roundD(x + bow - 2, y - shank / 2, len - bow + 2, shank, 2.5, [0, 1, 1, 0]) + teeth.map(([at, w, h]) => roundD(x + at, y + shank / 2 - 1, w, h + 1, 2, [0, 0, 1, 1])).join('');
-}
-const inKey = (x0, y0) => (px, py) => {
-    const { bow, hole, len, shank, teeth } = KEYS, d = Math.hypot(px - x0, py - y0);
-    return (d < bow - 0.8 && d > hole + 0.8) || (px > x0 + bow - 1 && px < x0 + len - 0.8 && Math.abs(py - y0) < shank / 2 - 0.8) || teeth.some(([at, w, h]) => px > x0 + at + 0.8 && px < x0 + at + w - 0.8 && py > y0 && py < y0 + shank / 2 + h - 0.8);
-};
-const KEY_BOX = pad([KEY.x - KEYS.bow - 1, KEY.y - KEYS.bow - 1, KEYS.len + KEYS.bow + 2 + FREG[0], 2 * KEYS.bow + 2 + FREG[1]]);
-draw('key', KEY_BOX, overprint('k', keyD(KEY.x + FREG[0], KEY.y + FREG[1]), keyD(KEY.x, KEY.y)));
-// Its copy: the same key printed as a screen of blue dots alone, lighter than the key, plainly the same key. Drawn
-// where the key is; it rests beside it.
-draw('copy', KEY_BOX, dots(screen(3.3, 30, (x, y) => (inKey(KEY.x, KEY.y)(x, y) ? 1.35 : 0)), C.blue));
-
-/* ---- beats 3 and 4: your wallet in the bottom left dot field, another in the top right one, the lattice between.
-   The point runs one straight line from the one snap to the other, through the empty clearing ---- */
-const SMALL_K = 1.1;
-const A = { x: 82, y: 352 }, B = { x: 280, y: 92 };
-/** A small wallet, closed, on its bed of clear paper; its snap empty (paper in a deep rim) until the warm ink is on it. */
-function smallWallet(name, cx, cy) {
-    const k = SMALL_K, w = walletD(cx, cy, k), c = walletD(cx, cy, k, SMALL_REG);
-    const hw = WAL.hw, hh = -WAL.hinge;
-    const bed = roundD(w.X(-hw) - 5, w.Y(-hh) - 5, 2 * hw * k + 10, 2 * hh * k + 10, WAL.corner * k + 5);
-    const inner =
-        `<path d="${bed}" fill="${C.paper}"/>` +
-        overprint(name, c.body, w.body) +
-        `<path d="${c.flap(1)}" fill="${C.cyan}"/><path d="${w.flap(1)}" fill="none" stroke="${C.blue}" stroke-width="1.3"/>` +
-        `<circle cx="${f(w.snap[0])}" cy="${f(w.snap[1])}" r="${f(SNAP_S + 1.6)}" fill="${C.deep}"/><circle cx="${f(w.snap[0])}" cy="${f(w.snap[1])}" r="${f(SNAP_S)}" fill="${C.paper}"/>`;
-    draw(name, pad([w.X(-hw) - 5, w.Y(-hh) - 5, 2 * hw * k + 10 + SMALL_REG[0], 2 * hh * k + 10 + SMALL_REG[1]]), inner);
-    return w.snap;
-}
-/** The small snap's warm dot: large enough to show at a phone's size. */
-const SNAP_S = 5;
-const sa = smallWallet('walleta', A.x, A.y), sb = smallWallet('walletb', B.x, B.y);
-const warmSnap = (name, [x, y]) => draw(name, pad([x - SNAP_S - 0.5, y - SNAP_S - 0.5, 2 * SNAP_S + 1, 2 * SNAP_S + 1]), `<circle cx="${f(x)}" cy="${f(y)}" r="${SNAP_S}" fill="${C.warm}"/>`);
-warmSnap('claspa', sa);
-warmSnap('claspb', sb);
-const P0 = { x: sa[0], y: sa[1] }, P1 = { x: sb[0], y: sb[1] };
+/* ---- beats 3 and 4: your wallet, closed and sealed, in the bottom left dot field; another, sealed with another key,
+   in the top right one; the lattice between. The coin leaves your wallet's mouth (its top edge, away from the bow)
+   and runs one straight line to the other's mouth, through the empty clearing ---- */
+/** Where the small wallets stand: the closed wallet's top left corner, and its scale to beat 2's. */
+const SMALL = 2 / 3;
+const WA = { x: 24, y: 318 }, WB = { x: 226, y: 96 };
+const P0 = { x: WA.x + 0.72 * LEAF.w * SMALL, y: WA.y }, P1 = { x: WB.x + 0.12 * LEAF.w * SMALL, y: WB.y };
 const LINE = pad([P0.x - 2, P1.y - 2, P1.x - P0.x + 4, P0.y - P1.y + 4]);
 draw('trail', LINE, `<path d="M${f(P0.x)} ${f(P0.y)}L${f(P1.x)} ${f(P1.y)}" fill="none" stroke="${C.warm}" stroke-width="2.2"/>`);
-draw('mover', pad([P0.x - 9, P0.y - 9, 18, 18]), `<circle cx="${f(P0.x)}" cy="${f(P0.y)}" r="8" fill="${C.warm}"/>`);
-// The fee: a very small disc leaves the point near the middle of the clearing and settles on the nearest lattice node
-// at its rim.
+// The fee: a very small plain disc leaves the coin near the middle of the clearing and settles on the nearest lattice
+// node at its rim.
 const SPLIT = 0.45;
 const PS = { x: P0.x + (P1.x - P0.x) * SPLIT, y: P0.y + (P1.y - P0.y) * SPLIT };
 const offLine = p => Math.abs((P1.x - P0.x) * (p.y - P0.y) - (P1.y - P0.y) * (p.x - P0.x)) / Math.hypot(P1.x - P0.x, P1.y - P0.y);
@@ -564,6 +581,26 @@ const RUN_L = Math.hypot(P1.x - P0.x, P1.y - P0.y), AIM = { x: PS.x + ((P0.y - P
 const FEE = mesh.nodes.filter(p => dist(p.x, p.y) > 100 && offLine(p) > 30).sort((p, q) => Math.hypot(p.x - AIM.x, p.y - AIM.y) - Math.hypot(q.x - AIM.x, q.y - AIM.y))[0];
 if (!FEE) throw new Error('no lattice node for the fee');
 draw('fee', pad([FEE.x - 5, FEE.y - 5, 10, 10]), `<circle cx="${f(FEE.x)}" cy="${f(FEE.y)}" r="4.4" fill="${C.warm}"/>`);
+
+/* ---- beat 5: your wallet, open, smaller, low on the right; three coins come to it from lattice nodes, one by one,
+   each by a straight way that keeps clear of the coin standing in the centre ---- */
+const HELD = { x: 222, y: 318, s: 118 / 150 };
+const MOUTH5 = { x: HELD.x + 0.7 * LEAF.w * HELD.s, y: HELD.y + SLOTS_R[0] * HELD.s };
+const CENTRE_R = 40, SMALL_R = 13;
+/**
+ * Near where each starts, in the order they come: the nearest first, so no coin passes over a coin still waiting; each
+ * from a node above the mouth, right of the centre coin.
+ */
+const arrivals = [[287, 225], [306, 146], [240, 125]].map(([tx, ty]) => {
+    const to = { x: MOUTH5.x, y: MOUTH5.y - 6 };
+    const clear = p => {
+        const dx = to.x - p.x, dy = to.y - p.y, l = Math.hypot(dx, dy), t = clamp(((CX - p.x) * dx + (CY - p.y) * dy) / (l * l));
+        return Math.hypot(p.x + dx * t - CX, p.y + dy * t - CY) > CENTRE_R + SMALL_R + 6;
+    };
+    const n = mesh.nodes.filter(p => inFrame(p.x, p.y, -SMALL_R - 8) && clear(p)).sort((p, q) => Math.hypot(p.x - tx, p.y - ty) - Math.hypot(q.x - tx, q.y - ty))[0];
+    if (!n) throw new Error(`no node for a coin near ${tx}, ${ty}`);
+    return { x: Math.round(n.x * 10) / 10, y: Math.round(n.y * 10) / 10 };
+});
 
 /** The box of some cells: their corners, the cyan plate's offset and a dot's reach, inside the canvas. */
 function boxOf(cells, m) {
@@ -575,7 +612,7 @@ function boxOf(cells, m) {
 
 /* ---- beat 4: the network takes the payment in. The lattice closes over the clearing, first along the line, then
    the rest; the facets along the line take ink; the line itself is printed as a strut of the front plane, through
-   two nodes, from snap to snap. One warm ring spreads once round the wallet that received ---- */
+   two nodes, from mouth to mouth. One warm ring spreads once round the wallet that received ---- */
 {
     const known = new Set(mesh.edges.map(([p, q]) => (p.k < q.k ? p.k + '|' + q.k : q.k + '|' + p.k)));
     const knownNodes = new Set(mesh.nodes.map(p => p.k));
@@ -614,9 +651,10 @@ function boxOf(cells, m) {
     });
 }
 // One warm ring, once, round the wallet that receives.
-draw('echo', pad([P1.x - 50, P1.y - 50, 100, 100]), `<circle cx="${f(P1.x)}" cy="${f(P1.y)}" r="48" fill="none" stroke="${C.warm}" stroke-width="2.4"/>`);
+const EC = { x: WB.x + ((LEAF.w - SHOW) * SMALL) / 2, y: WB.y + (LEAF.h * SMALL) / 2 }, ER = 60;
+draw('echo', pad([EC.x - ER - 2, EC.y - ER - 2, 2 * ER + 4, 2 * ER + 4]), `<circle cx="${f(EC.x)}" cy="${f(EC.y)}" r="${ER}" fill="none" stroke="${C.warm}" stroke-width="2.4"/>`);
 
 /* ---- write the story's folder ---- */
 for (const name of [...SHARED, ...own]) writeFileSync(join(OUT, `${name}.svg`), made.get(name));
 const report = Object.fromEntries([...SHARED, ...own].map(n => [n, boxes[n]]));
-console.log(JSON.stringify({ boxes: report, units, big: BIG, key: KEY, copy: COPY, fee: { x: Math.round(FEE.x * 10) / 10, y: Math.round(FEE.y * 10) / 10, from: { x: Math.round(PS.x * 10) / 10, y: Math.round(PS.y * 10) / 10 } }, line: { from: P0, to: P1 } }));
+console.log(JSON.stringify({ boxes: report, units, arrivals, mouth5: MOUTH5, coin: COIN, coinMark: Math.round(COIN_MARK * 100) / 100, keyA: KEY_A, keyB: KEY_B, seal: SEAL, fee: { x: Math.round(FEE.x * 10) / 10, y: Math.round(FEE.y * 10) / 10, from: { x: Math.round(PS.x * 10) / 10, y: Math.round(PS.y * 10) / 10 } }, line: { from: P0, to: P1 } }));
