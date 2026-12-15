@@ -8,7 +8,7 @@ export const words: StoryWords = {
     title: "Was ist eCash?",
     captions: [
         ["eCash ist eine Kryptowährung.", "Ihre Einheit ist XEC."],
-        ["Ein Wallet hält Schlüssel, die nur dir gehören. Wer die Schlüssel hält, kann ausgeben.", "Die 12 Wiederherstellungswörter: weg heißt Geld weg. Wer danach fragt, betrügt."],
+        ["Ein Wallet hält Schlüssel, die nur dir gehören. Wer die Schlüssel hält, kann ausgeben.", "Die 12 Wiederherstellungswörter: weg heißt Geld weg."],
         ["Von deinem Wallet sendest du direkt an das Wallet eines anderen, überallhin.", "Keine Bank steht dazwischen. Die Netzwerkgebühr ist etwa 2 XEC pro Transaktion."],
         ["Das Netzwerk macht die Transaktion endgültig, meist in ein paar Sekunden.", "Dann kann niemand sie rückgängig machen, auch nicht bei falscher Adresse."],
         ["eCash in deinem Wallet ist dein Geld, von dir selbst verwahrt."],

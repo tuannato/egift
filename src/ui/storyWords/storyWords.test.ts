@@ -77,12 +77,12 @@ describe("the stories' words", () => {
         }
     });
 
-    it("the eCash story's Vietnamese is the approved script's, by the length of each caption the script gives; it reads in about 54 seconds", async () => {
+    it("the eCash story's Vietnamese is the approved script's, by the length of each caption the script gives; it reads in about 52 seconds", async () => {
         const vi = await WORDS.ecash!.vi();
-        expect(vi.captions.map(b => b.map(charsOf))).toEqual([[30, 21], [69, 59], [53, 66], [48, 62], [51]]);
+        expect(vi.captions.map(b => b.map(charsOf))).toEqual([[30, 21], [69, 40], [53, 66], [48, 62], [51]]);
         const ms = storyMs(SHAPES.ecash!.beats, vi);
-        expect(ms).toBeGreaterThan(53_000);
-        expect(ms).toBeLessThan(56_000);
+        expect(ms).toBeGreaterThan(51_000);
+        expect(ms).toBeLessThan(54_000);
     });
 
     it('in the source: the list names every words file through a fetch of its own; a words file imports nothing but types', () => {
