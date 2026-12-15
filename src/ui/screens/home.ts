@@ -8,7 +8,7 @@ import type { BigSent } from '../bigSent';
 import type { CardOfLink } from '../sentTakeAll';
 import { keepsakeLook } from '../keepsakeArt';
 import type { KeepsakeLook } from '../keepsakeArt';
-import { isHoliday, offerOf, inLang, OPEN_STORY, STORY_CTA } from '../../wrappers/meta';
+import { isHoliday, offerOf, inLang, OPEN_STORY, STORY_CTA, storyOf } from '../../wrappers/meta';
 import { SHELF as WRAPPERS, shelfById as wrapperById, type ShelfDef } from '../../wrappers/shelf';
 import { fullWrapper, need, scene, sceneIfHere } from '../../wrappers/scenes';
 import { picked } from '../../wrappers/picks';
@@ -37,7 +37,7 @@ import { ribbon } from '../ribbon';
 import { cue, score } from '../sound';
 import { DEFAULT_CREDIT } from '../plate';
 import { chooseWrapper, chosenWrapper } from '../draft';
-import { closeStory, ecashMark, watchStory } from '../storyEntry';
+import { bookMark, closeStory, ecashMark, watchStory } from '../storyEntry';
 
 type View = 'shelf' | 'how' | 'about' | 'workshop' | 'market' | 'kept' | 'sent' | 'support';
 
@@ -122,6 +122,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     /** The presses on "What is eCash?" whose files could not be fetched, while this page is up. */
     let storyFails = 0;
     let storyNote: ReturnType<typeof setTimeout> | undefined;
+    /** The note of a failed fetch beside the worn wrapper's story button. */
+    let watchNote: ReturnType<typeof setTimeout> | undefined;
     /**
      * The boxes of the way back on "Gifts sent", by their fold's key, for as long as this page is up: a list drawn
      * again (a page come back to after a while, a forgotten card, a record that arrived) puts the same box back, with
@@ -179,7 +181,11 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         art.style.setProperty('--ar', String(def.size[0] / def.size[1]));
         const name = h('span', { class: 'door-name' });
         setUserText(name, inLang(def.name, lang));
-        const tag = h('div', { class: 'door-tag', 'aria-hidden': 'true' }, name, offerOf(def).kind === 'free' ? null : h('span', { class: 'door-price' }, price(def)), h('span', { class: 'door-heart' }, heart()));
+        // A wrapper that carries a story wears an open book beside its name. The tag is hidden from screen readers: the
+        // door's button is described by the mark's words instead.
+        const tagMark = storyOf(def) !== undefined ? bookMark('door-story', t('story.tag')) : null;
+        if (tagMark) tagMark.id = `door-story-${def.id}`;
+        const tag = h('div', { class: 'door-tag', 'aria-hidden': 'true' }, tagMark ? h('span', { class: 'door-named' }, name, tagMark) : name, offerOf(def).kind === 'free' ? null : h('span', { class: 'door-price' }, price(def)), h('span', { class: 'door-heart' }, heart()));
         // Only a wrapper with a price carries a tag: "free" on every other door was noise.
         // A name with a very long word is set a little smaller, so that the word is not broken in two.
         if (inLang(def.name, lang).split(/[\s-]+/).some(word => [...word].length >= 11)) tag.dataset.long = 'yes';
@@ -188,6 +194,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             class: 'door-btn',
             'aria-pressed': 'false',
             'aria-label': t('home.door.try', { name: inLang(def.name, lang) }),
+            'aria-describedby': tagMark ? tagMark.id : null,
             onclick: () => wear(def.id),
         });
         const el = h('div', { class: 'door', 'data-id': def.id }, art, tag, btn);
@@ -513,6 +520,28 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         return row;
     }
 
+    /**
+     * The worn wrapper's story, beside "watch it open", when the wrapper carries one: a quiet button with an open book.
+     * A fetch that fails says so beside it for a few seconds; the next press tries again.
+     */
+    function watchParts(def: ShelfDef): HTMLElement[] {
+        const story = storyOf(def)?.story;
+        if (story === undefined) return [];
+        const say = h('span', { class: 'home-watch-say', role: 'status' });
+        const btn = h('button', { type: 'button', class: 'home-play home-watch' }, bookMark('home-watch-mark'), h('span', null, t('story.watch')));
+        const here = (): boolean => !disposed && view === 'shelf' && worn === def.id && btn.isConnected;
+        btn.addEventListener('click', () => {
+            clearTimeout(watchNote);
+            say.textContent = '';
+            watchStory({ story, from: btn, may: here }).catch(() => {
+                if (!here()) return;
+                say.textContent = t('pkg.neterr');
+                watchNote = setTimeout(() => (say.textContent = ''), 4000);
+            });
+        });
+        return [btn, say];
+    }
+
     function shelf(): Node[] {
         const def = worn ? wrapperById(worn) : undefined;
         if (!def) {
@@ -536,7 +565,13 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         setUserText(by, t('home.by', { credit: def.credit ?? DEFAULT_CREDIT }));
         // "Watch it open": a button in its own right, smaller than the one that wraps a gift. Its mark is a play
         // triangle, and a square while the opening is on show (a press then puts the wrapper back).
-        const playText = h('span', null, previewing ? t('home.preview.reset') : t('home.preview.play'));
+        // Its label is as wide as the longer of its two, so that nothing beside it moves when it is pressed.
+        const playText = h('span', { class: 'home-play-text' });
+        const label = (): void => {
+            playText.textContent = previewing ? t('home.preview.reset') : t('home.preview.play');
+            playText.dataset.alt = previewing ? t('home.preview.play') : t('home.preview.reset');
+        };
+        label();
         const playMark = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, class: 'home-play-mark', 'aria-hidden': 'true', focusable: 'false' }, svg('path', { class: 'home-play-go', d: 'M8 5.5v13l11-6.5z' }), svg('path', { class: 'home-play-back', d: 'M7 7h10v10H7z' }));
         const play = h('button', { type: 'button', class: 'home-play', 'data-on': previewing ? 'yes' : 'no' }, playMark, playText);
         play.hidden = !door.card.handle;
@@ -552,7 +587,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 cue.open();
                 void door.card.handle?.open().catch(() => {});
             }
-            playText.textContent = previewing ? t('home.preview.reset') : t('home.preview.play');
+            label();
             play.dataset.on = previewing ? 'yes' : 'no';
         });
         return [
@@ -561,7 +596,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             name,
             def.blurb ? blurb : null,
             h('button', { type: 'button', class: 'btn btn-primary home-go', onclick: go }, t('home.use')),
-            h('div', { class: 'home-row' }, play, h(
+            h('div', { class: 'home-row' }, play, ...watchParts(def), h(
                     'button',
                     {
                         type: 'button',
@@ -1380,6 +1415,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     return () => {
         disposed = true;
         clearTimeout(storyNote);
+        clearTimeout(watchNote);
         closeStory();
         document.removeEventListener('visibilitychange', onSight);
         window.removeEventListener('online', retry);

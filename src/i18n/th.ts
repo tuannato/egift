@@ -382,6 +382,8 @@ export const th: Record<keyof typeof vi, string> = {
     'home.title': "eCash ห่อไว้ในลิงก์เดียว",
     'home.lead': "เลือกลายห่อ ใส่ XEC แล้วส่งลิงก์ ใครเปิดลิงก์ก็นำเงินเข้ากระเป๋าเงินได้ในไม่กี่วินาที",
     'story.cta.ecash': "eCash คืออะไร",
+    'story.watch': "ดูทั้งหมด",
+    'story.tag': "มีเรื่องเล่า",
     'home.hint': "แตะห่อเพื่อลองสวม ปัดเพื่อดูเพิ่ม",
     'created.withtoken.next': "คุณเลือกแนบโทเคน โปรดส่งโทเคนเข้าแพ็กเกจในขั้นที่ 2 ด้านบนก่อนส่งลิงก์",
     'home.shelf.label': "ชั้นวางลายห่อ",

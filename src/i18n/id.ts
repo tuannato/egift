@@ -382,6 +382,8 @@ export const id: Record<keyof typeof vi, string> = {
     'home.title': "eCash, dibungkus menjadi sebuah tautan.",
     'home.lead': "Pilih bungkus, masukkan XEC, kirim tautannya. Siapa pun yang membukanya membawa uangnya ke dompet dalam hitungan detik.",
     'story.cta.ecash': "Apa itu eCash?",
+    'story.watch': "Lihat semua",
+    'story.tag': "Ada ceritanya",
     'home.hint': "Ketuk satu bungkus untuk mencoba. Geser untuk lainnya.",
     'created.withtoken.next': "Anda memilih menyertakan token. Kirim token ke paket di langkah 2 di atas sebelum mengirim tautan.",
     'home.shelf.label': "Rak bungkus",

@@ -248,3 +248,18 @@ const MARK_D =
 export function ecashMark(cls: string): SVGElement {
     return svg('svg', { viewBox: '0 0 226 253.5', class: cls, 'aria-hidden': 'true', focusable: 'false' }, svg('path', { 'fill-rule': 'evenodd', fill: 'currentColor', d: MARK_D }));
 }
+
+/** A thin open book seen from above: two pages and the spine between them. The mark of a wrapper that carries a story. */
+const BOOK_PAGES = 'M12 7.2C9.8 5.6 6.8 5 3.5 5.4v12.4c3.3-.4 6.3.2 8.5 1.8 2.2-1.6 5.2-2.2 8.5-1.8V5.4C17.2 5 14.2 5.6 12 7.2z';
+const BOOK_SPINE = 'M12 7.2v12.4';
+
+/** The open book, drawn in lines of the colour around it. With `label` it is a picture with those words; else hidden from screen readers. */
+export function bookMark(cls: string, label?: string): SVGElement {
+    const named = label !== undefined ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' };
+    return svg(
+        'svg',
+        { viewBox: '0 0 24 24', class: cls, ...named, focusable: 'false', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' },
+        svg('path', { d: BOOK_PAGES }),
+        svg('path', { d: BOOK_SPINE }),
+    );
+}

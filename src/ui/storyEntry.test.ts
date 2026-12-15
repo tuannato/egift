@@ -416,6 +416,146 @@ describe('"What is eCash?" on the home page', () => {
     });
 });
 
+/* ------------------------------------------------------------------ beside the preview: the shop and the picker */
+
+const wear = async (a: Booted, id: string): Promise<void> => {
+    (a.root.querySelector(`.door[data-id="${id}"] .door-btn`) as HTMLButtonElement).click();
+    await flush();
+};
+const watchBtn = (a: Booted): HTMLButtonElement | null => a.root.querySelector('.home-watch');
+/** A wrapper on the shelf that carries no story. */
+const PLAIN = SHELF.find(d => storyOf(d) === undefined)!.id;
+const CSS = (name: string): string => readFileSync(join(process.cwd(), 'src/styles', name), 'utf8');
+
+describe('the shelf: a wrapper that carries a story wears an open book beside its name', () => {
+    it('the book is in the tag beside the name, named for screen readers on the door\'s button; other doors have none', async () => {
+        app = boot(undefined, { stay: true });
+        await flush();
+        for (const def of SHELF) {
+            const door = app.root.querySelector(`.door[data-id="${def.id}"]`)!;
+            const mark = door.querySelector('.door-tag .door-named > .door-story');
+            const btn = door.querySelector('.door-btn')!;
+            if (storyOf(def) === undefined) {
+                expect(door.querySelector('.door-story'), def.id).toBeNull();
+                expect(btn.hasAttribute('aria-describedby'), def.id).toBe(false);
+                continue;
+            }
+            expect(mark, def.id).not.toBeNull();
+            expect(mark!.previousElementSibling?.classList.contains('door-name')).toBe(true);
+            expect(mark!.getAttribute('role')).toBe('img');
+            expect(mark!.getAttribute('aria-label')).toBe(t('story.tag'));
+            expect(btn.getAttribute('aria-describedby')).toBe(mark!.id);
+            expect(document.getElementById(mark!.id)).toBe(mark);
+            // A thin book: lines only, no play mark and no word.
+            expect(mark!.getAttribute('fill')).toBe('none');
+            expect(mark!.querySelectorAll('path').length).toBe(2);
+            expect(door.querySelector('.door-tag')!.textContent).toBe(door.querySelector('.door-tag .door-name')!.textContent! + (door.querySelector('.door-price')?.textContent ?? ''));
+        }
+    });
+
+    it('the words of the book and of the story button, in every language: short, and none the same as another control\'s', () => {
+        for (const lang of ALL_LANGS) {
+            setLang(lang);
+            const watch = t('story.watch');
+            expect(watch.length, lang).toBeGreaterThan(0);
+            expect([...watch].length, lang).toBeLessThanOrEqual(12);
+            expect(t('story.tag').length, lang).toBeGreaterThan(0);
+            for (const k of ['home.preview.play', 'home.preview.reset', 'home.all', 'story.cta.ecash'] as const) expect(watch, `${lang} ${k}`).not.toBe(t(k));
+        }
+    });
+});
+
+describe('the shop: the worn wrapper\'s story beside "watch it open"', () => {
+    it('in the same row, right after it, with the open book; gone on a wrapper with no story', async () => {
+        app = boot(undefined, { stay: true });
+        await flush();
+        await wear(app, 'ecash');
+        const b = watchBtn(app)!;
+        expect(b).not.toBeNull();
+        expect(b.textContent).toBe(t('story.watch'));
+        expect(b.previousElementSibling?.classList.contains('home-play')).toBe(true);
+        expect(b.parentElement!.classList.contains('home-row')).toBe(true);
+        expect(b.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+        expect(b.querySelectorAll('svg path').length).toBe(2);
+        // "What is eCash?" stands only where no wrapper is worn.
+        expect(cta(app)).toBeNull();
+        await wear(app, PLAIN);
+        expect(watchBtn(app)).toBeNull();
+    });
+
+    it('a press wakes the sound, then asks for the player, the story and its words at once; the sheet opens over the shop and closes back onto the button', async () => {
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        app = boot(undefined, { stay: true });
+        await flush();
+        await wear(app, 'ecash');
+        expect(l.calls).toEqual([]);
+        order.length = 0;
+        const b = watchBtn(app)!;
+        b.click();
+        // In the press itself, before any answer: woken, then all three asked. (The counter's own press wakes it too.)
+        expect(order.slice(-4)).toEqual(['wake', 'player', 'story ecash', 'words ecash en']);
+        expect(order.slice(0, -4).every(n => n === 'wake')).toBe(true);
+        l.answer(true);
+        await vi.waitFor(() => expect(sheet()).not.toBeNull());
+        expect(app.root.hasAttribute('inert')).toBe(true);
+        (document.querySelector('.story-close') as HTMLButtonElement).click();
+        expect(sheet()).toBeNull();
+        expect(document.activeElement).toBe(b);
+        expect(watchBtn(app)).toBe(b);
+    });
+
+    it('a failed fetch says so beside it, for four seconds; the next press tries again; no newer page is ever asked about', async () => {
+        const asked: string[] = [];
+        setReloadForTests(() => undefined, async url => {
+            asked.push(url);
+            return new Response('<!doctype html><script type="module" src="/assets/index-NEW2.js"></script>', { status: 200, headers: { 'content-type': 'text/html' } });
+        });
+        const l = spyLoaders();
+        setStoryLoaders(l);
+        app = boot(undefined, { stay: true });
+        await flush();
+        await wear(app, 'ecash');
+        const note = (): string => app!.root.querySelector('.home-watch-say')?.textContent ?? '';
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            for (let i = 0; i < 2; i++) {
+                watchBtn(app)!.click();
+                expect(note()).toBe('');
+                l.answer(false);
+                await vi.advanceTimersByTimeAsync(0);
+                await vi.advanceTimersByTimeAsync(0);
+                expect(note()).toBe(t('pkg.neterr'));
+            }
+            expect(l.calls.length).toBe(6);
+            await vi.advanceTimersByTimeAsync(4000);
+            expect(note()).toBe('');
+        } finally {
+            vi.useRealTimers();
+        }
+        await flush();
+        expect(asked).toEqual([]);
+        expect(app.root.querySelector('.newer-box')).toBeNull();
+        expect(watchBtn(app)).not.toBeNull();
+    });
+
+    it('"watch it open" keeps the width of its longer label: the other one stands unseen under it, and they swap when it is pressed', async () => {
+        app = boot(undefined, { stay: true });
+        await flush();
+        await wear(app, 'ecash');
+        const play = app.root.querySelector('.home-play:not(.home-watch)') as HTMLButtonElement;
+        const text = play.querySelector('.home-play-text') as HTMLElement;
+        play.hidden = false;
+        expect([text.textContent, text.dataset.alt]).toEqual([t('home.preview.play'), t('home.preview.reset')]);
+        play.click();
+        expect([text.textContent, text.dataset.alt]).toEqual([t('home.preview.reset'), t('home.preview.play')]);
+        expect(play.textContent).toBe(t('home.preview.reset'));
+        const css = CSS('home.css');
+        expect(css).toMatch(/\.home-play-text::after \{ content: attr\(data-alt\); height: 0; overflow: hidden; visibility: hidden; \}/);
+        expect(css).toMatch(/\.home-row \{[^}]*flex-wrap: wrap/);
+    });
+});
+
 /* ------------------------------------------------------------------ the source */
 
 describe('"What is eCash?": the page is left while a press is on its way', () => {

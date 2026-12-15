@@ -54,6 +54,10 @@
 /* A name with a very long word (home.ts marks the tag): smaller, with less room at the sides, so the word stays whole. */
 .door-tag[data-long] { padding-inline: 5px; }
 .door-tag[data-long] .door-name { font-size: 11px; }
+/* A wrapper that carries a story: an open book beside its name, in the door's accent. */
+.door-named { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+.door-named .door-name { min-width: 0; }
+.door-story { flex: none; width: 15px; height: 15px; color: var(--th-accent); stroke-width: 1.7; }
 .door-price { font: 500 8.5px / 1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--th-dim); }
 .door[data-face="tech"] .door-name { font: 700 11.5px / 1 'Tektur', var(--text); letter-spacing: 0.03em; text-transform: uppercase; }
 .door[data-face="mono"] .door-name { font: 500 12px / 1 var(--mono); letter-spacing: -0.04em; }
@@ -109,6 +113,13 @@
 .home-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .home-play-mark { flex: none; fill: var(--accent); }
 .home-play[data-on="no"] .home-play-back, .home-play[data-on="yes"] .home-play-go { display: none; }
+/* The label keeps the width of the longer of its two words (the other one, unseen and with no height), so nothing beside it moves when it is pressed. */
+.home-play-text { display: inline-flex; flex-direction: column; }
+.home-play-text::after { content: attr(data-alt); height: 0; overflow: hidden; visibility: hidden; }
+/* The worn wrapper's story, beside it: the same quiet button, with an open book in the accent. */
+.home-watch-mark { flex: none; width: 16px; height: 16px; color: var(--accent); }
+.home-watch-say { font-size: 13px; line-height: 1.3; color: var(--dim); }
+.home-watch-say:empty { display: none; }
 @media (hover: hover) {
     .home-play:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 }
