@@ -7,9 +7,9 @@ import type { BeatDef, StoryDef } from './format';
  * eCash blue and cyan a little off register, a deep third tone where they overprint, one warm ink) and on the same
  * network. The warm ink is what holds value all story long: a wallet's clasp in warm ink holds eCash.
  *
- * 1. The mark comes up on its paper disc in the lattice's clearing; five small plain discs slide out from under it
- *    onto the lattice's nodes: eCash, and its unit.
- * 2. Your wallet, close and cropped by the frame: the flap turns up about its hinge and the key rises out of the
+ * 1. The mark comes up on its paper disc in the lattice's clearing; five small plain discs in the warm ink slide out
+ *    from under it onto the lattice's nodes: eCash, and its unit.
+ * 2. Your wallet, close and cropped by the frame: the flap folds up over its hinge, flat, and the key rises out of the
  *    pocket; the key's copy, printed as dots alone, goes into an envelope, which is closed and sealed.
  * 3. Your wallet in one corner, another in the far one, the lattice between: the warm point runs one straight line
  *    from the one clasp to the other, through the empty clearing; a very small disc leaves it for a lattice node.
@@ -137,7 +137,7 @@ const beat2: BeatDef = {
         { kind: 'move', layer: 'seal', at: 3900, dur: 400, ease: 'back', to: { sx: 1, sy: 1 } },
     ],
     figures: [
-        // A low, warm note as the flap turns up; two notes that settle.
+        // A low, warm note as the flap folds up; two notes that settle.
         tune(BPM, '-/8 C4/4. G4/8 E4/4.', { gain: 0.5 }),
         // The same two a step lower, left unresolved.
         tune(BPM, 'F4/8 D4/4.', { gain: 0.42 }),
