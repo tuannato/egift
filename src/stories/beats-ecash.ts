@@ -8,8 +8,9 @@ import type { BeatDef, StoryDef } from './format';
  * network. The warm ink is what holds value all story long. One wallet all through: a bifold seen flat from the front,
  * in the cyan plate, with a dashed seam; closed, its fold side rounder and its open side showing both leaves' edges.
  * A wallet is locked with its owner's key, its bow a plain ring; the seal pressed on the middle of the closed wallet is
- * a solid disc with that key on it. Yours is a navy seal with a light key, theirs a light seal with a navy key. The coin
- * is the official mark in white, untouched, on a disc in the warm ink inside a separate rim.
+ * a solid disc with that key on it. Yours is a navy seal with a light key, theirs a light seal with a navy key. The
+ * seal lands with a little give, the wallet shakes once and a short note sounds. The coin is the official mark in white,
+ * untouched, on a disc in the warm ink inside a separate rim.
  *
  * 1. The mark comes up on its paper disc in the lattice's clearing; three small plain discs in the warm ink slide out
  *    from under it onto the lattice's nodes: eCash, and its unit.
@@ -137,6 +138,16 @@ const SEAL: Box = [224, 266, 60, 60];
 /** The seal's centre, in the middle of the closed front, and where that is in its box: it is pressed on about it. */
 const SEAL_C = { x: 253.25, y: 295 };
 const SEAL_ORIGIN: LayerDef['origin'] = [(SEAL_C.x - SEAL[0]) / SEAL[2], (SEAL_C.y - SEAL[1]) / SEAL[3]];
+/**
+ * The seal is pressed on: it comes in larger and lands with a little give (`back`), and as it lands the wallet gives
+ * one small shake sideways. `PRESS.hit` is when it first reaches its size, from the start of its press.
+ */
+const PRESS = { from: 1.35, dur: 360, hit: 130, shake: { dur: 280, amp: 2, times: 2 } };
+const pressed = (seal: string, at: number, wallet: readonly string[]): Step[] => [
+    { kind: 'move', layer: seal, at, dur: 80, to: { opacity: 1 } },
+    { kind: 'move', layer: seal, at, dur: PRESS.dur, ease: 'back', to: { sx: 1, sy: 1 } },
+    ...[...wallet, seal].map((layer): Step => ({ kind: 'shake', layer, at: at + PRESS.hit, dur: PRESS.shake.dur, amp: PRESS.shake.amp, times: PRESS.shake.times })),
+];
 /** The left leaf folds over about the fold (x 180); the front comes over about it. */
 const LINSIDE_ORIGIN: LayerDef['origin'] = [(LEAF.x - LINSIDE[0]) / LINSIDE[2], 0.5];
 const WOUTER_ORIGIN: LayerDef['origin'] = [(LEAF.x - WOUTER[0]) / WOUTER[2], 0.5];
@@ -162,6 +173,8 @@ const BIG: Place = { x: LEAF.x, y: LEAF.y, s: 1 };
 const TO_MIDDLE = -75;
 /** The coin waits above the right leaf and comes down until its centre is just above the slot's mouth. */
 const DROP = LEAF.y + MOUTH.y - 8 - COIN_C.y;
+/** When your seal is pressed on. */
+const SEALED_AT = 2650;
 
 const beat2: BeatDef = {
     backdrop: PAPER,
@@ -180,7 +193,7 @@ const beat2: BeatDef = {
         { id: 'linside', art: 'linside.svg', box: placed(LINSIDE, BIG), origin: LINSIDE_ORIGIN },
         { id: 'wouter', art: 'wouter.svg', box: placed(WOUTER, BIG), origin: WOUTER_ORIGIN, start: { sx: 0 } },
         // Drawn where the closed wallet ends, in the middle.
-        { id: 'seal', art: 'seal.svg', box: placed(SEAL, { ...BIG, x: BIG.x + TO_MIDDLE }), origin: SEAL_ORIGIN, start: { sx: 1.12, sy: 1.12, opacity: 0 } },
+        { id: 'seal', art: 'seal.svg', box: placed(SEAL, { ...BIG, x: BIG.x + TO_MIDDLE }), origin: SEAL_ORIGIN, start: { sx: PRESS.from, sy: PRESS.from, opacity: 0 } },
     ],
     open: [
         // The coin comes down to the right leaf's first slot and goes in.
@@ -192,12 +205,11 @@ const beat2: BeatDef = {
         // Closed, it comes to the middle, the key's bow still above it.
         ...['rinside', 'key', 'rslots', 'wouter'].map((layer): Step => ({ kind: 'move', layer, at: 2100, dur: 500, ease: 'inout', to: { x: TO_MIDDLE } })),
         // Your seal is pressed on.
-        { kind: 'move', layer: 'seal', at: 2650, dur: 80, to: { opacity: 1 } },
-        { kind: 'move', layer: 'seal', at: 2650, dur: 300, ease: 'out', to: { sx: 1, sy: 1 } },
+        ...pressed('seal', SEALED_AT, ['rinside', 'key', 'rslots', 'wouter']),
     ],
     figures: [
-        // A low, warm note as the coin comes down; two notes that settle.
-        tune(BPM, '-/8 C4/4. G4/8 E4/4.', { gain: 0.5 }),
+        // A low, warm note as the coin comes down; two notes that settle; one short note as the seal lands.
+        together(tune(BPM, '-/8 C4/4. G4/8 E4/4.', { gain: 0.5 }), tune(BPM, 'G4/16', { start: SEALED_AT + PRESS.hit, gain: 0.4 })),
         // The same two a step lower, left unresolved.
         tune(BPM, 'F4/8 D4/4.', { gain: 0.42 }),
     ],
@@ -330,6 +342,8 @@ const ARRIVALS = [
 /** Where a coin goes in: its centre just above the right leaf's first slot's mouth. */
 const MOUTH5 = { x: r2(HELD.x + MOUTH.x * LEAF.w * HELD.s), y: r2(HELD.y + MOUTH.y * HELD.s - 6) };
 const HELD_LAYERS = ['rinside', 'key', 'rslots', 'wouter', 'seal'];
+/** When your seal is pressed on here: it lands with the figure's last note. */
+const SEALED_AT5 = 2240;
 /** The centre coin opens as the wrapper's disc does, from this moment: the paper disc (88 open) and the gradient mark
  *  (108 wide open) come in at the coin's own size and at its white mark's. */
 const OPEN_AT = 2860;
@@ -349,7 +363,7 @@ const beat5: BeatDef = {
         ...ARRIVALS.map((p, i): LayerDef => ({ id: `coin${i + 1}`, art: 'coin.svg', box: coinAt(p.x, p.y, SMALL_R), origin: COIN_ORIGIN })),
         { id: 'linside', art: 'linside.svg', box: placed(LINSIDE, HELD), origin: LINSIDE_ORIGIN },
         { id: 'wouter', art: 'wouter.svg', box: placed(WOUTER, HELD), origin: WOUTER_ORIGIN, start: { sx: 0 } },
-        { id: 'seal', art: 'seal.svg', box: placed(SEAL, HELD), origin: SEAL_ORIGIN, start: { sx: 1.12, sy: 1.12, opacity: 0 } },
+        { id: 'seal', art: 'seal.svg', box: placed(SEAL, HELD), origin: SEAL_ORIGIN, start: { sx: PRESS.from, sy: PRESS.from, opacity: 0 } },
         // The coin in the centre; the paper disc and the gradient mark come over it at its own size.
         { id: 'centre', art: 'coin.svg', box: coinAt(CX, CY, CENTRE_R), origin: COIN_ORIGIN },
         { ...disc, start: { sx: DISC_AT, sy: DISC_AT, opacity: 0 } },
@@ -364,9 +378,8 @@ const beat5: BeatDef = {
         // It folds, your seal is pressed on, and it sinks into the corner, still in view.
         { kind: 'move', layer: 'linside', at: 1560, dur: 260, ease: 'in', to: { sx: 0 } },
         { kind: 'move', layer: 'wouter', at: 1820, dur: 260, ease: 'out', to: { sx: 1 } },
-        { kind: 'move', layer: 'seal', at: 2120, dur: 80, to: { opacity: 1 } },
-        { kind: 'move', layer: 'seal', at: 2120, dur: 280, ease: 'out', to: { sx: 1, sy: 1 } },
-        ...HELD_LAYERS.map((layer): Step => ({ kind: 'move', layer, at: 2420, dur: 400, ease: 'inout', to: { y: SINK } })),
+        ...pressed('seal', SEALED_AT5, ['rinside', 'key', 'rslots', 'wouter']),
+        ...HELD_LAYERS.map((layer): Step => ({ kind: 'move', layer, at: 2500, dur: 300, ease: 'inout', to: { y: SINK } })),
         // The centre coin opens as the wrapper does: the paper comes over the warm disc as the gradient mark comes over
         // the white one, at one size; then the paper and the mark grow evenly to their open size, the halo with them.
         { kind: 'move', layer: 'disc', at: OPEN_AT, dur: 160, ease: 'linear', to: { opacity: 1 } },
