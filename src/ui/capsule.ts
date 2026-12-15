@@ -89,6 +89,7 @@ const gone = new Set<() => void>();
 export function destroyCapsules(): void {
     for (const c of [...live]) c.destroy();
     live.clear();
+    capAsked = false;
     for (const fn of [...gone]) fn();
 }
 /** `fn` is called each time the capsules are torn down: the screen they stood on is being replaced. */
@@ -101,6 +102,39 @@ export function onCapsulesGone(fn: () => void): () => void {
 const HIGH_PX = 200;
 /** Under the wrapper's name or a banner: the gap above the control, the control and the gap under it. */
 const HIGH_PAD = 72;
+/** The capsule's foot stands this far above the bottom of what is visible. */
+const FOOT_PX = 10;
+
+/**
+ * The lift cap: the tallest a capsule may be on a screen `vh` high and still leave the room a control above it needs,
+ * under the lowest of the wrapper's name or a banner, whose lower edge is at `top` (0 when there is none). Pure.
+ */
+export function liftCap(vh: number, top: number): number {
+    return vh - FOOT_PX - Math.max(HIGH_PX, top + HIGH_PAD);
+}
+
+/** The lower edge of the wrapper's name or a banner, whichever is lower; 0 when neither shows. */
+function aboveTop(): number {
+    let top = 0;
+    for (const e of document.querySelectorAll('.plate-caption, .banner-wrap')) {
+        const r = e.getBoundingClientRect();
+        if (r.height > 0) top = Math.max(top, r.bottom);
+    }
+    return top;
+}
+
+/** Whether a screen has asked the capsules to keep under the lift cap (`setLiftCap`). */
+let capAsked = false;
+const capWatch = new Set<() => void>();
+/**
+ * A screen asks (or stops asking) the capsules to keep under the lift cap while they are lifted, so that a control
+ * above them stays in view. Kept only on a phone held upright, and until the person moves the capsule themselves.
+ */
+export function setLiftCap(on: boolean): void {
+    if (capAsked === on) return;
+    capAsked = on;
+    for (const fn of capWatch) fn();
+}
 
 export function makeCapsule(children: (Node | null | undefined | false)[], kind?: string): Capsule {
     const inner = h('div', { class: 'cap-inner' });
@@ -155,8 +189,11 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     const limit = (chrome: number, need: number | null, at: number): number => {
         const { vh, wide } = room();
         if (wide) return vh * 0.86;
-        return tall ? vh * 0.9 : fitLimit(need, chrome, at, vh * 0.9);
+        const lim = tall ? vh * 0.9 : fitLimit(need, chrome, at, vh * 0.9);
+        return capped() ? Math.max(0, Math.min(lim, liftCap(vh, aboveTop()))) : lim;
     };
+    /** Whether the lift cap holds this capsule: asked for, on a phone held upright, and the person has not moved it. */
+    const capped = (): boolean => capAsked && !held && !room().wide && uprightPhone(window.innerWidth, window.innerHeight);
 
     /** The page's height and width when `--room-art` was last set. */
     let roomH = 0;
@@ -172,13 +209,7 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     const high = (hgt: number): void => {
         lastH = hgt;
         const { vh, wide } = room();
-        let top = 0;
-        if (!wide && !typing())
-            for (const e of document.querySelectorAll('.plate-caption, .banner-wrap')) {
-                const r = e.getBoundingClientRect();
-                if (r.height > 0) top = Math.max(top, r.bottom);
-            }
-        const on = !wide && (typing() || vh + (window.visualViewport?.offsetTop ?? 0) - 10 - hgt < Math.max(HIGH_PX, top + HIGH_PAD));
+        const on = !wide && (typing() || hgt > liftCap(vh + (window.visualViewport?.offsetTop ?? 0), aboveTop()));
         if (on === (root.dataset.capHigh !== undefined)) return;
         if (on) root.dataset.capHigh = 'yes';
         else delete root.dataset.capHigh;
@@ -382,6 +413,7 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
     window.addEventListener('resize', onViewport);
     window.visualViewport?.addEventListener('resize', onViewport);
     window.visualViewport?.addEventListener('scroll', onViewport);
+    capWatch.add(schedule);
     const offBusy = onBusyChange(() => el.classList.toggle('is-busy', isBusy()));
     el.classList.toggle('is-busy', isBusy());
     schedule();
@@ -400,6 +432,7 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
             clearTimeout(left);
             delete root.dataset.kbMove;
             ro?.disconnect();
+            capWatch.delete(schedule);
             offBusy();
             window.removeEventListener('resize', onViewport);
             window.visualViewport?.removeEventListener('resize', onViewport);

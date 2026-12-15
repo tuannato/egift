@@ -19,7 +19,7 @@ import type { StoryDef, StoryWords } from '../stories/format';
 import { OPEN_STORY, STORY_CTA, storyAfter, storyOf } from '../wrappers/meta';
 import { isBusy, onBusyChange } from './busy';
 import { lowGraphics } from './calm';
-import { onCapsulesGone } from './capsule';
+import { onCapsulesGone, setLiftCap } from './capsule';
 import { h, svg } from './dom';
 import { storyDone, storyShown } from './innerEntry';
 import { autoKeep } from './kept';
@@ -295,6 +295,7 @@ export function watchStory(o: WatchOptions): Promise<StoryHandle | null> {
 /** For the tests: nothing on its way, the real loaders, a page just loaded. */
 export function resetStoryEntry(): void {
     closeStory();
+    setLiftCap(false);
     fetching = false;
     showing = false;
     last = null;
@@ -388,6 +389,8 @@ function paint(): void {
     const may = answer();
     p.hidden = !started || may.control === 'off';
     p.disabled = may.control !== 'on' || isBusy();
+    // On "done", while the control shows, a lifted capsule leaves it room.
+    setLiftCap(!p.hidden && facts !== null && ruleOf(facts) === 6);
     count();
 }
 
