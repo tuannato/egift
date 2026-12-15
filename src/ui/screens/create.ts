@@ -779,8 +779,11 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
     const storyBtn = h('button', { type: 'button', class: 'btn btn-quiet btn-back btn-story' }, bookMark('btn-story-mark'), h('span', null, t('story.watch')));
     const storySay = h('span', { class: 'pick-try-say', role: 'status' });
     let storyNote: ReturnType<typeof setTimeout> | undefined;
+    const pickTry = h('div', { class: 'pick-try' }, previewBtn, storyBtn, storySay);
+    /** The story's button follows the chosen wrapper; the row is hidden when neither of its buttons is shown. */
     const storyHere = (): void => {
         storyBtn.hidden = storyOf({ id: draft.wrapper }) === undefined;
+        pickTry.hidden = previewBtn.hidden && storyBtn.hidden;
     };
     storyBtn.addEventListener('click', () => {
         const id = draft.wrapper;
@@ -1230,7 +1233,7 @@ export function mountCreate(root: HTMLElement, ctx: Ctx): Dispose {
                 h('span', { class: 'case-name' }, t('create.workshop.name'), h('span', { class: 'pick-soon' }, t('create.workshop.soon'))),
             ),
         )),
-        h('div', { class: 'pick-try' }, previewBtn, storyBtn, storySay),
+        pickTry,
         dress,
     );
     // The chosen case is brought into view once the strip is on the page (it was chosen before the strip existed).

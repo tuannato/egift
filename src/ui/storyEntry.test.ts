@@ -39,6 +39,7 @@ import { ALL_LANGS, setLang, t } from '../i18n';
 import { STORIES } from '../stories';
 import { story as ecash } from '../stories/beats-ecash';
 import { SHELF } from '../wrappers/shelf';
+import { forgetScenes, setSceneLoader } from '../wrappers/scenes';
 import { OPEN_STORY, STORY_CTA, storyAfter, storyOf } from '../wrappers/meta';
 import { setReloadForTests, type Ask } from './staleBuild';
 import { LIVE, closeStory, isStoryOpen, setStoryLoaders, storyMay, watchStory, type Kind, type Step, type StoryEnv, type StoryFacts, type StoryLoaders, type StoryMay } from './storyEntry';
@@ -571,6 +572,7 @@ describe('the shop: the worn wrapper\'s story beside "watch it open"', () => {
         expect([text.textContent, text.dataset.alt]).toEqual([t('home.preview.reset'), t('home.preview.play')]);
         expect(play.textContent).toBe(t('home.preview.reset'));
         const css = CSS('home.css');
+        expect(css).toMatch(/\.home-play-text \{ display: inline-flex; flex-direction: column; \}/);
         expect(css).toMatch(/\.home-play-text::after \{ content: attr\(data-alt\); height: 0; overflow: hidden; visibility: hidden; \}/);
         expect(css).toMatch(/\.home-row \{[^}]*flex-wrap: wrap/);
     });
@@ -592,9 +594,25 @@ describe('the picker: the chosen wrapper\'s story beside the preview', () => {
         expect(b.classList.contains('btn-back')).toBe(true);
         await choose(app, PLAIN);
         expect(pickStory(app).hidden).toBe(true);
+        expect(row.hidden).toBe(false);
         await choose(app, 'ecash');
         expect(pickStory(app).hidden).toBe(false);
         expect(CSS('capsule.css')).toMatch(/\.pick-try \{ display: flex; flex-wrap: wrap;/);
+    });
+
+    it('no scene to preview and no story: the row itself is hidden, so it leaves no gap in the picker', async () => {
+        forgetScenes();
+        setSceneLoader(() => undefined);
+        app = boot();
+        await flush();
+        await choose(app, PLAIN);
+        const row = app.root.querySelector('.pick-try') as HTMLElement;
+        expect((app.root.querySelector('.btn-preview') as HTMLElement).hidden).toBe(true);
+        expect(pickStory(app).hidden).toBe(true);
+        expect(row.hidden).toBe(true);
+        await choose(app, 'ecash');
+        expect((app.root.querySelector('.btn-preview') as HTMLElement).hidden).toBe(true);
+        expect([pickStory(app).hidden, row.hidden]).toEqual([false, false]);
     });
 
     it('the preview keeps the width of its longer label, its arrow\'s room included, when it is pressed', async () => {
@@ -610,6 +628,7 @@ describe('the picker: the chosen wrapper\'s story beside the preview', () => {
         expect(now.dataset.alt === t('create.preview.play') || now.dataset.alt === t('create.preview.reset')).toBe(true);
         expect(now.dataset.alt).not.toBe(now.textContent);
         const css = CSS('capsule.css');
+        expect(css).toMatch(/\.btn-preview-text \{ display: inline-flex; flex-direction: column; \}/);
         expect(css).toMatch(/\.btn-preview-text::after \{ content: attr\(data-alt\); height: 0; overflow: hidden; visibility: hidden; \}/);
         expect(css).toMatch(/\.btn-preview\.btn-back::after \{ content: "→"; visibility: hidden; \}/);
     });
