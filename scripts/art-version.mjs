@@ -8,6 +8,9 @@
  *
  * Writes src/wrappers/artVersion.gen.ts. Run by the build; src/wrappers/artVersion.test.ts holds the written
  * file to the pictures on disk.
+ *
+ * A story's pictures (public/stories/<id>/) are versioned the same way, apart: src/stories/artVersion.gen.ts, held
+ * to the pictures by src/stories/stories.test.ts.
  * Run: node scripts/art-version.mjs
  */
 import { createHash } from 'node:crypto';
@@ -42,10 +45,34 @@ export function source(v = versions()) {
     return `// Written by scripts/art-version.mjs. Do not edit: the build writes it from the pictures on disk.\n/* eslint-disable */\n\n/** A short hash of each wrapper's pictures: asked for as \`?v=\`, so that pictures drawn again are fetched again. */\nexport const ART_VERSION: Readonly<Record<string, string>> = {\n${body}};\n`;
 }
 
+/** The version of every story that has a folder of pictures: a short hash of its pictures, as for a wrapper. */
+export function storyVersions(root = ROOT) {
+    const dir = join(root, 'public', 'stories');
+    const out = {};
+    if (!existsSync(dir)) return out;
+    for (const id of readdirSync(dir).sort()) {
+        if (!statSync(join(dir, id)).isDirectory()) continue;
+        const hash = createHash('sha256');
+        for (const f of readdirSync(join(dir, id)).filter(n => /\.svg$/.test(n)).sort()) {
+            hash.update(f).update('\0').update(readFileSync(join(dir, id, f))).update('\0');
+        }
+        out[id] = hash.digest('hex').slice(0, 8);
+    }
+    return out;
+}
+
+export function storySource(v = storyVersions()) {
+    const body = Object.entries(v).map(([id, ver]) => `    ${/^[a-z0-9]+$/.test(id) ? id : `'${id}'`}: '${ver}',\n`).join('');
+    return `// Written by scripts/art-version.mjs. Do not edit: the build writes it from the pictures on disk.\n/* eslint-disable */\n\n/** A short hash of each story's pictures: asked for as \`?v=\`, so that pictures drawn again are fetched again. */\nexport const STORY_ART_VERSION: Readonly<Record<string, string>> = {\n${body}};\n`;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-    const out = join(ROOT, 'src', 'wrappers', 'artVersion.gen.ts');
+    const write = (out, next) => {
+        if (!existsSync(out) || readFileSync(out, 'utf8') !== next) writeFileSync(out, next);
+    };
     const v = versions();
-    const next = source(v);
-    if (!existsSync(out) || readFileSync(out, 'utf8') !== next) writeFileSync(out, next);
-    console.log(`art-version: ${Object.keys(v).length} wrappers`);
+    write(join(ROOT, 'src', 'wrappers', 'artVersion.gen.ts'), source(v));
+    const s = storyVersions();
+    write(join(ROOT, 'src', 'stories', 'artVersion.gen.ts'), storySource(s));
+    console.log(`art-version: ${Object.keys(v).length} wrappers, ${Object.keys(s).length} stories`);
 }
