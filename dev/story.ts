@@ -31,8 +31,12 @@ const q = new URLSearchParams(location.search);
 const root = document.getElementById('root')!;
 const lang = (LANGS.includes(q.get('lang') as Lang) ? q.get('lang') : 'vi') as Lang;
 const vi = lang === 'vi';
-/** A frame that shows the movement at its liveliest, per beat. */
-const MID = [1500, 700, 2100, 1000, 900];
+/**
+ * The frames that show each beat's movement at its telling moments: the units sliding out; the coin going into the
+ * slot and the seal being pressed on; the coin leaving and on its way; the coin going in as the strut's nodes close;
+ * the coins arriving and the centre coin opening.
+ */
+const MOMENTS = [[1500], [1120, 2720], [550, 1700], [1400], [1000, 2950]];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
@@ -144,7 +148,8 @@ function viewSheet(def: StoryDef, words: StoryWords): void {
         vi ? `Cảnh ${i + 1} · ${what === 'mid' ? `đang chuyển động, ${ms} ms` : `khung dừng (cũng là bản tĩnh)`}` : `Beat ${i + 1} · ${what === 'mid' ? `in motion, ${ms} ms` : 'settled (also the still version)'}`;
     def.beats.forEach((b, i) => {
         const row = el('div', 'row');
-        for (const [what, ms] of [['mid', MID[i] ?? motionEnd(b.open) / 2], ['end', Infinity]] as const) {
+        const moments = (MOMENTS[i] ?? [motionEnd(b.open) / 2]).map(ms => ['mid', ms] as const);
+        for (const [what, ms] of [...moments, ['end', Infinity] as const]) {
             const cell = el('div', 'cell');
             const host = el('div', 'host');
             cell.append(host, el('div', 'cap', label(i, what, ms)));
