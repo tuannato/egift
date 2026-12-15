@@ -7,9 +7,9 @@ import type { BeatDef, StoryDef } from './format';
  * eCash blue and cyan a little off register, a deep third tone where they overprint, one warm ink) and on the same
  * network. The warm ink is what holds value all story long. One wallet all through: a bifold seen flat from the front,
  * in the cyan plate, with a dashed seam; closed, its fold side rounder and its open side showing both leaves' edges.
- * A wallet is locked with its owner's key: the key's bow is a ring notched in a pattern of its own, and the seal
- * pressed on the closed wallet is the same ring, embossed in the key's colour. The coin is the official mark in white,
- * untouched, on a disc in the warm ink inside a separate rim.
+ * A wallet is locked with its owner's key, its bow a plain ring; the seal pressed on the middle of the closed wallet is
+ * a solid disc with that key on it. Yours is a navy seal with a light key, theirs a light seal with a navy key. The coin
+ * is the official mark in white, untouched, on a disc in the warm ink inside a separate rim.
  *
  * 1. The mark comes up on its paper disc in the lattice's clearing; three small plain discs in the warm ink slide out
  *    from under it onto the lattice's nodes: eCash, and its unit.
@@ -133,9 +133,10 @@ const WCLOSED: Box = [175, 230, 163, 132];
 /** Your key and theirs; your seal and theirs (one box, the same place on the front). */
 const KEY: Box = [201, 204, 46, 119];
 const KEYB: Box = [267, 204, 46, 119];
-const SEAL: Box = [277, 274, 44, 44];
-/** The seal's centre in its box: it is pressed on about it. */
-const SEAL_ORIGIN: LayerDef['origin'] = [(298.5 - SEAL[0]) / SEAL[2], (295 - SEAL[1]) / SEAL[3]];
+const SEAL: Box = [224, 266, 60, 60];
+/** The seal's centre, in the middle of the closed front, and where that is in its box: it is pressed on about it. */
+const SEAL_C = { x: 253.25, y: 295 };
+const SEAL_ORIGIN: LayerDef['origin'] = [(SEAL_C.x - SEAL[0]) / SEAL[2], (SEAL_C.y - SEAL[1]) / SEAL[3]];
 /** The left leaf folds over about the fold (x 180); the front comes over about it. */
 const LINSIDE_ORIGIN: LayerDef['origin'] = [(LEAF.x - LINSIDE[0]) / LINSIDE[2], 0.5];
 const WOUTER_ORIGIN: LayerDef['origin'] = [(LEAF.x - WOUTER[0]) / WOUTER[2], 0.5];
@@ -318,7 +319,7 @@ const beat4: BeatDef = {
 
 /** Your wallet, open and smaller, low on the right; closed, it sinks this far, so the frame cuts its foot. */
 const HELD: Place = { x: 222, y: 318, s: 118 / 150 };
-const SINK = 60;
+const SINK = 50;
 /** The coin in the centre, and the three that come into your wallet from lattice nodes (the generator's output). */
 const CENTRE_R = 40, SMALL_R = 13;
 const ARRIVALS = [

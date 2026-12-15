@@ -6,7 +6,7 @@
 // script stops if one does not). The story keeps a copy of each it uses in its own folder.
 // The second part draws the story's own pictures on that geometry: small plain discs for the unit; one bifold wallet
 // seen flat from the front (each leaf open, the slots of the right one, the front once closed, and the whole wallet
-// closed); two keys whose bows are milled rings, and the seal of each, the same ring embossed; the coin, the official
+// closed); two keys with plain bows, and the seal of each, a solid disc with its key on it; the coin, the official
 // mark in white on a warm disc inside a rim; the straight line from one wallet to another and the fee; the lattice
 // that closes over the clearing, the ink along the line, the line printed as a strut with its two nodes, and one
 // ring.
@@ -474,62 +474,50 @@ function slots(x0, w, mouths) {
     draw('wclosed', pad([R.x - BED_W, R.y - BED_W, R.w + 2 * BED_W + REG[0], R.h + 2 * BED_W + REG[1]]), bedOf(rightD) + leather(rightD) + front(2));
 }
 
-/* ---- the seal and the key. A wallet is locked with its owner's key: the key's bow is a ring whose outer edge is
-   milled like a coin's, finely, the milling left out in a few places in a pattern of its own; the seal pressed on the
-   closed wallet is the same ring, embossed in the key's colour (its shadow below and to the right, light on the far
-   wall of its hole). Your key and seal are deep, both plates; theirs is the blue plate alone, in another pattern. No
-   letters, no padlock, no keyhole ---- */
-const BOW = { R: 19, hole: 8, notch: 1.7 };
-/** The milling round the ring, from the top, clockwise: 1 a notch, 0 none. Fine, so the ring never reads as a cog. */
-const milled = (n, gaps) => Array.from({ length: n }, (_, i) => (gaps.includes(i) ? 0 : 1));
-const YOURS = milled(36, [0, 1, 2, 9, 10, 19, 26, 27, 28, 29]), THEIRS = milled(36, [4, 5, 13, 14, 15, 16, 23, 31, 32]);
-/** The notched ring's outer edge, clockwise, and its hole the other way round. */
-function ringD(cx, cy, pattern) {
-    const n = pattern.length, span = (2 * Math.PI) / n, P = (a, rr) => `${f(cx + rr * Math.sin(a))} ${f(cy - rr * Math.cos(a))}`;
-    let d = `M${P(0, BOW.R)}`;
-    pattern.forEach((k, i) => {
-        const a0 = i * span, a1 = a0 + span * 0.25, a2 = a0 + span * 0.75, a3 = a0 + span;
-        if (k === 0) d += `A${BOW.R} ${BOW.R} 0 0 1 ${P(a3, BOW.R)}`;
-        else {
-            const rr = BOW.R - BOW.notch;
-            d += `A${BOW.R} ${BOW.R} 0 0 1 ${P(a1, BOW.R)}L${P(a1, rr)}A${f(rr)} ${f(rr)} 0 0 1 ${P(a2, rr)}L${P(a2, BOW.R)}A${BOW.R} ${BOW.R} 0 0 1 ${P(a3, BOW.R)}`;
-        }
-    });
-    // The hole is drawn the other way round from the outer edge, so it stays open.
-    return d + 'Z' + circleD(cx, cy, BOW.hole);
-}
-/** A key standing up in the right leaf, bow above the leaf's top edge: the ring, a collar, the shank, two teeth. */
+/* ---- the key and the seal. Each wallet holds its owner's key, standing in the right leaf, its bow a plain ring above
+   the leaf's top edge. Closed, the wallet is sealed: a solid round seal in the middle of its front, the same key
+   drawn on it, slanted. Yours is a navy seal with the key in clear paper, its key navy (both plates); theirs the other
+   way round, a paper seal with a navy key, its key the blue plate alone. No letters, no padlock, no keyhole ---- */
+const BOW = { R: 19, hole: 8 };
+/** The plain ring, its outer edge clockwise and its hole the other way round, so the hole stays open. */
+const ringD = (cx, cy) => `M${f(cx)} ${f(cy - BOW.R)}A${BOW.R} ${BOW.R} 0 0 1 ${f(cx)} ${f(cy + BOW.R)}A${BOW.R} ${BOW.R} 0 0 1 ${f(cx)} ${f(cy - BOW.R)}Z` + circleD(cx, cy, BOW.hole);
+/** A key standing up, its bow's centre at x, y: the ring, a collar, the shank `len` long, two teeth. */
 const KEY = { shank: 11, len: 92, collar: [17, 5], teeth: [[22, 9, 10], [36, 6, 8]] };
-function keyD(cx, cy, pattern, [ox, oy] = [0, 0]) {
+function keyD(cx, cy, [ox, oy] = [0, 0], len = KEY.len) {
     const x = cx + ox, y = cy + oy, top = y + BOW.R - 3, hw = KEY.shank / 2;
     return (
-        ringD(x, y, pattern) +
+        ringD(x, y) +
         roundD(x - KEY.collar[0] / 2, top + 1, KEY.collar[0], KEY.collar[1], 1.5) +
-        roundD(x - hw, top, KEY.shank, KEY.len, 3, [0, 0, 1, 1]) +
+        roundD(x - hw, top, KEY.shank, len, 3, [0, 0, 1, 1]) +
         KEY.teeth.map(([at, w, h]) => roundD(x + hw - 1, top + at, w + 1, h, 1.5, [0, 1, 1, 0])).join('')
     );
 }
 /** Your key's bow sits above the right leaf's top edge, near the fold; theirs, further out. */
 const KEY_A = { x: LEAF.x + 0.3 * LEAF.w, y: LEAF.y - 7 }, KEY_B = { x: LEAF.x + 0.74 * LEAF.w, y: LEAF.y - 7 };
-/** The seal: on the front's open side, half way down, a little over its edge. */
-const SEAL = { x: LEAF.x + LEAF.w - SHOW - BOW.R - 9, y: LEAF.y + LEAF.h / 2 };
-/** The emboss's shadow, below and to the right, in the other plate; its light, inside the ring's hole. */
-const EMBOSS = [1.4, 1.4];
+/** The seal: in the middle of the closed front, its diameter 45 % of the wallet's height. */
+const SEAL = { x: LEAF.x + (LEAF.w - SHOW) / 2, y: LEAF.y + LEAF.h / 2, R: 27 };
+/** The key on the seal: shorter in the shank, scaled to lie across the seal, slanted, its bow to the upper left. */
+const SEAL_KEY = { len: 58, scale: 0.46, turn: -45 };
+/** The seal stands a little off the front: its shadow, below and to the right, in the other plate. */
+const EMBOSS = [1.6, 1.6];
 /** Clear paper behind the bow where it stands above the leaf, so the lattice's lines stay off it. */
 function bowBed(id, at) {
     return `<defs><clipPath id="${id}"><path d="M${f(at.x - 40)} ${f(at.y - 40)}H${f(at.x + 40)}V${f(LEAF.y)}H${f(at.x - 40)}Z"/></clipPath></defs><circle cx="${f(at.x)}" cy="${f(at.y)}" r="${BOW.R + 4}" fill="${C.paper}" clip-path="url(#${id})"/>`;
 }
 {
     const box = at => pad([at.x - BOW.R - 5, at.y - BOW.R - 5, BOW.R + 5 + KEY.shank / 2 + 11 + REG[0] + FREG[0], BOW.R + KEY.len + 5 + FREG[1]]);
-    draw('key', box(KEY_A), bowBed('kb', KEY_A) + overprint('k', keyD(KEY_A.x, KEY_A.y, YOURS, FREG), keyD(KEY_A.x, KEY_A.y, YOURS)));
-    draw('keyb', box(KEY_B), bowBed('kbb', KEY_B) + moved(keyD(KEY_B.x, KEY_B.y, THEIRS), FREG) + `<path d="${keyD(KEY_B.x, KEY_B.y, THEIRS)}" fill="${C.blue}"/>`);
-    const sbox = pad([SEAL.x - BOW.R - 2, SEAL.y - BOW.R - 2, 2 * BOW.R + 4 + EMBOSS[0], 2 * BOW.R + 4 + EMBOSS[1]]);
-    /** The light falls on the hole's far wall: a thin arc of paper inside it, below and to the right. */
-    const a = (deg, rr) => `${f(SEAL.x + rr * Math.cos((deg * Math.PI) / 180))} ${f(SEAL.y + rr * Math.sin((deg * Math.PI) / 180))}`;
-    const light = `<path d="M${a(-10, BOW.hole - 0.9)}A${f(BOW.hole - 0.9)} ${f(BOW.hole - 0.9)} 0 0 1 ${a(100, BOW.hole - 0.9)}" fill="none" stroke="${C.paper}" stroke-width="1.3" stroke-linecap="round"/>`;
-    const ring = (pattern, shadow, ink) => `<path d="${ringD(SEAL.x + EMBOSS[0], SEAL.y + EMBOSS[1], pattern)}" fill="${shadow}"/><path d="${ringD(SEAL.x, SEAL.y, pattern)}" fill="${ink}"/>`;
-    draw('seal', sbox, ring(YOURS, C.blue, C.deep) + light);
-    draw('sealb', sbox, ring(THEIRS, C.deep, C.blue) + light);
+    draw('key', box(KEY_A), bowBed('kb', KEY_A) + overprint('k', keyD(KEY_A.x, KEY_A.y, FREG), keyD(KEY_A.x, KEY_A.y)));
+    draw('keyb', box(KEY_B), bowBed('kbb', KEY_B) + moved(keyD(KEY_B.x, KEY_B.y), FREG) + `<path d="${keyD(KEY_B.x, KEY_B.y)}" fill="${C.blue}"/>`);
+    // The key on the seal: drawn with its middle (from the bow's top to the shank's end) at 0, 0, then scaled and
+    // turned onto the seal's centre.
+    const emblemD = keyD(0, -(SEAL_KEY.len - 3) / 2, [0, 0], SEAL_KEY.len);
+    const emblem = ink => `<path d="${emblemD}" fill="${ink}" transform="translate(${f(SEAL.x)} ${f(SEAL.y)}) rotate(${SEAL_KEY.turn}) scale(${SEAL_KEY.scale})"/>`;
+    const sbox = pad([SEAL.x - SEAL.R - 2, SEAL.y - SEAL.R - 2, 2 * SEAL.R + 4 + EMBOSS[0], 2 * SEAL.R + 4 + EMBOSS[1]]);
+    const disc = (shadow, ink, edge) =>
+        `<circle cx="${f(SEAL.x + EMBOSS[0])}" cy="${f(SEAL.y + EMBOSS[1])}" r="${SEAL.R}" fill="${shadow}"/>` +
+        `<circle cx="${f(SEAL.x)}" cy="${f(SEAL.y)}" r="${edge ? SEAL.R - 0.9 : SEAL.R}" fill="${ink}"${edge ? ` stroke="${edge}" stroke-width="1.8"` : ''}/>`;
+    draw('seal', sbox, disc(C.blue, C.deep) + emblem(C.paper));
+    draw('sealb', sbox, disc(C.blue, C.paper, C.deep) + emblem(C.deep));
 }
 
 /* ---- the coin: the official mark in white, untouched, on a disc in the warm ink, inside a separate rim printed with
