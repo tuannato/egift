@@ -239,7 +239,7 @@ function viewPlay(def: StoryDef, words: StoryWords): void {
     const s = sheet(def, words, 0);
     const bar = el('div', 'dev');
     const sound = el('button', 'btn', 'Sound');
-    const level = el('span', 'lvl', `level: ${auto ? 'auto' : 'pressed'} (${auto ? STORY_LEVEL_DB.auto : STORY_LEVEL_DB.pressed} dB under the standard, gain ${storyGain(def.id, auto).toFixed(3)})`);
+    const level = el('span', 'lvl', `level: ${auto ? 'auto' : 'pressed'} (${auto ? STORY_LEVEL_DB.auto : STORY_LEVEL_DB.pressed} dB against the standard, gain ${storyGain(def.id, auto).toFixed(3)})`);
     const again = el('button', 'btn', words.replay);
     bar.append(sound, again, level);
     root.append(bar);

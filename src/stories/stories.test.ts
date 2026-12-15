@@ -132,13 +132,13 @@ describe("a story's figures are brought to one loudness", () => {
         expect(storyTune({ beats: def!.beats })).toBeNull();
     });
 
-    it('a story plays under the standard: further under when it opened by itself', () => {
-        expect(STORY_LEVEL_DB.pressed).toBe(-6);
-        expect(STORY_LEVEL_DB.auto).toBe(-10);
+    it('a story plays at the standard, as loud as an opening, whether pressed or opened by itself', () => {
+        expect(STORY_LEVEL_DB.pressed).toBe(0);
+        expect(STORY_LEVEL_DB.auto).toBe(0);
         const trim = STORY_TUNE_LEVEL.ecash?.trim ?? 0;
-        expect(storyGain('ecash', false)).toBeCloseTo(10 ** ((trim - 6) / 20), 6);
-        expect(storyGain('ecash', true)).toBeCloseTo(10 ** ((trim - 10) / 20), 6);
-        expect(storyGain('no-such-story', false)).toBeCloseTo(10 ** (-6 / 20), 6);
-        expect(storyGain('constructor', true)).toBeCloseTo(10 ** (-10 / 20), 6);
+        expect(storyGain('ecash', false)).toBeCloseTo(10 ** (trim / 20), 6);
+        expect(storyGain('ecash', true)).toBeCloseTo(10 ** (trim / 20), 6);
+        expect(storyGain('no-such-story', false)).toBeCloseTo(1, 6);
+        expect(storyGain('constructor', true)).toBeCloseTo(1, 6);
     });
 });

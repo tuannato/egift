@@ -6,10 +6,10 @@ import { STORY_TUNE_LEVEL } from './tuneLevel.gen';
 /**
  * How loud a story's figures are played. A story is brought to the same standard as every wrapper's tune
  * (src/wrappers/tuneLevel.ts): its figures, as one piece, are measured once (scripts/tune-levels.mjs) and given the
- * trim that brings their loudest 0.4 s to the standard. It is then played under that standard: by this much when it
- * was opened by a press, and a little further under when it opened by itself.
+ * trim that brings their loudest 0.4 s to the standard, and played at that standard, as loud as a wrapper's opening,
+ * whether it was opened by a press or opened by itself.
  */
-export const STORY_LEVEL_DB = { pressed: -6, auto: -10 } as const;
+export const STORY_LEVEL_DB = { pressed: 0, auto: 0 } as const;
 
 /**
  * A story's figures as one piece: each figure after the one before, as soon as any language may start it (the
@@ -28,7 +28,7 @@ export function storyTune(def: Pick<StoryDef, 'sound' | 'beats'>): SoundDef | nu
     return { v: 1, inst: def.sound.inst, tonic: def.sound.tonic, score };
 }
 
-/** The gain a story's figures are played with: its trim (none if never measured), then its level under the standard. */
+/** The gain a story's figures are played with: its trim (none if never measured), then its level against the standard. */
 export function storyGain(id: string, auto: boolean): number {
     const e = Object.prototype.hasOwnProperty.call(STORY_TUNE_LEVEL, id) ? STORY_TUNE_LEVEL[id] : undefined;
     const trim = e ? Math.max(-TUNE_TRIM_MAX_DB, Math.min(TUNE_TRIM_MAX_DB, e.trim)) : 0;
