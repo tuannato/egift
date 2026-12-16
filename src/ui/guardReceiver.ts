@@ -740,8 +740,9 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 go.textContent = t('pkg.riddle.submit');
                 // The focus goes back to the field wherever it went (some browsers drop it when the pressed button is
                 // put out of use, some keep it there), as when the form was drawn anew. The line above the form is
-                // not drawn again: if it named a time that has passed, it is put right at the next screen.
-                if (document.activeElement !== input) input.focus({ preventScroll: true });
+                // not drawn again: if it named a time that has passed, it is put right at the next screen. Under a
+                // story's sheet the focus stays in the sheet.
+                if (document.activeElement !== input && !isStoryOpen()) input.focus({ preventScroll: true });
             },
         };
         input.addEventListener('input', () => {

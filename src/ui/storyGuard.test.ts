@@ -283,6 +283,20 @@ describe('the hold in the sheet\'s row', () => {
         expect(lead()).toBe(t('gd.held.over'));
         expect(sheet()).not.toBeNull();
     }, 40_000);
+
+    it('a hold that has ended, the device slept: the sheet over it starts no look at the guard', async () => {
+        const w = await nearEnd(3);
+        await until(() => lead() === t('gd.held.over'), 10_000);
+        await openSheet();
+        await until(() => rowSays() === t('gd.held.over'));
+        const looks = w.sent('look').length;
+        const real = Date.now.bind(Date);
+        vi.spyOn(Date, 'now').mockImplementation(() => real() + 600_000);
+        expect(reads.at(-1)!()).not.toBeNull();
+        await new Promise(r => setTimeout(r, 2500));
+        expect(w.sent('look').length).toBe(looks);
+        expect(rowSays()).toBe(t('gd.held.over'));
+    }, 40_000);
 });
 
 describe('the guard\'s answers under the sheet', () => {
@@ -310,6 +324,27 @@ describe('the guard\'s answers under the sheet', () => {
         expect(sheet()).not.toBeNull();
         expect(document.activeElement).toBe(inSheet);
         expect(inert()).toBe(true);
+    }, 40_000);
+
+    it('a wrong password told while the sheet is open: the focus stays in the sheet', async () => {
+        const w = await world({ password: 'tet2027' });
+        open(w);
+        await until(() => $('#gd-pw') !== null);
+        await flush();
+        let release!: () => void;
+        const gate = new Promise<void>(r => (release = r));
+        w.guard.before = op => (op === 'ask' ? gate : undefined);
+        type($('#gd-pw') as HTMLInputElement, 'wrong one');
+        $('form.riddle-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await flush();
+        await openSheet();
+        const inSheet = document.activeElement;
+        expect(sheet()!.contains(inSheet)).toBe(true);
+        release();
+        await until(() => $('.riddle-wrong')?.textContent === t('gd.pw.wrong'), 10_000);
+        await flush(10);
+        expect(document.activeElement).toBe(inSheet);
+        expect(sheet()).not.toBeNull();
     }, 40_000);
 
     it('another gift handed in the place of one taken by its first holder: the sheet is gone before it is drawn', async () => {

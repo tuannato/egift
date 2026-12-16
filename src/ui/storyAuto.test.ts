@@ -585,6 +585,18 @@ describe('the focus after the screen under the sheet is replaced', () => {
         expect(document.activeElement).toBe(below.querySelector('.state-title'));
     });
 
+    it('the hold a screen named is forgotten with that screen: a sheet opened before the next one names its own shows no clock', async () => {
+        setStoryLoaders(loaders());
+        frame(OPEN);
+        storyLand(lines(), () => ({ left: 100, runs: true, second: false }));
+        destroyCapsules();
+        storyAllow(OPEN);
+        pill()!.click();
+        for (let i = 0; i < 50 && sheet() === null; i++) await flush();
+        expect(sheet()!.querySelector('.story-go')).not.toBeNull();
+        expect(sheet()!.querySelector('.story-hold')).toBeNull();
+    });
+
     it('a screen with no gift drawn in between (a question, a waiting room): a gift screen after it does not take the focus', async () => {
         await replaced();
         storyScreen();

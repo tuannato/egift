@@ -466,6 +466,7 @@ function hook(): void {
         mine = null;
         landed = null;
         facts = null;
+        hold = undefined;
         started = false;
         storyDone(undefined);
         paint();
