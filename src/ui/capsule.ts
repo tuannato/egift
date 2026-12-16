@@ -415,6 +415,12 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
         schedule();
     };
     window.addEventListener('resize', onViewport);
+    // The gift's plate moves into its place after the capsule has measured: the room above the capsule is read again
+    // once it is there.
+    const onPlate = (e: Event): void => {
+        if (e.target instanceof Element && e.target.classList.contains('plate')) high(low ? PEEK_PX : lastH);
+    };
+    document.addEventListener('transitionend', onPlate);
     window.visualViewport?.addEventListener('resize', onViewport);
     window.visualViewport?.addEventListener('scroll', onViewport);
     capWatch.add(schedule);
@@ -439,6 +445,7 @@ export function makeCapsule(children: (Node | null | undefined | false)[], kind?
             capWatch.delete(schedule);
             offBusy();
             window.removeEventListener('resize', onViewport);
+            document.removeEventListener('transitionend', onPlate);
             window.visualViewport?.removeEventListener('resize', onViewport);
             window.visualViewport?.removeEventListener('scroll', onViewport);
             if (raf !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);

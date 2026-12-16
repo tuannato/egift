@@ -87,4 +87,26 @@ describe('no room for it: data-cap-high', () => {
         expect(root.dataset.capHigh).toBeUndefined();
         cap.destroy();
     });
+
+    it('read again once the gift\'s plate has moved into its place', async () => {
+        phone();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+        // The wrapper's name, still low while the plate moves up.
+        let bottom = 300;
+        const plate = h('div', { class: 'plate' }, h('p', { class: 'plate-caption' }));
+        Object.defineProperty(plate.firstElementChild!, 'getBoundingClientRect', { configurable: true, value: () => ({ top: bottom - 20, bottom, height: 20, left: 0, right: 100, width: 100 }) });
+        document.body.append(plate);
+        const cap = makeCapsule([h('div', null)]);
+        Object.defineProperty(cap.inner, 'offsetHeight', { configurable: true, get: () => 480 });
+        document.body.append(cap.el);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(root.dataset.capHigh).toBe('yes');
+        bottom = 80;
+        // Something else ends a move: nothing is read again.
+        document.body.dispatchEvent(new Event('transitionend', { bubbles: true }));
+        expect(root.dataset.capHigh).toBe('yes');
+        plate.dispatchEvent(new Event('transitionend', { bubbles: true }));
+        expect(root.dataset.capHigh).toBeUndefined();
+        cap.destroy();
+    });
 });
