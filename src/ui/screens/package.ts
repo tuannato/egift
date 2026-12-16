@@ -2820,7 +2820,11 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
                           asked: a.asked,
                           live: () => autoLive(g, gi),
                           started: () => autoStarted(g, gi),
-                          failed: () => autoFailed(g, gi),
+                          failed: () => {
+                              autoFailed(g, gi);
+                              // The form now waits for a press: the story's control is told so.
+                              tellStory();
+                          },
                       },
                   }
                 : {}),
@@ -3151,8 +3155,14 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         });
     }
 
-    /** What the story's control is told each time the screen draws: what this screen knows of its gift. */
+    /** The lines under the gift, drawn again; the story's control is told first. */
     function renderBelow(): void {
+        tellStory();
+        drawBelow();
+        storyLand(below, part?.held);
+    }
+    /** What the story's control is told each time the screen draws: what this screen knows of its gift. */
+    function tellStory(): void {
         storyAllow({
             kind: kindOf(link),
             addr: place.address,
@@ -3163,15 +3173,13 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             whole: mem.whole === true,
             tookHere: takenHere(place.address) !== null,
             locked: locked || (!finished && takeHolds(place.address)) || (grp !== undefined && switching(grp)),
-            autoTake: carry?.auto !== undefined,
+            autoTake: carry?.auto !== undefined && grp !== undefined && autoLive(grp, gi),
             final: state?.allFinal !== false,
             token: state?.hasToken === true,
             named: link.wrapper ?? '',
             drawn: def?.id ?? '',
             ...(mem.doneHash !== undefined ? { doneHash: mem.doneHash } : {}),
         });
-        drawBelow();
-        storyLand(below, part?.held);
     }
 
     function drawBelow(): void {

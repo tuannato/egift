@@ -195,3 +195,37 @@ describe('another gift takes this one\'s place under the sheet', () => {
         expect(document.activeElement).toBe(main().querySelector('.amount-block'));
     });
 });
+
+describe('an automatic take that is not made', () => {
+    it('the gift the chain moved to holds a token by the time its form reads it: nothing is taken, and over the form waiting for a press the control is pressable', async () => {
+        const g = sharedLink();
+        g.chain.describe('a1'.repeat(32), { name: 'Cafe Points', ticker: 'CAFE', decimals: 2 });
+        openLink(g.link, g.chain);
+        await unwrap();
+        const a = last().addr;
+        // Each other gift gets a token just after the chain's own look at it: the form's read sees it, the look did not.
+        const read = g.chain.read.bind(g.chain);
+        const seen = new Set<string>();
+        let looked = false;
+        g.chain.read = async (address: string) => {
+            const r = await read(address);
+            if (looked && address !== a && !seen.has(address)) {
+                seen.add(address);
+                g.chain.fund(address, 546n, { tokenInfo: { tokenId: 'a1'.repeat(32), kind: 'alp', atoms: 5n, baton: false } });
+            }
+            return r;
+        };
+        g.chain.nextVerdict('conflict', 5);
+        takeBtn()!.click();
+        await flush();
+        type(main().querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
+        looked = true;
+        buttonByText(main().querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => last().autoTake === false && main().querySelector('#th-addr') !== null && told.some(f => (f as StoryFacts).autoTake));
+        await flush(20);
+        expect(main().querySelector('.done')).toBeNull();
+        expect(last()).toMatchObject({ autoTake: false, locked: false });
+        expect(pill().hidden).toBe(false);
+        expect(pill().disabled).toBe(false);
+    }, 40_000);
+});

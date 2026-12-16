@@ -46,7 +46,7 @@ import { setLowGraphics } from './calm';
 import { destroyCapsules } from './capsule';
 import { h } from './dom';
 import { track } from './busy';
-import { closeStory, isStoryOpen, resetStoryEntry, setStoryLiveForTests, setStoryLoaders, storyAllow, storyLeave, storyPill, storySeen, type StoryFacts, type StoryLoaders } from './storyEntry';
+import { closeStory, isStoryOpen, resetStoryEntry, setStoryLiveForTests, setStoryLoaders, storyAllow, storyLand, storyLeave, storyPill, storyScreen, storySeen, type StoryFacts, type StoryLoaders } from './storyEntry';
 import { words as en } from './storyWords/storyWords-ecash-en';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
 
@@ -557,4 +557,40 @@ describe('on a gift\'s "done" screen', () => {
             setLang('en');
         }
     }, 30_000);
+});
+
+describe('the focus after the screen under the sheet is replaced', () => {
+    const OPEN: StoryFacts = { ...DONE, finished: false, whole: false, tookHere: false, locked: false };
+    /** The control on an open gift, its sheet opened by a press, and then the screen under it replaced. */
+    async function replaced(): Promise<void> {
+        setStoryLoaders(loaders());
+        frame(OPEN).click();
+        for (let i = 0; i < 50 && sheet() === null; i++) await flush();
+        expect(sheet()).not.toBeNull();
+        destroyCapsules();
+        expect(isStoryOpen()).toBe(false);
+        (document.activeElement as HTMLElement | null)?.blur();
+    }
+    const lines = (): HTMLElement => {
+        const below = h('div', { class: 'below' }, h('p', { class: 'state-title' }, 'a line'));
+        document.querySelector('main')!.append(below);
+        return below;
+    };
+
+    it('the next gift screen gets the focus, on its main line', async () => {
+        await replaced();
+        const below = lines();
+        storyAllow(OPEN);
+        storyLand(below);
+        expect(document.activeElement).toBe(below.querySelector('.state-title'));
+    });
+
+    it('a screen with no gift drawn in between (a question, a waiting room): a gift screen after it does not take the focus', async () => {
+        await replaced();
+        storyScreen();
+        const below = lines();
+        storyAllow(OPEN);
+        storyLand(below);
+        expect(document.activeElement).toBe(document.body);
+    });
 });
