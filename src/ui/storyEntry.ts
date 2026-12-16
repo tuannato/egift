@@ -9,7 +9,7 @@
  * `watchStory` opens a story from a press. It wakes the page's sound inside the press, then fetches the player, the
  * story and the story's words in the page's language side by side, and hands the two last to the player. Nothing of a
  * story is fetched before that press, but for one case: on the "done" screen of a gift whose link names a wrapper with
- * a story, it opens by itself 2 s after "done", once per browser (`gift.story`), without waking the sound. This file is
+ * a story, it opens by itself 2 s after "done", once for each gift, without waking the sound. This file is
  * the one place of the page that names the player, the list of stories and the list of words.
  */
 import type { PackageLink } from '../core';
@@ -22,7 +22,6 @@ import { lowGraphics } from './calm';
 import { onCapsulesGone, setLiftCap } from './capsule';
 import { h, svg } from './dom';
 import { storyDone, storyShown } from './innerEntry';
-import { autoKeep } from './kept';
 import { prefersReducedMotion } from './stageCard';
 import { wake } from './sound';
 import type { StoryHandle, StoryHeld, StoryHold, StoryOpening, StoryOptions } from './story';
@@ -68,8 +67,6 @@ export interface StoryEnv {
     /** Reduced motion is asked for, or light graphics are on. */
     readonly still: boolean;
     readonly hidden: boolean;
-    /** This browser has shown the story before. */
-    readonly seen: boolean;
     /** The gift addresses for which an opening by itself was tried or cancelled on this page load. */
     readonly tried: ReadonlySet<string>;
 }
@@ -113,11 +110,11 @@ function ruleOf(f: StoryFacts): number {
 }
 
 /**
- * It may open by itself: the link names a wrapper whose story plays by itself, the gift is drawn in that wrapper, and it
- * holds no token.
+ * It may open by itself: the link names a wrapper whose story plays by itself and the gift is drawn in that wrapper,
+ * whether or not it holds a token. Whether this browser has shown the story before does not matter: each gift is decided by itself.
  */
 function mayAuto(f: StoryFacts, env: StoryEnv): boolean {
-    return !f.token && f.named === f.drawn && storyOf({ id: f.named })?.auto === true && !env.still && !env.hidden && !env.seen && !env.tried.has(f.addr);
+    return f.named === f.drawn && storyOf({ id: f.named })?.auto === true && !env.still && !env.hidden && !env.tried.has(f.addr);
 }
 
 function byRule(rule: number, f: StoryFacts, env: StoryEnv): StoryMay {
@@ -215,39 +212,25 @@ export interface WatchOptions {
     readonly held?: StoryHeld;
 }
 
-/* ------------------------------------------------------------------ what this browser has seen */
+/* ------------------------------------------------------------------ what this page has shown */
 
-/** The stories this browser has shown, by id: a short list in storage, read once, and those shown on this page. */
-const SEEN_KEY = 'gift.story';
+/** The stories shown on this page load, by id. Kept in memory only, never stored: it only folds the control. */
 let seen: Set<string> | null = null;
 
 function seenSet(): Set<string> {
-    if (seen) return seen;
-    seen = new Set();
-    try {
-        for (const id of (localStorage.getItem(SEEN_KEY) ?? '').split(',')) if (Object.prototype.hasOwnProperty.call(STORIES, id)) seen.add(id);
-    } catch {
-        /* storage refused: remembered for this page only */
-    }
+    seen ??= new Set();
     return seen;
 }
 
-/** This browser has shown this story. */
+/** This page load has shown this story. */
 export const storySeen = (id: string): boolean => seenSet().has(id);
 
-/** A story's sheet was shown: kept in storage too, unless records are switched off or storage is refused. */
+/** A story's sheet was shown: the control on the page is quiet from now on. */
 function markSeen(id: string): void {
     const s = seenSet();
     if (s.has(id)) return;
     s.add(id);
-    // The control on the page is quiet from now on.
     count();
-    if (!autoKeep()) return;
-    try {
-        localStorage.setItem(SEEN_KEY, [...s].join(','));
-    } catch {
-        /* remembered for this page only */
-    }
 }
 
 /**
@@ -373,7 +356,7 @@ const still = (): boolean => prefersReducedMotion() || lowGraphics();
 /** The story the control opens: the wrapper's drawn, else the page's own. */
 const storyNow = (): string => storyAfter(facts?.drawn);
 const answer = (none = false): StoryMay =>
-    storyMay(pillKind, facts, { live, still: still(), hidden: document.hidden, seen: storySeen(storyNow()), tried: none ? new Set() : tried });
+    storyMay(pillKind, facts, { live, still: still(), hidden: document.hidden, tried: none ? new Set() : tried });
 const same = (a: StoryMay, b: StoryMay): boolean => a.control === b.control && a.mode === b.mode && a.row === b.row;
 
 /** Counts the first time while the control is shown, pressable, given room and seen; sets its classes. */

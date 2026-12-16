@@ -90,10 +90,10 @@ const STATES: readonly { name: string; facts: StoryFacts | null; row: StoryMay; 
     { name: '10 the opening playing', facts: { ...BASE, opened: true, revealed: false }, row: DIS },
     { name: '11 wrapped', facts: BASE, row: { control: 'on', mode: 'held', row: 'open', auto: false } },
     { name: '12 open, not home', facts: { ...BASE, ...OPEN }, row: { control: 'on', mode: 'held', row: 'take', auto: false } },
-    // A gift that holds a token is like any other, but its story never opens by itself.
+    // A gift that holds a token is like any other, its story opening by itself on "done" too.
     { name: 'a token gift, wrapped', facts: { ...BASE, token: true }, row: { control: 'on', mode: 'held', row: 'open', auto: false } },
     { name: 'a token gift, open', facts: { ...BASE, ...OPEN, token: true }, row: { control: 'on', mode: 'held', row: 'take', auto: false } },
-    { name: 'a token gift, done', facts: { ...BASE, ...OPEN, token: true, finished: true, whole: true, tookHere: true, locked: true }, row: ON, done: true },
+    { name: 'a token gift, done', facts: { ...BASE, ...OPEN, token: true, finished: true, whole: true, tookHere: true, locked: true }, row: { ...ON, auto: true }, done: true },
     { name: 'a token gift, deposit not final', facts: { ...BASE, token: true, final: false }, row: OFF },
 ];
 const KINDS: readonly Kind[] = ['plain', 'shared', 'guarded'];
@@ -105,7 +105,7 @@ const STAGES: Readonly<Record<string, readonly Step[]>> = {
     shared: ['done:plain', 'done:shared', 'plain', 'shared'],
     all: ['done:plain', 'done:shared', 'plain', 'shared', 'guarded', 'done:guarded'],
 };
-const env = (live: Iterable<Step>, more: Partial<StoryEnv> = {}): StoryEnv => ({ live: new Set(live), still: false, hidden: false, seen: false, tried: new Set(), ...more });
+const env = (live: Iterable<Step>, more: Partial<StoryEnv> = {}): StoryEnv => ({ live: new Set(live), still: false, hidden: false, tried: new Set(), ...more });
 
 describe('storyMay: the state table', () => {
     for (const [stage, live] of Object.entries(STAGES)) {
@@ -133,16 +133,16 @@ describe('storyMay: the state table', () => {
         const done = STATES.find(s => s.done)!.facts!;
         const all = env(STAGES.all!);
         expect(storyMay('plain', done, all).auto).toBe(true);
+        expect(storyMay('plain', { ...done, token: true }, all).auto).toBe(true);
         expect(storyMay('plain', { ...done, drawn: 'wafer' }, all).auto).toBe(false);
         expect(storyMay('plain', { ...done, named: 'wafer', drawn: 'wafer' }, all).auto).toBe(false);
         expect(storyMay('plain', { ...done, named: 'constructor', drawn: 'constructor' }, all).auto).toBe(false);
         expect(storyMay('plain', done, { ...all, still: true }).auto).toBe(false);
         expect(storyMay('plain', done, { ...all, hidden: true }).auto).toBe(false);
-        expect(storyMay('plain', done, { ...all, seen: true }).auto).toBe(false);
         expect(storyMay('plain', done, { ...all, tried: new Set([done.addr]) }).auto).toBe(false);
         expect(storyMay('plain', done, { ...all, tried: new Set(['ecash:qb']) }).auto).toBe(true);
         // Whatever stops it, the control stays.
-        expect(storyMay('plain', done, { ...all, seen: true }).control).toBe('on');
+        expect(storyMay('plain', done, { ...all, tried: new Set([done.addr]) }).control).toBe('on');
     });
 });
 

@@ -149,16 +149,10 @@ describe('source hygiene', () => {
         for (const f of sources) {
             const s = readFileSync(f, 'utf8');
             expect(/sessionStorage|indexedDB|document\.cookie/.test(s), f).toBe(false);
-            if (!f.endsWith('i18n/index.ts') && !f.endsWith('ui/kept.ts') && !f.endsWith('ui/fav.ts') && !f.endsWith('ui/looks.ts') && !f.endsWith('ui/dest.ts') && !f.endsWith('ui/prefs.ts') && !f.endsWith('ui/calm.ts') && !f.endsWith('ui/guardPrefs.ts') && !f.endsWith('ui/guardSeat.ts') && !f.endsWith('ui/wrapSize.ts') && !f.endsWith('ui/bigSent.ts') && !f.endsWith('ui/storyEntry.ts')) expect(/localStorage/.test(s), f).toBe(false);
+            if (!f.endsWith('i18n/index.ts') && !f.endsWith('ui/kept.ts') && !f.endsWith('ui/fav.ts') && !f.endsWith('ui/looks.ts') && !f.endsWith('ui/dest.ts') && !f.endsWith('ui/prefs.ts') && !f.endsWith('ui/calm.ts') && !f.endsWith('ui/guardPrefs.ts') && !f.endsWith('ui/guardSeat.ts') && !f.endsWith('ui/wrapSize.ts') && !f.endsWith('ui/bigSent.ts')) expect(/localStorage/.test(s), f).toBe(false);
             expect(/cssText|\bstyle:\s*['"`]|setAttribute\(\s*['"]style/.test(s), f).toBe(false);
             expect(/console\./.test(s), f).toBe(false);
         }
-    });
-
-    it('the story\'s entry stores one word only, under its own key', () => {
-        const s = readFileSync(sources.find(x => x.endsWith('ui/storyEntry.ts'))!, 'utf8');
-        expect(s).toContain("const SEEN_KEY = 'gift.story';");
-        expect(s.match(/localStorage\.setItem\(([^,]+),/g)).toEqual(['localStorage.setItem(SEEN_KEY,']);
     });
 
     it('no file under src reaches the hosted guard or the platform\'s functions: they are the server\'s, never the page\'s', () => {

@@ -102,7 +102,7 @@ function plainLink(opts: { token?: boolean; final?: boolean; wrapper?: string } 
     const secret = newSecret();
     const address = plainGift(secret).address;
     chain.fund(address, 8_000n, opts.final === false ? { final: false } : {});
-    if (opts.token) chain.fund(address, 546n, { token: true });
+    if (opts.token) chain.fund(address, 546n, { tokenInfo: { tokenId: 'a1'.repeat(32), kind: 'alp', atoms: 5n, baton: false } });
     return { link: { version: 1, secret, wrapper: opts.wrapper ?? 'lixi' }, chain, address };
 }
 const wrapped = async (): Promise<void> => {
@@ -149,7 +149,7 @@ describe('every state of a plain link', () => {
         expect(told.every(f => (f as StoryFacts).kind === 'plain')).toBe(true);
     });
 
-    it('a gift that holds a token: shown wrapped, open and "done", like any other; its story never opens by itself', async () => {
+    it('a gift that holds a token: shown wrapped, open and "done", like any other; its story opens by itself on "done" too', async () => {
         const g = plainLink({ token: true, wrapper: 'ecash' });
         openLink(g.link, g.chain);
         await wrapped();
@@ -165,10 +165,10 @@ describe('every state of a plain link', () => {
         buttonByText(main().querySelector('.panel-take') as HTMLElement, t('take.go')).click();
         await until(() => main().querySelector('.done') !== null);
         await flush();
+        expect(last()).toMatchObject({ token: true, finished: true, whole: true });
         expect(pill().hidden).toBe(false);
-        await new Promise(r => setTimeout(r, 2600));
-        expect(l.calls).toBe(0);
-        expect(sheet()).toBeNull();
+        await until(() => sheet() !== null);
+        expect(l.calls).toBe(3);
     });
 
     it('a deposit not final yet: hidden', async () => {

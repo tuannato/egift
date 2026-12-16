@@ -1,6 +1,6 @@
 /**
  * The story opening by itself after "done" (`storyEntry.ts`): 2 s after the gift is home, on a gift whose link names a
- * wrapper with a story and that is drawn in it, once per browser (`gift.story`), never under reduced motion or light
+ * wrapper with a story and that is drawn in it, for every such gift, never under reduced motion or light
  * graphics or on a hidden page, never after a touch, a key or a scroll in the wait, and only if it is all here within
  * 6 s. It is tried once per gift address on a page, whatever paints the screen again. The sound is never woken for it.
  */
@@ -119,7 +119,7 @@ function frame(f: StoryFacts = DONE): HTMLButtonElement {
 }
 
 describe('the wait and the fetch', () => {
-    it('opens by itself 2000 ms after "done", the three files asked for at once, never waking the sound; kept as seen', async () => {
+    it('opens by itself 2000 ms after "done", the three files asked for at once, never waking the sound; counted as seen on this page', async () => {
         vi.useFakeTimers(FAKE);
         const l = loaders();
         setStoryLoaders(l);
@@ -132,7 +132,7 @@ describe('the wait and the fetch', () => {
         expect(sheet()).not.toBeNull();
         expect(l.autos).toEqual([true]);
         expect(woken.n).toBe(0);
-        expect(localStorage.getItem('gift.story')).toBe('ecash');
+        expect(storySeen('ecash')).toBe(true);
         // Seen now: the control is small and still.
         expect(pill()!.classList.contains('is-small')).toBe(true);
     });
@@ -160,7 +160,7 @@ describe('the wait and the fetch', () => {
             await vi.advanceTimersByTimeAsync(100);
             expect(sheet()).toBeNull();
             expect(isStoryOpen()).toBe(false);
-            expect(localStorage.getItem('gift.story')).toBeNull();
+            expect(storySeen('ecash')).toBe(false);
         });
     }
 
@@ -197,7 +197,7 @@ describe('the wait and the fetch', () => {
         expect(sheet()).toBeNull();
         expect(document.querySelector('.story-pill-say')!.textContent).toBe('');
         expect(pill()!.classList.contains('is-note')).toBe(false);
-        expect(localStorage.getItem('gift.story')).toBeNull();
+        expect(storySeen('ecash')).toBe(false);
         storyAllow(DONE);
         await vi.advanceTimersByTimeAsync(10_000);
         expect(l.calls).toBe(3);
@@ -214,7 +214,6 @@ describe('the wait and the fetch', () => {
             expect(sheet()).toBeNull();
             expect(isStoryOpen()).toBe(false);
             expect(document.querySelector('.story-pill-say')!.textContent).toBe('');
-            expect(localStorage.getItem('gift.story')).toBeNull();
             expect(storySeen('ecash')).toBe(false);
         });
     }
@@ -233,7 +232,6 @@ describe('the wait and the fetch', () => {
         await vi.advanceTimersByTimeAsync(2000);
         expect(sheet()).toBeNull();
         expect(storySeen('ecash')).toBe(false);
-        expect(localStorage.getItem('gift.story')).toBeNull();
     });
 
     it('an operation in flight when the files are here: not opened', async () => {
@@ -304,12 +302,10 @@ describe('each condition, removed in turn', () => {
         ['not "done": open, not home', () => setStoryLiveForTests(['done:plain', 'done:shared', 'plain']), { ...DONE, finished: false, whole: false, tookHere: false, locked: false }],
         ['home, but something left', () => {}, { ...DONE, whole: false }],
         ['taken home, but not in this tab', () => {}, { ...DONE, tookHere: false }],
-        ['a token gift', () => {}, { ...DONE, token: true }],
         ['a guarded link while it is not live', () => setStoryLiveForTests(['done:plain', 'done:shared']), { ...DONE, kind: 'guarded' }],
         ['reduced motion', () => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} })), DONE],
         ['light graphics', () => setLowGraphics(true), DONE],
         ['a hidden page', () => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }), DONE],
-        ['shown before in this browser', () => localStorage.setItem('gift.story', 'ecash'), DONE],
     ];
     for (const [name, set, f] of cases) {
         it(name, async () => {
@@ -378,46 +374,38 @@ describe('each condition, removed in turn', () => {
     });
 });
 
-describe('once per browser: gift.story', () => {
-    it('kept once shown; a page loaded again neither opens it nor expands the control', async () => {
+describe('the stories this page has shown: in memory only', () => {
+    it('shown: nothing is written to storage; a new page load starts with the control expanded, and the story opens by itself again', async () => {
+        const dump = (st: Storage): string[] => Array.from({ length: st.length }, (_, i) => `${st.key(i)}=${st.getItem(st.key(i)!)}`).sort();
+        const snap = (): string => JSON.stringify([dump(localStorage), dump(sessionStorage)]);
+        localStorage.setItem('gift.lang', 'en');
+        const before = snap();
         vi.useFakeTimers(FAKE);
         setStoryLoaders(loaders());
         frame();
         await vi.advanceTimersByTimeAsync(2100);
         expect(sheet()).not.toBeNull();
         closeStory();
-        expect(localStorage.getItem('gift.story')).toBe('ecash');
+        expect(storySeen('ecash')).toBe(true);
+        expect(pill()!.classList.contains('is-small')).toBe(true);
+        expect(snap()).toBe(before);
         // A new page load.
         resetStoryEntry();
         document.body.replaceChildren();
         const l = loaders();
         setStoryLoaders(l);
         const p = frame({ ...DONE, addr: 'ecash:qc' });
-        expect(p.classList.contains('is-small')).toBe(true);
-        expect(p.classList.contains('is-new')).toBe(false);
-        await vi.advanceTimersByTimeAsync(10_000);
-        expect(l.calls).toBe(0);
-    });
-
-    it('a story shown by a press counts too, anywhere on the page', async () => {
-        setStoryLoaders(loaders());
-        frame({ ...DONE, named: 'wafer', drawn: 'wafer' }).click();
-        await vi.waitFor(() => expect(sheet()).not.toBeNull());
-        expect(localStorage.getItem('gift.story')).toBe('ecash');
-    });
-
-    it('reads only the page\'s own story ids from it', () => {
-        localStorage.setItem('gift.story', 'constructor,__proto__,wafer, ecash');
-        resetStoryEntry();
         expect(storySeen('ecash')).toBe(false);
-        localStorage.setItem('gift.story', 'nosuch,ecash');
-        resetStoryEntry();
-        expect(storySeen('ecash')).toBe(true);
-        expect(storySeen('nosuch')).toBe(false);
+        expect(p.classList.contains('is-small')).toBe(false);
+        expect(p.classList.contains('is-new')).toBe(true);
+        await vi.advanceTimersByTimeAsync(2100);
+        expect(l.calls).toBe(3);
+        expect(sheet()).not.toBeNull();
+        expect(l.autos).toEqual([true]);
+        expect(snap()).toBe(before);
     });
 
-    it('records switched off: not written, remembered for this page only', async () => {
-        localStorage.setItem('gift.auto', 'off');
+    it('two gifts in the same wrapper on one page: each opens it by itself once; a gift\'s "done" drawn again does not', async () => {
         vi.useFakeTimers(FAKE);
         const l = loaders();
         setStoryLoaders(l);
@@ -425,14 +413,35 @@ describe('once per browser: gift.story', () => {
         await vi.advanceTimersByTimeAsync(2100);
         expect(sheet()).not.toBeNull();
         closeStory();
-        expect(localStorage.getItem('gift.story')).toBeNull();
         expect(storySeen('ecash')).toBe(true);
-        storyAllow({ ...DONE, addr: 'ecash:qd' });
+        // The same gift's "done" drawn again: not again.
+        storyAllow(DONE);
         await vi.advanceTimersByTimeAsync(10_000);
         expect(l.calls).toBe(3);
+        expect(sheet()).toBeNull();
+        // Another gift: it opens by itself, though the story was shown already.
+        storyAllow({ ...DONE, addr: 'ecash:qb' });
+        await vi.advanceTimersByTimeAsync(2100);
+        expect(l.calls).toBe(6);
+        expect(sheet()).not.toBeNull();
+        closeStory();
+        // Each drawn again: neither opens again.
+        storyAllow(DONE);
+        storyAllow({ ...DONE, addr: 'ecash:qb' });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(l.calls).toBe(6);
+        expect(sheet()).toBeNull();
+        expect(l.autos).toEqual([true, true]);
     });
 
-    it('storage refused: nothing breaks, remembered for this page only', async () => {
+    it('a story shown by a press counts too, anywhere on the page', async () => {
+        setStoryLoaders(loaders());
+        frame({ ...DONE, named: 'wafer', drawn: 'wafer' }).click();
+        await vi.waitFor(() => expect(sheet()).not.toBeNull());
+        expect(storySeen('ecash')).toBe(true);
+    });
+
+    it('storage refused: nothing breaks', async () => {
         vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
             throw new Error('refused');
         });
@@ -450,8 +459,9 @@ describe('once per browser: gift.story', () => {
         closeStory();
         expect(storySeen('ecash')).toBe(true);
         storyAllow({ ...DONE, addr: 'ecash:qe' });
-        await vi.advanceTimersByTimeAsync(10_000);
-        expect(l.calls).toBe(3);
+        await vi.advanceTimersByTimeAsync(2100);
+        expect(l.calls).toBe(6);
+        expect(sheet()).not.toBeNull();
     });
 });
 
@@ -516,7 +526,7 @@ describe('on a gift\'s "done" screen', () => {
         expect(sheet()).toBeNull();
         expect(isStoryOpen()).toBe(false);
         expect([...document.body.children].some(e => e.hasAttribute('inert'))).toBe(false);
-        expect(localStorage.getItem('gift.story')).toBeNull();
+        expect(storySeen('ecash')).toBe(false);
     });
 
     it('light graphics on when the gift comes home, switched off a moment later: the sheet never opens', async () => {
