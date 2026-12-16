@@ -187,7 +187,7 @@ describe('the control in the frame', () => {
         }
     });
 
-    it('is shown on every screen of a plain link; on a shared link only on "done" (at this stage)', async () => {
+    it('is shown on every screen of a plain and of a shared link', async () => {
         const g = plainLink();
         openLink(g.link, g.chain);
         await until(() => main().querySelector('.tap') !== null);
@@ -205,7 +205,7 @@ describe('the control in the frame', () => {
         const s = sharedLink();
         openLink(s.link, s.chain);
         await unwrap();
-        expect(pill()!.hidden).toBe(true);
+        expect(pill()!.hidden).toBe(false);
         await takeHome();
         expect(pill()!.hidden).toBe(false);
     });

@@ -81,8 +81,8 @@ export interface StoryMay {
     readonly auto: boolean;
 }
 
-/** The kinds of link on whose screens the control is shown: every screen of a plain link, the "done" screen of a shared link. */
-export const LIVE: ReadonlySet<Step> = new Set<Step>(['plain', 'done:plain', 'done:shared']);
+/** The kinds of link on whose screens the control is shown: every screen of a plain or a shared link. */
+export const LIVE: ReadonlySet<Step> = new Set<Step>(['plain', 'shared', 'done:plain', 'done:shared']);
 let live: ReadonlySet<Step> = LIVE;
 
 /** For the tests: other live steps, or the page's own again (`null`). */
@@ -452,11 +452,14 @@ function hook(): void {
     });
     onBusyChange(paint);
     // The screen under it is being replaced: the control's sheet closes, the control rests until the next screen speaks.
+    // A sheet closed so hands the focus to the next gift screen's main line.
     onCapsulesGone(() => {
         autoEnd?.();
-        if (mine && isStoryOpen()) closeStory();
+        if (mine && isStoryOpen()) {
+            closeStory();
+            owed = true;
+        }
         mine = null;
-        owed = false;
         landed = null;
         facts = null;
         started = false;
@@ -590,14 +593,19 @@ export function storyLand(below: HTMLElement): void {
 export function storyScreen(): void {
     facts = null;
     started = true;
+    // Not a gift screen: no line here to hand the focus to.
+    owed = false;
     settle();
     paint();
 }
 
-/** The gift's screen is left: a sheet the control asked for closes first. */
+/** The gift's screen is left: a sheet the control asked for closes first, and the next gift screen gets the focus. */
 export function storyLeave(): void {
     autoEnd?.();
-    if (mine && isStoryOpen()) closeStory();
+    if (mine && isStoryOpen()) {
+        closeStory();
+        owed = true;
+    }
     mine = null;
 }
 
