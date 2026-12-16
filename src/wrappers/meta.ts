@@ -55,11 +55,10 @@ export function inLang(text: Readonly<Record<'vi' | 'en', string>>, lang: string
 
 /**
  * The wrappers that carry a story, by wrapper id. `story`: the story's id. `auto`: it plays by itself once a gift whose
- * link names this wrapper is home. `early`: it may be watched before the gift is home. `tokens`: it fits a gift that
- * holds a token.
+ * link names this wrapper is home.
  */
-const STORY: Readonly<Record<string, { readonly story: string; readonly auto: boolean; readonly early: boolean; readonly tokens: boolean }>> = {
-    ecash: { story: 'ecash', auto: true, early: true, tokens: false },
+const STORY: Readonly<Record<string, { readonly story: string; readonly auto: boolean }>> = {
+    ecash: { story: 'ecash', auto: true },
 };
 
 /** The story a wrapper carries, read by its own id only (never a name inherited from the object's prototype). */

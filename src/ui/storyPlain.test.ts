@@ -5,10 +5,31 @@
  * nothing of the money screen moves while it stands.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+/* While `stageHold.on` is set, a wrapper's opening plays until the test lets it finish (`stageHold.release`). */
+const stageHold = vi.hoisted(() => ({ on: false, release: null as (() => void) | null }));
 vi.mock('../stage', async orig => {
     const real = await orig<typeof import('../stage')>();
     const { fakeMountStage } = await import('./fakestage');
-    return { ...real, mountStage: fakeMountStage };
+    const mountStage = (host: HTMLElement, def: unknown, opts: { onReveal?: () => void }) => {
+        const s = fakeMountStage(host, def, opts);
+        if (!stageHold.on) return s;
+        return {
+            get state() {
+                return s.state;
+            },
+            open: () =>
+                new Promise<void>(done => {
+                    stageHold.release = () => {
+                        s.skip();
+                        done();
+                    };
+                }),
+            skip: s.skip,
+            seek: s.seek,
+            destroy: s.destroy,
+        };
+    };
+    return { ...real, mountStage };
 });
 /* What the gift's screen tells the control each time it draws. */
 const told = vi.hoisted(() => [] as unknown[]);
@@ -53,6 +74,8 @@ let app: Booted | null = null;
 beforeEach(() => {
     resetPage('en');
     told.length = 0;
+    stageHold.on = false;
+    stageHold.release = null;
     verdict.first = 'unknown';
     verdict.held = null;
     verdict.asked = 0;
@@ -432,6 +455,80 @@ describe('a press on the open wrapper', () => {
         expect(l.calls).toBe(3);
     });
 
+    it('a press begun while the opening plays, or during it, opens nothing, even once it has finished', async () => {
+        const l = loaders();
+        setStoryLoaders(l);
+        stageHold.on = true;
+        const g = plainLink({ wrapper: 'ecash' });
+        openLink(g.link, g.chain);
+        await wrapped();
+        (main().querySelector('.tap') as HTMLButtonElement).click();
+        await flush();
+        expect(main().querySelector('.tap')).toBeNull();
+        expect(last()).toMatchObject({ opened: true, revealed: false });
+        // Pressed while the opening plays.
+        pressArt();
+        await flush();
+        expect(l.calls).toBe(0);
+        // Down while it plays, up once it has finished and a while after.
+        art().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+        stageHold.release!();
+        await until(() => takeBtn() !== undefined);
+        await settle();
+        art().dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+        await flush();
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
+        pressArt();
+        await until(() => sheet() !== null);
+        expect(l.calls).toBe(3);
+    });
+
+    it('a gift found empty, never opened on this screen: a press on the wrapper opens nothing, the control does', async () => {
+        const l = loaders();
+        setStoryLoaders(l);
+        const chain = createDemoChain({ delayMs: 1 });
+        openLink({ version: 1, secret: newSecret(), wrapper: 'ecash' }, chain);
+        await until(() => told.some(f => (f as StoryFacts).state === 'empty'));
+        await flush();
+        await settle();
+        expect(last()).toMatchObject({ state: 'empty', revealed: false });
+        expect(main().querySelector('.tap')).toBeNull();
+        pressArt();
+        await flush();
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
+        pill().click();
+        await until(() => sheet() !== null);
+        expect(l.calls).toBe(3);
+    });
+
+    it('not a press of another button, one the browser took back, or a button on something over it', async () => {
+        const l = loaders();
+        setStoryLoaders(l);
+        const g = plainLink({ wrapper: 'ecash' });
+        openLink(g.link, g.chain);
+        await unwrap();
+        await settle();
+        art().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 2, clientX: 50, clientY: 50 }));
+        art().dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+        await flush();
+        art().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+        art().dispatchEvent(new PointerEvent('pointercancel', { bubbles: true }));
+        art().dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+        await flush();
+        const over = document.createElement('button');
+        main().querySelector('.stage-overlay')!.append(over);
+        pressArt({}, over);
+        await flush();
+        over.remove();
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
+        pressArt();
+        await until(() => sheet() !== null);
+        expect(l.calls).toBe(3);
+    });
+
     it('a drag across it, or a scroll of the page meanwhile, opens nothing; nor a press on a wrapper with no story', async () => {
         const l = loaders();
         setStoryLoaders(l);
@@ -458,6 +555,7 @@ describe('a press on the open wrapper', () => {
         app = null;
         destroyCapsules();
         resetPage('en');
+        setStoryLoaders(l);
         const other = plainLink();
         openLink(other.link, other.chain);
         await unwrap();
