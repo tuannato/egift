@@ -11,6 +11,12 @@ const NETWORK = { refused: 'network' };
 const UNFUNDED = { refused: 'unfunded' };
 const NONE = { none: true };
 
+/** The live password counts of a world: those of the ten minutes, and those of the six hours. */
+function pwCounts(w: ReturnType<typeof world>): { p: number[]; P: number[] } {
+    const of = (c: string): number[] => w.marks.keys().filter(k => k.startsWith(`${c}:`)).map(k => w.marks.count(k)).filter(n => n > 0);
+    return { p: of('p'), P: of('P') };
+}
+
 describe('ask: the seat and the network', () => {
     it('hands a gift with its sealed key, its place and every place of the link', async () => {
         const w = world();
@@ -157,8 +163,11 @@ describe('ask: proofs', () => {
         const l = await funded(w, 3);
         const puts = w.store.puts;
         for (let n = 0; n < WRONG_PER_MIN; n++) expect(await ask(w, l, 1, 'a', { kProof: l.pwProof })).toEqual(UNKNOWN);
+        // Past the ten, nothing is written.
+        const wrote = w.marks.wrote;
         expect(await ask(w, l, 1, 'a', { kProof: l.pwProof })).toEqual(BUSY);
         expect(await w.guard.handle('drop', { lid: l.lid, giverProof: l.kProof }, 'a')).toEqual(BUSY);
+        expect(w.marks.wrote).toBe(wrote);
         expect(w.store.puts).toBe(puts);
         // Another network is not held up by it, and the minute passes.
         expect(await ask(w, l, 1, 'b', { kProof: l.pwProof })).toEqual(UNKNOWN);
@@ -234,6 +243,47 @@ describe('ask: proofs', () => {
         expect(await ask(w, other, 1, 'guesser', { pwProof: other.giverProof })).toEqual({ refused: 'password' });
     });
 
+    it('while a network waits, right and wrong passwords are told the same, the later end where both counts are used up, and no count is written past its limit', async () => {
+        const w = world();
+        const l = await funded(w, 4, { ...RULE, password: true });
+        const go = turns(w, l);
+        const shortEnd = (t: number): number => (Math.floor(t / PW_SHORT_SEC) + 1) * PW_SHORT_SEC;
+        const longEnd = (Math.floor(T0 / PW_LONG_SEC) + 1) * PW_LONG_SEC;
+        const wrong = (): Promise<unknown> => ask(w, l, 1, 'net', { pwProof: l.giverProof });
+        /** Right and wrong, a few times each: every one told `until`, and no count written or started. */
+        const waits = async (until: number): Promise<void> => {
+            const [wrote, keys] = [w.marks.wrote, w.marks.keys().length];
+            for (let n = 0; n < 3; n++) {
+                expect(await wrong()).toEqual({ refused: 'password', until });
+                expect(await ask(w, l, 2, 'net')).toEqual({ refused: 'password', until });
+            }
+            expect([w.marks.wrote, w.marks.keys().length]).toEqual([wrote, keys]);
+        };
+        // The ten minutes used up.
+        for (let n = 0; n < PW_SHORT; n++) await wrong();
+        await waits(shortEnd(T0));
+        // The six hours used up, and the ten minutes with them: the later end is told.
+        for (let k = 1; k * PW_SHORT < PW_LONG; k++) {
+            w.clock.t = T0 + k * PW_SHORT_SEC;
+            for (let n = 0; n < PW_SHORT; n++) await wrong();
+        }
+        expect(longEnd).toBeGreaterThan(shortEnd(w.clock.t));
+        await waits(longEnd);
+        // The six hours alone, in ten minutes nobody was counted in: wrong tries fill the ten minutes' count to its
+        // limit and no further, and nothing more is counted against the six hours.
+        w.clock.t = shortEnd(w.clock.t);
+        for (let n = 0; n < PW_SHORT + 3; n++) {
+            expect(await wrong()).toEqual({ refused: 'password', until: longEnd });
+            expect(await ask(w, l, 2, 'net')).toEqual({ refused: 'password', until: longEnd });
+        }
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT], P: [PW_LONG] });
+        await waits(longEnd);
+        // Once the six hours are over, the network is told again.
+        w.clock.t = longEnd;
+        expect(await wrong()).toEqual({ refused: 'password' });
+        expect(giftOf(await ask(w, l, 2, 'net'))).toBe(go(0));
+    });
+
     it('refuses every malformed field of an ask, and counts none of them', async () => {
         const w = world();
         const l = await funded(w, 3);
@@ -269,6 +319,112 @@ describe('ask: proofs', () => {
         expect(w.store.gets).toBe(gets);
         expect(w.marks.keys().filter(k => k.startsWith('k:'))).toEqual([]);
         expect(giftOf(await w.guard.handle('ask', good, 'a'))).toBe(turns(w, l)(0));
+    });
+});
+
+describe('ask: the password and a seat that holds a gift', () => {
+    const shortEnd = (t: number): number => (Math.floor(t / PW_SHORT_SEC) + 1) * PW_SHORT_SEC;
+    const longEnd = (Math.floor(T0 / PW_LONG_SEC) + 1) * PW_LONG_SEC;
+
+    it('a seat that holds a gift is let in with the right password while its network waits ten minutes, reading only the six hours\' count', async () => {
+        const w = world();
+        const l = await funded(w, 4, { ...RULE, password: true });
+        const go = turns(w, l);
+        const first = await ask(w, l, 1, 'room');
+        expect(giftOf(first)).toBe(go(0));
+        const wrong = (s: number): Promise<unknown> => ask(w, l, s, 'room', { pwProof: l.giverProof });
+        for (let n = 0; n < PW_SHORT; n++) await wrong(900 + n);
+        const until = shortEnd(T0);
+        // Another seat on that network waits, and is told the same whether its password is right or wrong.
+        expect(await ask(w, l, 2, 'room')).toEqual({ refused: 'password', until });
+        expect(await wrong(2)).toEqual({ refused: 'password', until });
+        const [bumps, wrote] = [w.marks.bumps, w.marks.wrote];
+        expect(await ask(w, l, 1, 'room')).toEqual(first);
+        expect(await ask(w, l, 1, 'room', { lost: go(0) })).toEqual({ lost: 'there' });
+        expect([w.marks.bumps - bumps, w.marks.wrote - wrote]).toEqual([2, 0]);
+    });
+
+    it('a wrong password from a seat that holds a gift is counted in the six hours, and in the ten minutes up to their limit, which do not hold it up', async () => {
+        const w = world();
+        const l = await funded(w, 4, { ...RULE, password: true });
+        const go = turns(w, l);
+        expect(giftOf(await ask(w, l, 1, 'room'))).toBe(go(0));
+        const wrong = (): Promise<unknown> => ask(w, l, 1, 'room', { pwProof: l.giverProof });
+        for (let n = 1; n < PW_SHORT; n++) expect(await wrong()).toEqual({ refused: 'password' });
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT - 1], P: [PW_SHORT - 1] });
+        // The ten minutes fill to their limit and no further; the six hours go on counting, and the seat is told "wrong".
+        for (let n = 0; n < 3; n++) expect(await wrong()).toEqual({ refused: 'password' });
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT], P: [PW_SHORT + 2] });
+        // Every other seat of the network waits the ten minutes; this one has its gift again with the right password.
+        expect(await ask(w, l, 2, 'room')).toEqual({ refused: 'password', until: shortEnd(T0) });
+        expect(giftOf(await ask(w, l, 1, 'room'))).toBe(go(0));
+        // The same seat on another link holds nothing there, and waits like everyone on its network.
+        const other = await funded(w, 2, { ...RULE, password: true });
+        for (let n = 0; n < PW_SHORT; n++) await ask(w, other, 900 + n, 'room', { pwProof: other.giverProof });
+        expect(await ask(w, other, 1, 'room')).toEqual({ refused: 'password', until: shortEnd(T0) });
+    });
+
+    it('a seat that holds a gift waits as everyone does once its network has used the six hours up, its wrong tries counted there while the ten minutes are full', async () => {
+        const w = world();
+        const l = await funded(w, 4, { ...RULE, password: true });
+        const go = turns(w, l);
+        expect(giftOf(await ask(w, l, 1, 'room'))).toBe(go(0));
+        for (let n = 0; n < PW_SHORT; n++) await ask(w, l, 900 + n, 'room', { pwProof: l.giverProof });
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT], P: [PW_SHORT] });
+        // With the ten minutes full, the seat's wrong tries are counted in the six hours alone.
+        for (let n = PW_SHORT; n < PW_LONG - 1; n++) expect(await ask(w, l, 1, 'room', { pwProof: l.giverProof })).toEqual({ refused: 'password' });
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT], P: [PW_LONG - 1] });
+        // The try that uses the six hours up is told their end; from then on that seat and any other are told the
+        // same, right or wrong, and nothing is written.
+        const until = longEnd;
+        expect(await ask(w, l, 1, 'room', { pwProof: l.giverProof })).toEqual({ refused: 'password', until });
+        const wrote = w.marks.wrote;
+        for (const s of [1, 2]) {
+            expect(await ask(w, l, s, 'room')).toEqual({ refused: 'password', until });
+            expect(await ask(w, l, s, 'room', { pwProof: l.giverProof })).toEqual({ refused: 'password', until });
+        }
+        expect(w.marks.wrote).toBe(wrote);
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT], P: [PW_LONG] });
+        // In the next ten minutes as well; once the six hours are over, the seat has its gift again.
+        w.clock.t = shortEnd(T0);
+        expect(await ask(w, l, 1, 'room')).toEqual({ refused: 'password', until });
+        w.clock.t = longEnd;
+        expect(giftOf(await ask(w, l, 1, 'room'))).toBe(go(0));
+    });
+
+    it.each([5, 29, 30, 59])('a right password sent at once with wrong ones from a seat that holds a gift, %i of them before it, is let in only while the six hours\' count it reads is under the allowance', async at => {
+        const w = world();
+        const l = await funded(w, 4, { ...RULE, password: true });
+        const go = turns(w, l);
+        expect(giftOf(await ask(w, l, 1, 'room'))).toBe(go(0));
+        w.marks.lag = true;
+        w.store.lag = true;
+        const answers = await Promise.all(Array.from({ length: 60 }, (_, s) => ask(w, l, 1, 'room', s === at ? {} : { pwProof: l.giverProof })));
+        if (at < PW_LONG) expect(giftOf(answers[at]!)).toBe(go(0));
+        else expect(answers[at]).toEqual({ refused: 'password', until: longEnd });
+        expect(answers.filter(a => JSON.stringify(a) === '{"refused":"password"}')).toHaveLength(PW_LONG - 1);
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT], P: [PW_LONG] });
+    });
+
+    it('a seat a draw keeps a gift for is let in with the right password while its network waits ten minutes', async () => {
+        const w = world();
+        const T = T0 + 600;
+        const l = await funded(w, 3, { ...RULE, when: { kind: 'at', t: T }, windowSec: 30, password: true });
+        w.clock.t = T;
+        expect(await ask(w, l, 1, 'room')).toEqual({ wait: T + 30, draw: true });
+        expect(await ask(w, l, 2, 'other')).toEqual({ wait: T + 30, draw: true });
+        w.clock.t = T + 30;
+        // The draw is made at the next ask: both are kept a gift, and the one who asked is handed its own.
+        expect('gift' in (await ask(w, l, 2, 'other'))).toBe(true);
+        expect(record(w, l).wins[0].s.map((e: string[]) => e[0])).toEqual([seat(1)]);
+        for (let n = 0; n < PW_SHORT; n++) await ask(w, l, 900 + n, 'room', { pwProof: l.giverProof });
+        const until = shortEnd(w.clock.t);
+        expect(await ask(w, l, 3, 'room')).toEqual({ refused: 'password', until });
+        expect(await ask(w, l, 3, 'room', { pwProof: l.giverProof })).toEqual({ refused: 'password', until });
+        const [bumps, wrote] = [w.marks.bumps, w.marks.wrote];
+        expect('gift' in (await ask(w, l, 1, 'room'))).toBe(true);
+        expect([w.marks.bumps - bumps, w.marks.wrote - wrote]).toEqual([1, 0]);
+        expect(record(w, l).wins).toBeUndefined();
     });
 });
 
@@ -680,6 +836,57 @@ describe('ask: counts that hold under a crowd', () => {
         expect(record(w, l).seats).toEqual([]);
     });
 
+    it('wrong passwords at once are counted up to each limit and no further, the ten minutes first, and one past the ten minutes adds nothing to the six hours', async () => {
+        const w = world();
+        const l = await funded(w, 5, { ...RULE, password: true });
+        const shortEnd = (t: number): number => (Math.floor(t / PW_SHORT_SEC) + 1) * PW_SHORT_SEC;
+        const longEnd = (Math.floor(T0 / PW_LONG_SEC) + 1) * PW_LONG_SEC;
+        const wrongAtOnce = async (n: number): Promise<string[]> => {
+            w.marks.lag = true;
+            const answers = await Promise.all(Array.from({ length: n }, (_, s) => ask(w, l, 100 + s, 'room', { pwProof: bad() })));
+            w.marks.lag = false;
+            return answers.map(a => JSON.stringify(a)).sort();
+        };
+        for (let n = 0; n < PW_SHORT - 2; n++) await ask(w, l, 900 + n, 'room', { pwProof: bad() });
+        // Five at once: the ninth and the tenth are counted in the ten minutes and in the six hours, the ninth told
+        // "wrong" and the tenth "wait"; the three that find the ten minutes at their limit are told "wait", and
+        // nothing is written for them.
+        let wrote = w.marks.wrote;
+        const plain = JSON.stringify({ refused: 'password' });
+        const short = JSON.stringify({ refused: 'password', until: shortEnd(T0) });
+        expect(await wrongAtOnce(5)).toEqual([plain, short, short, short, short].sort());
+        expect(w.marks.wrote - wrote).toBe(2 + 2);
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT], P: [PW_SHORT] });
+        // Up to one short of the six hours; then three at once: the one counted within the ten minutes' allowance
+        // uses the six hours up, the two past it stop there, and all three are told the six hours' end, the later one.
+        w.clock.t = T0 + PW_SHORT_SEC;
+        for (let n = 0; n < PW_SHORT; n++) await ask(w, l, 900 + n, 'room', { pwProof: bad() });
+        w.clock.t = T0 + 2 * PW_SHORT_SEC;
+        for (let n = 0; n < PW_LONG - 2 * PW_SHORT - 1; n++) await ask(w, l, 900 + n, 'room', { pwProof: bad() });
+        wrote = w.marks.wrote;
+        const long = JSON.stringify({ refused: 'password', until: longEnd });
+        expect(await wrongAtOnce(3)).toEqual([long, long, long]);
+        expect(w.marks.wrote - wrote).toBe(1 + 1);
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT], P: [PW_LONG] });
+    });
+
+    it.each([
+        [5, true],
+        [30, false],
+        [59, false],
+    ])('a right password sent at once with wrong ones, %i of them before it, is let in only while the counts it reads are under the allowance', async (at, letIn) => {
+        const w = world();
+        const l = await funded(w, 5, { ...RULE, password: true });
+        w.marks.lag = true;
+        w.store.lag = true;
+        const answers = await Promise.all(Array.from({ length: 60 }, (_, s) => ask(w, l, s, 'room', s === at ? {} : { pwProof: bad() })));
+        const until = (Math.floor(T0 / PW_SHORT_SEC) + 1) * PW_SHORT_SEC;
+        if (letIn) expect('gift' in answers[at]!).toBe(true);
+        else expect(answers[at]).toEqual({ refused: 'password', until });
+        expect(answers.filter(a => JSON.stringify(a) === '{"refused":"password"}')).toHaveLength(PW_SHORT - 1);
+        expect(pwCounts(w)).toEqual({ p: [PW_SHORT], P: [PW_SHORT] });
+    });
+
     it('thirty people in one room sending the right password at once are all let in', async () => {
         const w = world();
         const l = await funded(w, 40, { ...RULE, perNet: 30, password: true });
@@ -722,17 +929,28 @@ describe('ask: counts that hold under a crowd', () => {
         expect(await ask(w, l, 1, 'room')).toEqual(BUSY);
         expect(record(w, l).seats).toEqual([]);
         w.marks.broken = false;
-        expect(giftOf(await ask(w, l, 1, 'room'))).toBe(go(0));
+        const first = await ask(w, l, 1, 'room');
+        expect(giftOf(first)).toBe(go(0));
+        // A seat that holds a gift is told the same: its count of the six hours is asked, right or wrong.
+        w.marks.broken = true;
+        expect(await ask(w, l, 1, 'room')).toEqual(BUSY);
+        expect(await ask(w, l, 1, 'room', { pwProof: bad() })).toEqual(BUSY);
+        expect(await ask(w, l, 2, 'room')).toEqual(BUSY);
     });
 
     it('past the allowance a right password is refused on the counts alone, and counts that fail refuse it too', async () => {
         const w = world();
         const l = await funded(w, 5, { ...RULE, password: true });
         for (let n = 0; n < PW_SHORT; n++) await ask(w, l, 1, 'room', { pwProof: bad() });
-        const bumps = w.marks.bumps;
+        const calls = (): number[] => [w.marks.bumps, w.marks.wrote];
+        let before = calls();
         expect(await ask(w, l, 1, 'room')).toMatchObject({ refused: 'password' });
         // The two counts are read, and nothing is added to them.
-        expect(w.marks.bumps - bumps).toBe(2);
+        expect(calls().map((n, i) => n - before[i]!)).toEqual([2, 0]);
+        // A wrong password now finds the ten minutes at their limit, and the six hours are read: nothing is added.
+        before = calls();
+        expect(await ask(w, l, 1, 'room', { pwProof: bad() })).toMatchObject({ refused: 'password' });
+        expect(calls().map((n, i) => n - before[i]!)).toEqual([2, 0]);
         expect(w.marks.keys().filter(k => /^[pP]:/.test(k)).map(k => w.marks.count(k))).toEqual([PW_SHORT, PW_SHORT]);
         w.marks.broken = true;
         expect(await ask(w, l, 1, 'room')).toEqual(BUSY);

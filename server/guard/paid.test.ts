@@ -168,11 +168,12 @@ describe('a new link names the transactions that paid it', () => {
     it('counts every try before it reads the chain', async () => {
         const w = world({ paidFirst: true });
         for (let i = 0; i < NEW_TRIES_PER_HOUR; i++) expect(await make(w, await link(2), [txid(i + 1)])).toEqual({ refused: 'busy' });
-        const reads = w.chain.wholeReads;
+        const [reads, wrote] = [w.chain.wholeReads, w.marks.wrote];
         const l = await link(2);
         payAll(w, txid(500), l.pkh);
         expect(await make(w, l, [txid(500)])).toEqual({ refused: 'busy' });
-        expect(w.chain.wholeReads).toBe(reads);
+        // Past the hour's tries, nothing is written.
+        expect([w.chain.wholeReads, w.marks.wrote]).toEqual([reads, wrote]);
         w.clock.t += HOUR;
         expect(await make(w, l, [txid(500)])).toEqual({ ok: true });
     });

@@ -249,7 +249,11 @@ What the guard holds, and what protects the gifts:
   secret and the password together, through the riddle's slow hash. Choose a
   long password; a short one is weak. The guard counts wrong passwords for
   each network at each link, and a network that used its tries up waits a
-  while, right or wrong alike.
+  while, right or wrong alike: ten minutes, or six hours once it has used up
+  a larger allowance. A browser that already holds a gift at that link (one
+  it was handed, or one a draw keeps for it) does not wait the ten minutes
+  when it sends the right password; the six hours hold it as they hold
+  everyone, and its wrong passwords are counted too.
 - A password is one password for everybody: whoever was told it can pass it
   on, and it does not tell one person from another. It is counted after the
   same folding a riddle's answer gets (case, accents and extra blanks are

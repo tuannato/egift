@@ -1055,6 +1055,9 @@ const word = (r: { read: number[]; real?: true } | { kept: number } | 'none' | '
 /** A draw's promise to this seat that still stands. */
 const winOf = (rec: Rec, seat: string, now: number): Win | undefined => rec.wins?.find(x => x.u > now && x.s.some(e => e[0] === seat));
 
+/** Whether a seat holds a gift at the link: one it was handed, or one a draw's promise still keeps for it. */
+const holds = (rec: Rec, seat: string, now: number): boolean => rec.seats.some(s => s[0] === seat) || winOf(rec, seat, now) !== undefined;
+
 /**
  * A seat that wants a gift it does not have: by the rule's time, its window, its network's share, and what is
  * free. `instead` is the gift this seat lost in a race the guard made: the gift it is given then is not counted
@@ -1474,6 +1477,7 @@ export function makeGuard(deps: GuardDeps): Guard {
         delete: (lid: string, expect: number) => within(storeMs, () => deps.store.delete(lid, expect)),
     };
     const bump = (key: string, spanSec: number, by: 1 | 0 = 1) => within(storeMs, () => deps.marks.bump(key, spanSec, by));
+    const bumpUnder = (key: string, spanSec: number, most: number) => within(storeMs, () => deps.marks.bumpUnder(key, spanSec, most));
 
     /** Whether a new link's first gift signs for it: null when not ('off', the guard as it was before). */
     const proof = deps.proof === 'try' || deps.proof === 'must' ? deps.proof : null;
@@ -1624,9 +1628,13 @@ export function makeGuard(deps: GuardDeps): Guard {
     /** Links whose transactions could not be read, and when: they are not read again with every request. */
     const txFailed = new Map<string, number>();
 
-    /** A wrong proof, or a link that is not there: one answer for both, counted, and never a write of a record. */
+    /**
+     * A wrong proof, or a link that is not there: one answer for both, counted, and never a write of a record. The
+     * count adds only while it is under its limit: a network that has used its minute up is told 'busy', and
+     * nothing is written.
+     */
     async function wrong(tag: string): Promise<Answer> {
-        return (await bump(`k:${tag}`, 60)) > WRONG_PER_MIN ? BUSY : UNKNOWN;
+        return (await bumpUnder(`k:${tag}`, 60, WRONG_PER_MIN)) === null ? BUSY : UNKNOWN;
     }
 
     /** End a link: its name stays taken, so that a name only ever means the one link it was made for. */
@@ -1989,8 +1997,9 @@ export function makeGuard(deps: GuardDeps): Guard {
         const tag = tagOf(net);
         // A guarded link starts at most START_AHEAD_SEC ahead; links already made are not asked again (above).
         if (rule.when.kind !== 'now' && tooFar(rule.when.t, now)) return { refused: 'far' };
-        // Every try is counted before the chain is read for it.
-        if ((await bump(`c:${tag}`, 3600)) > NEW_TRIES_PER_HOUR) return BUSY;
+        // Every try is counted before the chain is read for it, while the count is under its limit: a network that
+        // has used its hour up is told 'busy', and nothing is written.
+        if ((await bumpUnder(`c:${tag}`, 3600, NEW_TRIES_PER_HOUR)) === null) return BUSY;
         // The link is not there yet: under 'must' its first gift must have signed for it, before the chain is read.
         // A checker that could not judge is a server to try again, never a link refused.
         const digest = (): Uint8Array => ownDigest(unb64(lid, LID_BYTES)!, unb64(fresh.k, HASH_BYTES)!, unb64(fresh.p, HASH_BYTES)!, unb64(fresh.g, HASH_BYTES)!, rule);
@@ -2198,32 +2207,49 @@ export function makeGuard(deps: GuardDeps): Guard {
     }
 
     /**
-     * The password of one network at one link. Only wrong tries are counted, each as one step that no other can
-     * come between, in whichever guard it lands; a right try only reads the counts, so people in one room who
-     * send the right password at once are never in each other's way. Whoever has used the allowance up is
-     * refused, right or wrong alike and in the same words, until the ten minutes (or the six hours) are over:
-     * so no more than PW_SHORT tries in ten minutes and PW_LONG in six hours are ever told whether they were
-     * right. A try past the allowance is not counted against the six hours: it was told nothing. A
-     * count that cannot be written or read refuses the try without a word about it (the caller says 'busy').
-     * Null when the password is right and may be used.
+     * The password of one network at one link. A right try only reads the counts, so people in one room who send
+     * the right password at once are never in each other's way. A wrong try's first step is a count, each count one
+     * step that no other can come between, in whichever guard it lands, and each adding only while the count is
+     * under its limit: a count at its limit is left as it is, and the try goes no further. Whoever has used an
+     * allowance up is refused, right or wrong alike and in the same words, until the ten minutes (or the six hours)
+     * are over; where both are used up, the later end is told. So no more than PW_SHORT tries in ten minutes and
+     * PW_LONG in six hours are ever told whether they were right. A count that cannot be written or read refuses
+     * the try without a word about it (the caller says 'busy'). Null when the password is right and may be used.
+     *
+     * Any other seat: the ten minutes first, then the six hours. A try past the ten minutes' allowance is not counted
+     * against the six hours: it was told nothing. While only the six hours are used up, wrong tries still fill the
+     * ten minutes' count to its limit and no further.
+     *
+     * A seat that holds a gift at the link (`holder`) came in by the password, and only the six hours hold it up. Its
+     * right try reads the six hours alone; its wrong try is counted in the six hours first, as the first step of
+     * the try, so that a right try sent with it is judged on the same count; then in the ten minutes, up to their
+     * limit, as anyone's. So its tries too are within PW_LONG in six hours, with the network's other tries.
      */
-    async function password(lid: string, tag: string, now: number, right: boolean): Promise<Answer | null> {
+    async function password(lid: string, tag: string, now: number, right: boolean, holder: boolean): Promise<Answer | null> {
         const short = Math.floor(now / PW_SHORT_SEC);
         const long = Math.floor(now / PW_LONG_SEC);
         const shortKey = `p:${lid}:${tag}:${short}`;
         const longKey = `P:${lid}:${tag}:${long}`;
-        const wait = (bucket: number, span: number): Answer => ({ refused: 'password', until: (bucket + 1) * span });
+        /** The wait for the counts that are used up, until the later of their ends; null while neither is. */
+        const wait = (shortUp: boolean, longUp: boolean): Answer | null =>
+            shortUp || longUp ? { refused: 'password', until: Math.max(shortUp ? (short + 1) * PW_SHORT_SEC : 0, longUp ? (long + 1) * PW_LONG_SEC : 0) } : null;
+        if (holder) {
+            if (right) return wait(false, (await bump(longKey, PW_LONG_SEC, 0)) >= PW_LONG);
+            const nl = await bumpUnder(longKey, PW_LONG_SEC, PW_LONG);
+            if (nl === null) return wait(false, true);
+            await bumpUnder(shortKey, PW_SHORT_SEC, PW_SHORT);
+            return wait(false, nl >= PW_LONG) ?? { refused: 'password' };
+        }
         if (right) {
             const [ns, nl] = await Promise.all([bump(shortKey, PW_SHORT_SEC, 0), bump(longKey, PW_LONG_SEC, 0)]);
-            return nl >= PW_LONG ? wait(long, PW_LONG_SEC) : ns >= PW_SHORT ? wait(short, PW_SHORT_SEC) : null;
+            return wait(ns >= PW_SHORT, nl >= PW_LONG);
         }
-        const ns = await bump(shortKey, PW_SHORT_SEC);
+        const ns = await bumpUnder(shortKey, PW_SHORT_SEC, PW_SHORT);
         // Past the ten already: told to wait, exactly as a right password would be now.
-        if (ns > PW_SHORT) return (await bump(longKey, PW_LONG_SEC, 0)) >= PW_LONG ? wait(long, PW_LONG_SEC) : wait(short, PW_SHORT_SEC);
-        const nl = await bump(longKey, PW_LONG_SEC);
-        // The try that uses the allowance up is told how long the network now waits.
-        if (nl >= PW_LONG) return wait(long, PW_LONG_SEC);
-        return ns >= PW_SHORT ? wait(short, PW_SHORT_SEC) : { refused: 'password' };
+        if (ns === null) return wait(true, (await bump(longKey, PW_LONG_SEC, 0)) >= PW_LONG);
+        const nl = await bumpUnder(longKey, PW_LONG_SEC, PW_LONG);
+        // The try that uses an allowance up is told how long the network now waits.
+        return wait(ns >= PW_SHORT, nl === null || nl >= PW_LONG) ?? { refused: 'password' };
     }
 
     async function opAsk(body: unknown, net: string): Promise<Answer> {
@@ -2260,7 +2286,8 @@ export function makeGuard(deps: GuardDeps): Guard {
             if (pwProof) return BAD;
         } else {
             if (!pwProof) return { refused: 'password' };
-            const refused = await password(lid, tag, now, first.p === b64(proofHash(pwProof)));
+            // Whether the seat holds a gift is looked up for every try, right or wrong, so both take the same steps.
+            const refused = await password(lid, tag, now, first.p === b64(proofHash(pwProof)), holds(first, seat, now));
             if (refused) return refused;
         }
 

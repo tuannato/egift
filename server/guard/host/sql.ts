@@ -404,6 +404,14 @@ const MARK_BUMP = `INSERT INTO marks (key, n, ends) VALUES (?1, 1, ?2 + ?3)
        n    = CASE WHEN ends <= ?2 THEN 1 ELSE n + 1 END,
        ends = CASE WHEN ends <= ?2 THEN ?2 + ?3 ELSE ends END
 RETURNING n`;
+// The same under a most (?4): a live count at its most is left as it is, and the statement gives back no row. The
+// condition reads the row as it was before the statement, as the right-hand sides do.
+const MARK_BUMP_UNDER = `INSERT INTO marks (key, n, ends) VALUES (?1, 1, ?2 + ?3)
+    ON CONFLICT (key) DO UPDATE SET
+       n    = CASE WHEN ends <= ?2 THEN 1 ELSE n + 1 END,
+       ends = CASE WHEN ends <= ?2 THEN ?2 + ?3 ELSE ends END
+    WHERE ends <= ?2 OR n < ?4
+RETURNING n`;
 // A bump of nought only reads, and a count whose end has come is not there.
 const MARK_READ = 'SELECT n FROM marks WHERE key = ?1 AND ends > ?2';
 
@@ -419,6 +427,12 @@ export function sqlMarks(sql: Sql, clock: Clock): Marks {
             const rows = await sql.all(MARK_BUMP, [text(key), now, whole(spanSec)]);
             if (rows.length !== 1) throw new Error('The count could not be written');
             return numberOf(rows[0], 'n');
+        },
+        async bumpUnder(key: string, spanSec: number, most: number): Promise<number | null> {
+            if (whole(most) < 1) throw new Error('A count has a most of one at the least');
+            const rows = await sql.all(MARK_BUMP_UNDER, [text(key), whole(clock.now()), whole(spanSec), most]);
+            if (rows.length > 1) throw new Error('The count could not be written');
+            return rows.length === 0 ? null : numberOf(rows[0], 'n');
         },
     };
 }

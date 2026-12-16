@@ -286,6 +286,32 @@ describe.each(WORLDS)('the ports %s', (_name, make) => {
             time.now = 119;
             expect(await marks.bump('k', 10, 0)).toBe(0);
         });
+
+        it('counts up to a most and no further, and leaves a count at its most as it is', async () => {
+            const { marks, time } = make();
+            time.now = 100;
+            expect(await marks.bumpUnder('k', 10, 2)).toBe(1);
+            expect(await marks.bumpUnder('k', 10, 2)).toBe(2);
+            expect(await marks.bumpUnder('k', 10, 2)).toBeNull();
+            expect(await marks.bump('k', 10, 0)).toBe(2);
+            // A plain bump goes past a most; one under that most then adds nothing, one under a higher most adds one.
+            expect(await marks.bump('k', 10)).toBe(3);
+            expect(await marks.bumpUnder('k', 10, 3)).toBeNull();
+            expect(await marks.bumpUnder('k', 10, 2)).toBeNull();
+            expect(await marks.bumpUnder('k', 10, 4)).toBe(4);
+            // Its end is still the first bump's, whatever the span of a later one.
+            time.now = 109;
+            expect(await marks.bumpUnder('k', 1000, 9)).toBe(5);
+            // Once the end has come the count starts again at one, with a new end.
+            time.now = 110;
+            expect(await marks.bumpUnder('k', 20, 1)).toBe(1);
+            expect(await marks.bumpUnder('k', 20, 1)).toBeNull();
+            time.now = 129;
+            expect(await marks.bump('k', 20, 0)).toBe(1);
+            time.now = 130;
+            expect(await marks.bump('k', 20, 0)).toBe(0);
+            expect(await marks.bumpUnder('other', 20, 1)).toBe(1);
+        });
     });
 
     describe('the entries', () => {
@@ -616,7 +642,7 @@ describe('the same calls, the same answers', () => {
         let calls = 0;
 
         for (let step = 0; step < 4000; step++) {
-            const op = Math.floor(random() * 12);
+            const op = Math.floor(random() * 13);
             const lid = pick(names);
             const back = pick([0, 0, 0, 1, 2]);
             const data = `data${step}`;
@@ -630,6 +656,7 @@ describe('the same calls, the same answers', () => {
             const key = pick(keys);
             const span = pick([2, 5, 9]);
             const by = pick([1, 1, 0] as const);
+            const most = pick([1, 2, 3]);
             const forward = pick([0, 1, 1, 3]);
             for (let w = 0; w < worlds.length; w++) {
                 const world = worlds[w];
@@ -653,6 +680,7 @@ describe('the same calls, the same answers', () => {
                 else if (op === 8) answer = step % 7 === 0 ? await world.entries.all(window, release) : await world.entries.add(window, release, seat, net, seatRank, ofNet, inAll);
                 else if (op === 9) answer = step % 40 === 0 ? ((await world.entries.clear(window, release)), 'cleared') : await world.marks.bump(key, span, 0);
                 else if (op === 10) answer = await world.marks.bump(key, span, by);
+                else if (op === 11) answer = await world.marks.bumpUnder(key, span, most);
                 else {
                     world.time.now += forward;
                     answer = world.time.now;
@@ -729,6 +757,20 @@ describe('calls made at once, in SQL', () => {
         const counts = await Promise.all(Array.from({ length: 100 }, () => marks.bump('k', 60)));
         expect([...counts].sort((a, b) => a - b)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
         expect(await marks.bump('k', 60, 0)).toBe(100);
+    });
+
+    it('counts bumps under a most made at once up to the most, and writes nothing for the others', async () => {
+        const { marks, db } = sqlWorld({ turns: jitter(6) });
+        const changes = (): number => count(db, 'SELECT total_changes()');
+        const before = changes();
+        const counts = await Promise.all(Array.from({ length: 100 }, () => marks.bumpUnder('k', 60, 10)));
+        expect(counts.filter(n => n !== null).sort((a, b) => a! - b!)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+        expect(counts.filter(n => n === null)).toHaveLength(90);
+        expect(changes() - before).toBe(10);
+        expect(await marks.bump('k', 60, 0)).toBe(10);
+        const ends = count(db, "SELECT ends FROM marks WHERE key = 'k'");
+        expect(await marks.bumpUnder('k', 60, 10)).toBeNull();
+        expect([changes() - before, count(db, "SELECT ends FROM marks WHERE key = 'k'")]).toEqual([10, ends]);
     });
 
     it('fills a network to exactly its most', async () => {
@@ -1059,6 +1101,13 @@ describe('answers the adapters do not take', () => {
         const { marks, entries, store } = sqlWorld();
         await expect(marks.bump('k', Number.NaN)).rejects.toThrow();
         await expect(marks.bump('k', 1.5)).rejects.toThrow();
+        await expect(marks.bumpUnder('k', 10, 0)).rejects.toThrow();
+        await expect(marks.bumpUnder('k', 10, 1.5)).rejects.toThrow();
+        await expect(marks.bumpUnder('k', 1.5, 3)).rejects.toThrow();
+        // No row back is a count at its most; two rows, or a count that is no whole number, is no answer.
+        expect(await sqlMarks(empty, clock).bumpUnder('k', 10, 3)).toBeNull();
+        await expect(sqlMarks({ ...empty, all: async () => [{ n: 1 }, { n: 2 }] }, clock).bumpUnder('k', 10, 3)).rejects.toThrow();
+        await expect(sqlMarks({ ...empty, all: async () => [{ n: '3' }] }, clock).bumpUnder('k', 10, 3)).rejects.toThrow();
         await expect(entries.add('l', 1.5, 'a', 'n', rank(1), 1, 1)).rejects.toThrow();
         await expect(entries.add('l', 50, 'a', 'n', rank(1), Number.POSITIVE_INFINITY, 1)).rejects.toThrow();
         await expect(entries.add('l', 50, undefined as unknown as string, 'n', rank(1), 1, 1)).rejects.toThrow();
@@ -1145,6 +1194,8 @@ describe('the calls of one request', () => {
             () => store.delete('a', 1),
             () => marks.bump('k', 10),
             () => marks.bump('k', 10, 0),
+            () => marks.bumpUnder('k', 10, 5),
+            () => marks.bumpUnder('k', 10, 1),
             () => entries.add('l', 50, 'a', 'n', rank(1), 1, 1),
             () => entries.add('l', 50, 'b', 'n', rank(1), 1, 1),
             () => entries.all('l', 50),

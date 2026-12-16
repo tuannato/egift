@@ -15,8 +15,9 @@
  *  1. The store. `put`, `end` and `delete` are a true compare-and-swap, done by the store as one step; `put` with
  *     `null` writes only if no record is there; a `get` reads what the last write wrote, everywhere and at once.
  *     Never a key-value store that is consistent only after a while: every decision is made on the record as it is.
- *  2. The counts (`Marks`). A bump is one statement that adds and gives the count back, with nothing between. A
- *     count ends exactly `spanSec` after its FIRST bump; a later bump never moves that end.
+ *  2. The counts (`Marks`). A bump is one statement that adds and gives the count back, with nothing between; a
+ *     bump under a most adds only while the count is under it, in the same one statement. A count ends exactly
+ *     `spanSec` after its FIRST bump; a later bump never moves that end.
  *  3. The entries. `add` is one step together with all it judges by: the seats of that network already in the
  *     window, the seats in all, and whether the window is closed. `all` closes the window in the same step as it
  *     reads it. The mark that a window is closed is kept a day. Each seat is kept with the rank it was first
@@ -141,6 +142,12 @@ export class FundsTaken extends Error {}
  */
 export interface Marks {
     bump(key: string, spanSec: number, by?: 1 | 0): Promise<number>;
+    /**
+     * Adds one to the count under `key` only while it is under `most` (at least one), as the same ONE step as
+     * `bump`, and gives the count after it. Null when the count was at `most` or above: nothing is then written,
+     * and its end stays where it was. A count whose end has come starts again at one, as with `bump`.
+     */
+    bumpUnder(key: string, spanSec: number, most: number): Promise<number | null>;
 }
 
 /** One who waits in a window: the seat, and the network it is counted against. Its rank stays with the entries. */
@@ -425,8 +432,9 @@ export class MemoryMarks implements Marks {
     private readonly rows = new Map<string, { n: number; until: number }>();
     lag = false;
     broken = false;
+    /** How many calls were made, of `bump` and `bumpUnder` together. */
     bumps = 0;
-    /** How many of the bumps counted one more (`by` 1); the others only read. */
+    /** How many of them counted one more; the others only read, or found the count at its most. */
     wrote = 0;
 
     constructor(private readonly clock: Clock) {}
@@ -439,6 +447,21 @@ export class MemoryMarks implements Marks {
         const row = this.rows.get(key);
         const live = row && now < row.until ? row : null;
         if (by === 0) return live?.n ?? 0;
+        this.wrote++;
+        const n = (live?.n ?? 0) + 1;
+        this.rows.set(key, { n, until: live?.until ?? now + spanSec });
+        return n;
+    }
+
+    async bumpUnder(key: string, spanSec: number, most: number): Promise<number | null> {
+        if (this.lag) await turn();
+        if (this.broken) throw new Error('The count could not be written');
+        this.bumps++;
+        const now = this.clock.now();
+        const row = this.rows.get(key);
+        const live = row && now < row.until ? row : null;
+        // At its most the count is left as it is: nothing written, as the statement in SQL changes no row then.
+        if (live && live.n >= most) return null;
         this.wrote++;
         const n = (live?.n ?? 0) + 1;
         this.rows.set(key, { n, until: live?.until ?? now + spanSec });

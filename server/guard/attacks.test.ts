@@ -121,10 +121,12 @@ describe('under pressure: shares, turns and timeouts', () => {
         w.store.get = () => new Promise(() => {});
         expect(await soon(ask(w, l, 4, 'd'))).toEqual(BUSY);
         w.store.get = get;
-        const bump = w.marks.bump.bind(w.marks);
+        const [bump, bumpUnder] = [w.marks.bump.bind(w.marks), w.marks.bumpUnder.bind(w.marks)];
         w.marks.bump = () => new Promise(() => {});
+        w.marks.bumpUnder = () => new Promise(() => {});
         expect(await soon(w.guard.handle('ask', { lid: l.lid, kProof: wrongProof(), seat: seat(9) }, 'out'))).toEqual(BUSY);
         w.marks.bump = bump;
+        w.marks.bumpUnder = bumpUnder;
         expect(await soon(w.guard.handle('drop', { lid: l.lid, giverProof: l.giverProof }, 'g'))).toEqual({ ok: true });
         const v = world({ storeMs: 20 });
         const timed = await funded(v, 3, { ...RULE, when: { kind: 'at', t: T }, windowSec: 30 });
@@ -419,7 +421,7 @@ describe('under pressure: the chain, the windows, the counts', () => {
         expect(v.marks.keys().filter(k => k.startsWith('p:')).map(k => v.marks.count(k))).toEqual([9]);
     });
 
-    it('right passwords never add to the counts nor take from them; wrong ones among them count each once', async () => {
+    it('right passwords never add to the counts nor take from them; wrong ones among them count each once, up to the limit', async () => {
         const w = world();
         const l = await funded(w, 100, { ...RULE, password: true, perNet: 100 });
         const counts = (): string =>
@@ -438,9 +440,12 @@ describe('under pressure: the chain, the windows, the counts', () => {
         // Twenty-five wrong and twenty-five right at once: two more wrong ones are told "wrong", the tenth "wait".
         const mixed = await Promise.all(Array.from({ length: 50 }, (_, s) => ask(w, l, 500 + s, 'room', { pwProof: s % 2 ? wrongProof() : l.pwProof })));
         expect(mixed.filter(a => JSON.stringify(a) === '{"refused":"password"}')).toHaveLength(2);
-        expect(counts()).toBe('P=10 p=32');
+        expect(counts()).toBe('P=10 p=10');
         expect(await ask(w, l, 77, 'room')).toMatchObject({ refused: 'password', until: expect.any(Number) });
-        expect(counts()).toBe('P=10 p=32');
+        expect(counts()).toBe('P=10 p=10');
+        // While the network waits, a wrong one adds nothing either.
+        expect(await ask(w, l, 78, 'room', { pwProof: wrongProof() })).toEqual(await ask(w, l, 77, 'room'));
+        expect(counts()).toBe('P=10 p=10');
     });
 
     it('the record at its largest, with a draw\'s hundred promises and every gift held twice, stays under 32 kB', async () => {
