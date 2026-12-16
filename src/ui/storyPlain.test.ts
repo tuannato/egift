@@ -361,3 +361,132 @@ describe('a gift in a paid wrapper, drawn in the default one while the payment i
         expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
     });
 });
+
+describe('a press on the open wrapper', () => {
+    const art = (): HTMLElement => main().querySelector('.stage-card') as HTMLElement;
+    /** A press on the wrapper: down at one point, the click at another (a drag when they differ). */
+    function pressArt(to: { x?: number; y?: number } = {}, on: Element = art()): void {
+        on.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+        on.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: to.x ?? 50, clientY: to.y ?? 50 }));
+        on.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: to.x ?? 50, clientY: to.y ?? 50 }));
+    }
+    const settle = (): Promise<void> => new Promise(r => setTimeout(r, 850));
+
+    it('open, the take panel and "done": opens the story as the control does, its focus back on the control', async () => {
+        const l = loaders();
+        setStoryLoaders(l);
+        const g = plainLink({ wrapper: 'ecash' });
+        openLink(g.link, g.chain);
+        await unwrap();
+        await settle();
+        pressArt();
+        await until(() => sheet() !== null);
+        expect(l.calls).toBe(3);
+        expect(rowBtn()!.textContent).toBe(t('pkg.take'));
+        (sheet()!.querySelector('.story-close') as HTMLButtonElement).click();
+        await flush();
+        expect(sheet()).toBeNull();
+        expect(document.activeElement).toBe(pill());
+        takeBtn()!.click();
+        await flush();
+        pressArt();
+        await until(() => sheet() !== null);
+        expect(l.calls).toBe(6);
+        closeStory();
+        await flush();
+        type(main().querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
+        buttonByText(main().querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => main().querySelector('.done') !== null);
+        await flush();
+        pressArt();
+        await until(() => sheet() !== null);
+        expect(l.calls).toBe(9);
+        expect(rowBtn()).toBeNull();
+        // The press stopped the wait for it to open by itself: it is not asked for again.
+        closeStory();
+        await new Promise(r => setTimeout(r, 2600));
+        expect(l.calls).toBe(9);
+        expect(sheet()).toBeNull();
+    });
+
+    it('not before the opening has finished, nor just after it; then it does', async () => {
+        const l = loaders();
+        setStoryLoaders(l);
+        const g = plainLink({ wrapper: 'ecash' });
+        openLink(g.link, g.chain);
+        await wrapped();
+        // Wrapped: the press is the wrapper's own, and it opens the gift, not the story.
+        pressArt({}, main().querySelector('.tap')!);
+        await flush();
+        [...main().querySelectorAll('button')].find(b => b.textContent === t('common.skip'))?.click();
+        await until(() => takeBtn() !== undefined);
+        await flush();
+        expect(l.calls).toBe(0);
+        pressArt();
+        await flush();
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
+        await settle();
+        pressArt();
+        await until(() => sheet() !== null);
+        expect(l.calls).toBe(3);
+    });
+
+    it('a drag across it, or a scroll of the page meanwhile, opens nothing; nor a press on a wrapper with no story', async () => {
+        const l = loaders();
+        setStoryLoaders(l);
+        const g = plainLink({ wrapper: 'ecash' });
+        openLink(g.link, g.chain);
+        await unwrap();
+        await settle();
+        pressArt({ x: 50, y: 90 });
+        await flush();
+        expect(l.calls).toBe(0);
+        art().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+        window.scrollTo(0, 200);
+        Object.defineProperty(window, 'scrollY', { configurable: true, value: 200 });
+        art().dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+        await flush();
+        expect(l.calls).toBe(0);
+        Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+        // A click with no press before it (not a hand) opens nothing either.
+        art().click();
+        await flush();
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
+        app!.stop();
+        app = null;
+        destroyCapsules();
+        resetPage('en');
+        const other = plainLink();
+        openLink(other.link, other.chain);
+        await unwrap();
+        await settle();
+        pressArt();
+        await flush();
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
+        expect(pill().hidden).toBe(false);
+    });
+
+    it('a take left waiting for its answer: the control is not pressable, and a press on the wrapper opens nothing', async () => {
+        const g = plainLink({ wrapper: 'ecash' });
+        openLink(g.link, g.chain);
+        await unwrap();
+        await settle();
+        takeBtn()!.click();
+        await flush();
+        g.chain.nextVerdict('unknown', 1);
+        type(main().querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
+        buttonByText(main().querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await flush(20);
+        expect(last().locked).toBe(true);
+        expect(pill().disabled).toBe(true);
+        const l = loaders();
+        setStoryLoaders(l);
+        pressArt();
+        await flush();
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
+    });
+});

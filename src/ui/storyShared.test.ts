@@ -229,3 +229,20 @@ describe('an automatic take that is not made', () => {
         expect(pill().disabled).toBe(false);
     }, 40_000);
 });
+
+describe('a press on the open wrapper', () => {
+    it('on a gift of a shared link drawn in a wrapper with a story: opens it as the control does', async () => {
+        const l = loaders();
+        setStoryLoaders(l);
+        const g = sharedLink({ wrapper: 'ecash' });
+        openLink(g.link, g.chain);
+        await unwrap();
+        await new Promise(r => setTimeout(r, 850));
+        const art = main().querySelector('.stage-card') as HTMLElement;
+        art.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 40, clientY: 40 }));
+        art.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 40, clientY: 40 }));
+        await until(() => sheet() !== null);
+        expect(last()).toMatchObject({ kind: 'shared', drawn: 'ecash' });
+        expect(l.calls).toBe(3);
+    });
+});

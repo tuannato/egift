@@ -6,7 +6,7 @@
  * plain function of its facts, so it is tested as a table. `LIVE` names the kinds of link on whose screens it applies:
  * a kind that is not in it never shows the control.
  *
- * `watchStory` opens a story from a press. It wakes the page's sound inside the press, then fetches the player, the
+ * `watchStory` opens a story from a press (on the control, or on the open wrapper: `storyWrapperPress`). It wakes the page's sound inside the press, then fetches the player, the
  * story and the story's words in the page's language side by side, and hands the two last to the player. Nothing of a
  * story is fetched before that press, but for one case: on the "done" screen of a gift whose link names a wrapper with
  * a story, it opens by itself 2 s after "done", once for each gift, without waking the sound. This file is
@@ -424,6 +424,17 @@ function press(): void {
             count();
         }, NOTE_MS);
     });
+}
+
+/**
+ * A press on the wrapper of a gift's screen, once it is open: the story opens as from the control, under the same rules.
+ * Only when the wrapper drawn has a story of its own, and the control is shown and pressable.
+ */
+export function storyWrapperPress(): void {
+    const p = pill;
+    const drawn = facts?.drawn;
+    if (!p || p.hidden || p.disabled || isBusy() || drawn === undefined || storyOf({ id: drawn }) === undefined) return;
+    press();
 }
 
 let hooked = false;

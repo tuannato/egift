@@ -116,7 +116,7 @@ interface World {
     fund(i: number): void;
     tamper(change: (op: GuardOp, answer: Record<string, unknown>) => unknown): void;
 }
-async function world(o: { n?: number; when?: RuleWhen; password?: string; holdSec?: 60 | 180 | 1800; fund?: readonly number[]; at?: number; seat?: 'any'; each?: 'round' } = {}): Promise<World> {
+async function world(o: { n?: number; when?: RuleWhen; password?: string; holdSec?: 60 | 180 | 1800; fund?: readonly number[]; at?: number; seat?: 'any'; each?: 'round'; wrapper?: string } = {}): Promise<World> {
     const chain = createDemoChain();
     const guard = fakeGuard(chain);
     const clock = (sec: number): void => {
@@ -134,7 +134,7 @@ async function world(o: { n?: number; when?: RuleWhen; password?: string; holdSe
     const fund = (i: number): void => chain.fund(places[i]!, SATS(i), { txid: 'ab'.repeat(32), outIdx: i });
     for (const i of o.fund ?? keys.map((_, i) => i)) fund(i);
     guard.calls.length = 0;
-    const url = encodeLink({ version: 1, secret: k, wrapper: 'signal', many: true, guarded: g.guarded }, location.origin);
+    const url = encodeLink({ version: 1, secret: k, wrapper: o.wrapper ?? 'signal', many: true, guarded: g.guarded }, location.origin);
     const { guardKeys } = await import('../core/guard/gifts');
     return {
         chain,
@@ -383,5 +383,34 @@ describe('after "done"', () => {
         expect(sheet()).not.toBeNull();
         expect(w.sent('ask').length).toBe(asks);
         expect((await Promise.all(w.places.map(p => w.chain.read(p)))).filter(s => s.kind === 'taken')).toHaveLength(1);
+    }, 40_000);
+});
+
+describe('a press on the open wrapper', () => {
+    it('on a guarded link\'s gift drawn in a wrapper with a story, open and "done": opens it as the control does', async () => {
+        const l = loaders();
+        let calls = 0;
+        setStoryLoaders({ player: () => (calls++, l.player()), story: id => (calls++, l.story(id)), words: (id, lang) => (calls++, l.words(id, lang)) });
+        const w = await world({ wrapper: 'ecash' });
+        open(w);
+        const i = await reveal(w);
+        await new Promise(r => setTimeout(r, 850));
+        const press = (): void => {
+            const art = main().querySelector('.stage-card') as HTMLElement;
+            art.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 40, clientY: 40 }));
+            art.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: 40, clientY: 40 }));
+        };
+        expect(last()).toMatchObject({ kind: 'guarded', drawn: 'ecash', revealed: true });
+        press();
+        await until(() => sheet() !== null);
+        expect(calls).toBe(3);
+        closeStory();
+        await flush();
+        await takeHome(w, i);
+        expect(sheet()).toBeNull();
+        expect(calls).toBe(3);
+        press();
+        await until(() => sheet() !== null);
+        expect(calls).toBe(6);
     }, 40_000);
 });

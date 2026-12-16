@@ -40,7 +40,7 @@ import { barFeed, sharedView } from '../barFeed';
 import { boardEntryFor, closeBoardFor } from '../boardEntry';
 import { STORY_KEY, onStoryEntry } from '../innerEntry';
 import type { StoryHold } from '../story';
-import { isStoryOpen, kindOf, storyAllow, storyLand, storyLeave, storyScreen } from '../storyEntry';
+import { isStoryOpen, kindOf, storyAllow, storyLand, storyLeave, storyScreen, storyWrapperPress } from '../storyEntry';
 import type { BoardEntry, BoardGift, BoardSource } from '../boardEntry';
 import type { SharedView } from '../barFeed';
 import type { BarState, StatusBar } from '../statusBar';
@@ -898,6 +898,9 @@ const namedOnShelf = (link: PackageLink): string | undefined => (shelfById(link.
 const offerById = (id: string | undefined): ReturnType<typeof offerOf> => (id !== undefined ? offerOf({ id }) : { kind: 'free' });
 /** A screen drawn again in another wrapper from what was shown reads the gift again this long after (`Turn.seed`). */
 const SEED_REREAD_MS = 800;
+/** A press on the open wrapper counts only this long after its opening finished, and only if it moved less than this. */
+const WRAPPER_PRESS_AFTER_MS = 800;
+const WRAPPER_PRESS_SLOP = 10;
 /** After the first answer, how long to wait before each further look when the chain could not say. */
 const ENTITLE_RETRIES_MS = [2000, 6000, 15000];
 
@@ -2514,6 +2517,14 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     const holds = takeHolds(place.address);
     let opened = openedFor === place.address;
     let revealed = opened;
+    /** When the opening last finished on this screen (0: it was already open when the screen was drawn). */
+    let revealedAt = 0;
+    const markRevealed = (): boolean => {
+        if (revealed) return false;
+        revealed = true;
+        revealedAt = performance.now();
+        return true;
+    };
     let locked = holds; // a send is in flight or unsettled
     let frozen = holds; // ignore chain updates
     let finished = mem.finished; // the gift arrived in the person's wallet
@@ -2593,7 +2604,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
 
     const card = stageCard(def, {
         onReveal: () => {
-            revealed = true;
+            markRevealed();
             if (state) renderBelow();
         },
     });
@@ -2609,6 +2620,23 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
     let clearing = false;
     const capOf = (host: HTMLElement | null): Element | null => host?.querySelector('.capsule') ?? null;
     const plateEl = plate(card, def);
+
+    // ---- A press on the open wrapper opens its story, as the control beside it would. Pointer only: the control is the
+    //      way in for a keyboard or a screen reader. A drag, a scroll or a press begun before the opening finished does
+    //      not count, nor one just after it finished (the second half of a double tap).
+    let downAt: { x: number; y: number; sy: number; t: number } | null = null;
+    card.el.addEventListener('pointerdown', e => {
+        downAt = e.button === 0 ? { x: e.clientX, y: e.clientY, sy: window.scrollY, t: performance.now() } : null;
+    });
+    card.el.addEventListener('pointercancel', () => (downAt = null));
+    card.el.addEventListener('click', e => {
+        const d = downAt;
+        downAt = null;
+        if (d === null || !revealed || d.t < revealedAt || performance.now() - revealedAt < WRAPPER_PRESS_AFTER_MS) return;
+        if (e.target instanceof Element && e.target.closest('button, a, input')) return;
+        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > WRAPPER_PRESS_SLOP || Math.abs(window.scrollY - d.sy) > WRAPPER_PRESS_SLOP) return;
+        storyWrapperPress();
+    });
 
     function syncOverlay(): void {
         clear(card.overlay);
@@ -2672,8 +2700,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         syncOverlay();
         const hd = card.handle;
         const done = () => {
-            if (revealed) return;
-            revealed = true;
+            if (!markRevealed()) return;
             renderBelow();
         };
         renderBelow();
