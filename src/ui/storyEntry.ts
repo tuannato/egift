@@ -25,7 +25,7 @@ import { storyDone, storyShown } from './innerEntry';
 import { autoKeep } from './kept';
 import { prefersReducedMotion } from './stageCard';
 import { wake } from './sound';
-import type { StoryHandle, StoryHeld, StoryOpening, StoryOptions } from './story';
+import type { StoryHandle, StoryHeld, StoryHold, StoryOpening, StoryOptions } from './story';
 import { WORDS } from './storyWords';
 
 /* ------------------------------------------------------------------ what a gift's screen knows */
@@ -81,8 +81,8 @@ export interface StoryMay {
     readonly auto: boolean;
 }
 
-/** The kinds of link on whose screens the control is shown: every screen of a plain or a shared link. */
-export const LIVE: ReadonlySet<Step> = new Set<Step>(['plain', 'shared', 'done:plain', 'done:shared']);
+/** The kinds of link on whose screens the control is shown: every screen of every kind of link. */
+export const LIVE: ReadonlySet<Step> = new Set<Step>(['plain', 'shared', 'guarded', 'done:plain', 'done:shared', 'done:guarded']);
 let live: ReadonlySet<Step> = LIVE;
 
 /** For the tests: other live steps, or the page's own again (`null`). */
@@ -321,6 +321,7 @@ export function resetStoryEntry(): void {
     owed = false;
     landed = null;
     lines = null;
+    hold = undefined;
 }
 
 /* ------------------------------------------------------------------ the control on a gift's screen */
@@ -357,6 +358,8 @@ let owed = false;
 let landed: HTMLElement | null = null;
 /** Where the gift's screen draws its lines (`below`), as it last drew them. */
 let lines: HTMLElement | null = null;
+/** A guarded gift's hold, as its screen reads it (null while the screen is not sure). */
+let hold: (() => StoryHold | null) | undefined;
 /** The first time is over on this page: the control stays small (on a phone) and still. */
 let quiet = false;
 /** How much of the first time has been counted, and since when it is counting now (0: not counting). */
@@ -425,7 +428,8 @@ function press(): void {
     const story = storyNow();
     // Asked again once the files are here: the screen under it may have changed meanwhile.
     const may = (): boolean => p === pill && p.isConnected && !isBusy() && same(answer(), under);
-    watchStory({ story, from: p, may, ...(under.mode === 'held' && under.row !== null ? { held: { label: under.row, go } } : {}) }).catch(() => {
+    const kept = hold;
+    watchStory({ story, from: p, may, ...(under.mode === 'held' && under.row !== null ? { held: { label: under.row, go, ...(kept ? { hold: kept } : {}) } } : {}) }).catch(() => {
         if (mine === under) mine = null;
         if (p !== pill || !p.isConnected) return;
         noted = true;
@@ -573,9 +577,13 @@ function go(): void {
     to.focus({ preventScroll: true });
 }
 
-/** After the screen has drawn: a sheet that closed by itself hands the focus to the screen's main line, once there is one. */
-export function storyLand(below: HTMLElement): void {
+/**
+ * After the screen has drawn: a sheet that closed by itself hands the focus to the screen's main line, once there is one.
+ * `held`: a guarded gift's hold, which the sheet's row shows.
+ */
+export function storyLand(below: HTMLElement, held?: () => StoryHold | null): void {
     lines = below;
+    hold = held;
     // Landed before, and that line was drawn again under the focus: the focus goes to the new one.
     const again = landed !== null && !landed.isConnected && (document.activeElement === null || document.activeElement === document.body);
     if (!owed && !again) return;
@@ -592,6 +600,7 @@ export function storyLand(below: HTMLElement): void {
 /** A screen with no gift state of its own draws (a riddle's question, a waiting room): only the link's kind counts. */
 export function storyScreen(): void {
     facts = null;
+    hold = undefined;
     started = true;
     // Not a gift screen: no line here to hand the focus to.
     owed = false;

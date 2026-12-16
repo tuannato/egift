@@ -305,7 +305,7 @@ describe('each condition, removed in turn', () => {
         ['home, but something left', () => {}, { ...DONE, whole: false }],
         ['taken home, but not in this tab', () => {}, { ...DONE, tookHere: false }],
         ['a token gift', () => {}, { ...DONE, token: true }],
-        ['a guarded link (not live)', () => {}, { ...DONE, kind: 'guarded' }],
+        ['a guarded link while it is not live', () => setStoryLiveForTests(['done:plain', 'done:shared']), { ...DONE, kind: 'guarded' }],
         ['reduced motion', () => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} })), DONE],
         ['light graphics', () => setLowGraphics(true), DONE],
         ['a hidden page', () => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }), DONE],
@@ -319,7 +319,7 @@ describe('each condition, removed in turn', () => {
             set();
             resetStoryEntry();
             setStoryLoaders(l);
-            if (name.startsWith('not "done"')) set();
+            if (name.startsWith('not "done"') || name.startsWith('a guarded link')) set();
             frame(f);
             await vi.advanceTimersByTimeAsync(10_000);
             expect(l.calls).toBe(0);

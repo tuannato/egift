@@ -626,3 +626,39 @@ describe("a story's entry over a gift", () => {
         expect([screen(), isDone(), location.hash, onStoryEntry()]).toEqual([node, true, frag, false]);
     }, 60_000);
 });
+
+describe('a guarded gift home, with the real sheet from its control', () => {
+    for (const each of [undefined, 'round'] as const)
+        it(`${each === undefined ? 'nothing more for this person: no link in the address' : 'T-keeps-wired: a gift each round: the link stays'}; Back closes the sheet and keeps the same "done"`, async () => {
+            setStoryLoaders(null);
+            setGuardedLinksForTests(true);
+            setGuardJitterForTests(0);
+            const chain = createDemoChain();
+            const guard = fakeGuard(chain);
+            const secret = newSecret();
+            const m = newSecret();
+            const keys = [0, 1, 2].map(i => deriveKey(m, i));
+            const T = (Math.floor(Date.now() / 60_000) + 600) * 60;
+            guard.skew = T + 5 - Math.floor(Date.now() / 1000);
+            const g = await makeGuarded(secret, m, undefined, keys, { when: { kind: 'drip', t: T, k: 1, everySec: 60 }, windowSec: 0, perNet: 3, ...(each ? { each } : {}) });
+            expect(await guard.send('new', JSON.stringify({ ...newToWire(g.body), rule: g.rule }))).toEqual({ ok: true });
+            keys.forEach((k, i) => chain.fund(plainPlace(k).address, 100_000n + BigInt(i), { txid: 'ab'.repeat(32), outIdx: i }));
+            const frag = openLink({ version: 1, secret, wrapper: 'lixi', many: true, guarded: g.guarded }, chain, guard);
+            await until(() => main().querySelector('.invite') !== null);
+            await unwrap();
+            await takeHome();
+            const hash = each === undefined ? '' : frag;
+            expect(location.hash).toBe(hash);
+            const node = screen();
+            const pill = document.querySelector('.story-pill') as HTMLButtonElement;
+            expect(pill.hidden).toBe(false);
+            pill.click();
+            await until(() => document.querySelector('.story') !== null);
+            await settle();
+            expect(onStoryEntry()).toBe(true);
+            await tr.back();
+            await until(() => document.querySelector('.story') === null);
+            await settle();
+            expect([screen(), isDone(), location.hash, onStoryEntry()]).toEqual([node, true, hash, false]);
+        }, 60_000);
+});

@@ -120,11 +120,11 @@ describe('storyMay: the state table', () => {
         }
     }
 
-    it('as the page is now: every screen of a plain or a shared link; every cell of a guarded link is hidden', () => {
-        expect(new Set(LIVE)).toEqual(new Set(STAGES.shared));
+    it('as the page is now: every screen of every kind of link', () => {
+        expect(new Set(LIVE)).toEqual(new Set(STAGES.all));
         for (const kind of KINDS)
             for (const s of STATES) {
-                const want = kind !== 'guarded' ? s.row : OFF;
+                const want = s.row;
                 expect(storyMay(kind, s.facts && { ...s.facts, kind }, { ...env([]), live: LIVE }), `${kind} ${s.name}`).toEqual(want);
             }
     });

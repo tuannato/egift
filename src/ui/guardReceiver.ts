@@ -35,6 +35,8 @@ import type { BarRow } from './barList';
 import { boardEntryFor, closeBoardFor, mineNow } from './boardEntry';
 import type { BoardEntry, BoardGift } from './boardEntry';
 import { destroyCapsules } from './capsule';
+import type { StoryHold } from './story';
+import { isStoryOpen, storyScreen } from './storyEntry';
 import type { Ctx } from './ctx';
 import { clear, h } from './dom';
 import type { Dispose } from './dom';
@@ -547,6 +549,8 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
     function ensurePlain(): NonNullable<typeof plain> {
         if (plain !== null) return plain;
         leaveAll();
+        // A screen of the guard's own, with no gift on it yet: the control that opens the story may show.
+        storyScreen();
         const def = kit.cover(link, m.look?.look.wrapper);
         worn = def?.id;
         const card = stageCard(def);
@@ -996,8 +1000,11 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         if (!barOn) bar.hide();
         p.below.replaceChildren(...nodes);
         paintBar();
-        if (had !== null && had !== document.activeElement && p.below.contains(had)) had.focus({ preventScroll: true });
-        if (sc.s === 'pw') p.below.querySelector<HTMLInputElement>('#gd-pw')?.focus({ preventScroll: true });
+        // Under a story's sheet the focus stays in the sheet.
+        if (!isStoryOpen()) {
+            if (had !== null && had !== document.activeElement && p.below.contains(had)) had.focus({ preventScroll: true });
+            if (sc.s === 'pw') p.below.querySelector<HTMLInputElement>('#gd-pw')?.focus({ preventScroll: true });
+        }
     }
 
     // --- Another gift for one who has had one.
@@ -1447,9 +1454,15 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         let fine: HTMLElement | null = null;
         /** How many seconds it is still kept for this person alone; 0 when it is not, or not any more. */
         const left = (): number => (g.held === null ? 0 : Math.max(0, Math.ceil(g.held - serverNow())));
-        const paintHold = (): void => {
+        /** What the screen says of the hold now: the seconds left, whether they are shown running, and a second holder. */
+        const holdNow = (): StoryHold => {
             const n = left();
-            const runs = n > 0 && n <= RUN_SEC + ((m.look?.look.holdSec ?? HOLD_SEC) <= RUN_SEC ? BEHIND_SEC : 0);
+            return { left: n, runs: n > 0 && n <= RUN_SEC + ((m.look?.look.holdSec ?? HOLD_SEC) <= RUN_SEC ? BEHIND_SEC : 0), second: g.second };
+        };
+        /** Looks at the guard after a sleep still under way: nothing is said of the hold meanwhile. */
+        let looks = 0;
+        const paintHold = (): void => {
+            const { left: n, runs } = holdNow();
             const shown = Math.min(n, RUN_SEC);
             box.el.hidden = g.second || !runs;
             box.paint(shown);
@@ -1468,19 +1481,25 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
             else runningLine(fine, shown);
         };
         paintHold();
-        if (left() > 0) {
-            const slept = sleeps();
-            let looks = 0;
+        /** Whether the hold is still counted down here. */
+        let counting = left() > 0;
+        const slept = sleeps();
+        // After a sleep the guard is looked at afresh: the time left is counted by its clock (`serverNow`), and nothing
+        // is said of it until that look is over ("over" is said for good). Whichever reads the hold first notices.
+        const woke = (): void => {
+            if (!counting || !slept()) return;
+            looks++;
+            void refresh().finally(() => looks--);
+        };
+        if (counting) {
             leadTimer = setInterval(() => {
-                // After a sleep the guard is looked at afresh: the time left is counted by its clock (`serverNow`), and
-                // nothing is said of it until that look is over ("over" is said for good).
-                if (slept()) {
-                    looks++;
-                    void refresh().finally(() => looks--);
-                }
+                woke();
                 if (looks > 0) return;
                 paintHold();
-                if (left() === 0) clearInterval(leadTimer);
+                if (left() === 0) {
+                    counting = false;
+                    clearInterval(leadTimer);
+                }
             }, 1000);
         }
         const more = moreBox(g);
@@ -1528,6 +1547,10 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 void refresh();
             },
             hold() {},
+            held: () => {
+                woke();
+                return looks > 0 ? null : holdNow();
+            },
             board: () => entry?.compact() ?? null,
             note(open) {
                 if (!open) return g.again ? h('p', { class: 'note' }, t('gd.again')) : g.first ? serverLine() : null;

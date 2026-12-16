@@ -39,6 +39,7 @@ import { forgetClock, timedWatch } from '../timed';
 import { barFeed, sharedView } from '../barFeed';
 import { boardEntryFor, closeBoardFor } from '../boardEntry';
 import { STORY_KEY, onStoryEntry } from '../innerEntry';
+import type { StoryHold } from '../story';
 import { isStoryOpen, kindOf, storyAllow, storyLand, storyLeave, storyScreen } from '../storyEntry';
 import type { BoardEntry, BoardGift, BoardSource } from '../boardEntry';
 import type { SharedView } from '../barFeed';
@@ -1739,6 +1740,8 @@ export interface SharedPart {
      * print under the way home. Null: none.
      */
     note?(open: boolean): HTMLElement | null;
+    /** A guarded link: how long the gift is still kept for this person, as the screen says it; null while it is not sure. */
+    held?(): StoryHold | null;
 }
 
 /**
@@ -3168,7 +3171,7 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             ...(mem.doneHash !== undefined ? { doneHash: mem.doneHash } : {}),
         });
         drawBelow();
-        storyLand(below);
+        storyLand(below, part?.held);
     }
 
     function drawBelow(): void {
