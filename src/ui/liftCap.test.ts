@@ -78,6 +78,33 @@ describe('a capsule under the lift cap', () => {
         expect(height(cap)).toBe(300);
     });
 
+    /** The wrapper's name (or a banner) with its lower edge at `bottom`. */
+    function above(cls: string, bottom: number): void {
+        const e = h('p', { class: cls });
+        Object.defineProperty(e, 'getBoundingClientRect', { configurable: true, value: () => ({ top: bottom - 20, bottom, height: 20, left: 0, right: 100, width: 100 }) });
+        document.body.append(e);
+    }
+
+    it('a low wrapper name: the cap never holds a lifted capsule lower than where it rests', async () => {
+        screen(320, 568);
+        vi.useFakeTimers(FAKE);
+        setLiftCap(true);
+        above('plate-caption', 200);
+        expect(liftCap(568, 200)).toBe(286);
+        const cap = await lifted();
+        expect(height(cap)).toBe(Math.floor(568 * 0.6));
+    });
+
+    it('a banner as tall as the screen: the capsule still keeps its resting height (the least it is held to)', async () => {
+        screen(375, 812);
+        vi.useFakeTimers(FAKE);
+        setLiftCap(true);
+        above('banner-wrap', 800);
+        expect(liftCap(812, 800)).toBeLessThan(0);
+        const cap = await lifted();
+        expect(height(cap)).toBe(Math.floor(812 * 0.6));
+    });
+
     it('never raises a capsule at rest to it', async () => {
         screen(375, 812);
         vi.useFakeTimers(FAKE);

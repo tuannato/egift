@@ -245,10 +245,14 @@ describe('the sheet over a gift that is not home', () => {
         await unwrap();
         await openSheet();
         expect(rowBtn()!.textContent).toBe(t('pkg.take'));
+        const shown: EventTarget[] = [];
+        document.addEventListener('cap:show', e => shown.push(e.target!));
         rowBtn()!.click();
         await flush();
         expect(sheet()).toBeNull();
         expect(document.activeElement).toBe(takeBtn());
+        // The capsule is asked to bring it into view (the focus itself scrolls nothing).
+        expect(shown).toContain(takeBtn());
         expect(main().querySelector('.panel-take')).toBeNull();
     });
 
@@ -304,7 +308,7 @@ describe('the sheet over a gift that is not home', () => {
         expect(pill().disabled).toBe(false);
     });
 
-    it('a take that starts (an automatic one too) closes it first: the control is not pressable while the take runs', async () => {
+    it('a take that starts closes it first: the control is not pressable while the take runs', async () => {
         setStoryLoaders(loaders());
         const g = plainLink();
         openLink(g.link, g.chain);
