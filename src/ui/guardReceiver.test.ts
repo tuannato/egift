@@ -296,6 +296,9 @@ describe('a guarded link that hands out at once', () => {
         buttonByText($('.panel-take')!, t('take.go')).click();
         let kind = '';
         await until(() => (void w.chain.read(w.places[i]!).then(st => (kind = st.kind)), kind === 'taken'));
+        // The take is over only once it is final, and then the address is kept for the next gift: waited for here,
+        // so that this write never lands in a later test.
+        await until(() => localStorage.getItem('gift.dest') === to, 30_000);
         for (const [j, p] of w.places.entries()) if (j !== i) expect((await w.chain.read(p)).kind).toBe('funded');
         // A gift this person took home is not one that went to somebody else: the guard is not asked for another.
         await flush(30);
