@@ -6,6 +6,7 @@ import type { WrapperDef } from '../stage/format';
  * lock's. Read only through `./scenes`, which looks an id up as the object's own key.
  */
 export const SCENES: Readonly<Record<string, () => Promise<WrapperDef>>> = {
+    "ecash": () => import('./ecash').then(m => m.ecash),
     "wafer": () => import('./wafer').then(m => m.wafer),
     "bauhaus": () => import('./bauhaus').then(m => m.bauhaus),
     "lixi": () => import('./lixi').then(m => m.lixi),
@@ -78,6 +79,5 @@ export const SCENES: Readonly<Record<string, () => Promise<WrapperDef>>> = {
     "claw": () => import('./claw').then(m => m.claw),
     "plushies": () => import('./plushies').then(m => m.plushies),
     "echan": () => import('./echan').then(m => m.echan),
-    "ecash": () => import('./ecash').then(m => m.ecash),
     "lock": () => import('./lock').then(m => m.lock),
 };

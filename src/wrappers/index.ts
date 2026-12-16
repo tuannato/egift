@@ -83,7 +83,7 @@ import { ecash } from './ecash';
  */
 export const LOCK_WRAPPER: WrapperDef = lock;
 
-export const WRAPPERS: readonly WrapperDef[] = [wafer, bauhaus, lixi, mecha, signal, fold, cake, letter, inkwash, snowbox, fireworks, dopaper, lantern, bouquet, lace, cloudmoon, diploma, wreath, skyline, basket, latte, dawn, pumpkin, rangoli, paperbag, archmoon, vinyl, bottle, seeds, crane, cradle, orbit, curtain, medal, neon, sakura, compass, cylinder, airmail, beacon, lotus, keys, domino, chest, aurora, pop, flap, drone, stars, umbrella, starship, terminal, hanukkiah, harvest, bauble, shutters, fir, midnight, balldrop, confetti, candybox, papercut, firecrackers, fanous, diya, wish, balloons, rings, aisle, claw, plushies, echan, ecash];
+export const WRAPPERS: readonly WrapperDef[] = [ecash, wafer, bauhaus, lixi, mecha, signal, fold, cake, letter, inkwash, snowbox, fireworks, dopaper, lantern, bouquet, lace, cloudmoon, diploma, wreath, skyline, basket, latte, dawn, pumpkin, rangoli, paperbag, archmoon, vinyl, bottle, seeds, crane, cradle, orbit, curtain, medal, neon, sakura, compass, cylinder, airmail, beacon, lotus, keys, domino, chest, aurora, pop, flap, drone, stars, umbrella, starship, terminal, hanukkiah, harvest, bauble, shutters, fir, midnight, balldrop, confetti, candybox, papercut, firecrackers, fanous, diya, wish, balloons, rings, aisle, claw, plushies, echan];
 
 export function wrapperById(id: string): WrapperDef | undefined {
     return WRAPPERS.find(w => w.id === id);

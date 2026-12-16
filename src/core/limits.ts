@@ -44,16 +44,16 @@ export const RIDDLE_ROUNDS = 600_000;
 /**
  * The wrapper a link falls back to when it names one this build does not have. It also stands in for a paid
  * wrapper until its payment is read, as on a shared link's screen before a gift is chosen. It is always free
- * (`offerOf` in `wrappers/meta.ts`). `signal`, then `bauhaus` from 2026-12-13 (owner).
+ * (`offerOf` in `wrappers/meta.ts`). `signal`, then `bauhaus` from 2026-12-13, then `ecash` from 2026-12-16 (owner).
  */
-export const DEFAULT_WRAPPER = 'bauhaus';
+export const DEFAULT_WRAPPER = 'ecash';
 
 /**
  * The wrapper a new gift starts in, until the giver picks another. Unlike `DEFAULT_WRAPPER` it may change:
  * it touches only gifts not made yet, never a link already sent. Always free (`prices.test.ts`).
- * `wafer`, then `bauhaus`, both from 2026-12-05 (owner).
+ * `wafer`, then `bauhaus`, both from 2026-12-05, then `ecash` from 2026-12-16 (owner).
  */
-export const FIRST_WRAPPER = 'bauhaus';
+export const FIRST_WRAPPER = 'ecash';
 
 /**
  * Most inputs one sweep spends. 600 P2PKH inputs is about 85 kB; the node
