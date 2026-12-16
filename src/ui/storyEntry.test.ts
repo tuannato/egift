@@ -78,8 +78,6 @@ const DIS: StoryMay = { control: 'disabled', mode: 'free', row: null, auto: fals
 /** Each state of a gift's screen, and what it gives when its kind of link is live. `done` marks the one "done" row. */
 const STATES: readonly { name: string; facts: StoryFacts | null; row: StoryMay; done?: true }[] = [
     { name: '1 no gift state (question, waiting room, guard scene)', facts: null, row: ON },
-    { name: '2 a token gift, wrapped', facts: { ...BASE, token: true }, row: OFF },
-    { name: '2 a token gift, done', facts: { ...BASE, ...OPEN, token: true, finished: true, whole: true, tookHere: true, locked: true }, row: OFF },
     { name: '3 being read', facts: { ...BASE, state: 'loading' }, row: ON },
     { name: '3 no answer', facts: { ...BASE, state: 'unread' }, row: ON },
     { name: '4 empty', facts: { ...BASE, state: 'empty' }, row: ON },
@@ -92,6 +90,11 @@ const STATES: readonly { name: string; facts: StoryFacts | null; row: StoryMay; 
     { name: '10 the opening playing', facts: { ...BASE, opened: true, revealed: false }, row: DIS },
     { name: '11 wrapped', facts: BASE, row: { control: 'on', mode: 'held', row: 'open', auto: false } },
     { name: '12 open, not home', facts: { ...BASE, ...OPEN }, row: { control: 'on', mode: 'held', row: 'take', auto: false } },
+    // A gift that holds a token is like any other, but its story never opens by itself.
+    { name: 'a token gift, wrapped', facts: { ...BASE, token: true }, row: { control: 'on', mode: 'held', row: 'open', auto: false } },
+    { name: 'a token gift, open', facts: { ...BASE, ...OPEN, token: true }, row: { control: 'on', mode: 'held', row: 'take', auto: false } },
+    { name: 'a token gift, done', facts: { ...BASE, ...OPEN, token: true, finished: true, whole: true, tookHere: true, locked: true }, row: ON, done: true },
+    { name: 'a token gift, deposit not final', facts: { ...BASE, token: true, final: false }, row: OFF },
 ];
 const KINDS: readonly Kind[] = ['plain', 'shared', 'guarded'];
 /** The live steps at each stage of the work. */
@@ -117,11 +120,11 @@ describe('storyMay: the state table', () => {
         }
     }
 
-    it('as the page is now: only the "done" screen of a plain or a shared link shows the control; every other cell is hidden', () => {
-        expect([...LIVE]).toEqual(['done:plain', 'done:shared']);
+    it('as the page is now: every screen of a plain link, and the "done" screen of a shared link; every other cell is hidden', () => {
+        expect(new Set(LIVE)).toEqual(new Set(STAGES.plain));
         for (const kind of KINDS)
             for (const s of STATES) {
-                const want = s.done && kind !== 'guarded' ? s.row : OFF;
+                const want = kind === 'plain' ? s.row : s.done && kind === 'shared' ? s.row : OFF;
                 expect(storyMay(kind, s.facts && { ...s.facts, kind }, { ...env([]), live: LIVE }), `${kind} ${s.name}`).toEqual(want);
             }
     });

@@ -187,14 +187,14 @@ describe('the control in the frame', () => {
         }
     });
 
-    it('is shown on the "done" screen of a plain and of a shared link; hidden before it (at this stage)', async () => {
+    it('is shown on every screen of a plain link; on a shared link only on "done" (at this stage)', async () => {
         const g = plainLink();
         openLink(g.link, g.chain);
         await until(() => main().querySelector('.tap') !== null);
         await flush();
-        expect(pill()!.hidden).toBe(true);
+        expect(pill()!.hidden).toBe(false);
         await unwrap();
-        expect(pill()!.hidden).toBe(true);
+        expect(pill()!.hidden).toBe(false);
         await takeHome();
         expect(pill()!.hidden).toBe(false);
         expect(pill()!.disabled).toBe(false);
@@ -202,7 +202,11 @@ describe('the control in the frame', () => {
         app = null;
         destroyCapsules();
         resetPage('en');
-        await done('shared');
+        const s = sharedLink();
+        openLink(s.link, s.chain);
+        await unwrap();
+        expect(pill()!.hidden).toBe(true);
+        await takeHome();
         expect(pill()!.hidden).toBe(false);
     });
 
@@ -300,6 +304,7 @@ describe('where it is never shown', () => {
     });
 
     it('a riddle\'s question and a timed gift\'s wait: the screen speaks, but its kind of link is not live yet', async () => {
+        setStoryLiveForTests(['done:plain', 'done:shared']);
         const chain = createDemoChain({ delayMs: 1 });
         const secret = newSecret();
         openLink({ version: 1, secret, wrapper: 'lixi', riddle: 'meow?' }, chain);
@@ -319,6 +324,7 @@ describe('where it is never shown', () => {
         app = null;
         destroyCapsules();
         resetPage('en');
+        setStoryLiveForTests(['done:plain', 'done:shared']);
         setTimedGiftsForTests(true);
         openLink({ version: 1, secret: newSecret(), wrapper: 'lixi', opensAt: T_2027 }, chain);
         await flush(12);
@@ -544,8 +550,8 @@ describe('its first seconds', () => {
         const shell = h('div', { class: 'shell' }, h('main', null));
         shell.append(...storyPill('plain'));
         document.body.append(shell);
-        // The screen speaks, but its state does not show the control (a gift not yet home).
-        storyAllow({ ...DONE, finished: false, whole: false, tookHere: false, locked: false });
+        // The screen speaks, but its state does not show the control (a deposit not final yet).
+        storyAllow({ ...DONE, finished: false, whole: false, tookHere: false, locked: false, final: false });
         const p = pill()!;
         expect(p.hidden).toBe(true);
         await vi.advanceTimersByTimeAsync(30_000);
@@ -641,7 +647,7 @@ describe('what it never does', () => {
         const l = loaders(true);
         setStoryLoaders(l);
         const p = frame();
-        storyAllow({ ...DONE, token: true });
+        storyAllow({ ...DONE, finished: false, whole: false, final: false });
         expect(p.disabled).toBe(true);
         p.disabled = false;
         p.click();

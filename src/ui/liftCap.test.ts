@@ -199,6 +199,7 @@ describe('asked for by the story control', () => {
     it('the same screen with the control not live: not capped', async () => {
         screen(375, 812);
         vi.useFakeTimers(FAKE);
+        setStoryLiveForTests(['done:plain']);
         const { cap, pill } = await page(OPEN);
         expect(pill.hidden).toBe(true);
         expect(height(cap)).toBe(Math.floor(812 * 0.9));

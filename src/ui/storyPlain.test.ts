@@ -1,0 +1,359 @@
+/**
+ * "What is eCash?" on every screen of a plain link (`storyEntry.ts`, `package.ts`): wrapped, open, with the take panel
+ * open, on a riddle's question, in a timed gift's wait and on "done". Over a gift that is not home the sheet carries a
+ * row whose button hands the person back to the gift; the sheet never outlives a change of the gift under it, and
+ * nothing of the money screen moves while it stands.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('../stage', async orig => {
+    const real = await orig<typeof import('../stage')>();
+    const { fakeMountStage } = await import('./fakestage');
+    return { ...real, mountStage: fakeMountStage };
+});
+/* What the gift's screen tells the control each time it draws. */
+const told = vi.hoisted(() => [] as unknown[]);
+vi.mock('./storyEntry', async orig => {
+    const real = await orig<typeof import('./storyEntry')>();
+    return {
+        ...real,
+        storyAllow: (f: Parameters<typeof real.storyAllow>[0]) => {
+            told.push(f);
+            return real.storyAllow(f);
+        },
+    };
+});
+/* The paid wrapper's verdict, answered when a test says so (`verdict`). */
+const verdict = vi.hoisted(() => ({ first: 'unknown' as string, held: null as ((v: string) => void) | null, asked: 0 }));
+vi.mock('../core', async orig => {
+    const real = await orig<typeof import('../core')>();
+    return {
+        ...real,
+        entitlement: async () => {
+            verdict.asked += 1;
+            if (verdict.asked === 1) return verdict.first;
+            return new Promise<string>(r => (verdict.held = r));
+        },
+    };
+});
+
+import '../i18n/all';
+import { DEFAULT_WRAPPER, createDemoChain, encodeLink, newSecret, setTimedGiftsForTests } from '../core';
+import type { DemoChain, PackageLink } from '../core';
+import { T_2027, plainGift } from '../core/testkit';
+import { setLang, t } from '../i18n';
+import { story as ecash } from '../stories/beats-ecash';
+import { setOfferForDev } from '../wrappers/meta';
+import { destroyCapsules } from './capsule';
+import { setReloadForTests } from './staleBuild';
+import { closeStory, isStoryOpen, setStoryLoaders, type StoryFacts, type StoryLoaders } from './storyEntry';
+import { words as en } from './storyWords/storyWords-ecash-en';
+import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
+
+let app: Booted | null = null;
+beforeEach(() => {
+    resetPage('en');
+    told.length = 0;
+    verdict.first = 'unknown';
+    verdict.held = null;
+    verdict.asked = 0;
+});
+afterEach(() => {
+    closeStory();
+    app?.stop();
+    app = null;
+    destroyCapsules();
+    setStoryLoaders(null);
+    setReloadForTests(null);
+    setTimedGiftsForTests(null);
+    setOfferForDev('mecha', null);
+    vi.restoreAllMocks();
+    setLang('en');
+});
+
+function loaders(fail?: Error): StoryLoaders & { calls: number } {
+    const later = <T,>(v: () => T | Promise<T>): Promise<T> => {
+        l.calls += 1;
+        return fail ? Promise.reject(fail) : Promise.resolve(v());
+    };
+    const l = { calls: 0, player: () => later(() => import('./story')), story: () => later(() => ecash), words: () => later(() => en) };
+    return l;
+}
+
+const main = (): HTMLElement => app!.root.querySelector('main') as HTMLElement;
+const pill = (): HTMLButtonElement => document.querySelector('.story-pill') as HTMLButtonElement;
+const sheet = (): HTMLElement | null => document.querySelector('.story');
+const rowBtn = (): HTMLButtonElement | null => document.querySelector('.story .story-go');
+const last = (): StoryFacts => told.at(-1) as StoryFacts;
+const inert = (): boolean => [...document.body.children].some(e => e.hasAttribute('inert'));
+async function until(fn: () => boolean, ms = 20_000): Promise<void> {
+    const end = Date.now() + ms;
+    while (!fn()) {
+        if (Date.now() > end) throw new Error('timed out: ' + (document.body.textContent ?? '').slice(0, 300));
+        await new Promise(r => setTimeout(r, 10));
+    }
+}
+function openLink(link: PackageLink, chain: DemoChain): void {
+    const url = encodeLink(link, location.origin);
+    history.replaceState(null, '', '/' + url.slice(url.indexOf('#')));
+    app = boot(chain, { stay: true });
+}
+function plainLink(opts: { token?: boolean; final?: boolean; wrapper?: string } = {}): { link: PackageLink; chain: DemoChain; address: string } {
+    const chain = createDemoChain({ delayMs: 1 });
+    const secret = newSecret();
+    const address = plainGift(secret).address;
+    chain.fund(address, 8_000n, opts.final === false ? { final: false } : {});
+    if (opts.token) chain.fund(address, 546n, { token: true });
+    return { link: { version: 1, secret, wrapper: opts.wrapper ?? 'lixi' }, chain, address };
+}
+const wrapped = async (): Promise<void> => {
+    await until(() => main().querySelector('.tap') !== null);
+    await flush(6);
+};
+async function unwrap(): Promise<void> {
+    await wrapped();
+    (main().querySelector('.tap') as HTMLButtonElement).click();
+    await flush();
+    [...main().querySelectorAll('button')].find(b => b.textContent === t('common.skip'))?.click();
+    await until(() => [...main().querySelectorAll('button')].some(b => b.textContent === t('pkg.take')));
+    await flush();
+}
+const takeBtn = (): HTMLButtonElement | undefined => [...main().querySelectorAll<HTMLButtonElement>('.below button')].find(b => b.textContent === t('pkg.take'));
+async function openSheet(): Promise<void> {
+    pill().click();
+    await until(() => sheet() !== null);
+    await flush();
+}
+
+describe('every state of a plain link', () => {
+    it('wrapped, open, the take panel, "done": the facts are the table\'s, and the control follows', async () => {
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        await wrapped();
+        expect(last()).toMatchObject({ kind: 'plain', addr: g.address, state: 'funded', opened: false, finished: false, token: false, final: true });
+        expect(pill().hidden).toBe(false);
+        expect(pill().disabled).toBe(false);
+        await unwrap();
+        expect(last()).toMatchObject({ opened: true, revealed: true, finished: false, locked: false });
+        expect(pill().hidden).toBe(false);
+        takeBtn()!.click();
+        await flush();
+        expect(main().querySelector('.panel-take')).not.toBeNull();
+        expect(pill().hidden).toBe(false);
+        expect(pill().disabled).toBe(false);
+        type(main().querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
+        buttonByText(main().querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => main().querySelector('.done') !== null);
+        await flush();
+        expect(last()).toMatchObject({ finished: true, whole: true, tookHere: true });
+        expect(pill().hidden).toBe(false);
+        expect(told.every(f => (f as StoryFacts).kind === 'plain')).toBe(true);
+    });
+
+    it('a gift that holds a token: shown wrapped, open and "done", like any other; its story never opens by itself', async () => {
+        const g = plainLink({ token: true, wrapper: 'ecash' });
+        openLink(g.link, g.chain);
+        await wrapped();
+        expect(last().token).toBe(true);
+        expect(pill().hidden).toBe(false);
+        await unwrap();
+        expect(pill().hidden).toBe(false);
+        const l = loaders();
+        setStoryLoaders(l);
+        takeBtn()!.click();
+        await flush();
+        type(main().querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
+        buttonByText(main().querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await until(() => main().querySelector('.done') !== null);
+        await flush();
+        expect(pill().hidden).toBe(false);
+        await new Promise(r => setTimeout(r, 2600));
+        expect(l.calls).toBe(0);
+        expect(sheet()).toBeNull();
+    });
+
+    it('a deposit not final yet: hidden', async () => {
+        const g = plainLink({ final: false });
+        openLink(g.link, g.chain);
+        await until(() => told.some(f => (f as StoryFacts).state === 'funded'));
+        await flush();
+        expect(last().final).toBe(false);
+        expect(pill().hidden).toBe(true);
+    });
+
+    it('a riddle\'s question and a timed gift\'s wait: shown once the screen has drawn', async () => {
+        const chain = createDemoChain({ delayMs: 1 });
+        openLink({ version: 1, secret: newSecret(), wrapper: 'lixi', riddle: 'meow?' }, chain);
+        await flush(12);
+        expect(main().querySelector('input')).not.toBeNull();
+        expect(pill().hidden).toBe(false);
+        app!.stop();
+        app = null;
+        destroyCapsules();
+        resetPage('en');
+        setTimedGiftsForTests(true);
+        openLink({ version: 1, secret: newSecret(), wrapper: 'lixi', opensAt: T_2027 }, chain);
+        await flush(12);
+        expect(main().querySelector('.timed-state')).not.toBeNull();
+        expect(pill().hidden).toBe(false);
+    });
+
+    it('a take left waiting for its answer, the screen drawn again: not pressable, and a press opens nothing', async () => {
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        await unwrap();
+        takeBtn()!.click();
+        await flush();
+        g.chain.nextVerdict('unknown', 1);
+        type(main().querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
+        buttonByText(main().querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await flush(20);
+        setLang('de');
+        await flush(20);
+        expect(last().finished).toBe(false);
+        expect(last().locked).toBe(true);
+        expect(pill().disabled).toBe(true);
+        const l = loaders();
+        setStoryLoaders(l);
+        pill().disabled = false;
+        pill().click();
+        await flush();
+        expect(l.calls).toBe(0);
+    });
+});
+
+describe('the sheet over a gift that is not home', () => {
+    it('wrapped: the row says "open"; its button closes the sheet and puts the focus on the slide, which it does not move', async () => {
+        setStoryLoaders(loaders());
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        await wrapped();
+        await openSheet();
+        expect(rowBtn()!.textContent).toBe(t('pkg.open'));
+        rowBtn()!.click();
+        await flush();
+        expect(sheet()).toBeNull();
+        expect(isStoryOpen()).toBe(false);
+        expect(document.activeElement).toBe(main().querySelector('.slide-knob'));
+        expect(main().querySelector('.tap')).not.toBeNull();
+        expect(main().querySelector('.slide.is-done')).toBeNull();
+    });
+
+    it('open: the row says "take it home"; its button puts the focus on that button and opens no panel', async () => {
+        setStoryLoaders(loaders());
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        await unwrap();
+        await openSheet();
+        expect(rowBtn()!.textContent).toBe(t('pkg.take'));
+        rowBtn()!.click();
+        await flush();
+        expect(sheet()).toBeNull();
+        expect(document.activeElement).toBe(takeBtn());
+        expect(main().querySelector('.panel-take')).toBeNull();
+    });
+
+    it('the take panel open: the row\'s button puts the focus on the panel\'s heading, never on a text field; the panel stays', async () => {
+        setStoryLoaders(loaders());
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        await unwrap();
+        takeBtn()!.click();
+        await flush();
+        type(main().querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
+        (document.activeElement as HTMLElement | null)?.blur();
+        await openSheet();
+        expect(rowBtn()!.textContent).toBe(t('pkg.take'));
+        rowBtn()!.click();
+        await flush();
+        expect(sheet()).toBeNull();
+        expect(document.activeElement).toBe(main().querySelector('.panel-take .panel-title'));
+        expect(document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement).toBe(false);
+        expect(main().querySelector('.panel-take')).not.toBeNull();
+        expect((main().querySelector('#th-addr') as HTMLInputElement).value).not.toBe('');
+    });
+
+    it('its buttons are on the page\'s body, never among the gift\'s lines, where the look button finds "take it home"', async () => {
+        setStoryLoaders(loaders());
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        await unwrap();
+        await openSheet();
+        expect(sheet()!.parentElement).toBe(document.body);
+        expect(main().querySelector('.story-go')).toBeNull();
+        expect([...main().querySelectorAll('.below button')].filter(b => b.textContent === t('pkg.take'))).toEqual([takeBtn()]);
+    });
+
+    it('taken by someone else meanwhile: the sheet is gone, nothing is inert, the focus is on the state\'s line, its entry taken back once', async () => {
+        setStoryLoaders(loaders());
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        await unwrap();
+        await openSheet();
+        expect(inert()).toBe(true);
+        const back = vi.spyOn(history, 'back');
+        g.chain.steal(g.address);
+        await until(() => main().querySelector('.state-title') !== null);
+        await flush(6);
+        expect(sheet()).toBeNull();
+        expect(isStoryOpen()).toBe(false);
+        expect(inert()).toBe(false);
+        expect(document.activeElement).toBe(main().querySelector('.state-title'));
+        expect(back).toHaveBeenCalledTimes(1);
+        // The state "taken" shows the control again, free.
+        expect(pill().hidden).toBe(false);
+        expect(pill().disabled).toBe(false);
+    });
+
+    it('a take that starts (an automatic one too) closes it first: the control is not pressable while the take runs', async () => {
+        setStoryLoaders(loaders());
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        await unwrap();
+        takeBtn()!.click();
+        await flush();
+        type(main().querySelector('#th-addr') as HTMLInputElement, plainGift(newSecret()).address);
+        await openSheet();
+        g.chain.nextVerdict('unknown', 1);
+        buttonByText(main().querySelector('.panel-take') as HTMLElement, t('take.go')).click();
+        await flush(20);
+        expect(sheet()).toBeNull();
+        expect(pill().disabled).toBe(true);
+    });
+
+    it('a story that cannot be fetched: said beside the control; the page never offers to reload', async () => {
+        setReloadForTests(async () => true);
+        const net = vi.fn(async () => new Response('', { status: 404 }));
+        (globalThis as { fetch?: unknown }).fetch = net;
+        setStoryLoaders(loaders(new TypeError('Failed to fetch dynamically imported module: /assets/story-x.js')));
+        const g = plainLink();
+        openLink(g.link, g.chain);
+        await unwrap();
+        pill().click();
+        await flush(20);
+        expect(sheet()).toBeNull();
+        expect(document.querySelector('.story-pill-say')!.textContent).toBe(t('pkg.neterr'));
+        expect(net).not.toHaveBeenCalled();
+        expect(document.body.textContent).not.toContain(t('pkg.newer.cta'));
+        expect(main().querySelector('.tap, .slide')).toBeNull();
+        expect(takeBtn()).toBeDefined();
+    });
+});
+
+describe('a gift in a paid wrapper, drawn in the default one while the payment is asked', () => {
+    it('the payment is read while the sheet stands over the wrapped gift: no swap; the sheet and the screen stay', async () => {
+        setOfferForDev('mecha', { sats: 1000n, payTo: plainGift(newSecret()).address });
+        setStoryLoaders(loaders());
+        const g = plainLink({ wrapper: 'mecha' });
+        openLink(g.link, g.chain);
+        await wrapped();
+        expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
+        await openSheet();
+        const screen = main().querySelector('.screen-package');
+        await until(() => verdict.held !== null, 5000);
+        verdict.held!('paid');
+        await flush(20);
+        expect(sheet()).not.toBeNull();
+        expect(main().querySelector('.screen-package')).toBe(screen);
+        expect(document.documentElement.dataset.wears).toBe(DEFAULT_WRAPPER);
+    });
+});

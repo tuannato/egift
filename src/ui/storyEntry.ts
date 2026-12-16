@@ -25,7 +25,7 @@ import { storyDone, storyShown } from './innerEntry';
 import { autoKeep } from './kept';
 import { prefersReducedMotion } from './stageCard';
 import { wake } from './sound';
-import type { StoryHandle, StoryOpening, StoryOptions } from './story';
+import type { StoryHandle, StoryHeld, StoryOpening, StoryOptions } from './story';
 import { WORDS } from './storyWords';
 
 /* ------------------------------------------------------------------ what a gift's screen knows */
@@ -81,8 +81,8 @@ export interface StoryMay {
     readonly auto: boolean;
 }
 
-/** The kinds of link on whose screens the control is shown: the "done" screen of a plain or a shared link. */
-export const LIVE: ReadonlySet<Step> = new Set<Step>(['done:plain', 'done:shared']);
+/** The kinds of link on whose screens the control is shown: every screen of a plain link, the "done" screen of a shared link. */
+export const LIVE: ReadonlySet<Step> = new Set<Step>(['plain', 'done:plain', 'done:shared']);
 let live: ReadonlySet<Step> = LIVE;
 
 /** For the tests: other live steps, or the page's own again (`null`). */
@@ -99,7 +99,6 @@ const FREE: StoryMay = { control: 'on', mode: 'free', row: null, auto: false };
 
 /** The rule of the gift's screen that decides, the first that fits (0: none fits). */
 function ruleOf(f: StoryFacts): number {
-    if (f.token) return 2;
     if (f.state === 'loading' || f.state === 'unread') return 3;
     if (f.state === 'empty' || f.state === 'taken') return 4;
     if (f.state === 'funded' && !f.finished && !f.final) return 5;
@@ -113,9 +112,12 @@ function ruleOf(f: StoryFacts): number {
     return 0;
 }
 
-/** It may open by itself: the link names a wrapper whose story plays by itself, and the gift is drawn in that wrapper. */
+/**
+ * It may open by itself: the link names a wrapper whose story plays by itself, the gift is drawn in that wrapper, and it
+ * holds no token.
+ */
 function mayAuto(f: StoryFacts, env: StoryEnv): boolean {
-    return f.named === f.drawn && storyOf({ id: f.named })?.auto === true && !env.still && !env.hidden && !env.seen && !env.tried.has(f.addr);
+    return !f.token && f.named === f.drawn && storyOf({ id: f.named })?.auto === true && !env.still && !env.hidden && !env.seen && !env.tried.has(f.addr);
 }
 
 function byRule(rule: number, f: StoryFacts, env: StoryEnv): StoryMay {
@@ -209,6 +211,8 @@ export interface WatchOptions {
     may?(): boolean;
     /** Opened by itself, not by a press: the sound is not woken, and the sheet plays at the level of one that was. */
     readonly auto?: boolean;
+    /** The gift under the sheet is not home: the sheet's row hands the person back to it. */
+    readonly held?: StoryHeld;
 }
 
 /* ------------------------------------------------------------------ what this browser has seen */
@@ -276,7 +280,7 @@ export function watchStory(o: WatchOptions): Promise<StoryHandle | null> {
         ([player, def, words]) => {
             settled();
             if (!may()) return null;
-            const opening = player.openStory({ def, words, from: o.from, auto: o.auto === true, may });
+            const opening = player.openStory({ def, words, from: o.from, auto: o.auto === true, may, ...(o.held ? { held: o.held } : {}) });
             last = opening;
             showing = true;
             return opening.finally(() => {
@@ -316,6 +320,7 @@ export function resetStoryEntry(): void {
     mine = null;
     owed = false;
     landed = null;
+    lines = null;
 }
 
 /* ------------------------------------------------------------------ the control on a gift's screen */
@@ -350,6 +355,8 @@ let mine: StoryMay | null = null;
 let owed = false;
 /** The line the focus was put on then. */
 let landed: HTMLElement | null = null;
+/** Where the gift's screen draws its lines (`below`), as it last drew them. */
+let lines: HTMLElement | null = null;
 /** The first time is over on this page: the control stays small (on a phone) and still. */
 let quiet = false;
 /** How much of the first time has been counted, and since when it is counting now (0: not counting). */
@@ -418,7 +425,7 @@ function press(): void {
     const story = storyNow();
     // Asked again once the files are here: the screen under it may have changed meanwhile.
     const may = (): boolean => p === pill && p.isConnected && !isBusy() && same(answer(), under);
-    watchStory({ story, from: p, may }).catch(() => {
+    watchStory({ story, from: p, may, ...(under.mode === 'held' && under.row !== null ? { held: { label: under.row, go } } : {}) }).catch(() => {
         if (mine === under) mine = null;
         if (p !== pill || !p.isConnected) return;
         noted = true;
@@ -543,8 +550,29 @@ function autoPlay(addr: string): void {
     }, AUTO_WAIT_MS);
 }
 
+/**
+ * The sheet's row was pressed (it has closed): the focus goes to what the gift asks for next, looked up now in the
+ * screen's lines. The take panel open: its heading, never its address box. Else the button that takes it home, the
+ * slide that opens it, or its amount. Nothing is pressed for the person.
+ */
+function go(): void {
+    const b = lines;
+    if (!b?.isConnected) return;
+    const head = b.querySelector<HTMLElement>('.panel-take .panel-title');
+    const to =
+        (head && !head.hidden ? head : null) ??
+        [...b.querySelectorAll<HTMLButtonElement>('button')].find(x => !x.disabled && (x.textContent ?? '').trim() === t('pkg.take')) ??
+        b.querySelector<HTMLElement>('.slide-knob') ??
+        b.querySelector<HTMLElement>('.amount-block');
+    if (!to) return;
+    if (to.tabIndex < 0 && !to.hasAttribute('tabindex')) to.setAttribute('tabindex', '-1');
+    to.dispatchEvent(new CustomEvent('cap:show', { bubbles: true }));
+    to.focus({ preventScroll: true });
+}
+
 /** After the screen has drawn: a sheet that closed by itself hands the focus to the screen's main line, once there is one. */
 export function storyLand(below: HTMLElement): void {
+    lines = below;
     // Landed before, and that line was drawn again under the focus: the focus goes to the new one.
     const again = landed !== null && !landed.isConnected && (document.activeElement === null || document.activeElement === document.body);
     if (!owed && !again) return;

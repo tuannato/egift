@@ -39,7 +39,7 @@ import { forgetClock, timedWatch } from '../timed';
 import { barFeed, sharedView } from '../barFeed';
 import { boardEntryFor, closeBoardFor } from '../boardEntry';
 import { STORY_KEY, onStoryEntry } from '../innerEntry';
-import { kindOf, storyAllow, storyLand, storyLeave, storyScreen } from '../storyEntry';
+import { isStoryOpen, kindOf, storyAllow, storyLand, storyLeave, storyScreen } from '../storyEntry';
 import type { BoardEntry, BoardGift, BoardSource } from '../boardEntry';
 import type { SharedView } from '../barFeed';
 import type { BarState, StatusBar } from '../statusBar';
@@ -1024,10 +1024,11 @@ function entitledPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Pa
     /** The gift is still closed and nothing has been pressed: changing its wrapper now interrupts nobody. */
     const untouched = (): boolean => root.querySelector('.slide:not(.is-done)') !== null;
     /**
-     * As `untouched`, and nothing at all was begun on it: no slide moved, no look, no take, nothing typed; and no other
-     * gift of its group is being taken home for the person meanwhile.
+     * As `untouched`, and nothing at all was begun on it: no slide moved, no look, no take, nothing typed; no other
+     * gift of its group is being taken home for the person meanwhile; and no story stands over it.
      */
     const unbegun = (): boolean =>
+        !isStoryOpen() &&
         untouched() &&
         root.querySelector('.slide.is-dragging') === null &&
         !turn.began &&
