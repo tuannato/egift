@@ -227,7 +227,7 @@ describe('the handler', () => {
 describe('the settings', () => {
     it('are the guard\'s names alone, the salt from the service\'s credentials when they hold it, the commit written in or set', () => {
         const all = Object.fromEntries(SETTINGS.map(n => [n, `${n}-value`]));
-        const env = envOf({ ...all, GUARD_SALT: 'from-setting', GUARD_COMMIT: 'abcdef1', PATH: '/bin', GUARD_DB: '/x', HOME: '/h' });
+        const env = envOf({ ...all, GUARD_SALT: 'from-setting', GUARD_COMMIT: 'abcdef1', CF_PAGES_COMMIT_SHA: 'b'.repeat(40), PATH: '/bin', GUARD_DB: '/x', HOME: '/h' });
         expect(Object.keys(env).sort()).toEqual([...SETTINGS, 'GUARD_SALT', 'GUARD_COMMIT'].sort());
         expect(env.GUARD_SALT).toBe('from-setting');
         expect(env.GUARD_COMMIT).toBe('abcdef1');

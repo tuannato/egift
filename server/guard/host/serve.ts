@@ -66,6 +66,11 @@ export interface HostEnv {
     readonly GUARD_PAGES?: string;
     /** The commit the guard was built from, as `version` tells it: 7 to 40 hexadecimal digits. Anything else: not known. */
     readonly GUARD_COMMIT?: string;
+    /**
+     * The commit the platform says it deployed, where it says one: read by the same rule, and only when
+     * `GUARD_COMMIT` gives none, so that a host that is deployed from the repository tells its commit with nothing set.
+     */
+    readonly CF_PAGES_COMMIT_SHA?: string;
     /** The guard's salt in base64: at least 16 bytes. Missing or shorter: the guard is off. */
     readonly GUARD_SALT?: string;
     /**
@@ -271,7 +276,7 @@ export function settingsOf(env: HostEnv | null | undefined): Settings | null {
             mode,
             hosts,
             pages: pagesOf(env.GUARD_PAGES),
-            commit: commitOf(env.GUARD_COMMIT),
+            commit: commitOf(env.GUARD_COMMIT) ?? commitOf(env.CF_PAGES_COMMIT_SHA),
             salt,
             linksMost: countOf(env.GUARD_LINKS_MOST, LINKS_MOST),
             rowsMost: countOf(env.GUARD_ROWS_MOST, ROWS_MOST),

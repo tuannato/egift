@@ -1291,6 +1291,16 @@ describe('version', () => {
         for (const bad of [undefined, '', '3c9e71', 'a'.repeat(41), 'main', '3c9e716 x', 'g'.repeat(7), 7 as unknown as string]) expect(commit(bad), String(bad)).toBeNull();
     });
 
+    it('reads the commit the platform deployed when the commit setting gives none, and the setting first', () => {
+        const base: HostEnv = { GUARD_MODE: 'on', GUARD_HOSTS: HOST, GUARD_SALT: SALT };
+        const commit = (env: Partial<HostEnv>): string | null => settingsOf({ ...base, ...env })!.commit;
+        expect(commit({ GUARD_COMMIT: '3c9e716', CF_PAGES_COMMIT_SHA: 'b'.repeat(40) })).toBe('3c9e716');
+        expect(commit({ CF_PAGES_COMMIT_SHA: 'B'.repeat(40) })).toBe('b'.repeat(40));
+        expect(commit({ GUARD_COMMIT: 'main', CF_PAGES_COMMIT_SHA: 'b'.repeat(40) })).toBe('b'.repeat(40));
+        for (const bad of [undefined, '', 'main', 'a'.repeat(41)]) expect(commit({ CF_PAGES_COMMIT_SHA: bad }), String(bad)).toBeNull();
+        expect(commit({ GUARD_COMMIT: 'main', CF_PAGES_COMMIT_SHA: 'main' })).toBeNull();
+    });
+
     it('tells null for what it does not know', async () => {
         const w = world();
         w.db.sqlite.exec("DELETE FROM meta WHERE k = 'schema'");
