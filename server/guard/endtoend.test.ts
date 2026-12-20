@@ -32,7 +32,7 @@ async function settlesAmongEntrants(w: World, l: TestLink): Promise<void> {
     expect(w.entries.peek(l.lid, T)).toHaveLength(5);
     expect(record(w, l).rel.t).toBe(T);
     // Two who were never in the draw come first: they are told when a promise would lapse, and handed nothing.
-    const lapse = { wait: T + WIN + HOLD_SEC };
+    const lapse = { wait: T + WIN + HOLD_SEC, drawn: { end: T + WIN, entries: 5, gifts: 2, holding: 2 } };
     expect(await ask(w, l, 99, 'late-net')).toEqual(lapse);
     expect(await ask(w, l, 98, 'late-net-2')).toEqual(lapse);
     const won = (record(w, l).wins[0].s as [string, string][]).map(e => e[0]);
@@ -44,7 +44,7 @@ async function settlesAmongEntrants(w: World, l: TestLink): Promise<void> {
     const answers = await Promise.all(entrants.map(s => ask(w, l, s, `net${s}`)));
     expect(answers.filter(a => 'gift' in a)).toHaveLength(2);
     entrants.forEach((s, at) => expect('gift' in answers[at]!).toBe(won.includes(seat(s))));
-    expect(await ask(w, l, 99, 'late-net')).toEqual({ wait: T + WIN + 5 + HOLD_SEC, kept: true });
+    expect(await ask(w, l, 99, 'late-net')).toEqual({ wait: T + WIN + 5 + HOLD_SEC, kept: true, drawn: { end: T + WIN, entries: 5, gifts: 2, holding: 2 } });
 }
 
 describe('a draw is made among those who waited, whatever the store does at the close of the window', () => {
@@ -85,7 +85,7 @@ describe('a draw is made among those who waited, whatever the store does at the 
 
     it('still forgets them at once when the draw was written, by this call or by another guard before it', async () => {
         const { w, l } = await closedWindow();
-        expect(await ask(w, l, 99, 'late-net')).toEqual({ wait: T + WIN + HOLD_SEC });
+        expect(await ask(w, l, 99, 'late-net')).toEqual({ wait: T + WIN + HOLD_SEC, drawn: { end: T + WIN, entries: 5, gifts: 2, holding: 2 } });
         expect(record(w, l).rel).toBeUndefined();
         expect(w.entries.size()).toEqual([0, 0]);
     });

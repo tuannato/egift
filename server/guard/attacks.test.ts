@@ -375,7 +375,7 @@ describe('under pressure: the chain, the windows, the counts', () => {
         expect(w.entries.size()).toEqual([1, 1000]);
         // After the window they are told when the gifts the draw promised come free if nobody calls for them.
         w.clock.t = T + 600;
-        expect(await ask(w, l, 2000, 'h2000')).toEqual({ wait: T + 600 + HOLD_SEC });
+        expect(await ask(w, l, 2000, 'h2000')).toEqual({ wait: T + 600 + HOLD_SEC, drawn: { end: T + 600, entries: 1000, gifts: 100, holding: 100 } });
         w.clock.t = T + 600 + HOLD_SEC;
         expect(giftOf(await ask(w, l, 2000, 'h2000'))).toBeGreaterThanOrEqual(0);
     });

@@ -272,16 +272,33 @@ export interface BoardGift {
  * took it or the giver took it back; or the one other gift there is for it, or for this seat, was given); 'there' it
  * is not lost at all; 'unheld' this seat was never handed that gift.
  * `none` comes with `over` once the link hands out nothing more to anybody new (`after` 'stop', or past the rule's `end`).
+ * `drawn`: the counts of the newest draw (`Drawn`), on an answer that follows it: on every `wait` without `draw`, while
+ * that draw's winners may still come for their gifts and no newer window has opened; and on a gift handed by that
+ * draw's promise. Never on a look, a refusal, `none`, a gift handed first come, or a gift handed before.
  */
 export type Answer =
     | { readonly ok: true }
     | { readonly refused: Refused; readonly until?: number; readonly fee?: number }
     | { readonly quote: { readonly fee: number; readonly full: boolean; readonly own?: true } }
     | { readonly look: Look }
-    | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number; readonly more?: number }
-    | { readonly wait: number; readonly draw?: true; readonly kept?: true }
+    | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number; readonly more?: number; readonly drawn?: Drawn }
+    | { readonly wait: number; readonly draw?: true; readonly kept?: true; readonly drawn?: Drawn }
     | { readonly none: true; readonly over?: true }
     | { readonly lost: 'taken' | 'there' | 'unheld' };
+
+/**
+ * What a draw comes to, in numbers alone: no seat, no network, no rank and no order. `end`: the end of its window, the
+ * moment its seats were told to ask again at (a page knows its own draw by it). `entries`: the seats it drew among,
+ * each once (a window lets a network in only as often as it could still be handed a gift, and holds ENTRANTS_MAX).
+ * `gifts`: how many it could promise, by the room there was when it was made. `holding`: gifts in somebody's hands at
+ * this answer, counted for it: handed to a seat and not known gone, or promised by a draw and still kept.
+ */
+export interface Drawn {
+    readonly end: number;
+    readonly entries: number;
+    readonly gifts: number;
+    readonly holding: number;
+}
 
 /** What a request says beside its body. `own`: the page can have a new link's first gift sign for it (`own.ts`). */
 export interface Asked {
@@ -370,6 +387,12 @@ interface Rec {
      */
     rw?: number;
     wins?: Win[];
+    /**
+     * The newest draw in numbers (`Drawn`), kept from its `settle` on: the end of its window (`e`), how many seats it
+     * drew among (`n`) and how many gifts it had room for (`k`). Written over by the next draw and never taken off: it
+     * is told only while that draw's winners may come (`withDrawn`), and a stale one matches no window a page was in.
+     */
+    dr?: { e: number; n: number; k: number };
     /** The transactions the giver named as paying for the gifts, and when they were last read. */
     tx?: string[];
     rt?: number;
@@ -438,9 +461,12 @@ interface Query {
     readonly freeOnly?: true;
 }
 
-/** What a decision comes to: an answer, or what it must know first. */
+/**
+ * What a decision comes to: an answer, or what it must know first. `won`: the answer hands a gift a draw promised to
+ * this seat, and this is the moment of that draw (`drawOf`).
+ */
 type Step =
-    | { readonly answer: Answer; readonly enter?: { readonly t: number; readonly end: number; readonly most: number; readonly rank: string; readonly net: string } }
+    | { readonly answer: Answer; readonly enter?: { readonly t: number; readonly end: number; readonly most: number; readonly rank: string; readonly net: string }; readonly won?: number }
     | { readonly read: number[]; readonly real?: true }
     | { readonly draw: number };
 
@@ -469,6 +495,15 @@ function handedEver(rec: Rec): number {
 }
 /** Gifts a draw promised and that are still kept for their winners. */
 const reserved = (rec: Rec, now: number): number => (rec.wins ?? []).reduce((n, w) => n + (w.u > now ? w.s.length : 0), 0);
+/**
+ * Gifts in somebody's hands now: handed to a seat and not known gone (its hold may be over: nobody took it home that
+ * the guard knows of), and those a draw promised and still keeps for their winners.
+ */
+function holding(rec: Rec, now: number): number {
+    let n = 0;
+    for (const s of rec.st) if (s.h !== undefined && !s.x) n++;
+    return n + reserved(rec, now);
+}
 
 /** When a record ends, whatever it holds: a link, or what is left of one that was forgotten. */
 const endsAt = (rec: { made: number }): number => rec.made + KEEP_SEC;
@@ -1037,6 +1072,10 @@ function settle(c: Ctx, list: readonly (readonly [string, string])[]): void {
         more.set(e[1], n + 1);
         won.push(e);
     }
+    // The draw in numbers, in the write that makes it (no write of its own), and kept when nobody won too: how many
+    // seats it drew among and how many gifts it had room for, never who. Not above, where the draw comes after its
+    // winners could have come for their gifts and nothing of it is ever told.
+    rec.dr = { e: rel.t + rec.rule.windowSec, n: line.length, k: Math.max(0, most) };
     if (won.length === 0) return;
     let debt = until;
     const w = rec.rule.when;
@@ -1069,7 +1108,7 @@ const holds = (rec: Rec, seat: string, now: number): boolean => rec.seats.some(s
 function grant(c: Ctx, q: Query, tag: string, instead: number | null, again = false): Step {
     const { rec, now } = c;
     const w = rec.rule.when;
-    const handed = (i: number, net: string, at: number): Step => {
+    const handed = (i: number, net: string, at: number): { readonly answer: Answer } => {
         const answer = give(c, i, q.seat, net, instead === null, roundAt(rec, at));
         if (instead !== null) {
             rec.st[instead]!.r = 1;
@@ -1088,7 +1127,8 @@ function grant(c: Ctx, q: Query, tag: string, instead: number | null, again = fa
         win.s = win.s.filter(e => e !== entry);
         rec.wins = rec.wins!.filter(x => x.s.length > 0);
         if (rec.wins.length === 0) delete rec.wins;
-        if (typeof r === 'number') return handed(r, entry[1], drawOf(rec, win));
+        // Marked as the draw's: its counts may go with this gift (`withDrawn`).
+        if (typeof r === 'number') return { ...handed(r, entry[1], drawOf(rec, win)), won: drawOf(rec, win) };
         c.dirty = true;
         return { answer: NONE };
     }
@@ -1202,6 +1242,32 @@ function decide(c: Ctx, q: Query): Step {
         return { answer: at === null ? answer : { ...answer, more: at } as Answer };
     }
     return grant(c, q, q.tag, null);
+}
+
+/**
+ * The newest draw's counts (`Answer.drawn`), added to the answer of a decision, on the record it was made on; or the
+ * step as it was. Only while that draw's winners may still come for their gifts (`holdOf` after its window), and only
+ * to an answer that follows it:
+ *  - a wait that is no draw's (one that says when a promise lapses, or `kept`), while no newer window has opened (the
+ *    newest the record marks is the draw's own, and no window is open now): in a later window, or after it, the counts
+ *    would be of a draw the seat was not in;
+ *  - a gift handed by that very draw's promise (`Step.won`): that moment says which draw it was, whatever opened since.
+ * Never a draw's own wait, a refusal, `none`, a gift handed first come or handed before: a page knows its draw by the
+ * end of the window it was told to wait for, and shows the counts only then. `holding` is counted for this answer, and
+ * nothing is written for any of it.
+ */
+function withDrawn(rec: Rec, now: number, step: Step): Step {
+    const dr = rec.dr;
+    if (dr === undefined || !('answer' in step) || now >= dr.e + holdOf(rec.rule)) return step;
+    const a = step.answer;
+    const len = rec.rule.windowSec;
+    const follows =
+        'wait' in a
+            ? a.draw !== true && rec.rw !== undefined && rec.rw + len === dr.e && openWindow(rec, now) === null
+            : 'gift' in a && step.won !== undefined && step.won + len === dr.e;
+    if (!follows) return step;
+    const drawn: Drawn = { end: dr.e, entries: dr.n, gifts: dr.k, holding: holding(rec, now) };
+    return { ...step, answer: { ...a, drawn } };
 }
 
 /**
@@ -2346,7 +2412,9 @@ export function makeGuard(deps: GuardDeps): Guard {
                     now,
                     (c, inLine) => {
                         const had = c.rec.seats.some(s => s[0] === seat);
-                        const step = decide(c, q);
+                        // A draw's counts go with the answer here, once, and not in `decide`: the line is decided on by
+                        // it too, and those answers are never sent.
+                        const step = withDrawn(c.rec, c.now, decide(c, q));
                         made = q.draw !== null && c.rec.rel?.t !== q.draw.t;
                         if (!c.dirty || !('answer' in step) || !('gift' in step.answer)) return { step, joins: false, leave: [] };
                         const joins = !had && c.rec.st[step.answer.gift.i]!.h?.length === 1;

@@ -118,7 +118,7 @@ describe('window', () => {
             const a = await ask(w, l, s, `n${s}`);
             if ('gift' in a) got.set(s, a.gift.i);
             // Three gifts are promised to the three chosen: the others are told when a promise would lapse.
-            else expect(a, String(s)).toEqual(got.size < 3 ? { wait: T + WIN + HOLD_SEC } : { wait: T + WIN + HOLD_SEC, kept: true });
+            else expect(a, String(s)).toEqual(got.size < 3 ? { wait: T + WIN + HOLD_SEC, drawn: { end: T + WIN, entries: 6, gifts: 3, holding: 3 } } : { wait: T + WIN + HOLD_SEC, kept: true, drawn: { end: T + WIN, entries: 6, gifts: 3, holding: 3 } });
         }
         expect([...got.keys()].sort()).toEqual(order.slice(0, 3).sort());
         expect([...got.values()].sort()).toEqual([0, 1, 2]);
@@ -207,10 +207,10 @@ describe('window', () => {
         expect(giftOf(await ask(w, l, 7, 'n7'))).toBe(go(0));
         // The next one is not told "none" while promises stand: it is told when they lapse. It is in no draw,
         // and its answer does not say `draw`: only a seat entered in a window is told so.
-        expect(await ask(w, l, 8, 'n8')).toEqual({ wait: T + WIN + HOLD_SEC });
+        expect(await ask(w, l, 8, 'n8')).toEqual({ wait: T + WIN + HOLD_SEC, drawn: { end: T + WIN, entries: 2, gifts: 3, holding: 3 } });
         expect(giftOf(await ask(w, l, 2, 'n2'))).toBe(go(1));
         expect(giftOf(await ask(w, l, 1, 'n1'))).toBe(go(2));
-        expect(await ask(w, l, 8, 'n8')).toEqual({ wait: T + WIN + 1 + HOLD_SEC, kept: true });
+        expect(await ask(w, l, 8, 'n8')).toEqual({ wait: T + WIN + 1 + HOLD_SEC, kept: true, drawn: { end: T + WIN, entries: 2, gifts: 3, holding: 3 } });
     });
 
     it('a promise not called for within the hold lapses, and the gift goes to who comes', async () => {
@@ -223,7 +223,7 @@ describe('window', () => {
         w.clock.t = T + WIN;
         expect(giftOf(await ask(w, l, 1, 'n1'))).toBe(go(0));
         w.clock.t = T + WIN + HOLD_SEC - 1;
-        expect(await ask(w, l, 3, 'n3')).toEqual({ wait: T + WIN + HOLD_SEC });
+        expect(await ask(w, l, 3, 'n3')).toEqual({ wait: T + WIN + HOLD_SEC, drawn: { end: T + WIN, entries: 2, gifts: 2, holding: 2 } });
         expect(record(w, l).wins.map((x: { u: number; d: number; s: string[][] }) => [x.u, x.d, x.s.map(e => e[0])])).toEqual([[T + WIN + HOLD_SEC, T + WIN + HOLD_SEC, [seat(2)]]]);
         w.clock.t = T + WIN + HOLD_SEC;
         expect(giftOf(await ask(w, l, 3, 'n3'))).toBe(go(1));
@@ -277,7 +277,7 @@ describe('window', () => {
         expect(await ask(w, l, 2, 'n2')).toEqual(END);
         const [first, second] = drawn(w, l, [1, 2]);
         w.clock.t = T + WIN;
-        expect(await ask(w, l, second!, `n${second}`)).toEqual({ wait: T + 60 });
+        expect(await ask(w, l, second!, `n${second}`)).toEqual({ wait: T + 60, drawn: { end: T + WIN, entries: 2, gifts: 1, holding: 1 } });
         expect(giftOf(await ask(w, l, first!, `n${first}`))).toBe(go(0));
         // The second round: the one left over waits in its window, alone, and is chosen.
         w.clock.t = T + 60;
@@ -287,7 +287,7 @@ describe('window', () => {
         w.clock.t = T + 60 + WIN;
         expect(giftOf(await ask(w, l, second!, `n${second}`))).toBe(go(1));
         // Between windows a newcomer finds the round used up.
-        expect(await ask(w, l, 3, 'n3')).toEqual({ wait: T + 120 });
+        expect(await ask(w, l, 3, 'n3')).toEqual({ wait: T + 120, drawn: { end: T + 60 + WIN, entries: 1, gifts: 1, holding: 2 } });
     });
 
     it('a seat that lost a race the guard made is served within what the drip has let out, like anyone', async () => {
@@ -371,7 +371,7 @@ describe('window', () => {
         // The record does not grow with the window.
         expect(w.store.rows.get(l.lid)!.data.length).toBeLessThan(700);
         w.clock.t = T + WIN;
-        expect(await ask(w, l, ENTRANTS_MAX, 'net-late')).toEqual({ wait: T + WIN + HOLD_SEC });
+        expect(await ask(w, l, ENTRANTS_MAX, 'net-late')).toEqual({ wait: T + WIN + HOLD_SEC, drawn: { end: T + WIN, entries: ENTRANTS_MAX, gifts: 2, holding: 2 } });
         expect(record(w, l).wins[0].s).toHaveLength(2);
         expect(w.entries.size()).toEqual([0, 0]);
     });
@@ -413,7 +413,7 @@ describe('the order of a draw', () => {
             return list;
         };
         w.clock.t = T + WIN;
-        expect(await ask(w, l, 99, 'late')).toEqual({ wait: T + WIN + HOLD_SEC });
+        expect(await ask(w, l, 99, 'late')).toEqual({ wait: T + WIN + HOLD_SEC, drawn: { end: T + WIN, entries: 8, gifts: 3, holding: 3 } });
         expect(given).toEqual(order.map(seat));
         expect(record(w, l).wins[0].s.map((e: string[]) => e[0])).toEqual(order.slice(0, 3).map(seat));
     });
@@ -428,7 +428,7 @@ describe('the order of a draw', () => {
         const all = w.entries.all.bind(w.entries);
         w.entries.all = async (lid, t) => (await all(lid, t)).reverse();
         w.clock.t = T + WIN;
-        expect(await ask(w, l, 99, 'late')).toEqual({ wait: T + WIN + HOLD_SEC });
+        expect(await ask(w, l, 99, 'late')).toEqual({ wait: T + WIN + HOLD_SEC, drawn: { end: T + WIN, entries: 5, gifts: 2, holding: 2 } });
         expect(record(w, l).wins[0].s.map((e: string[]) => e[0])).toEqual([...order].reverse().slice(0, 2).map(seat));
     });
 
@@ -477,7 +477,7 @@ describe('the order of a draw', () => {
         for (const s of [2, 3]) expect(w.entries.rankOf(l.lid, T + 60, seat(s))).toBe(hex(mac(key, unb64(seat(s), 16)!)));
         // The second window is drawn; a request that read the clock inside it does not open it again.
         w.clock.t = T + 60 + WIN;
-        expect(await ask(w, l, 9, 'n9')).toEqual({ wait: T + 120 });
+        expect(await ask(w, l, 9, 'n9')).toEqual({ wait: T + 120, drawn: { end: T + 60 + WIN, entries: 2, gifts: 1, holding: 2 } });
         expect(record(w, l).rel).toBeUndefined();
         const after = w.store.puts;
         w.clock.t = T + 70;

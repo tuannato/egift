@@ -63,7 +63,7 @@ describe('the hold is as long as the giver chose', () => {
         w.clock.t = T + 30;
         expect(giftOf(await ask(w, l, 1, 'n1'))).toBe(go(0));
         w.clock.t = T + 30 + holdSec - 1;
-        expect(await ask(w, l, 3, 'n3')).toEqual({ wait: T + 30 + holdSec });
+        expect(await ask(w, l, 3, 'n3')).toEqual({ wait: T + 30 + holdSec, drawn: { end: T + 30, entries: 2, gifts: 2, holding: 2 } });
         w.clock.t = T + 30 + holdSec;
         expect(giftOf(await ask(w, l, 3, 'n3'))).toBe(go(1));
         expect(record(w, l).wins).toBeUndefined();
@@ -497,7 +497,7 @@ describe('every gift is handed out and some are still kept: the moment the first
         // The giver takes back the gift that was left for the other winner.
         w.chain.spend(l.pkh[go(1)]!);
         w.clock.t = T + 40;
-        expect(await ask(w, l, 2, 'n2')).toEqual(kept(T + 30 + HOLD_SEC));
+        expect(await ask(w, l, 2, 'n2')).toEqual({ ...kept(T + 30 + HOLD_SEC), drawn: { end: T + 30, entries: 2, gifts: 2, holding: 2 } });
     });
 
     it('whatever happens to the gifts, the moment named is after now, at most one hold away, and asking then moves on', async () => {

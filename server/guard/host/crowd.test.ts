@@ -633,4 +633,24 @@ describe('a crowd at one link with a draw at the start, at a database that does 
         const late = [...r.end.entries()].filter(([n, a]) => 'gift' in a && r.firstAt.get(n)! >= 1000).length;
         expect(late).toBeGreaterThanOrEqual(25);
     }, 120_000);
+
+    it('sixty within two seconds on forty networks of one gift each, for twenty gifts: the draw is kept in numbers, and every winner and every seat not chosen reads the same', async () => {
+        const r = await rush({ people: 60, gifts: 20, rule: { windowSec: 30 }, net: n => n % 40, patience: 5 * 60_000 });
+        sound(r);
+        const said = ended(r);
+        expect(said.gift).toBe(20);
+        expect(said.busy).toBeUndefined();
+        // One seat a network was let in: forty names at the most, and more than there were gifts.
+        const dr = r.record.dr;
+        expect(dr.e).toBe(OPENS + 30);
+        expect(dr.k).toBe(20);
+        expect(dr.n).toBeGreaterThan(20);
+        expect(dr.n).toBeLessThanOrEqual(40);
+        expect(said.wait).toBe(dr.n - 20);
+        const drawn = { end: OPENS + 30, entries: dr.n, gifts: 20, holding: 20 };
+        for (const a of r.end.values()) {
+            if ('gift' in a || 'wait' in a) expect(a).toMatchObject({ drawn });
+            else expect('drawn' in a).toBe(false);
+        }
+    }, 120_000);
 });
