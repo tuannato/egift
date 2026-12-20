@@ -19,7 +19,7 @@ import { execFile } from 'node:child_process';
 import { chmodSync, lstatSync, unlinkSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect } from 'node:net';
-import { serve, sweepOnce, type HostContext, type HostEnv } from '../host/serve';
+import { SWEEP_EVERY_LEAST, serve, sweepOnce, type HostContext, type HostEnv, type SweepTurn } from '../host/serve';
 import { openDb, type FileDb } from './db';
 import { envOf, type Environment } from './env';
 
@@ -191,15 +191,62 @@ export async function answer(res: ServerResponse, response: Response): Promise<v
     else res.end(body);
 }
 
-/** The answer when a request could not be made into one the door reads: nothing to read, and kept by no cache. */
+/**
+ * The answer when a request could not be made into one the door reads: nothing to read, kept by no cache, and read as
+ * nothing but what it says it is (ports.ts, point 10).
+ */
 function nothing(res: ServerResponse): void {
     if (res.destroyed || res.writableEnded) return;
     try {
         res.statusCode = 400;
         res.setHeader('cache-control', 'no-store');
+        res.setHeader('x-content-type-options', 'nosniff');
         res.end();
     } catch {
         res.destroy();
+    }
+}
+
+/* ---- What Node's server answers itself ---- */
+
+/** What a connection is, as far as a refusal of Node's server reads it. */
+export interface RefusedSocket {
+    readonly writable: boolean;
+    readonly writableEnded: boolean;
+    readonly destroyed: boolean;
+    readonly _httpMessage?: { readonly headersSent?: boolean } | null;
+    end(text: string): unknown;
+    destroy(): unknown;
+}
+
+/**
+ * The answer Node's server gives on its own, before any request reaches the handler: a head that cannot be read (400),
+ * one too large (431), a request that did not come in time (408). Like every answer of the guard it is kept by no
+ * cache and read as nothing but what it says it is; it has no body.
+ */
+export function refusalOf(code: string | undefined): string {
+    const status = code === 'HPE_HEADER_OVERFLOW' ? '431 Request Header Fields Too Large' : code === 'ERR_HTTP_REQUEST_TIMEOUT' ? '408 Request Timeout' : '400 Bad Request';
+    return `HTTP/1.1 ${status}\r\ncache-control: no-store\r\nx-content-type-options: nosniff\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`;
+}
+
+/**
+ * In place of Node's own answer to a request it could not take: the guard's refusal, then the connection closed. A
+ * connection that was reset, can no longer be written to, or has an answer under way already is only closed. Never
+ * throws.
+ */
+export function onClientError(err: { readonly code?: string } | null | undefined, socket: RefusedSocket): void {
+    try {
+        if (err?.code === 'ECONNRESET' || socket.destroyed || !socket.writable || socket.writableEnded || socket._httpMessage?.headersSent === true) {
+            socket.destroy();
+            return;
+        }
+        socket.end(refusalOf(err?.code));
+    } catch {
+        try {
+            socket.destroy();
+        } catch {
+            /* gone already */
+        }
     }
 }
 
@@ -285,6 +332,56 @@ export interface StartOptions {
     readonly sweeps?: boolean;
 }
 
+/** How long one run of the timed sweep is waited for before the next is armed all the same, in milliseconds. */
+export const SWEEP_RUN_MS = 5 * 60_000;
+/** When a run did not tell when to come again (it failed, or was not over in time): the next, in seconds. */
+export const SWEEP_AGAIN_SEC = SWEEP_EVERY_LEAST;
+
+/** The timer of the timed sweep, and how to stop it. */
+export interface SweepTimer {
+    stop(): void;
+}
+
+/**
+ * Runs `run` by a timer, one run at a time: the first after `firstMs`, each next after what the last one said. A run
+ * that fails, throws, or is not over within `runMs` is followed all the same, after SWEEP_AGAIN_SEC: whatever one run
+ * does, the sweep goes on for as long as the timer is not stopped. Every run is handed to `keep`, so that it is waited
+ * for when the process stops.
+ */
+export function sweepTimer(run: () => Promise<SweepTurn>, keep: (work: Promise<unknown>) => void, firstMs = 1000, runMs = SWEEP_RUN_MS): SweepTimer {
+    let over = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = (ms: number): void => {
+        if (!over) timer = setTimeout(tick, ms);
+    };
+    const tick = (): void => {
+        timer = undefined;
+        if (over) return;
+        let ran: Promise<SweepTurn>;
+        try {
+            ran = Promise.resolve(run());
+        } catch {
+            arm(SWEEP_AGAIN_SEC * 1000);
+            return;
+        }
+        keep(ran);
+        let late: ReturnType<typeof setTimeout> | undefined;
+        const timedOut = new Promise<null>(done => (late = setTimeout(() => done(null), runMs)));
+        void Promise.race([ran.catch(() => null), timedOut]).then(turn => {
+            clearTimeout(late);
+            const again = turn !== null && Number.isFinite(turn.againSec) && turn.againSec > 0 ? turn.againSec : SWEEP_AGAIN_SEC;
+            arm(again * 1000);
+        });
+    };
+    arm(firstMs);
+    return {
+        stop() {
+            over = true;
+            clearTimeout(timer);
+        },
+    };
+}
+
 /** Waits until the server listens; a failure to listen is thrown. */
 function listening(server: Server, listen: Listen): Promise<void> {
     return new Promise((done, fail) => {
@@ -343,6 +440,8 @@ export async function start(options: StartOptions): Promise<Started> {
         },
         handlerOf(env, work, limits),
     );
+    // Node's own answers to what it cannot take carry the headers of every answer of the guard.
+    server.on('clientError', (err: Error & { code?: string }, socket) => onClientError(err, socket as unknown as RefusedSocket));
     const { listen } = options;
     if ('path' in listen) await freePath(listen.path);
     await listening(server, listen);
@@ -350,32 +449,14 @@ export async function start(options: StartOptions): Promise<Started> {
     if ('path' in listen) chmodSync(listen.path, 0o660);
     const where = 'fd' in listen ? `the socket handed over (${listen.fd})` : 'path' in listen ? listen.path : `127.0.0.1:${listen.port}`;
 
-    // The timed sweep: one run at a time, the next after what the last one says.
-    let stopping = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let running: Promise<void> | null = null;
-    const tick = (): void => {
-        timer = undefined;
-        if (stopping) return;
-        running = sweepOnce(env).then(
-            turn => {
-                running = null;
-                if (!stopping) timer = setTimeout(tick, turn.againSec * 1000);
-            },
-            () => {
-                running = null;
-            },
-        );
-        work.keep(running);
-    };
-    // The first run a second after the server listens; `sqlSweep` lets it do nothing if the last was too recent.
-    if (options.sweeps !== false) timer = setTimeout(tick, 1000);
+    // The timed sweep: one run at a time, the next after what the last one says. The first runs a second after the
+    // server listens; `sqlSweep` lets it do nothing if the last was too recent.
+    const sweeping = options.sweeps !== false ? sweepTimer(() => sweepOnce(env), w => work.keep(w)) : null;
 
     let stopped: Promise<boolean> | null = null;
     const stop = (): Promise<boolean> =>
         (stopped ??= (async () => {
-            stopping = true;
-            clearTimeout(timer);
+            sweeping?.stop();
             server.close();
             server.closeIdleConnections();
             const ended = await work.settled(STOP_MS);
@@ -388,17 +469,33 @@ export async function start(options: StartOptions): Promise<Started> {
 
 /* ---- The service manager ---- */
 
-/** Runs the service manager's own program to tell it `state`; whatever it says, or fails at, is let go. */
-function notify(state: string, done: () => void = () => undefined): void {
-    try {
-        execFile('systemd-notify', [state], { timeout: 5000 }, () => done());
-    } catch {
-        done();
+/** How a program is run, as `execFile` runs it: given to `notifierOf` so that a test can see what it is given. */
+export type Exec = (file: string, args: readonly string[], options: { readonly env: Record<string, string>; readonly timeout: number }, done: () => void) => unknown;
+
+const EXEC: Exec = (file, args, options, done) => execFile(file, [...args], { env: options.env, timeout: options.timeout }, () => done());
+
+/**
+ * How the process tells the service manager `state`: by running its own program, with no more of the environment than
+ * that program needs (where to send it, and where programs are); none of the guard's settings goes with it. Whatever it
+ * says, or fails at, is let go.
+ */
+export function notifierOf(source: Environment, exec: Exec = EXEC): (state: string, done?: () => void) => void {
+    const env: Record<string, string> = {};
+    for (const name of ['NOTIFY_SOCKET', 'PATH'] as const) {
+        const value = source[name];
+        if (typeof value === 'string') env[name] = value;
     }
+    return (state, done = () => undefined) => {
+        try {
+            exec('systemd-notify', [state], { env, timeout: 5000 }, done);
+        } catch {
+            done();
+        }
+    };
 }
 
 /** Says, every third of the time the service manager waits, that the process is alive. Never two at once. */
-function watchdog(source: Environment): () => void {
+function watchdog(source: Environment, notify: (state: string, done?: () => void) => void): () => void {
     const usec = Number(source.WATCHDOG_USEC ?? '');
     const pid = source.WATCHDOG_PID;
     if (!Number.isSafeInteger(usec) || usec <= 0 || (pid !== undefined && pid !== String(process.pid))) return () => undefined;
@@ -428,6 +525,16 @@ export function listenOf(source: Environment): Listen | null {
     return null;
 }
 
+/**
+ * The guard's settings, read once from `source`; the salt is then taken out of it, so that nothing started later
+ * by the process, and nothing that reads its environment, is handed it.
+ */
+export function takeSettings(source: Record<string, string | undefined>): HostEnv {
+    const env = envOf(source);
+    delete source.GUARD_SALT;
+    return env;
+}
+
 /** The guard as a service: from the environment, until SIGTERM or SIGINT. Says the code to exit with when it cannot start. */
 export async function serveMain(source: Environment = process.env): Promise<number> {
     const file = source.GUARD_DB;
@@ -436,7 +543,7 @@ export async function serveMain(source: Environment = process.env): Promise<numb
         process.stderr.write('guard: GUARD_DB and one of LISTEN_FDS, GUARD_SOCKET or GUARD_PORT are needed\n');
         return 2;
     }
-    const env = envOf(source);
+    const env = takeSettings(source as Record<string, string | undefined>);
     let db: FileDb;
     try {
         db = openDb(file);
@@ -455,8 +562,9 @@ export async function serveMain(source: Environment = process.env): Promise<numb
     const watched = typeof source.NOTIFY_SOCKET === 'string' && source.NOTIFY_SOCKET.length > 0;
     let unwatch: () => void = () => undefined;
     if (watched) {
+        const notify = notifierOf(source);
         notify('READY=1');
-        unwatch = watchdog(source);
+        unwatch = watchdog(source, notify);
     }
     process.stdout.write(`guard: listening on ${started.where}, commit ${env.GUARD_COMMIT ?? 'unknown'}\n`);
     // A second signal while it stops changes nothing: it is stopping already.

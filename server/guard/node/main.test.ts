@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -10,7 +10,8 @@ import { BODY_MAX } from '../wire';
 import type { HostEnv } from '../host/serve';
 import { openDb, type FileDb } from './db';
 import { SETTINGS, envOf } from './env';
-import { LIMITS, Work, handlerOf, listenOf, requestOf } from './main';
+import { LIMITS, SWEEP_AGAIN_SEC, Work, handlerOf, listenOf, notifierOf, onClientError, refusalOf, requestOf, sweepTimer, takeSettings, type Exec, type RefusedSocket } from './main';
+import type { SweepTurn } from '../host/serve';
 
 /*
  * The host's own part, without a socket: a request of Node's made into the Web request `serve` reads, and the answer
@@ -247,6 +248,18 @@ describe('the settings', () => {
         expect(listenOf({ GUARD_PORT: '70000' })).toBeNull();
         expect(listenOf({ GUARD_PORT: 'x' })).toBeNull();
         expect(listenOf({})).toBeNull();
+        // A socket handed to another process is not this one's; nor are two sockets, nor none.
+        expect(listenOf({ LISTEN_FDS: '1', LISTEN_PID: String(process.pid + 1), GUARD_PORT: '8080' })).toEqual({ port: 8080 });
+        expect(listenOf({ LISTEN_FDS: '0', LISTEN_PID: String(process.pid), GUARD_SOCKET: '/s' })).toEqual({ path: '/s' });
+        expect(listenOf({ LISTEN_FDS: '1 ', GUARD_SOCKET: '' })).toBeNull();
+    });
+
+    it('are read once, and the salt is then taken out of the environment they were read from', () => {
+        const source: Record<string, string | undefined> = { GUARD_MODE: 'on', GUARD_SALT: 'the-salt', PATH: '/bin' };
+        const env = takeSettings(source);
+        expect(env.GUARD_SALT).toBe('the-salt');
+        expect(source).toEqual({ GUARD_MODE: 'on', PATH: '/bin' });
+        expect('GUARD_SALT' in source).toBe(false);
     });
 });
 
@@ -262,5 +275,139 @@ describe('the work under way', () => {
         expect(await work.settled(20)).toBe(false);
         late();
         expect(await work.settled(1000)).toBe(true);
+    });
+});
+
+describe('the service manager', () => {
+    it('is told through its own program, which is given where to send it and where programs are, and nothing else', () => {
+        const runs: { file: string; args: readonly string[]; env: Record<string, string> }[] = [];
+        const exec: Exec = (file, args, options, done) => {
+            runs.push({ file, args, env: options.env });
+            done();
+        };
+        const source = { NOTIFY_SOCKET: '/run/n', PATH: '/usr/bin', GUARD_SALT: 'the-salt', GUARD_MODE: 'on', GUARD_DB: '/d', HOME: '/h' };
+        let told = 0;
+        notifierOf(source, exec)('READY=1', () => told++);
+        notifierOf({ NOTIFY_SOCKET: '/run/n' }, exec)('WATCHDOG=1');
+        expect(runs).toEqual([
+            { file: 'systemd-notify', args: ['READY=1'], env: { NOTIFY_SOCKET: '/run/n', PATH: '/usr/bin' } },
+            { file: 'systemd-notify', args: ['WATCHDOG=1'], env: { NOTIFY_SOCKET: '/run/n' } },
+        ]);
+        expect(told).toBe(1);
+        // A program that cannot be started is let go, and the caller goes on.
+        notifierOf(source, () => {
+            throw new Error('no such program');
+        })('READY=1', () => told++);
+        expect(told).toBe(2);
+    });
+});
+
+describe("Node's own answers", () => {
+    /** A connection as a refusal reads it. */
+    const socket = (more: Partial<RefusedSocket> = {}): RefusedSocket & { said: string[]; closed: number } => {
+        const s = {
+            writable: true,
+            writableEnded: false,
+            destroyed: false,
+            said: [] as string[],
+            closed: 0,
+            end(text: string) {
+                s.said.push(text);
+            },
+            destroy() {
+                s.closed++;
+            },
+            ...more,
+        };
+        return s;
+    };
+
+    it('say they are not to be kept or guessed at, keep their status, and have no body', () => {
+        for (const [code, status] of [
+            [undefined, '400 Bad Request'],
+            ['HPE_INVALID_METHOD', '400 Bad Request'],
+            ['HPE_HEADER_OVERFLOW', '431 Request Header Fields Too Large'],
+            ['ERR_HTTP_REQUEST_TIMEOUT', '408 Request Timeout'],
+        ] as const) {
+            const text = refusalOf(code);
+            expect(text.startsWith(`HTTP/1.1 ${status}\r\n`)).toBe(true);
+            expect(text).toContain('\r\ncache-control: no-store\r\n');
+            expect(text).toContain('\r\nx-content-type-options: nosniff\r\n');
+            expect(text).toContain('\r\ncontent-length: 0\r\n');
+            expect(text.endsWith('\r\n\r\n')).toBe(true);
+            const s = socket();
+            onClientError({ code }, s);
+            expect(s.said).toEqual([text]);
+        }
+    });
+
+    it('only close a connection that was reset, cannot be written to, or has an answer under way, and never throw', () => {
+        for (const [err, more] of [
+            [{ code: 'ECONNRESET' }, {}],
+            [{ code: 'HPE_INVALID_METHOD' }, { writable: false }],
+            [{ code: 'HPE_INVALID_METHOD' }, { writableEnded: true }],
+            [{ code: 'HPE_INVALID_METHOD' }, { destroyed: true }],
+            [{ code: 'ERR_HTTP_REQUEST_TIMEOUT' }, { _httpMessage: { headersSent: true } }],
+        ] as const) {
+            const s = socket(more);
+            onClientError(err, s);
+            expect(s.said).toEqual([]);
+            expect(s.closed).toBe(1);
+        }
+        const broken = socket({
+            end() {
+                throw new Error('gone');
+            },
+            destroy() {
+                throw new Error('gone too');
+            },
+        });
+        expect(() => onClientError(null, broken)).not.toThrow();
+    });
+});
+
+describe('the timer of the timed sweep', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('goes on after a run that fails, throws, or never ends, and after one that tells it when', async () => {
+        vi.useFakeTimers();
+        const kept: Promise<unknown>[] = [];
+        let calls = 0;
+        const run = (): Promise<SweepTurn> => {
+            calls++;
+            if (calls === 1) return Promise.reject(new Error('failed once'));
+            if (calls === 2) throw new Error('threw once');
+            if (calls === 3) return new Promise<SweepTurn>(() => undefined);
+            return Promise.resolve({ waiting: calls === 4, againSec: calls === 4 ? 30 : 600 });
+        };
+        const timer = sweepTimer(run, w => void kept.push(w), 1000, 5000);
+        await vi.advanceTimersByTimeAsync(999);
+        expect(calls).toBe(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(calls).toBe(1);
+        // A run that failed: the next comes after the time for a run that told nothing.
+        await vi.advanceTimersByTimeAsync(SWEEP_AGAIN_SEC * 1000);
+        expect(calls).toBe(2);
+        // One that threw at once: the same.
+        await vi.advanceTimersByTimeAsync(SWEEP_AGAIN_SEC * 1000);
+        expect(calls).toBe(3);
+        // One that never ends: given up after its time, and the next armed all the same.
+        await vi.advanceTimersByTimeAsync(5000 + SWEEP_AGAIN_SEC * 1000 - 1);
+        expect(calls).toBe(3);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(calls).toBe(4);
+        // One that tells when: links wait, so the next comes after 30 seconds, and then after the interval.
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(calls).toBe(5);
+        await vi.advanceTimersByTimeAsync(599_999);
+        expect(calls).toBe(5);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(calls).toBe(6);
+        expect(kept).toHaveLength(5);
+        timer.stop();
+        await vi.advanceTimersByTimeAsync(3_600_000);
+        expect(calls).toBe(6);
     });
 });

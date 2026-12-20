@@ -264,6 +264,43 @@ describe('over a real socket', () => {
         const [slowBody, noBody, slowHead] = await Promise.all([stalled(`${head}content-length: 100\r\n\r\n{"lid":`), stalled(`${head}content-length: 50\r\n\r\n`), stalled(head)]);
         expect(Date.now() - started).toBeLessThan(10_000);
         for (const said of [slowBody, noBody, slowHead]) expect(said === '' || /^HTTP\/1\.1 (408|200|400)/.test(said)).toBe(true);
+        // The head that never ended is refused by the server itself, with the headers of every answer.
+        expect(slowHead).toMatch(/^HTTP\/1\.1 408 /);
+        expect(slowHead).toContain('\r\nx-content-type-options: nosniff\r\n');
+        expect(slowHead).toContain('\r\ncache-control: no-store\r\n');
+        expect((await ask(to, 'POST', '/api/guard/version', POST, '{}')).status).toBe(200);
+    });
+
+    it("answers what it cannot read with the headers of every answer, and no body of Node's", async () => {
+        const to: Listen = { path: join(fresh(), 'g.sock') };
+        await begin(to);
+        const raw = (text: string): Promise<string> =>
+            new Promise(done => {
+                const socket: Socket = connect(to.path);
+                let said = '';
+                socket.on('data', c => (said += c));
+                socket.on('close', () => done(said));
+                socket.on('error', () => undefined);
+                socket.end(text);
+            });
+        const cases: [string, string][] = [
+            ['GET / HTTP/1.1\r\nhost gift.example\r\n\r\n', '400'],
+            ['NOT A REQUEST\r\n\r\n', '400'],
+            [`POST /api/guard/look HTTP/1.1\r\nhost: gift.example\r\nx-big: ${'a'.repeat(LIMITS.headerBytes + 10)}\r\n\r\n`, '431'],
+            ['POST /api/guard/look HTTP/1.1\r\nhost: gift.example\r\ncontent-length: 2\r\ntransfer-encoding: chunked\r\n\r\n', '400'],
+        ];
+        for (const [text, status] of cases) {
+            const said = await raw(text);
+            expect(said, text.slice(0, 30)).toMatch(new RegExp(`^HTTP/1\\.1 ${status} `));
+            expect(said).toContain('\r\nx-content-type-options: nosniff\r\n');
+            expect(said).toContain('\r\ncache-control: no-store\r\n');
+            expect(said.endsWith('\r\n\r\n')).toBe(true);
+        }
+        // A method the door cannot make into a request.
+        const trace = await ask(to, 'TRACE', '/api/guard/look', { host: HOST });
+        expect(trace.status).toBe(400);
+        expect(trace.headers['x-content-type-options']).toBe('nosniff');
+        expect(trace.headers['cache-control']).toBe('no-store');
         expect((await ask(to, 'POST', '/api/guard/version', POST, '{}')).status).toBe(200);
     });
 
@@ -285,6 +322,26 @@ describe('over a real socket', () => {
 });
 
 describe('the bundled file', () => {
+    it('listens on a socket handed over to it, as the service manager hands one over', async () => {
+        const c = fresh();
+        const db = join(c, 'guard.db');
+        // A listening socket of this process, handed to the child as its fourth descriptor.
+        const handed = netServer();
+        await new Promise<void>(done => handed.listen(0, '127.0.0.1', done));
+        const port = (handed.address() as { port: number }).port;
+        const fd = (handed as unknown as { _handle: { fd: number } })._handle.fd;
+        expect(fd).toBeGreaterThan(2);
+        const child = spawn(process.execPath, [guardFile], { env: { PATH: process.env.PATH ?? '', ...ENV, GUARD_DB: db, LISTEN_FDS: '1', GUARD_PORT: '1' }, stdio: ['ignore', 'pipe', 'pipe', fd] });
+        children.push(child);
+        await until(child, t => t.includes('guard: listening'));
+        // This process takes no more connections on it: the child does.
+        await new Promise<void>(done => handed.close(() => done()));
+        const version = await ask({ port }, 'POST', '/api/guard/version', POST, '{}');
+        expect(JSON.parse(version.body)).toEqual({ version: { schema: 2, commit: 'abcdef1234567' } });
+        child.kill('SIGTERM');
+        expect((await exited(child)).code).toBe(0);
+    });
+
     it('serves version and look, and on SIGTERM stops, closes the database whole, and ends with 0', async () => {
         const c = fresh();
         const db = join(c, 'guard.db');
