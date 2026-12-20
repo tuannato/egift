@@ -18,13 +18,14 @@ vi.mock('../stage', async orig => {
 
 import { FLOOR_SATS, createDemoChain, decodeFragment, encodeLink, newSecret, riddleRoot } from '../core';
 import type { CoinToken, DemoChain } from '../core';
-import { t } from '../i18n';
+import { LANGS, t } from '../i18n';
 import { plainGift } from '../core/testkit';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
 import { getMade } from './session';
 import { setOfferForDev } from '../wrappers';
-import { compactAtoms, pickFit, sentenceOf } from './statusBar';
-import type { Fit } from './statusBar';
+import { compactAtoms, nxFigure, pickFit, sentenceOf, statusBar } from './statusBar';
+import type { BarState, Fit } from './statusBar';
+import type { BarRow } from './barList';
 
 let app: Booted | null = null;
 beforeEach(() => {
@@ -478,6 +479,52 @@ describe('the create step\'s switch', () => {
         type(q('#f-amount'), '88');
         change(q('#f-riddle'), true);
         expect(q('#f-show').checked).toBe(true);
+    });
+});
+
+describe('gifts being held', () => {
+    const list = (n: number): BarRow[] => {
+        const secret = newSecret();
+        return Array.from({ length: n }, (_, i) => ({ address: plainGift(secret, i).address, st: 'there', sats: null }) as BarRow);
+    };
+    const held = (k: number): BarState => ({ g: 'held', k, n: 4, list: list(4) });
+
+    it('says how many, one gift as one, the same in the box and aloud, in every language', () => {
+        for (const lang of LANGS) {
+            resetPage(lang);
+            expect(sentenceOf(held(3)), lang).toBe(t('pkg.bar.held', { n: 3 }));
+            expect(sentenceOf(held(1)), lang).toBe(t('pkg.bar.held.one'));
+            expect(sentenceOf(held(3)), lang).not.toBe('');
+        }
+        resetPage('en');
+        const bar = statusBar();
+        document.body.append(bar.el);
+        bar.set(held(1000));
+        expect(bar.el.querySelector('.sbar-words')!.textContent).toBe(t('pkg.bar.held', { n: 1000 }));
+        expect(bar.el.querySelector('.sbar-say')!.textContent).toBe(t('pkg.bar.held', { n: 1000 }));
+        bar.destroy();
+    });
+
+    it('a ring, not the dot of gifts still there; the list\'s button stays; and no count for the badge', () => {
+        const bar = statusBar();
+        document.body.append(bar.el);
+        bar.set({ g: 'left', k: 2, n: 4, list: list(4) });
+        const dot = bar.el.querySelector('.sbar-glyph circle')!;
+        expect(dot.getAttribute('fill')).toBe('var(--accent)');
+        bar.set(held(2));
+        const ring = bar.el.querySelector('.sbar-glyph circle')!;
+        expect(ring.getAttribute('fill')).toBe('none');
+        expect(ring.getAttribute('stroke')).toBe('var(--accent)');
+        expect(bar.el.querySelector('.sbar-glyph')!.getAttribute('aria-hidden')).toBe('true');
+        expect(bar.el.dataset.tone).toBe('ok');
+        expect(bar.el.hidden).toBe(false);
+        const more = bar.el.querySelector<HTMLButtonElement>('.sbar-more');
+        expect(more).not.toBeNull();
+        more!.click();
+        expect(bar.open).toBe(true);
+        expect(document.querySelectorAll('.sbl-row').length).toBe(4);
+        expect(nxFigure(held(2))).toBeNull();
+        bar.destroy();
     });
 });
 

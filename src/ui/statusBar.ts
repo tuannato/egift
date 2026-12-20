@@ -29,11 +29,13 @@ import '../styles/bar.css';
 
 /**
  * What the bar draws. `g` null: no gift zone (only the gate). `g` 'list': no box and no words, only the button of the
- * list, at the end of a line the page itself wrote (the bar's parent: the card is as wide as that line).
+ * list, at the end of a line the page itself wrote (the bar's parent: the card is as wide as that line). `g` 'held':
+ * how many gifts are in somebody's hands (`k`), as a guarded link's server counts them for a page that waits for one;
+ * the list's button stays.
  */
 export interface BarState {
-    readonly g: 'reading' | 'readingMany' | 'there' | 'left' | 'none' | 'list' | null;
-    /** Gifts still there, and (with `n`) how many the link holds. */
+    readonly g: 'reading' | 'readingMany' | 'there' | 'left' | 'none' | 'list' | 'held' | null;
+    /** Gifts still there, and (with `n`) how many the link holds; with 'held', the gifts held. */
     readonly k?: number;
     readonly n?: number;
     /** Some gift could not be read: `k` is "at least". */
@@ -145,6 +147,8 @@ function glyph(g: NonNullable<BarState['g']>): SVGElement {
     if (g === 'none') return mk([svg('path', { d: 'M3 3l6 6M9 3l-6 6', stroke: 'var(--danger)', 'stroke-width': 2, 'stroke-linecap': 'round', fill: 'none' })]);
     if (g === 'reading' || g === 'readingMany') return mk([svg('circle', { cx: 6, cy: 6, r: 3.6, stroke: 'var(--dim)', 'stroke-width': 1.5, fill: 'none', 'stroke-dasharray': '2 1.8' })]);
     if (g === 'there') return mk([svg('path', { d: 'M2.2 6.4l2.6 2.6 5-5.6', stroke: 'var(--accent)', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', fill: 'none' })]);
+    // A ring where 'left' has a dot: the gifts are spoken for, not there for the taking.
+    if (g === 'held') return mk([svg('circle', { cx: 6, cy: 6, r: 4.2, stroke: 'var(--accent)', 'stroke-width': 1.6, fill: 'none' })]);
     return mk([svg('circle', { cx: 6, cy: 6, r: 4.2, fill: 'var(--accent)' })]);
 }
 
@@ -165,6 +169,9 @@ function wordsOf(s: BarState, short: boolean): string {
             if (s.least === true) return t('pkg.bar.left.least', { k });
             if (s.about === true) return t('pkg.bar.left.about', { k, n: s.n ?? k });
             return t(short ? 'pkg.many.left.short' : 'pkg.many.left', { k, n: s.n ?? k });
+        case 'held':
+            // Short enough for the box as it is: the same words are spoken.
+            return k === 1 ? t('pkg.bar.held.one') : t('pkg.bar.held', { n: k });
         default:
             return '';
     }
@@ -394,9 +401,10 @@ export function statusBar(o: { live?: boolean } = {}): StatusBar {
      * The rows the button opens, or null (no button). While some gift is still there; and, with every gift gone, where
      * the card has the receivers' board to show (a link of several gifts): who took them is still worth a look, and the
      * card opens on it. Nothing is read until it is pressed. Without the board, a link whose gifts are all gone has
-     * nothing to press.
+     * nothing to press. Gifts held are counted where some are still there to be held: the rows stay.
      */
-    const rowsOf = (s: BarState): readonly BarRow[] | null => (s.g === 'left' || s.g === 'list' || (s.g === 'none' && tab !== null) ? (s.list ?? null) : null);
+    const rowsOf = (s: BarState): readonly BarRow[] | null =>
+        s.g === 'left' || s.g === 'list' || s.g === 'held' || (s.g === 'none' && tab !== null) ? (s.list ?? null) : null;
 
     // ---- The list ----
     const setRows = (next: readonly BarRow[] | null): void => {
