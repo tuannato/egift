@@ -40,6 +40,13 @@ import { HASH_BYTES, LID_BYTES, PKH_BYTES, PROOF_BYTES, SEALED_BYTES, SEAT_BYTES
  * store), and, where the adapter allows it, has a lighter line (`GuardDeps.light`): one who stands in it looks at a
  * one-row answer until it is served, instead of reading and writing the whole record each time.
  *
+ * Names taken ahead. A link with a set time and a draw may take names for the draw before the set time
+ * (`rule.early`): a seat that asks with `checkin` in that span is entered in the window of the set time, under the one
+ * chance that window ever has, and those who come at the set time are entered beside it as ever. Such a link keeps its
+ * window's seats after the draw, so that a seat may be told whether it was in it (`in`), and a little longer the seats
+ * whose promise lapsed (`lapsed`); its timed run clears both once nothing more is told of them (`clearAtOf`). Every
+ * other link answers and writes as it did before there were names ahead.
+ *
  * The board. A giver may let whoever looks see the places of the link's gifts (`rule.board`): those handed out, or
  * all of them. A place is the hash of a public key and opens nothing; the page reads amounts and takers from the
  * chain by it. The board is a list of gifts by their number, with no seat, no network and no time in it, so it
@@ -229,6 +236,8 @@ export interface Look {
      * counts down to it, so that a page that does not know the field reads the look as it always did.
      */
     readonly end?: number;
+    /** Only when the rule takes names ahead: how long before the set time it takes them, in seconds (`rule.early`). */
+    readonly early?: number;
     /**
      * Only when the guard read it: the priced wrapper whose stamp it read in the link's own payment when the link was
      * made (`stamp.ts`). The page shows it before a gift is handed out when it is the link's wrapper; the gift's own
@@ -275,15 +284,18 @@ export interface BoardGift {
  * `drawn`: the counts of the newest draw (`Drawn`), on an answer that follows it: on every `wait` without `draw`, while
  * that draw's winners may still come for their gifts and no newer window has opened; and on a gift handed by that
  * draw's promise. Never on a look, a refusal, `none`, a gift handed first come, or a gift handed before.
+ * Only on a link whose rule takes names ahead (`rule.early`): `in`, with `drawn`, on a wait or a gift of the seat that
+ * was in that draw (never on a wait of one that was not, nor where the guard could not read it: the numbers are then
+ * left out); and `lapsed`, on `none` to a seat whose promise of that draw was let lapse, for one hold after it lapsed.
  */
 export type Answer =
     | { readonly ok: true }
     | { readonly refused: Refused; readonly until?: number; readonly fee?: number }
     | { readonly quote: { readonly fee: number; readonly full: boolean; readonly own?: true } }
     | { readonly look: Look }
-    | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number; readonly more?: number; readonly drawn?: Drawn }
-    | { readonly wait: number; readonly draw?: true; readonly kept?: true; readonly drawn?: Drawn }
-    | { readonly none: true; readonly over?: true }
+    | { readonly gift: WireGift; readonly places: readonly string[]; readonly gone?: true; readonly held?: number; readonly more?: number; readonly drawn?: Drawn; readonly in?: true }
+    | { readonly wait: number; readonly draw?: true; readonly kept?: true; readonly drawn?: Drawn; readonly in?: true }
+    | { readonly none: true; readonly over?: true; readonly lapsed?: true }
     | { readonly lost: 'taken' | 'there' | 'unheld' };
 
 /**
@@ -393,6 +405,13 @@ interface Rec {
      * is told only while that draw's winners may come (`withDrawn`), and a stale one matches no window a page was in.
      */
     dr?: { e: number; n: number; k: number };
+    /**
+     * Only where names are taken ahead (`rule.early`): the seats whose promise of the draw lapsed uncalled for, kept
+     * without their networks until their timed clear (`clearAtOf`), so that each may be told so (`Answer.lapsed`). `cl`:
+     * the window's seats and these were cleared.
+     */
+    lw?: string[];
+    cl?: 1;
     /** The transactions the giver named as paying for the gifts, and when they were last read. */
     tx?: string[];
     rt?: number;
@@ -459,6 +478,8 @@ interface Query {
     readonly turns: readonly number[] | null;
     /** For one who stands in the line: only a gift nobody was handed, never one that has a holder. */
     readonly freeOnly?: true;
+    /** A seat that puts its name in the draw of the set time, while names are taken ahead of it (`aheadOf`). */
+    readonly checkin?: true;
 }
 
 /**
@@ -689,6 +710,21 @@ function moreAt(rec: Rec, row: SeatRow, now: number): number | null {
 
 /** The moment of the draw a promise came from. */
 const drawOf = (rec: Rec, w: Win): number => w.u - rec.rule.windowSec - holdOf(rec.rule);
+
+/** A link that takes names ahead of its set time (`rule.early`): from when, and the set time; null for any other. */
+function aheadOf(rec: Rec): { readonly from: number; readonly t: number } | null {
+    const w = rec.rule.when;
+    return rec.rule.early !== undefined && w.kind === 'at' && rec.rule.windowSec > 0 ? { from: w.t - rec.rule.early, t: w.t } : null;
+}
+
+/**
+ * When a link that takes names ahead has its window's seats cleared, and those whose promise lapsed: two holds after
+ * its draw, once every promise, and the word that one lapsed, is over. Null for any other link, and once they are.
+ */
+function clearAtOf(rec: Rec): number | null {
+    const ahead = aheadOf(rec);
+    return ahead === null || rec.cl !== undefined ? null : ahead.t + rec.rule.windowSec + 2 * holdOf(rec.rule);
+}
 
 /**
  * How many gifts a network has been handed, and has been promised by a draw (a promise let lapse counts a while
@@ -1137,8 +1173,11 @@ function grant(c: Ctx, q: Query, tag: string, instead: number | null, again = fa
     // the one gift owed in the stead of one the guard itself offered twice, are still handed: the latter for one hold
     // after the stop, and not later.
     if (isStopped(rec, now) && (instead === null || now >= stopAt(rec)! + holdOf(rec.rule))) return { answer: OVER };
-    if (w.kind !== 'now' && now < w.t) return { answer: { wait: w.t } };
-    const open = openWindow(rec, now);
+    // Before the set time nothing is handed out. A seat that puts its name in, while names are taken ahead of it, is
+    // entered in the set time's window as if it were open: the same window, the same chance, the same draw.
+    const ahead = q.checkin === true && instead === null ? aheadOf(rec) : null;
+    if (w.kind !== 'now' && now < w.t && (ahead === null || now < ahead.from)) return { answer: { wait: ahead === null ? w.t : ahead.from } };
+    const open = openWindow(rec, now) ?? (ahead !== null && now < ahead.t ? { t: ahead.t, end: ahead.t + rec.rule.windowSec } : null);
     if (open) {
         // Nothing is handed out while a window is open; one who lost a gift waits for its end like everyone.
         if (instead !== null) return { answer: { wait: open.end } };
@@ -1185,6 +1224,9 @@ function decide(c: Ctx, q: Query): Step {
         const live = rec.wins.filter(x => x.d > now);
         if (live.length !== rec.wins.length) {
             c.dirty = true;
+            // Where names are taken ahead, the seats a lapsed promise still named are kept a while, without their
+            // networks, so that each may be told its promise lapsed (`Answer.lapsed`).
+            if (aheadOf(rec) !== null) for (const x of rec.wins) if (x.d <= now) for (const e of x.s) if (!(rec.lw ??= []).includes(e[0])) rec.lw.push(e[0]);
             if (live.length > 0) rec.wins = live;
             else delete rec.wins;
         }
@@ -1268,6 +1310,21 @@ function withDrawn(rec: Rec, now: number, step: Step): Step {
     if (!follows) return step;
     const drawn: Drawn = { end: dr.e, entries: dr.n, gifts: dr.k, holding: holding(rec, now) };
     return { ...step, answer: { ...a, drawn } };
+}
+
+/**
+ * What a link that takes names ahead adds to a decision's answer from its record alone: `in` on a gift a draw's
+ * promise hands to this seat, and `lapsed` on `none` to a seat whose promise lapsed, until one hold after it did.
+ * Any other link's answer is left as it was.
+ */
+function withAhead(rec: Rec, now: number, seat: string, step: Step): Step {
+    const ahead = aheadOf(rec);
+    if (ahead === null || !('answer' in step)) return step;
+    const a = step.answer;
+    if ('gift' in a && step.won !== undefined) return { ...step, answer: { ...a, in: true } };
+    const lapsedUntil = ahead.t + rec.rule.windowSec + 2 * holdOf(rec.rule);
+    if ('none' in a && now < lapsedUntil && rec.lw?.includes(seat) === true) return { ...step, answer: { ...a, lapsed: true } };
+    return step;
 }
 
 /**
@@ -1586,6 +1643,7 @@ export function makeGuard(deps: GuardDeps): Guard {
             within(storeMs, () => deps.entries.add(lid, t, seat, net, rank, mostOfNet, ENTRANTS_MAX)),
         all: (lid: string, t: number) => within(storeMs, () => deps.entries.all(lid, t)),
         clear: (lid: string, t: number) => within(storeMs, () => deps.entries.clear(lid, t)),
+        has: (lid: string, t: number, seat: string) => within(storeMs, () => deps.entries.has(lid, t, seat)),
     };
     /** The line, where the adapter has one; without it every request is on its own. */
     const port = deps.line;
@@ -1708,9 +1766,11 @@ export function makeGuard(deps: GuardDeps): Guard {
         const dead: Dead = { v: 1, dead: 1, made: rec.made };
         // Said to the store as an end, not as a plain write: a store that counts its live links stops counting this one.
         if (!(await store.end(lid, JSON.stringify(dead), version))) return false;
-        if (rec.rel) {
+        // A window still waiting for its draw; where names are taken ahead, its window until it was cleared.
+        const release = rec.rel?.t ?? (clearAtOf(rec) !== null ? aheadOf(rec)!.t : undefined);
+        if (release !== undefined) {
             try {
-                await entries.clear(lid, rec.rel.t);
+                await entries.clear(lid, release);
             } catch {
                 /* what waits in a window of a dead link is only litter */
             }
@@ -2159,7 +2219,8 @@ export function makeGuard(deps: GuardDeps): Guard {
             try {
                 // One payment funds one link: the store binds the transactions to this one in the same step.
                 // Its first look by the timed run is the first reading again of its transactions (`CHECKS_SEC`).
-                if (await store.make(lid, data, big, funds, quote.fee > 0, now + CHECKS_SEC[0]!)) break;
+                // First looked at by the timed run an hour on, or when a draw's names taken ahead are cleared if sooner.
+                if (await store.make(lid, data, big, funds, quote.fee > 0, Math.min(now + CHECKS_SEC[0]!, clearAtOf(fresh) ?? Infinity))) break;
             } catch (e) {
                 if (e instanceof StoreFull) return { refused: 'full' };
                 if (!(e instanceof FundsTaken)) throw e;
@@ -2268,6 +2329,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 ...(rec.rule.after !== undefined ? { after: rec.rule.after } : {}),
                 ...(rec.rule.seat !== undefined ? { seat: rec.rule.seat } : {}),
                 ...(rec.rule.end !== undefined ? { end: rec.rule.end } : {}),
+                ...(rec.rule.early !== undefined ? { early: rec.rule.early } : {}),
                 ...(typeof rec.w === 'string' ? { wrapper: rec.w } : {}),
             },
         };
@@ -2320,8 +2382,11 @@ export function makeGuard(deps: GuardDeps): Guard {
     }
 
     async function opAsk(body: unknown, net: string): Promise<Answer> {
-        const f = fields(body, ['lid', 'kProof', 'seat'], ['pwProof', 'lost', 'more']);
+        const f = fields(body, ['lid', 'kProof', 'seat'], ['pwProof', 'lost', 'more', 'checkin']);
         if (!f) return BAD;
+        // A name put in ahead of the set time is about no gift.
+        const checkin = own(f, 'checkin');
+        if (checkin && (f.checkin !== true || own(f, 'lost') || own(f, 'more'))) return BAD;
         const kProof = unb64(f.kProof, PROOF_BYTES);
         if (!isB64(f.lid, LID_BYTES) || !kProof || !isB64(f.seat, SEAT_BYTES)) return BAD;
         const pwProof = own(f, 'pwProof') ? unb64(f.pwProof, PROOF_BYTES) : null;
@@ -2349,6 +2414,9 @@ export function makeGuard(deps: GuardDeps): Guard {
         const first = held.rec;
         // A link whose rule makes no choice about rounds, and holds a browser to one gift, knows no such question.
         if (more !== null && !canMore(first)) return BAD;
+        // Nor one that takes no names ahead.
+        const ahead = aheadOf(first);
+        if (checkin && ahead === null) return BAD;
         if (!first.rule.password) {
             if (pwProof) return BAD;
         } else {
@@ -2372,11 +2440,17 @@ export function makeGuard(deps: GuardDeps): Guard {
             if (!row || row[2] !== about) return { lost: 'unheld' };
         }
 
+        // A name put in before names are taken is told when they are, with nothing read or written. One put in at the
+        // set time or after it is an ask like any other.
+        if (checkin && now < ahead!.from) return { wait: ahead!.from };
+        const putIn = checkin && now < ahead!.t;
+
         // What can be learned of the chain before deciding is learned first.
         // One who says a gift is lost, or asks for more, is answered from what the chain says now, not twenty seconds ago: the
         // transactions are read again unless they were read for this link a moment ago (LOST_FRESH_SEC), and then
         // the gift's own place is asked instead (`factNow`).
-        const read = await refresh(lid, first, now, about === null ? FRESH_SEC : LOST_FRESH_SEC);
+        // A name put in ahead hands nothing out, and reads nothing: a gift taken back meanwhile is seen at the next ask.
+        const read = putIn ? null : await refresh(lid, first, now, about === null ? FRESH_SEC : LOST_FRESH_SEC);
         if (read?.ended) return UNKNOWN;
         const txNow = about !== null && read?.own === true;
         const known = await sweep(lid, first, now);
@@ -2404,7 +2478,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 // One gift is asked about; when another ask took it meanwhile, twice as many the next time, so
                 // that a crowd is served in a few steps. Past a gift read as not there, never beyond the limit.
                 const batch = spent === 0 ? Math.min(BATCH_MAX, 2 ** reads) : Math.max(1, Math.min(2 ** reads, CHAIN_TRIES - spent));
-                const q: Query = { seat, tag, lost, more, txNow, known, draw, batch, spent, seed: () => b64(deps.random.bytes(16)), order, turns };
+                const q: Query = { seat, tag, lost, more, txNow, known, draw, batch, spent, seed: () => b64(deps.random.bytes(16)), order, turns, ...(putIn ? { checkin: true as const } : {}) };
                 // Said anew by every decision, so that it speaks of the one whose record was written (or read
                 // unchanged): the window this call fetched is no longer waiting for its draw there.
                 let made = false;
@@ -2415,7 +2489,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                         const had = c.rec.seats.some(s => s[0] === seat);
                         // A draw's counts go with the answer here, once, and not in `decide`: the line is decided on by
                         // it too, and those answers are never sent.
-                        const step = withDrawn(c.rec, c.now, decide(c, q));
+                        const step = withAhead(c.rec, c.now, seat, withDrawn(c.rec, c.now, decide(c, q)));
                         made = q.draw !== null && c.rec.rel?.t !== q.draw.t;
                         if (!c.dirty || !('answer' in step) || !('gift' in step.answer)) return { step, joins: false, leave: [] };
                         const joins = !had && c.rec.st[step.answer.gift.i]!.h?.length === 1;
@@ -2431,7 +2505,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 if (made) settled = draw!.t;
                 const { step } = done.out;
                 if ('answer' in step) {
-                    if (!step.enter) return step.answer;
+                    if (!step.enter) return ahead === null ? step.answer : await ownName(step.answer, ahead);
                     const entered = await entries.add(lid, step.enter.t, seat, step.enter.net, step.enter.rank, step.enter.most);
                     if (entered === 'in') return step.answer;
                     if (entered === 'net') return fullNet(first, now);
@@ -2450,7 +2524,8 @@ export function makeGuard(deps: GuardDeps): Guard {
             }
             return BUSY;
         } finally {
-            if (draw && settled === draw.t) {
+            // Where names are taken ahead, the window's seats are kept for `in` until the timed run clears them.
+            if (draw && settled === draw.t && ahead === null) {
                 // The draw of that window is made and written (by this call or another): who waited in it is no
                 // longer needed. Only then: a call that fetched them and then failed (a write that lost, a store
                 // that was late or threw) leaves the record still waiting for its draw, and the next ask finds
@@ -2461,6 +2536,31 @@ export function makeGuard(deps: GuardDeps): Guard {
                 } catch {
                     /* litter */
                 }
+            }
+        }
+
+        /**
+         * On a link that takes names ahead, what this seat's own name in the draw adds to an answer, read from the
+         * window's seats (one read): a wait for the set time, while names are taken, is the draw's own wait for a seat
+         * that put its name in; a wait that says a draw's numbers says whether the seat was in it (`in`). A read that
+         * fails is "busy" for the first, nothing having been written, and takes the numbers off the second rather
+         * than say the seat was not in the draw.
+         */
+        async function ownName(a: Answer, at: { readonly from: number; readonly t: number }): Promise<Answer> {
+            if (!('wait' in a) || a.draw === true || a.in === true) return a;
+            if (now >= at.from && now < at.t && a.wait === at.t) {
+                try {
+                    return (await entries.has(lid, at.t, seat)) ? { wait: at.t + first.rule.windowSec, draw: true } : a;
+                } catch {
+                    return BUSY;
+                }
+            }
+            if (a.drawn === undefined) return a;
+            try {
+                return (await entries.has(lid, at.t, seat)) ? { ...a, in: true } : a;
+            } catch {
+                const { drawn: _, ...rest } = a;
+                return rest;
             }
         }
     }
@@ -2575,6 +2675,22 @@ export function makeGuard(deps: GuardDeps): Guard {
                     }
                 }
             }
+            if (held !== null && 'rec' in held) {
+                // Where names were taken ahead: the window's seats, and those whose promise lapsed, once nothing more
+                // is told of them. Cleared first, then marked so in the record, in one write.
+                const at = clearAtOf(held.rec);
+                if (at !== null && at <= now) {
+                    await entries.clear(lid, aheadOf(held.rec)!.t);
+                    const done = await commit(lid, now, c => {
+                        if (clearAtOf(c.rec) === null) return;
+                        delete c.rec.lw;
+                        c.rec.cl = 1;
+                        c.dirty = true;
+                    });
+                    if (done === 'busy') return now + HOUR;
+                    held = await read(lid, now);
+                }
+            }
             if (held === null) return 'gone';
             let next: number;
             if ('dead' in held) {
@@ -2591,6 +2707,7 @@ export function makeGuard(deps: GuardDeps): Guard {
                 // Nobody opened it: looked at a week after its start, then every IDLE_LOOK_SEC while it stays so.
                 const idle = idleFrom(rec);
                 if (idle !== Infinity) next = Math.min(next, idle > now ? idle : now + IDLE_LOOK_SEC);
+                next = Math.min(next, clearAtOf(rec) ?? Infinity);
             }
             return Number.isSafeInteger(next) && next > now ? next : now + DAY;
         } catch {
