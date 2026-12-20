@@ -385,6 +385,32 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     function inTurn<T>(ask: () => Promise<T>, lane?: Lane, opts?: QueueOptions): Promise<T> {
         return queue.inTurn(ask, lane, opts);
     }
+    /** The fundings being read (`Chain.detail`), by txid: a second ask while one is under way gets the same answer. */
+    const sentFundings = new Map<string, Promise<ReadonlySet<string> | null>>();
+    /**
+     * Read a funding's input scripts, once: kept for the page (`snap`) once read, since a transaction never changes.
+     * Null when it could not be read: noted, and asked again at the next ask.
+     */
+    function readFunding(txid: string): Promise<ReadonlySet<string> | null> {
+        const had = snap.fundings.get(txid);
+        if (had !== undefined) return Promise.resolve(had);
+        const under = sentFundings.get(txid);
+        if (under !== undefined) return under;
+        const p = ctx.chain.detail!(txid).then(
+            tx => (tx === null ? null : new Set(tx.inputs.filter(x => x !== ''))),
+            () => null,
+        );
+        sentFundings.set(txid, p);
+        void p.then(r => {
+            if (sentFundings.get(txid) === p) sentFundings.delete(txid);
+            if (r === null) snap.failed.add(`f:${txid}`);
+            else {
+                snap.fundings.set(txid, r);
+                snap.failed.delete(`f:${txid}`);
+            }
+        });
+        return p;
+    }
     /** A card's read of a state, once it comes: kept for the page (`snap`). A failed one keeps nothing. */
     const keepRead = (address: string, p: Promise<PackageState>): void =>
         void p.then(
@@ -1061,6 +1087,22 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                                   })
                                 : gone(),
                         ...(ctx.chain.tokenMeta ? { tokenMeta: (id: string) => (alive() ? ctx.chain.tokenMeta!(id) : gone()) } : {}),
+                        ...(ctx.chain.detail
+                            ? {
+                                  funding: (txid: string) => {
+                                      if (!alive()) return gone();
+                                      const had = snap.fundings.get(txid);
+                                      if (had !== undefined) return Promise.resolve(had);
+                                      // One the page is reading already: it goes first, and is not asked twice.
+                                      const under = sentFundings.get(txid);
+                                      if (under !== undefined) {
+                                          queue.hurry(`f:${txid}`);
+                                          return under;
+                                      }
+                                      return inTurn(() => (alive() ? readFunding(txid) : gone()), 'first', { key: `f:${txid}` });
+                                  },
+                              }
+                            : {}),
                         takes: sentTakes,
                         found: (a, r) => snap.takes.set(a, r),
                         hurry: a => queue.hurry(a),

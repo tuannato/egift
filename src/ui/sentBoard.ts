@@ -21,8 +21,10 @@ import { looksLikeXec } from './tokens';
  * Reads, the cheap way. What the card already read (each gift's state) says where a gift went when one payment in and
  * one take out is its whole history (`takenBy`): no read of its own. Anything else (several rounds, a hand sweep, a
  * timed gift, whose two places only their histories join) needs the gift's history (`past`), read only once the board
- * is opened, through the card's own queue (a few at a time), the rows filling in as answers come. Nothing is kept
- * beyond the page: no storage.
+ * is opened, through the card's own queue (a few at a time), the rows filling in as answers come. A take the state
+ * names also names the transaction that funded the gift (`takenBy.from`): once every state of the batch is read, that
+ * funding is read too (one read for the batch, most often), so that a take back to the wallet that paid is set apart
+ * as the gift link's own board sets it. Nothing is kept beyond the page: no storage.
  */
 
 /** A recorded gift of the batch: its place, and whether it is timed (its record carries a time). */
@@ -48,6 +50,11 @@ export interface BoardDeps {
     read(address: string): Promise<PackageState>;
     /** A place's history, in the card's queue. */
     past(address: string): Promise<readonly TxDetail[]>;
+    /**
+     * The input scripts of a transaction that funded gifts of the batch (`Chain.detail`), in the card's queue; null when
+     * it could not be read. Missing when the chain cannot say: a take the state names then ranks as it says.
+     */
+    funding?(txid: string): Promise<ReadonlySet<string> | null>;
     tokenMeta?(tokenId: string): Promise<TokenMeta | null>;
     /** What was found of each taken gift's takes, by address: kept by the page while it is up, so a card drawn again reads nothing again. */
     readonly takes: Map<string, Promise<GiftTakes>>;
@@ -155,6 +162,12 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
     const asking = new Set<string>();
     /** Histories being read. */
     const seeking = new Set<string>();
+    /** The input scripts of each funding read (`takenBy.from`), those that could not be read, and those being read. */
+    const funders = new Map<string, ReadonlySet<string>>();
+    const failedFund = new Set<string>();
+    const funding = new Set<string>();
+    /** The funding a gift's state names, when the board would read it. */
+    const fromOf = (g: BoardGift, st: PackageState): string | undefined => (st.kind === 'taken' && !g.timed && deps.funding !== undefined ? st.takenBy?.from : undefined);
 
     const table = h('table', { class: 'board-table', 'aria-label': t('board.label') });
     const more = h('button', { type: 'button', class: 'board-more', hidden: true });
@@ -175,7 +188,10 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
         if (st === null) return { kind: 'unread' };
         // A timed gift never paid at its lock place: nothing there ever named its key, so nothing more can be read.
         if (g.timed && st.kind === 'empty') return { kind: 'waiting' };
-        const plain = giftOfState(st, g.timed);
+        // A take whose funding is being read waits for it; one that could not be read ranks as the state says.
+        const from = fromOf(g, st);
+        if (from !== undefined && !funders.has(from) && !failedFund.has(from)) return { kind: 'pending' };
+        const plain = giftOfState(st, g.timed, from === undefined ? undefined : funders.get(from));
         if (plain !== null) return plain;
         const f = found.get(g.address);
         return f === undefined ? { kind: 'pending' } : f === null ? { kind: 'unread' } : f;
@@ -252,7 +268,43 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
         });
     };
 
+    /**
+     * Read the fundings the batch's states name, once every state is read: then its wallet facts are about to show.
+     * Before, a folded card of many gifts reads nothing more than the rows it shows.
+     */
+    const readFundings = (): void => {
+        if (!deps.alive() || deps.funding === undefined) return;
+        const froms = new Set<string>();
+        for (const g of deps.gifts) {
+            const st = deps.known.get(g.address);
+            if (st === undefined) return;
+            const from = st === null ? undefined : fromOf(g, st);
+            if (from !== undefined && !funders.has(from) && !failedFund.has(from) && !funding.has(from)) froms.add(from);
+        }
+        for (const from of froms) {
+            funding.add(from);
+            deps.funding(from).then(
+                r => {
+                    funding.delete(from);
+                    if (!deps.alive()) return;
+                    if (r === null) failedFund.add(from);
+                    else funders.set(from, r);
+                    deps.changed();
+                    later();
+                },
+                (e: unknown) => {
+                    funding.delete(from);
+                    if (!deps.alive()) return;
+                    // Called off for an earlier card while this one is here: read it once more.
+                    if (!isGone(e)) failedFund.add(from);
+                    later();
+                },
+            );
+        }
+    };
+
     const readAgain = (): void => {
+        failedFund.clear();
         for (const g of deps.gifts) {
             if (deps.known.get(g.address) === null) deps.known.delete(g.address);
             if (found.get(g.address) === null) found.delete(g.address);
@@ -327,6 +379,7 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
     /** Draw the summary's words and, when open, the table. */
     function draw(): void {
         if (!deps.alive()) return;
+        readFundings();
         const all = deps.gifts.map(now);
         const pending = all.filter(x => x.kind === 'pending').length;
         const read = all.filter((x): x is GiftTakes => x.kind !== 'pending');

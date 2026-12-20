@@ -230,6 +230,50 @@ describe('what the summary leaves out, and when the board stops', () => {
         expect(all('.board-asidehead').map(x => x.textContent)).toEqual([t('board.aside.unsure'), t('board.aside.payer')]);
     });
 
+    it('a plain take back to the wallet that paid: set apart, and never one of the wallets; its funding read once', async () => {
+        const chain = createDemoChain();
+        const keys = batch(chain, 3);
+        // The demo's funding is paid from the wallet of twenty zero bytes.
+        chain.steal(keys[0]!.address, { to: [wallet(0x00)] });
+        chain.steal(keys[1]!.address, { to: [wallet(0xa1)] });
+        chain.steal(keys[2]!.address, { to: [wallet(0x00)] });
+        const detail = vi.spyOn(chain as Required<DemoChain>, 'detail');
+        const past = vi.spyOn(chain as Required<DemoChain>, 'past');
+        await openSent(chain);
+        // Folded, once every state is read: the wallet part counts the receiver alone.
+        await until(() => sumText() === `${t('sent.sum.taken', { k: 3, n: 3 })} · ${t('board.wallets.one')}`);
+        // Each gift of the demo is funded on its own: one read for each funding, and none twice.
+        expect(new Set(detail.mock.calls.map(c => c[0])).size).toBe(detail.mock.calls.length);
+        expect(detail.mock.calls).toHaveLength(3);
+        summary().click();
+        await flush();
+        expect(all('.board-asidehead').map(x => x.textContent)).toEqual([t('board.aside.payer')]);
+        expect(all('tr[data-n] .board-n').map(x => x.textContent)).toEqual(['1', '2']);
+        expect(detail).toHaveBeenCalledTimes(3);
+        expect(past).not.toHaveBeenCalled();
+    });
+
+    it('a funding that cannot be read: the take ranks as its state says', async () => {
+        const chain = createDemoChain();
+        const keys = batch(chain, 2);
+        chain.steal(keys[0]!.address, { to: [wallet(0x00)] });
+        chain.steal(keys[1]!.address, { to: [wallet(0x00)] });
+        vi.spyOn(chain as Required<DemoChain>, 'detail').mockRejectedValue(new Error('offline'));
+        await openSent(chain);
+        await until(() => sumText() === `${t('sent.sum.taken', { k: 2, n: 2 })} · ${t('board.wallets.one')} · ${t('board.most.one', { m: 2 })}`);
+    });
+
+    it('a folded card of more gifts than it shows reads no funding', async () => {
+        const chain = createDemoChain();
+        const keys = batch(chain, 12);
+        for (const k of keys) chain.steal(k.address, { to: [wallet(0xa1)] });
+        const detail = vi.spyOn(chain as Required<DemoChain>, 'detail');
+        await openSent(chain);
+        await until(() => sumText().endsWith(t('board.later')));
+        await new Promise(r => setTimeout(r, 50));
+        expect(detail).not.toHaveBeenCalled();
+    });
+
     it('once opened, the states it reads make "Still in the packages" exact', async () => {
         const chain = createDemoChain();
         batch(chain, 12);
