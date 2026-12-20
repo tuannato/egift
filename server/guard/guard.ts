@@ -1225,8 +1225,10 @@ function decide(c: Ctx, q: Query): Step {
         if (live.length !== rec.wins.length) {
             c.dirty = true;
             // Where names are taken ahead, the seats a lapsed promise still named are kept a while, without their
-            // networks, so that each may be told its promise lapsed (`Answer.lapsed`).
-            if (aheadOf(rec) !== null) for (const x of rec.wins) if (x.d <= now) for (const e of x.s) if (!(rec.lw ??= []).includes(e[0])) rec.lw.push(e[0]);
+            // networks, so that each may be told its promise lapsed (`Answer.lapsed`): only until the timed clear,
+            // and never once it was made, so that what it cleared does not come back.
+            const clearAt = clearAtOf(rec);
+            if (clearAt !== null && now < clearAt) for (const x of rec.wins) if (x.d <= now) for (const e of x.s) if (!(rec.lw ??= []).includes(e[0])) rec.lw.push(e[0]);
             if (live.length > 0) rec.wins = live;
             else delete rec.wins;
         }

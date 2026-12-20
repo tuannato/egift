@@ -349,6 +349,31 @@ describe('the window of a link that takes names ahead, after its draw', () => {
         expect(record(w, l)).not.toHaveProperty('rel');
     });
 
+    it('the seats of promises let lapse are not kept again once the timed run has cleared them', async () => {
+        const w = world();
+        const l = await funded(w, 2, { ...AHEAD, perNet: 1 });
+        w.clock.t = FROM + 60;
+        for (const s of [1, 2, 3]) expect(await checkin(w, l, s, `n${s}`)).toEqual(DRAW);
+        w.clock.t = T + WIN;
+        const [a, b, c] = ranked(w, l, [1, 2, 3]) as [number, number, number];
+        // The seat not drawn asks: the draw is made. Neither winner comes, and nobody asks again before the clear.
+        expect(await ask(w, l, c, `n${c}`)).toMatchObject({ in: true });
+        expect(record(w, l).wins[0].s).toHaveLength(2);
+        const clearAt = T + WIN + 2 * HOLD;
+        w.clock.t = clearAt;
+        await w.guard.tidy(l.lid);
+        expect(record(w, l)).toMatchObject({ cl: 1 });
+        expect(w.entries.peek(l.lid, T)).toHaveLength(0);
+        // A day on, an ask lets the two promises go: their seats are not kept for it.
+        w.clock.t = clearAt + DAY;
+        expect(giftOf(await ask(w, l, 9, 'n9'))).toBeGreaterThanOrEqual(0);
+        expect(record(w, l)).not.toHaveProperty('wins');
+        expect(record(w, l)).not.toHaveProperty('lw');
+        expect(JSON.stringify(record(w, l))).not.toContain(seat(a));
+        expect(JSON.stringify(record(w, l))).not.toContain(seat(b));
+        expect(await ask(w, l, a, 'x')).not.toHaveProperty('lapsed');
+    });
+
     it('any other link\'s window is cleared once its draw is made, as ever', async () => {
         const w = world();
         const l = await funded(w, 2, { ...AHEAD, early: undefined } as unknown as Rule);
@@ -358,6 +383,29 @@ describe('the window of a link that takes names ahead, after its draw', () => {
         await ask(w, l, 1, 'n1');
         expect(w.entries.peek(l.lid, T)).toHaveLength(0);
         expect(record(w, l)).not.toHaveProperty('cl');
+    });
+
+    it('any other link keeps no lapsed seats, is never marked cleared, and asks nothing of a seat\'s place in the window', async () => {
+        const w = world();
+        const l = await funded(w, 2, { ...AHEAD, perNet: 1, early: undefined } as unknown as Rule);
+        w.clock.t = T + 1;
+        for (const s of [1, 2, 3]) expect(await ask(w, l, s, `n${s}`)).toEqual(DRAW);
+        // The seat not drawn asks: the draw is made. Neither winner comes until both promises have lapsed; the seat
+        // not drawn and another come back at each moment after it, and the timed run looks at the link each time.
+        w.clock.t = T + WIN;
+        const [a, b, c] = ranked(w, l, [1, 2, 3]) as [number, number, number];
+        await ask(w, l, c, `n${c}`);
+        expect(record(w, l).wins[0].s).toHaveLength(2);
+        for (const at of [T + WIN + HOLD, T + WIN + 2 * HOLD, T + WIN + 2 * HOLD + DAY]) {
+            w.clock.t = at;
+            await ask(w, l, c, `n${c}`);
+            await ask(w, l, 9, 'n9');
+            await w.guard.tidy(l.lid);
+            expect(record(w, l), String(at)).not.toHaveProperty('lw');
+            expect(record(w, l), String(at)).not.toHaveProperty('cl');
+        }
+        for (const s of [a, b]) expect(await ask(w, l, s, `n${s}`)).not.toHaveProperty('lapsed');
+        expect(w.entries.reads).toBe(0);
     });
 
     it('a link that is dropped takes its window\'s seats with it', async () => {
