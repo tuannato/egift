@@ -6,6 +6,15 @@
 .below.below--wait { gap: 16px; }
 .below--wait > .many-head > .sbar { margin: 0; }
 
+/* ---------- "You are in": a check in a ring before the words, standing still, no taller than their line ---------- */
+.timed-certain--mark { display: flex; align-items: center; gap: 8px; }
+.timed-mark {
+    flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+    border: 1.5px solid var(--accent); color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.timed-mark svg { width: 12px; height: 12px; display: block; }
+
 /* ---------- The rounds: a line with a station for each ---------- */
 .rounds-box { padding: 10px 8px 28px; }
 .rounds--days .rounds-box { padding-bottom: 42px; }

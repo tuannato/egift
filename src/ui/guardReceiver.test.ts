@@ -31,7 +31,8 @@ import type { DemoChain, PackageKey } from '../core';
 import { makeGuarded, guardKeys } from '../core/guard/gifts';
 import { HOLD_SEC } from '../core/guard/rule';
 import type { Board, RuleWhen } from '../core/guard/rule';
-import { giverProofOf, newToWire, sealSk } from '../core/guard/seal';
+import { giverProofOf, newToWire, sealSk, seatOf } from '../core/guard/seal';
+import { mac, unb64 } from '../../server/guard/wire';
 import { b64urlDecode, b64urlEncode } from '../core/link';
 import { plainGift } from '../core/testkit';
 import { getLang, localeOf, setLang, t, tables_forTest } from '../i18n';
@@ -1660,6 +1661,290 @@ describe('a wait that is no draw', () => {
         await until(() => title() === t('gd.draw.title'));
         expect($('.timed-certain')!.textContent).toBe(t('gd.draw.in'));
     }, 30_000);
+});
+
+describe('a draw in numbers', () => {
+    /**
+     * The page's seat made to stand where the open window's draw puts it among the `seats` of others: after them all,
+     * or before them. The draw's order is the guard's own chance, read from what it keeps; the page's seat is set here
+     * before the page first asks.
+     */
+    function rankPage(w: World, seats: readonly number[], where: 'after' | 'before'): void {
+        const rec = JSON.parse(w.guard.store.rows.get(w.lid)!.data) as { rel: { seed: string } };
+        const key = unb64(rec.rel.seed, 16)!;
+        const rank = (seat: Uint8Array): string => hex(mac(key, seat));
+        const theirs = seats.map(s => rank(new Uint8Array(16).fill(s))).sort();
+        const lid = b64urlDecode(w.lid)!;
+        for (;;) {
+            const root = crypto.getRandomValues(new Uint8Array(16));
+            const mine = rank(seatOf(root, lid));
+            if (where === 'after' ? mine > theirs.at(-1)! : mine < theirs[0]!) {
+                localStorage.setItem('gift.seat', hex(root));
+                forgetSeat();
+                return;
+            }
+        }
+    }
+    /** What the page is answered in place of the guard's answer to its ask, where a test says so. */
+    let edit: ((a: Record<string, unknown>) => unknown) | null = null;
+    /**
+     * A draw at T, thirty seconds long, of `gifts` gifts among `others` other seats, each on a network of its own, and
+     * this page, which the draw's chance puts after them all (`first`: before them). Ends with the page in the draw.
+     * `one`: two gifts, handed out in rounds of one an hour apart, so that the draw has room for one.
+     */
+    async function inDraw(o: { gifts?: number; others: number; first?: boolean; board?: Board; one?: boolean }): Promise<World> {
+        const when: RuleWhen = o.one === true ? { kind: 'drip', t: T, k: 1, everySec: 3600 } : { kind: 'at', t: T };
+        const w = await world({ n: o.one === true ? 2 : o.gifts, when, windowSec: 30, at: T + 1, board: o.board });
+        edit = null;
+        w.tamper((op, a) => (op === 'ask' && edit !== null ? edit(a) : a));
+        const seats = Array.from({ length: o.others }, (_, i) => i + 1);
+        expect(await w.other(1, 'net-1')).toEqual({ wait: T + 30, draw: true });
+        rankPage(w, seats, o.first === true ? 'before' : 'after');
+        for (const s of seats.slice(1)) expect(await w.other(s, `net-${s}`)).toEqual({ wait: T + 30, draw: true });
+        open(w);
+        await until(() => title() === t('gd.draw.title'));
+        return w;
+    }
+    /** The guard's clock moves on (past the draw's end, unless said), and the page, back on the screen, asks. */
+    function later(w: World, at = T + 31): void {
+        w.clock(at);
+        show('hidden');
+        show('visible');
+    }
+    /** The page asks again, and its answer has come. */
+    async function again(w: World): Promise<void> {
+        const n = w.sent('ask').length;
+        show('hidden');
+        show('visible');
+        await until(() => w.sent('ask').length > n);
+        await flush(30);
+    }
+    const certain = (): string => $('.timed-certain')?.textContent ?? '';
+    /** The page in a draw of two gifts among four seats, and not drawn: on the screen that follows. */
+    async function lost(o: { board?: Board } = {}): Promise<World> {
+        const w = await inDraw({ gifts: 2, others: 3, ...o });
+        later(w);
+        await until(() => certain() === t('gd.drawn', { n: 4, k: 2 }));
+        return w;
+    }
+
+    it('in the draw: "you are in", with a check that stands still and is not read out', async () => {
+        await inDraw({ gifts: 2, others: 1 });
+        const sure = $('.timed-certain')!;
+        expect(sure.textContent).toBe(t('gd.draw.in'));
+        const mark = sure.querySelector('.timed-mark')!;
+        expect(mark.getAttribute('aria-hidden')).toBe('true');
+        expect(mark.querySelector('svg path')).not.toBeNull();
+        expect(mark.textContent).toBe('');
+        const css = readFileSync(join(process.cwd(), 'src/styles/guardwait.css'), 'utf8');
+        expect(css).toMatch(/\.timed-mark \{/);
+        expect(css).not.toMatch(/timed-mark[^{]*\{[^}]*(animation|transition)/);
+    }, 30_000);
+
+    it('not drawn: how many names for how many gifts, in place of "every gift has somebody"; for one gift, one; the same line stands through a look and an ask', async () => {
+        const w = await lost();
+        expect(title()).toBe(t('gd.turn.title'));
+        expect($('.timed-around')!.textContent).toBe(t('gd.turn.next.win', { len: '15 min' }));
+        const line = $('.timed-certain');
+        const kids = [...$('.below')!.children];
+        await again(w);
+        expect(w.sent('look').length).toBeGreaterThan(1);
+        expect($('.timed-certain')).toBe(line);
+        expect([...$('.below')!.children]).toEqual(kids);
+        expect(certain()).toBe(t('gd.drawn', { n: 4, k: 2 }));
+        app!.stop();
+        app = null;
+        document.body.replaceChildren();
+        forgetGuarded();
+
+        const one = await inDraw({ one: true, others: 2 });
+        later(one);
+        await until(() => certain() === t('gd.drawn.one', { n: 3 }));
+        expect(certain()).not.toMatch(/\b1 gifts\b/);
+    }, 60_000);
+
+    it('where every name could have had a gift, where the numbers say no draw, or where the page was not in that draw: the line of today, and the gifts held in the bar', async () => {
+        // The numbers as a guard might tell them, for the page's own draw: none of them says a contest.
+        for (const [entries, gifts] of [
+            [2, 2],
+            [1, 1],
+            [1, 0],
+            [5, 0],
+        ] as const) {
+            const w = await inDraw({ gifts: 2, others: 3 });
+            edit = a => (a.drawn !== undefined ? { ...a, drawn: { ...(a.drawn as object), entries, gifts } } : a);
+            later(w);
+            await until(() => certain() === t('gd.turn.taken'));
+            expect(bar(), `${entries} ${gifts}`).toBe(t('pkg.bar.held', { n: 2 }));
+            app!.stop();
+            app = null;
+            document.body.replaceChildren();
+            forgetGuarded();
+        }
+
+        // Opened after the draw.
+        const w = await world({ n: 2, when: { kind: 'at', t: T }, windowSec: 30, at: T + 1 });
+        for (const s of [1, 2, 3]) expect(await w.other(s, `net-${s}`)).toEqual({ wait: T + 30, draw: true });
+        w.clock(T + 31);
+        open(w);
+        await until(() => certain() === t('gd.turn.taken'));
+        expect(bar()).toBe(t('pkg.bar.held', { n: 2 }));
+        app!.stop();
+        app = null;
+        document.body.replaceChildren();
+        forgetGuarded();
+
+        // Turned away from a draw that was full.
+        const f = await world({ n: 2, when: { kind: 'at', t: T }, windowSec: 30, at: T + 1 });
+        for (const s of [1, 2, 3]) expect(await f.other(s, `net-${s}`)).toEqual({ wait: T + 30, draw: true });
+        f.guard.before = op => {
+            f.guard.force = op === 'ask' ? { refused: 'full', until: T + 30 } : null;
+        };
+        open(f);
+        await until(() => certain() === t('gd.full.taken'));
+        f.guard.before = null;
+        f.guard.force = null;
+        later(f);
+        await until(() => certain() === t('gd.turn.taken'));
+        expect(bar()).toBe(t('pkg.bar.held', { n: 2 }));
+        app!.stop();
+        app = null;
+        document.body.replaceChildren();
+        forgetGuarded();
+
+        // In the first round's draw, not in the second's: the numbers told are the second's.
+        const r = await world({ n: 2, when: { kind: 'drip', t: T, k: 1, everySec: 60 }, windowSec: 10, at: T + 1 });
+        expect(await r.other(1, 'net-1')).toEqual({ wait: T + 10, draw: true });
+        rankPage(r, [1], 'after');
+        open(r);
+        await until(() => title() === t('gd.draw.title'));
+        later(r, T + 11);
+        await until(() => certain() === t('gd.drawn.one', { n: 2 }));
+        r.clock(T + 61);
+        for (const s of [2, 3]) expect(await r.other(s, `net-${s}`)).toEqual({ wait: T + 70, draw: true });
+        r.guard.before = op => {
+            r.guard.force = op === 'ask' ? { refused: 'full', until: T + 70 } : null;
+        };
+        show('hidden');
+        show('visible');
+        await until(() => certain() === t('gd.full.taken'));
+        r.guard.before = null;
+        r.guard.force = null;
+        later(r, T + 71);
+        await until(() => certain() === t('gd.turn.taken'));
+        expect(bar()).toBe(t('pkg.bar.held', { n: 2 }));
+    }, 120_000);
+
+    it('every gift handed out after the page\'s own draw: the screen of a gift kept for another, as it is without the numbers', async () => {
+        const w = await inDraw({ gifts: 2, others: 2 });
+        w.clock(T + 31);
+        // The winners come first for their gifts.
+        for (const s of [1, 2]) expect((await w.other(s, `net-${s}`)).gift).toBeDefined();
+        later(w);
+        await until(() => title() === t('gd.kept.title'));
+        expect(certain()).toBe(t('gd.kept.may'));
+        expect(text()).not.toContain(t('gd.drawn', { n: 3, k: 2 }));
+        expect(bar()).toBe('');
+    }, 30_000);
+
+    it('the gifts held: a ring in the bar, the list still opens, the bar\'s sentence says it, and a new count changes the bar and nothing else', async () => {
+        const w = await lost({ board: 'all' });
+        expect(bar()).toBe(t('pkg.bar.held', { n: 2 }));
+        expect($('.sbar-glyph circle')!.getAttribute('fill')).toBe('none');
+        expect($('.sbar-say')!.textContent).toBe(t('pkg.bar.held', { n: 2 }));
+        await flush(30);
+        details()!.click();
+        await until(() => card() !== null);
+        expect(card()).toBe(2);
+        details()!.click();
+        await until(() => card() === null);
+        // The guard counts one fewer held: the bar follows; the words and the time under it are not put again.
+        edit = a => (a.drawn !== undefined ? { ...a, drawn: { ...(a.drawn as object), holding: 1 } } : a);
+        const kids = [...$('.below')!.children];
+        const line = $('.timed-certain');
+        await again(w);
+        await until(() => bar() === t('pkg.bar.held.one'));
+        expect([...$('.below')!.children]).toEqual(kids);
+        expect($('.timed-certain')).toBe(line);
+        expect($('.sbar-say')!.textContent).toBe(t('pkg.bar.held.one'));
+        // None held: the count of gifts still there, as before a draw.
+        edit = a => (a.drawn !== undefined ? { ...a, drawn: { ...(a.drawn as object), holding: 0 } } : a);
+        await again(w);
+        await until(() => bar() === t('pkg.bar.left.about', { k: 2, n: 2 }));
+        expect($('.timed-certain')).toBe(line);
+    }, 40_000);
+
+    it('numbers of a shape the page does not know are passed over; from a guard that sends none, the screens of today; a language switch keeps them', async () => {
+        const w = await lost();
+        let bad: unknown = undefined;
+        edit = a => (bad !== undefined ? { ...a, drawn: bad } : a);
+        const good = { end: T + 30, entries: 4, gifts: 2, holding: 2 };
+        for (const x of [null, 7, 'x', [], {}, { ...good, end: '1' }, { ...good, entries: -1 }, { ...good, gifts: 1.5 }, { ...good, holding: undefined }, { ...good, end: 2 ** 60 }]) {
+            bad = x;
+            await again(w);
+            await until(() => certain() === t('gd.turn.taken'));
+            expect(app!.root.querySelector('.screen-invalid'), JSON.stringify(x)).toBeNull();
+            expect(bar()).toBe(t('pkg.bar.left.about', { k: 2, n: 2 }));
+            bad = undefined;
+            await again(w);
+            await until(() => certain() === t('gd.drawn', { n: 4, k: 2 }));
+        }
+        setLang('vi');
+        await until(() => title() === tables_forTest().vi['gd.turn.title']);
+        expect(certain()).toBe(tables_forTest().vi['gd.drawn'].replace('{n}', '4').replace('{k}', '2'));
+        expect(bar()).toBe(tables_forTest().vi['pkg.bar.held'].replace('{n}', '2'));
+        setLang('en');
+        await until(() => title() === t('gd.turn.title'));
+        app!.stop();
+        app = null;
+        document.body.replaceChildren();
+        forgetGuarded();
+
+        // A guard from before the numbers: the draw's line keeps its check; after it, today's line and today's bar.
+        const old = await world({ n: 2, when: { kind: 'at', t: T }, windowSec: 30, at: T + 1 });
+        old.tamper((op, a) => {
+            if (op !== 'ask') return a;
+            const { drawn: _, ...rest } = a;
+            return rest;
+        });
+        expect(await old.other(1, 'net-1')).toEqual({ wait: T + 30, draw: true });
+        rankPage(old, [1, 2, 3], 'after');
+        for (const s of [2, 3]) await old.other(s, `net-${s}`);
+        open(old);
+        await until(() => title() === t('gd.draw.title'));
+        expect(certain()).toBe(t('gd.draw.in'));
+        later(old);
+        await until(() => certain() === t('gd.turn.taken'));
+        expect(bar()).toBe(t('pkg.bar.left.about', { k: 2, n: 2 }));
+    }, 90_000);
+
+    it('each screen has as many parts as it has without the numbers', async () => {
+        const shape = (): [number, number] => [$('.below')!.children.length, $('.timed')!.children.length];
+        const seen: Record<string, [number, number]>[] = [];
+        for (const strip of [false, true]) {
+            const w = await world({ n: 2, when: { kind: 'at', t: T }, windowSec: 30, at: T + 1 });
+            if (strip)
+                w.tamper((op, a) => {
+                    if (op !== 'ask') return a;
+                    const { drawn: _, ...rest } = a;
+                    return rest;
+                });
+            expect(await w.other(1, 'net-1')).toEqual({ wait: T + 30, draw: true });
+            rankPage(w, [1, 2, 3], 'after');
+            for (const s of [2, 3]) await w.other(s, `net-${s}`);
+            open(w);
+            await until(() => title() === t('gd.draw.title'));
+            const draw = shape();
+            later(w);
+            await until(() => certain() === (strip ? t('gd.turn.taken') : t('gd.drawn', { n: 4, k: 2 })));
+            seen.push({ draw, turn: shape() });
+            app!.stop();
+            app = null;
+            document.body.replaceChildren();
+            forgetGuarded();
+        }
+        expect(seen[0]).toEqual(seen[1]);
+    }, 60_000);
 });
 
 describe('a browser or an answer the page can do nothing with', () => {

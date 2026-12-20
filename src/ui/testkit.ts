@@ -59,6 +59,8 @@ export interface FakeGuard {
     skew: number;
     /** Run before each of the page's requests is answered: a test holds an answer back with it, or changes the world first. */
     before: ((op: GuardOp) => void | Promise<void>) | null;
+    /** What the guard keeps, as it keeps it: read by a test that must know what the guard drew by chance. */
+    readonly store: MemoryStore;
 }
 
 export function fakeGuard(chain: DemoChain, more: { readonly proof?: 'try' | 'must'; readonly later?: (work: () => Promise<void>) => void } = {}): FakeGuard {
@@ -135,7 +137,8 @@ export function fakeGuard(chain: DemoChain, more: { readonly proof?: 'try' | 'mu
             }
         },
     };
-    const guard = makeGuard({ store: new MemoryStore(), marks: new MemoryMarks(clock), entries: new MemoryEntries(), chain: guardChain, clock, random: { bytes: n => crypto.getRandomValues(new Uint8Array(n)) }, salt: new Uint8Array(32).fill(9),
+    const store = new MemoryStore();
+    const guard = makeGuard({ store, marks: new MemoryMarks(clock), entries: new MemoryEntries(), chain: guardChain, clock, random: { bytes: n => crypto.getRandomValues(new Uint8Array(n)) }, salt: new Uint8Array(32).fill(9),
         // A receiver's test leaves a link with the guard the way a giver's page did before links were taken only
         // once paid, and funds it afterwards; a giver's page here sends its payments with the link, as it does now.
         unpaidNew: true, ...more });
@@ -146,6 +149,7 @@ export function fakeGuard(chain: DemoChain, more: { readonly proof?: 'try' | 'mu
         net: 'giver-net',
         skew: 0,
         before: null,
+        store,
         ask: (op, body, net = 'other-net') => guard.handle(op, body, net),
         async send(asked, body, wait) {
             // The address of a request may say more than its operation (`?own=1`), as the host reads it.
