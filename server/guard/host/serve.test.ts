@@ -6,7 +6,7 @@ import schema from './schema.sql?raw';
 import { CHRONIK_HOSTS } from '../../../src/core/chain/hosts';
 import type { Rule } from '../../../src/core/guard/rule';
 import { failoverMemory } from '../failover';
-import { CHAIN_TRIES, EMPTY_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, type Answer } from '../guard';
+import { CHAIN_TRIES, EMPTY_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, STORE_MS, type Answer } from '../guard';
 import { RULE, T0, link, seat, txid, type TestLink } from '../testkit';
 import { unb64 } from '../wire';
 import { BIG_MOST_DEFAULT, FETCHES_MOST, SQL_MOST_LEAST, SWEEP_EVERY, SWEEP_EVERY_LEAST, SWEEP_NEEDS, SWEEP_ONE_IN, TIDY_MOST, TIDY_SQL_NEEDS, FEE_MOST_XEC, chainOver, countedFetch, kept, serve, settingsOf, soonOf, type Kept, type Db, type DbResult, type DbStatement, type HostEnv, type ServeOptions } from './serve';
@@ -1224,5 +1224,20 @@ describe('version', () => {
     it('answers busy where no database is bound', async () => {
         const w = world({ DB: undefined });
         expect(await w.say('version', {})).toEqual(BUSY);
+    });
+
+    it('answers busy when the database does not answer in the time the guard waits for its store', async () => {
+        const w = world();
+        w.db.gate = new Promise(() => undefined);
+        vi.useFakeTimers();
+        try {
+            const asked = w.post('version', {});
+            await vi.advanceTimersByTimeAsync(STORE_MS + 1);
+            const res = await asked;
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual(BUSY);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

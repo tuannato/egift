@@ -23,7 +23,7 @@
 import { CHRONIK_HOSTS } from '../../../src/core/chain/hosts';
 import { failover, failoverMemory, type FailoverMemory } from '../failover';
 import type { Checker } from '../own';
-import { CHAIN_TRIES, KEEP_SEC, makeGuard, type Guard } from '../guard';
+import { CHAIN_TRIES, KEEP_SEC, STORE_MS, makeGuard, type Guard } from '../guard';
 import { FEE_BIG_XEC, FEE_SMALL_XEC, SURGE_AT } from '../fee';
 import type { Chain, Clock, Random } from '../ports';
 import { nodeChain } from './chain';
@@ -360,11 +360,22 @@ export function dbSql(db: Db | undefined): Sql {
 /** The one number `version` reads: the schema of the database. It writes nothing and reads no count. */
 const SCHEMA_OF = "SELECT v FROM meta WHERE k = 'schema'";
 
-/** What `version` tells, from one read of the database; a failure is told on as one. */
+/**
+ * What `version` tells, from one read of the database; a failure is told on as one, and so is a read that takes
+ * longer than the guard waits for its store (STORE_MS).
+ */
 async function versionOf(db: Db | undefined, set: Settings): Promise<Version> {
-    const rows = await dbSql(db).all(SCHEMA_OF, []);
-    const v = rows[0]?.v;
-    return { schema: typeof v === 'number' && Number.isSafeInteger(v) ? v : null, commit: set.commit };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, fail) => {
+        timer = setTimeout(() => fail(failed()), STORE_MS);
+    });
+    try {
+        const rows = await Promise.race([dbSql(db).all(SCHEMA_OF, []), late]);
+        const v = rows[0]?.v;
+        return { schema: typeof v === 'number' && Number.isSafeInteger(v) ? v : null, commit: set.commit };
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /* ---- The chain ---- */
