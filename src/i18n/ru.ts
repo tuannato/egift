@@ -1047,6 +1047,7 @@ export const ru: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "Неясно: при заборе оплачено несколько кошельков",
     'board.aside.payer': "Обратно на кошелёк, который платил",
     'board.aside.unverified': "Не проверено: не удалось проследить деньги",
+    'board.aside.sweep': "Несколько подарков забраны одной транзакцией (как «Забрать всё»)",
     'board.tok.others': "Получены и другие виды токенов: в этом столбце показан только один.",
     'board.wallet.other': "другой",
     'rboard.entry': "Получатели",

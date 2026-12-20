@@ -1047,6 +1047,7 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "不确定：这次领取付给了几个钱包",
     'board.aside.payer': "回到付款的钱包",
     'board.aside.unverified': "未核实：无法追踪这笔钱",
+    'board.aside.sweep': "一笔交易里一起取走的几份礼物（如“全部取回”）",
     'board.tok.others': "还收到了其他种类的代币：这一列只显示其中一种。",
     'board.wallet.other': "其他",
     'rboard.entry': "领取人",

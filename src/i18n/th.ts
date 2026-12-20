@@ -1047,6 +1047,7 @@ export const th: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "ไม่แน่ใจ: การนำไปครั้งนั้นจ่ายให้หลายกระเป๋าเงิน",
     'board.aside.payer': "กลับไปยังกระเป๋าเงินที่จ่ายมา",
     'board.aside.unverified': "ยังไม่ได้ตรวจ: ตามรอยเงินไม่ได้",
+    'board.aside.sweep': "ของขวัญหลายชิ้นที่นำไปในธุรกรรมเดียว (เช่น “เอากลับทั้งหมด”)",
     'board.tok.others': "มีโทเคนชนิดอื่นที่ได้รับด้วย: คอลัมน์นี้แสดงเพียงชนิดเดียว",
     'board.wallet.other': "อื่น",
     'rboard.entry': "ผู้รับ",

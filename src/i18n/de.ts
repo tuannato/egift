@@ -1047,6 +1047,7 @@ export const de: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "Unsicher: Die Abholung zahlte an mehrere Wallets",
     'board.aside.payer': "Zurück an das Wallet, das bezahlt hat",
     'board.aside.unverified': "Nicht geprüft: Das Geld ließ sich nicht verfolgen",
+    'board.aside.sweep': "Mehrere Geschenke in einer Transaktion abgeholt (wie „Alles zurückholen“)",
     'board.tok.others': "Es kamen auch andere Token an: Diese Spalte zeigt nur einen davon.",
     'board.wallet.other': "anderes",
     'rboard.entry': "Empfänger",

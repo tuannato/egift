@@ -1047,6 +1047,7 @@ export const en: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "Unsure: the take paid several wallets",
     'board.aside.payer': "Back to the wallet that paid",
     'board.aside.unverified': "Not checked: the money could not be followed",
+    'board.aside.sweep': "Several gifts taken in one transaction (like “Take it all home”)",
     'board.tok.others': "Other kinds of token were received too: this column shows only one of them.",
     'board.wallet.other': "other",
     'rboard.entry': "Receivers",

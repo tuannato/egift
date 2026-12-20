@@ -1047,6 +1047,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "不確か:1 回の取り出しが複数のウォレットに支払い",
     'board.aside.payer': "支払ったウォレットへ戻った分",
     'board.aside.unverified': "未確認:お金の流れをたどれませんでした",
+    'board.aside.sweep': "1 回の取引でまとめて取り出したギフト（「すべて取り戻す」など）",
     'board.tok.others': "ほかの種類のトークンも受け取られています。この列はそのうち 1 つだけを表示します。",
     'board.wallet.other': "その他",
     'rboard.entry': "受け取った人",

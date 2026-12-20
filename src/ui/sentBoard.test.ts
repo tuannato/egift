@@ -365,6 +365,113 @@ describe('a timed gift: both of its places, from the key its take revealed', () 
     });
 });
 
+describe('gifts taken together, on the board of one batch', () => {
+    const PAYER = wallet(0x11);
+    const GIVER = wallet(0xd1);
+    const ALICE = wallet(0xa1);
+    const id = (n: number): string => n.toString(16).padStart(64, '0');
+    const places = [0, 1, 2, 3].map(i => plainPlace(deriveKey(new Uint8Array(16).fill(90 + i))));
+    const fund = (i: number): TxDetail => ({ txid: id(10 + i), time: 100 + i, inputs: [PAYER], prevOuts: [null], outputs: [{ sats: 10_000n, script: places[i]!.script }] });
+    // Three gifts in one transaction to one wallet, and the fourth taken alone to another.
+    const sweep: TxDetail = {
+        txid: id(20),
+        time: 300,
+        inputs: [0, 1, 2].map(i => places[i]!.script),
+        prevOuts: [0, 1, 2].map(i => ({ txid: id(10 + i), outIdx: 0 })),
+        outputs: [{ sats: 29_500n, script: GIVER }],
+    };
+    const alone: TxDetail = { txid: id(21), time: 200, inputs: [places[3]!.script], prevOuts: [{ txid: id(13), outIdx: 0 }], outputs: [{ sats: 9_800n, script: ALICE }] };
+    const histories = new Map<string, TxDetail[]>([...[0, 1, 2].map(i => [places[i]!.address, [sweep, fund(i)]] as [string, TxDetail[]]), [places[3]!.address, [alone, fund(3)]]]);
+    const takenState: PackageState = { kind: 'taken', coins: [], xecSats: 0n, hasToken: false, allFinal: true, takenAt: 300 };
+
+    async function open(guarded: boolean): Promise<{ words: HTMLElement; panel: HTMLElement }> {
+        const known = new Map<string, PackageState | null>(places.map(p => [p.address, takenState]));
+        const button = document.createElement('button');
+        const words = document.createElement('span');
+        const panel = document.createElement('div');
+        panel.hidden = true;
+        document.body.append(button, panel);
+        sentBoard(button, words, panel, {
+            gifts: places.map(p => ({ address: p.address, timed: false })),
+            total: 4,
+            guarded,
+            known,
+            read: async a => known.get(a)!,
+            past: async a => histories.get(a) ?? [],
+            takes: new Map<string, Promise<GiftTakes>>(),
+            changed: () => {},
+            alive: () => true,
+        });
+        button.click();
+        for (let i = 0; i < 50 && words.textContent!.includes(t('board.reading')); i++) await new Promise(r => setTimeout(r, 10));
+        return { words, panel };
+    }
+    const heads = (panel: HTMLElement): string[] => [...panel.querySelectorAll('.board-asidehead')].map(x => x.textContent ?? '');
+    const rowsOf = (panel: HTMLElement): string[][] => [...panel.querySelectorAll('tr[data-n]')].map(r => [r.querySelector('.board-r')!.textContent!, r.querySelector('.board-n')!.textContent!, r.querySelector('.board-x')!.textContent!]);
+
+    it('of a guarded batch: set apart under their own head, counted once, and for no wallet', async () => {
+        const { words, panel } = await open(true);
+        expect(words.textContent).toBe(` · ${t('board.wallets.one')}`);
+        expect(heads(panel)).toEqual([t('board.aside.sweep')]);
+        // Each gift is credited with its own money the transaction moved, as on any board.
+        expect(rowsOf(panel)).toEqual([
+            ['1', '1', formatXec(9_800n, 'en')],
+            ['', '3', formatXec(30_000n, 'en')],
+        ]);
+        // The head of a group of rows.
+        expect(panel.querySelector('.board-asidehead')!.getAttribute('scope')).toBe('rowgroup');
+    });
+
+    it('of any other batch: as before, unsure, and its wallet counted', async () => {
+        const { words, panel } = await open(false);
+        expect(words.textContent).toBe(` · ${t('board.wallets', { n: 2 })} · ${t('board.most.one', { m: 3 })}`);
+        expect(heads(panel)).toEqual([t('board.aside.unsure')]);
+        expect(rowsOf(panel).map(r => r[1])).toEqual(['1', '3']);
+    });
+    it('the keyboard stays on the same wallet when an answer moves its row', async () => {
+        const BOB = wallet(0xb2);
+        // The first gift's state says where it went; the next two only their histories tell, both to BOB, who will rank first.
+        const toBob = (i: number): TxDetail => ({ txid: id(30 + i), time: 200, inputs: [places[i]!.script], prevOuts: [{ txid: id(10 + i), outIdx: 0 }], outputs: [{ sats: 9_900n, script: BOB }] });
+        const known = new Map<string, PackageState | null>([
+            [places[0]!.address, { ...takenState, takenBy: { script: ALICE, sats: 9_800n } }],
+            [places[1]!.address, takenState],
+            [places[2]!.address, takenState],
+        ]);
+        let go: () => void = () => {};
+        const gate = new Promise<void>(r => (go = r));
+        const button = document.createElement('button');
+        const words = document.createElement('span');
+        const panel = document.createElement('div');
+        panel.hidden = true;
+        document.body.append(button, panel);
+        sentBoard(button, words, panel, {
+            gifts: places.slice(0, 3).map(p => ({ address: p.address, timed: false })),
+            total: 3,
+            known,
+            read: async a => known.get(a)!,
+            past: async a => {
+                await gate;
+                const i = places.findIndex(p => p.address === a);
+                return [toBob(i), fund(i)];
+            },
+            takes: new Map<string, Promise<GiftTakes>>(),
+            changed: () => {},
+            alive: () => true,
+        });
+        button.click();
+        const rows = (): HTMLElement[] => [...panel.querySelectorAll<HTMLElement>('tr[data-n]')];
+        expect(rows()).toHaveLength(1);
+        const name = rows()[0]!.querySelector('th')!.textContent;
+        rows()[0]!.focus();
+        go();
+        for (let i = 0; i < 50 && rows().length < 2; i++) await new Promise(r => setTimeout(r, 10));
+        await new Promise(r => setTimeout(r, 30));
+        const at = (document.activeElement as HTMLElement).closest('tr')!;
+        expect(at.querySelector('th')!.textContent).toBe(name);
+        expect(at.dataset.n).toBe('1');
+    });
+});
+
 describe('hashing for the safety net', () => {
     it('RIPEMD-160 of the standard vectors, and HASH160 of a key is its plain address hash', async () => {
         const enc = (s: string): Uint8Array => new TextEncoder().encode(s);

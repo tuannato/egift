@@ -1045,6 +1045,7 @@ export const vi = {
     'board.aside.unsure': "Chưa chắc: lần mang về trả cho nhiều ví",
     'board.aside.payer': "Về lại ví đã nạp",
     'board.aside.unverified': "Chưa kiểm được: không lần theo được tiền",
+    'board.aside.sweep': "Nhiều quà lấy trong một giao dịch (như “Lấy về hết”)",
     'board.tok.others': "Còn có loại token khác được nhận: cột này chỉ hiện một loại.",
     'board.wallet.other': "khác",
     'rboard.entry': "Người nhận",

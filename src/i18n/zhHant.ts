@@ -1047,6 +1047,7 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "不確定：這次領取付給了幾個錢包",
     'board.aside.payer': "回到付款的錢包",
     'board.aside.unverified': "未核實：無法追蹤這筆錢",
+    'board.aside.sweep': "一筆交易裡一起取走的幾份禮物（如「全部取回」）",
     'board.tok.others': "還收到了其他種類的代幣：這一欄只顯示其中一種。",
     'board.wallet.other': "其他",
     'rboard.entry': "領取人",

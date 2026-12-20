@@ -1047,6 +1047,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "불확실: 한 번 가져갈 때 여러 지갑에 보냄",
     'board.aside.payer': "돈을 낸 지갑으로 돌아감",
     'board.aside.unverified': "확인 못 함: 돈의 흐름을 따라갈 수 없었음",
+    'board.aside.sweep': "한 번의 거래로 함께 가져간 선물 (“모두 되찾기”처럼)",
     'board.tok.others': "다른 종류의 토큰도 받았어요. 이 열은 그중 하나만 보여 줘요.",
     'board.wallet.other': "기타",
     'rboard.entry': "받은 사람",

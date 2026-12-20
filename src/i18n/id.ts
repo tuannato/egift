@@ -1047,6 +1047,7 @@ export const id: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "Tidak pasti: pengambilan membayar ke beberapa dompet",
     'board.aside.payer': "Kembali ke dompet yang membayar",
     'board.aside.unverified': "Belum dicek: uangnya tidak bisa ditelusuri",
+    'board.aside.sweep': "Beberapa hadiah diambil dalam satu transaksi (seperti “Ambil semua kembali”)",
     'board.tok.others': "Ada jenis token lain yang juga diterima: kolom ini hanya menampilkan satu.",
     'board.wallet.other': "lain",
     'rboard.entry': "Penerima",

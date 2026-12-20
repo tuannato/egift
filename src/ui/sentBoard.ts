@@ -3,6 +3,7 @@ import { PAST_MAX } from '../core/limits';
 import { formatAtoms, formatXec } from '../core/money';
 import { board, giftOfState, takesOf } from '../core/receivers';
 import type { Board, GiftTakes, Row } from '../core/receivers';
+import { pooledTxids, splitPooled } from '../core/receiversAll';
 import { plainOfTimed } from '../core/safetyNet';
 import type { PackageState, TokenMeta, TxDetail } from '../core/types';
 import { getLang, t } from '../i18n';
@@ -35,6 +36,12 @@ export interface BoardDeps {
     readonly gifts: readonly BoardGift[];
     /** How many gifts the batch was made with ("12/45": 45). */
     readonly total: number;
+    /**
+     * The batch was made with a guard (`Sent.rule`): the guard hands a receiver one gift's key at a time, and only the
+     * giver holds them all. Its gifts taken together, in one transaction to one script, are then listed apart
+     * (`core/receiversAll.ts`), counted for no wallet.
+     */
+    readonly guarded?: boolean;
     /** What the card read of each gift: its state, or null when the read failed. Shared with the card. */
     readonly known: Map<string, PackageState | null>;
     /** The card's read of a gift's state (cached, in its queue). */
@@ -114,7 +121,10 @@ const isGone = (e: unknown): boolean => e instanceof Error && e.name === 'CardGo
 /** What the board knows of one gift right now; `pending` while its state or its history is not read yet. */
 type Now = GiftTakes | { readonly kind: 'pending' };
 
-const ASIDE: Record<NonNullable<Row['flag']>, Key> = { unsure: 'board.aside.unsure', payer: 'board.aside.payer', unverified: 'board.aside.unverified' };
+/** The rows set apart, in the order they are shown: the board's own flags, then the gifts of a guarded batch taken together. */
+type Aside = NonNullable<Row['flag']> | 'pooled';
+const ASIDE: Record<Aside, Key> = { unsure: 'board.aside.unsure', payer: 'board.aside.payer', unverified: 'board.aside.unverified', pooled: 'board.aside.sweep' };
+const ASIDE_ORDER: readonly Aside[] = ['unsure', 'payer', 'unverified', 'pooled'];
 
 /**
  * The summary's wallet facts: how many wallets, and the most gifts one of them received (from 2 up). Rows back to the
@@ -307,6 +317,8 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
             draw();
         });
     };
+    /** The wallet each row of the table stands for (its group and script). */
+    const walletOf = new WeakMap<Element, string>();
     /** What the summary's words and the screen reader were last told: written again only when it changes. */
     let saidWords = '';
     let saidLive = '';
@@ -317,7 +329,10 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
         if (!deps.alive()) return;
         const all = deps.gifts.map(now);
         const pending = all.filter(x => x.kind === 'pending').length;
-        const b = board(all.filter((x): x is GiftTakes => x.kind !== 'pending'));
+        const read = all.filter((x): x is GiftTakes => x.kind !== 'pending');
+        // A guarded batch's gifts taken together are taken out before the board counts its wallets.
+        const { rest, rows: pooled } = deps.guarded === true ? splitPooled(read, pooledTxids(read.map(now => ({ guarded: true, now })))) : { rest: read, rows: [] };
+        const b = board(rest);
         const facts = walletFacts(b);
         // The summary: what is known for sure, and nothing guessed. The facts that ask for a look stand out.
         const parts: { text: string; key: boolean }[] = [];
@@ -344,8 +359,8 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
         if (!open) return;
 
         // The table: ranked rows first, numbered; then each kind of row set apart, under its own label, never ranked.
-        const rows: { row: Row; rank: number | null }[] = b.ranked.map((row, i) => ({ row, rank: i + 1 }));
-        for (const flag of ['unsure', 'payer', 'unverified'] as const) for (const row of b.aside.filter(r => r.flag === flag)) rows.push({ row, rank: null });
+        const rows: { row: Row; rank: number | null; aside?: Aside }[] = b.ranked.map((row, i) => ({ row, rank: i + 1 }));
+        for (const aside of ASIDE_ORDER) for (const row of aside === 'pooled' ? pooled : b.aside.filter(r => r.flag === aside)) rows.push({ row, rank: null, aside });
         const tok = mainToken(rows.map(x => x.row));
         if (tok !== null) askMeta(tok.id);
         const shown = expanded ? rows.length : Math.min(BOARD_FIRST_ROWS, rows.length);
@@ -374,11 +389,14 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
         );
         const cols = tok === null ? 4 : 5;
         const bodies: HTMLTableSectionElement[] = [h('tbody', null)];
-        let lastFlag: Row['flag'] | undefined;
-        rows.slice(0, shown).forEach(({ row, rank }, i) => {
-            if (row.flag !== undefined && row.flag !== lastFlag) {
-                lastFlag = row.flag;
-                bodies.push(h('tbody', { class: 'board-aside' }, h('tr', null, h('th', { scope: 'colgroup', colspan: String(cols), class: 'board-asidehead' }, t(ASIDE[row.flag])))));
+        let lastAside: Aside | undefined;
+        // Which row is which wallet, to keep the keyboard on it (a row may move as answers come in).
+        const rowOf = new Map<string, HTMLElement>();
+        rows.slice(0, shown).forEach(({ row, rank, aside }, i) => {
+            if (aside !== undefined && aside !== lastAside) {
+                lastAside = aside;
+                // The head of the rows under it: a group of rows, not of columns.
+                bodies.push(h('tbody', { class: 'board-aside' }, h('tr', null, h('th', { scope: 'rowgroup', colspan: String(cols), class: 'board-asidehead' }, t(ASIDE[aside])))));
             }
             const tr = h(
                 'tr',
@@ -390,11 +408,15 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
                 tok === null ? null : cell('board-t', tokenText(row, tok.id)),
             );
             bodies.at(-1)!.append(tr);
+            const key = `${aside ?? ''}:${row.script}`;
+            rowOf.set(key, tr);
+            walletOf.set(tr, key);
         });
-        // The keyboard stays where it was: on the same row once the table is drawn again.
-        const had = document.activeElement instanceof HTMLElement && table.contains(document.activeElement) ? document.activeElement.closest('tr')?.dataset.n : undefined;
+        // The keyboard stays where it was: on the same wallet once the table is drawn again, wherever its row went.
+        const at = document.activeElement instanceof HTMLElement && table.contains(document.activeElement) ? document.activeElement.closest('tr') : null;
+        const had = at === null ? undefined : walletOf.get(at);
         table.replaceChildren(head, ...bodies.filter(x => x.childElementCount > 0));
-        if (had !== undefined) table.querySelector<HTMLElement>(`tr[data-n="${had}"]`)?.focus({ preventScroll: true });
+        if (had !== undefined) rowOf.get(had)?.focus({ preventScroll: true });
         more.hidden = shown >= rows.length;
         more.textContent = t('sent.group.more', { n: rows.length - shown });
         tokNote.hidden = tok === null || !tok.others;

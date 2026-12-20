@@ -1024,6 +1024,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                     boardCtl = m.sentBoard(sumBtn, walletWords, boardPanel, {
                         gifts: sorted.map(k => ({ address: k.address, timed: k.opensAt !== undefined })),
                         total: n,
+                        guarded: sorted.every(k => k.rule !== undefined),
                         known,
                         read: a => {
                             if (!alive()) return gone();

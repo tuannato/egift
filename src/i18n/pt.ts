@@ -1047,6 +1047,7 @@ export const pt: Record<keyof typeof vi, string> = {
     'board.aside.unsure': "Incerto: a retirada pagou várias carteiras",
     'board.aside.payer': "De volta à carteira que pagou",
     'board.aside.unverified': "Não verificado: não foi possível seguir o dinheiro",
+    'board.aside.sweep': "Vários presentes retirados numa só transação (como “Pegar tudo de volta”)",
     'board.tok.others': "Outros tipos de token também foram recebidos: esta coluna mostra só um deles.",
     'board.wallet.other': "outra",
     'rboard.entry': "Destinatários",
