@@ -360,6 +360,33 @@ describe('the board of every batch, unfolded', () => {
         expect(words()).toBe(` · ${t('board.wallets.one')} · ${t('board.fair.one')}`);
     });
 
+    it('a guarded batch whose histories could not all be read: no wallet count is said; Read again reads them', async () => {
+        const chain = createDemoChain();
+        const SWEEP = wallet(0xd9);
+        const [guarded, other] = batches(chain, { n: 3, rule: true }, 2);
+        chain.steal(other![0]!, { to: [wallet(0xa1)] });
+        const real = { read: chain.read.bind(chain), past: chain.past!.bind(chain) };
+        const funds = await Promise.all(guarded!.map(async x => (await real.past(x)).at(-1)!));
+        const sweep: TxDetail = { txid: 'e1'.repeat(32), time: Math.floor(Date.now() / 1000), inputs: funds.map(f => f.outputs.find(o => o.sats === 200_000n)!.script), prevOuts: funds.map(f => ({ txid: f.txid!, outIdx: f.outputs.findIndex(o => o.sats === 200_000n) })), outputs: [{ sats: 599_000n, script: SWEEP }] };
+        const histories = new Map(guarded!.map((x, i) => [x, [sweep, funds[i]!]]));
+        let fail = true;
+        vi.spyOn(chain, 'read').mockImplementation(async (x: string) => (histories.has(x) ? { kind: 'taken', coins: [], xecSats: 0n, hasToken: false, allFinal: true, takenAt: 300 } : real.read(x)));
+        vi.spyOn(chain as Required<DemoChain>, 'past').mockImplementation(async (x: string) => {
+            // Two of the three histories cannot be read: the one read alone looks like a take of one gift.
+            if (fail && x !== guarded![0]) throw new Error('offline');
+            return histories.get(x) ?? real.past(x);
+        });
+        await openSent(chain);
+        await unfold();
+        expect(footText()).toContain(t('board.unread', { n: 2 }));
+        expect(words()).toBe('');
+        fail = false;
+        buttonByText(every()!, t('board.again')).click();
+        await until(() => !footText().includes(t('board.unread', { n: 2 })) && heads().includes(t('board.aside.sweep')));
+        await flush();
+        expect(words()).toBe(` · ${t('board.wallets.one')}`);
+    });
+
     it('a funding that cannot be read: its gifts are not read yet, and no wallet count is said; Read again reads it', async () => {
         const chain = createDemoChain();
         const [a, b] = batches(chain, 2, 2);

@@ -151,20 +151,25 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
         return snap.takes.get(g.address) ?? (snap.failed.has(`p:${g.address}`) ? { kind: 'unread' } : 'pending');
     };
 
-    /** The board of every batch over the gifts in view, as far as it is read; with what is pending and what failed. */
-    function boardNow(): { b: AllBoard; pending: number; fundFailed: boolean } {
+    /**
+     * The board of every batch over the gifts in view, as far as it is read; with what is pending, and whether a read
+     * that failed could change who counts: a funding (its wallet may be one that paid), or a history of a guarded batch
+     * (its take may be one of gifts taken together, and its payers are fundings too).
+     */
+    function boardNow(): { b: AllBoard; pending: number; blind: boolean } {
         const batches = new Map<string, { guarded: boolean; gifts: GiftTakes[] }>();
         const fundings: ReadonlySet<string>[] = [];
         let pending = 0;
-        let fundFailed = false;
+        let blind = false;
         for (const g of inView()) {
             const st = snap.states.get(g.address);
             const from = st === undefined ? undefined : fromOf(g, st);
             if (from !== undefined) {
                 const f = snap.fundings.get(from);
                 if (f !== undefined) fundings.push(f);
-                else if (snap.failed.has(`f:${from}`)) fundFailed = true;
+                else if (snap.failed.has(`f:${from}`)) blind = true;
             }
+            if (g.guarded && snap.failed.has(`p:${g.address}`)) blind = true;
             const found = snap.takes.get(g.address);
             const paid = found === undefined ? undefined : payersOfFound(found);
             if (paid !== undefined) fundings.push(paid);
@@ -177,7 +182,7 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
             batch.gifts.push(x);
             batches.set(g.batch, batch);
         }
-        return { b: boardAll([...batches.values()] as AllBatch[], fundersOf(fundings)), pending, fundFailed };
+        return { b: boardAll([...batches.values()] as AllBatch[], fundersOf(fundings)), pending, blind };
     }
 
     function draw(): void {
@@ -222,14 +227,15 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
         older.textContent = t('sent.every.older', { n: Math.min(EVERY_STEP, left) });
 
         // The wallets: folded, a promise; opened, what is being read, then what is known for sure.
-        const { b, pending, fundFailed } = boardNow();
+        const { b, pending, blind } = boardNow();
         const parts: { text: string; key: boolean }[] = [];
         if (!started) {
             if (taken > 0) parts.push({ text: t('board.later'), key: false });
         } else if (pending > 0) {
             if (taken > 0) parts.push({ text: t('board.reading'), key: false });
-        } else if (!fundFailed && b.wallets > 0) {
-            // A wallet not counted yet may be one that paid: while a funding could not be read, no count is said.
+        } else if (!blind && b.wallets > 0) {
+            // A wallet counted may be one that paid, or the taker of gifts taken together: while what would tell could
+            // not be read, no count is said.
             const least = b.unread > 0;
             parts.push({ text: b.wallets === 1 ? t(least ? 'board.wallets.least.one' : 'board.wallets.one') : t(least ? 'board.wallets.least' : 'board.wallets', { n: b.wallets }), key: false });
             if (b.fair > 0) parts.push({ text: b.fair === 1 ? t(least ? 'board.fair.least.one' : 'board.fair.one') : t(least ? 'board.fair.least' : 'board.fair', { n: b.fair }), key: true });
