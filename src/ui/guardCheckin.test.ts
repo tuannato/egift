@@ -43,6 +43,7 @@ beforeEach(() => {
     show('visible');
 });
 afterEach(() => {
+    vi.useRealTimers();
     setGuardedLinksForTests(null);
     app?.stop();
     app = null;
@@ -101,14 +102,16 @@ interface World {
     readonly frag: string;
     readonly lid: string;
     clock(sec: number): void;
+    /** Seconds from the guard's clock now to `sec`. */
+    left(sec: number): number;
     /** Another person: a seat of their own, on the network named; with `checkin`, they put their name in. */
     other(seat: number, net: string, checkin?: boolean, password?: string): Promise<Record<string, unknown>>;
     sent(op: 'look' | 'ask'): Record<string, unknown>[];
     tamper(change: (op: GuardOp, answer: Record<string, unknown>, body: Record<string, unknown>) => unknown): void;
 }
 
-/** A link at T with a draw of LEN seconds, names taken EARLY ahead, gifts kept HOLD for their winners, all paid for. */
-async function world(o: { n?: number; password?: string; early?: EarlyStep | null; at: number; holdSec?: HoldStep; windowSec?: number }): Promise<World> {
+/** A link at T (or `t`) with a draw of LEN seconds, names taken EARLY ahead, gifts kept HOLD for their winners, all paid for. */
+async function world(o: { n?: number; password?: string; early?: EarlyStep | null; at: number; t?: number; holdSec?: HoldStep; windowSec?: number }): Promise<World> {
     const chain = createDemoChain();
     const guard = fakeGuard(chain);
     const clock = (sec: number): void => {
@@ -119,7 +122,7 @@ async function world(o: { n?: number; password?: string; early?: EarlyStep | nul
     const m = newSecret();
     const keys = Array.from({ length: o.n ?? 2 }, (_, i) => deriveKey(m, i));
     const early = o.early === null ? undefined : (o.early ?? EARLY);
-    const g = await makeGuarded(k, m, o.password, keys, { when: { kind: 'at', t: T }, windowSec: o.windowSec ?? LEN, perNet: 3, holdSec: o.holdSec ?? HOLD, early });
+    const g = await makeGuarded(k, m, o.password, keys, { when: { kind: 'at', t: o.t ?? T }, windowSec: o.windowSec ?? LEN, perNet: 3, holdSec: o.holdSec ?? HOLD, early });
     const lid = b64urlEncode(g.body.lid);
     expect(await guard.send('new', JSON.stringify({ ...newToWire(g.body), rule: g.rule }))).toEqual({ ok: true });
     keys.forEach((key, i) => chain.fund(plainPlace(key).address, BigInt(100_000 + i * 1000), { txid: 'ab'.repeat(32), outIdx: i }));
@@ -131,6 +134,7 @@ async function world(o: { n?: number; password?: string; early?: EarlyStep | nul
         frag: url.slice(url.indexOf('#')),
         lid,
         clock,
+        left: sec => sec - (Math.floor(Date.now() / 1000) + guard.skew),
         tamper(change) {
             const send = guard.send;
             const changed: GuardSend = async (op, body) => {
@@ -187,6 +191,17 @@ function rankPage(w: World, seats: readonly number[], where: 'after' | 'before')
         }
     }
 }
+/**
+ * From here on the clocks and timers (the page's, and the guard's clock with them) run on as ever, and can be moved on
+ * at once (`jump`): a test starts well ahead of a moment, however slowly the page comes up, and need not wait for it.
+ */
+function steered(): void {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+}
+/** The time moved on by `sec` at once: every timer on the way goes off at its moment, and nothing looks like a sleep. */
+async function jump(sec: number): Promise<void> {
+    await vi.advanceTimersByTimeAsync(sec * 1000);
+}
 /** The page in the span names are taken in, on the press. */
 async function atPress(w: World): Promise<void> {
     open(w);
@@ -200,7 +215,8 @@ async function checkIn(): Promise<void> {
 
 describe('names taken ahead: before, during and at the set time', () => {
     it('before names are taken: the set time, the time to when they are, and where to come back; then the press, on the page\'s own clock, with nothing asked', async () => {
-        const w = await world({ at: FROM - 2 });
+        const w = await world({ at: FROM - 60 });
+        steered();
         open(w);
         await until(() => label() === t('gd.ck.soon.label'));
         const b = back();
@@ -212,12 +228,28 @@ describe('names taken ahead: before, during and at the set time', () => {
         expect(press()).toBeNull();
         const asks = w.sent('ask').length;
         const looks = w.sent('look').length;
+        await jump(w.left(FROM) - 2);
+        expect(press()).toBeNull();
         await until(() => press() !== null, 6000);
         expect(label()).toBe(t('gd.ck.label'));
         expect(press()!.textContent).toBe(t('gd.ck.go'));
         expect(around()).toBe(t('gd.ck.back', { from: b.from, to: b.to }));
         expect(w.sent('ask').length).toBe(asks);
         expect(w.sent('look').length).toBe(looks);
+        expect(checkins(w)).toEqual([]);
+    }, 30_000);
+
+    it('names that open more than 24 days ahead: the time to then, and no press before it on this page\'s clock', async () => {
+        const now = Math.floor(Date.now() / 1000);
+        // Names open 29 days on: further than a browser's timer reaches in one go.
+        const far = (Math.floor(now / 60) + 30 * 1440) * 60;
+        const w = await world({ at: now, t: far, early: 86400 });
+        open(w);
+        await until(() => label() === t('gd.ck.soon.label'));
+        expect(certain()).toBe(t('gd.ck.soon', { time: at(far - 86400) }));
+        await new Promise(r => setTimeout(r, 1500));
+        expect(label()).toBe(t('gd.ck.soon.label'));
+        expect(press()).toBeNull();
         expect(checkins(w)).toEqual([]);
     }, 30_000);
 
@@ -261,11 +293,14 @@ describe('names taken ahead: before, during and at the set time', () => {
     }, 30_000);
 
     it('at the set time the screen is the draw\'s own, with nothing asked: nobody need stay, a win is kept until the end of the span', async () => {
-        const w = await world({ at: T - 3 });
+        const w = await world({ at: T - 60 });
+        steered();
         await atPress(w);
         await checkIn();
         const asks = w.sent('ask').length;
         const looks = w.sent('look').length;
+        await jump(w.left(T) - 2);
+        expect($('.ck-in')).not.toBeNull();
         await until(() => title() === t('gd.draw.title'), 8000);
         expect(w.sent('ask').length).toBe(asks);
         expect(w.sent('look').length).toBe(looks);
@@ -290,8 +325,10 @@ describe('names taken ahead: before, during and at the set time', () => {
     }, 30_000);
 
     it('one present at the set time who did not put a name in: the draw as ever, with the line that nobody need stay', async () => {
-        const w = await world({ at: T - 2 });
+        const w = await world({ at: T - 60 });
+        steered();
         await atPress(w);
+        await jump(w.left(T) - 2);
         await until(() => title() === t('gd.draw.title'), 8000);
         expect(checkins(w)).toEqual([]);
         expect(around()).toBe(t('gd.ck.stay', { to: back().to }));
@@ -357,7 +394,8 @@ describe('names taken ahead: after the draw', () => {
 
 describe('names taken ahead: what stands in the way', () => {
     it('a full list: said so, with when what is left goes to whoever comes; the page asks at the set time as anybody there', async () => {
-        const w = await world({ at: T - 3 });
+        const w = await world({ at: T - 60 });
+        steered();
         w.tamper((op, a, body) => (op === 'ask' && body.checkin === true ? { refused: 'full', until: T + LEN } : a));
         await atPress(w);
         press()!.click();
@@ -365,6 +403,8 @@ describe('names taken ahead: what stands in the way', () => {
         expect($('.state-next')!.textContent).toBe(t('gd.ck.full.next', { to: back().to }));
         expect(press()).toBeNull();
         const asks = w.sent('ask').length;
+        await jump(w.left(T) - 2);
+        expect(w.sent('ask').length).toBe(asks);
         await until(() => w.sent('ask').length > asks, 8000);
         expect(w.sent('ask').at(-1)!.checkin).toBeUndefined();
         await until(() => title() === t('gd.draw.title'));

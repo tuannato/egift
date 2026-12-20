@@ -766,14 +766,29 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const head = [title('gd.wait.title', { time: fmtAt(sc.t) }), ...(sc.bar ? [barBlock()] : [])];
         if (sc.ahead === 'full') return [title('gd.ck.full'), next('gd.ck.full.next', { to: fmtAt(a.back.to) }), ...(sc.bar ? [barBlock()] : []), scam()];
         if (sc.ahead === 'soon') {
-            const open = setTimeout(() => scene === sc && put({ ...sc, ahead: 'open' }), Math.max(0, (a.from - serverNow()) * 1000));
-            ends.push(() => clearTimeout(open));
+            reach(a.from, () => scene === sc && put({ ...sc, ahead: 'open' }));
             const note = h('p', { class: 'note timed-around' }, ...backLine('gd.ck.soon.note', a.back, { len: fmtDraw(look.windowSec) }));
             return [...head, ...countdown({ s: 'before', t: a.from }, t('gd.ck.soon.label'), t('gd.ck.soon', { time: fmtAt(a.from) }), note), serverLine()];
         }
         if (!keepsName(seatKept())) return [...head, ...countdown(sc, t('gd.ck.label'), t('gd.ck.nostore'), t('gd.ck.nostore.note', { time: fmtAt(a.t) })), serverLine()];
         const go = h('button', { type: 'button', class: 'btn btn-primary timed-go ck-go', onclick: checkIn }, t('gd.ck.go'));
         return [...head, ...countdown(sc, t('gd.ck.label'), go, firstNote(backLine(app === null ? 'gd.ck.back' : 'gd.ck.back.app', a.back, app === null ? {} : { app }))), serverLine()];
+    }
+
+    /**
+     * Calls `then` once the guard's clock (`serverNow`) has come to `at`, for as long as the screen stands, with nothing
+     * asked. A moment further off than FAR_MS is waited for in steps (a timer of more than about 24 days would go off at
+     * once), and at each the clock is read again: `then` is called only once it says the moment has come.
+     */
+    function reach(at: number, then: () => void): void {
+        const arm = (): void => {
+            const ms = (at - serverNow()) * 1000;
+            if (ms <= 0) return then();
+            step = setTimeout(arm, Math.min(ms, FAR_MS));
+        };
+        // Never at once, even for a moment that has come: the screen is put first.
+        let step = setTimeout(arm, Math.min(Math.max(0, (at - serverNow()) * 1000), FAR_MS));
+        ends.push(() => clearTimeout(step));
     }
 
     /**
@@ -1125,8 +1140,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                     // The name is in, and the set time has not come: the same screen as before it, the press now a line that
                     // says when to come back. At the set time it is the draw's own, on this page's clock.
                     barOn = look!.exact;
-                    const drawn = setTimeout(() => scene === sc && put({ s: 'draw', t: sc.t }), Math.max(0, (a.t - serverNow()) * 1000));
-                    ends.push(() => clearTimeout(drawn));
+                    reach(a.t, () => scene === sc && put({ s: 'draw', t: sc.t }));
                     const only = app === null ? firstNote([t('gd.ck.only')], ' ck-wide') : firstNote([t('gd.ck.only.app', { app })], ' ck-wide');
                     nodes = [title('gd.wait.title', { time: fmtAt(a.t) }), ...(look!.exact ? [barBlock()] : []), ...countdown({ s: 'draw', t: sc.t }, t('gd.draw.label'), inLine(a.back), only), ...(app === null ? [calendar(a.back)] : [])];
                     break;
