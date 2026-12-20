@@ -34,9 +34,10 @@ export function readOnly(file: string): DatabaseSync {
 /**
  * The two counts of `soon`, for the time from ?1 to ?2. `j` is the first round still running at ?1: a round runs
  * from its start for its window and the hold after it. A link with a set time, or one given out in rounds, that
- * names no such time is counted by neither.
+ * names no such time is counted by neither. A number given to a statement here reaches SQLite as a real number: the
+ * two times are made whole first, so that `j` is a whole round, as it is when the times are written in the text.
  */
-const SOON = `WITH r AS (SELECT ?1 AS f0, ?2 AS f1,
+const SOON = `WITH r AS (SELECT CAST(?1 AS INTEGER) AS f0, CAST(?2 AS INTEGER) AS f1,
         json_extract(data, '$.rule.when.kind') AS kind,
         json_extract(data, '$.rule.when.t') AS t,
         json_extract(data, '$.rule.windowSec') + coalesce(json_extract(data, '$.rule.holdSec'), 900) AS wh,
@@ -61,7 +62,7 @@ export function soonOf(db: DatabaseSync, from: number, to: number): { readonly a
 const CLEARS = `SELECT count(*) AS clears_late FROM links
 WHERE live > 0 AND json_extract(data, '$.rule.early') IS NOT NULL AND json_extract(data, '$.cl') IS NULL
   AND json_extract(data, '$.rule.when.t') + json_extract(data, '$.rule.windowSec')
-      + 2 * coalesce(json_extract(data, '$.rule.holdSec'), 900) <= ?1 - 900`;
+      + 2 * coalesce(json_extract(data, '$.rule.holdSec'), 900) <= CAST(?1 AS INTEGER) - 900`;
 
 /** The count of `clears` at `now`. */
 export function clearsOf(db: DatabaseSync, now: number): number {

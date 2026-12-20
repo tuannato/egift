@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import schema from '../host/schema.sql?raw';
 import { HOLD_SEC, type Rule } from '../../../src/core/guard/rule';
-import { makeGuard, type Answer, type Guard } from '../guard';
+import { linkTag, makeGuard, type Answer, type Guard } from '../guard';
 import { FakeChain, RULE, T0, link, seat, type TestLink } from '../testkit';
 import { netOf } from '../host/net';
 import { dbSql } from '../host/serve';
@@ -135,6 +135,37 @@ describe('soon', () => {
     });
 });
 
+describe('soon, at the edges of the time', () => {
+    const F0 = T0 + 2 * 86400;
+    const F1 = F0 + 7200;
+    const at = (t: number, more: Partial<Rule> = {}): Rule => ({ ...RULE, when: { kind: 'at', t }, windowSec: 30, ...more });
+    const drip = (t: number, everySec: number, more: Partial<Rule> = {}): Rule => ({ ...RULE, when: { kind: 'drip', t, k: 1, everySec }, ...more });
+    // Each alone in a database of its own: what it counts, and nothing else.
+    const cases: [string, Rule, { at: number; rounds: number }][] = [
+        ['a set time at the end of the time', at(F1), { at: 1, rounds: 0 }],
+        ['a set time a minute after it', at(F1 + 60), { at: 0, rounds: 0 }],
+        ['a set time whose hold ends at its start', at(F0 - 960, { windowSec: 60 }), { at: 1, rounds: 0 }],
+        ['a set time whose hold ends a second before it', at(F0 - 960, { windowSec: 59 }), { at: 0, rounds: 0 }],
+        ['an hour-long hold that ends at its start', at(F0 - 3660, { windowSec: 60, holdSec: 3600 }), { at: 1, rounds: 0 }],
+        ['an hour-long hold that ends a second before it', at(F0 - 3660, { windowSec: 59, holdSec: 3600 }), { at: 0, rounds: 0 }],
+        ['a first round that starts at its end', drip(F1, 600), { at: 0, rounds: 1 }],
+        ['a first round a minute after it', drip(F1 + 60, 600), { at: 0, rounds: 0 }],
+        ['a daily round whose hold ends at its start', drip(F0 - 900, 86400), { at: 0, rounds: 1 }],
+        ['a daily round whose hold ends a minute before it', drip(F0 - 960, 86400), { at: 0, rounds: 0 }],
+        ['a last round whose hold ends at its start', drip(F0 - 1500, 600), { at: 0, rounds: 1 }],
+        ['a last round whose hold ends a minute before it', drip(F0 - 1560, 600), { at: 0, rounds: 0 }],
+        ['a round with a minute\'s hold that ends at its start', drip(F0 - 600 - 60, 600, { holdSec: 60 }), { at: 0, rounds: 1 }],
+    ];
+    for (const [name, rule, want] of cases)
+        it(`counts ${name} as it must`, async () => {
+            const b = box();
+            await b.make(2, rule);
+            const db = readOnly(b.file);
+            closing.push(db);
+            expect(soonOf(db, F0, F1)).toEqual(want);
+        });
+});
+
 describe('clears', () => {
     it('counts the links that take names ahead whose names are not cleared a quarter of an hour after their time', async () => {
         const b = box();
@@ -191,6 +222,34 @@ describe('salt-check', () => {
         b.clock.t = T0 + 600;
         expect(await b.guard.handle('drop', { lid: now.lid, giverProof: now.giverProof }, netOf('192.0.2.1')!)).toEqual({ ok: true });
         expect(keepsNet(db, SALT, netOf('198.51.100.7')!)).toBe(false);
+    });
+});
+
+describe('salt-check, for a draw', () => {
+    it('says yes for a network a draw promised a gift to, when the draw\'s promise is all that keeps it', async () => {
+        const b = box();
+        const T = T0 + 86400;
+        const l = await b.make(2, { ...RULE, when: { kind: 'at', t: T }, windowSec: 30, perNet: 3 });
+        const addresses = ['198.51.100.21', '198.51.100.22', '198.51.100.23'];
+        b.clock.t = T;
+        for (let i = 0; i < 3; i++) expect(await b.ask(l, i + 1, addresses[i]!)).toMatchObject({ wait: T + 30 });
+        b.clock.t = T + 30;
+        await b.ask(l, 1, addresses[0]!);
+        // The window's seats go a day after it, as the timed sweep removes them; the draw's promise stays in the record.
+        const writer = new DatabaseSync(b.file);
+        closing.push(writer);
+        for (const table of ['entries', 'nets', 'windows']) writer.prepare(`DELETE FROM ${table} WHERE lid = ?1`).run(l.lid);
+        const rec = JSON.parse(String((writer.prepare('SELECT data FROM links WHERE lid = ?1').get(l.lid) as { data: string }).data)) as { nets: string[]; wins?: { s: [string, string][] }[] };
+        const promised = new Set((rec.wins ?? []).flatMap(w => w.s.map(slot => slot[1])));
+        const db = readOnly(b.file);
+        closing.push(db);
+        let onlyPromised = 0;
+        for (const address of addresses) {
+            const tag = linkTag(SALT, l.lid, netOf(address)!);
+            if (promised.has(tag) && !rec.nets.includes(tag)) onlyPromised++;
+            expect(keepsNet(db, SALT, netOf(address)!), address).toBe(promised.has(tag) || rec.nets.includes(tag));
+        }
+        expect(onlyPromised).toBeGreaterThan(0);
     });
 });
 
