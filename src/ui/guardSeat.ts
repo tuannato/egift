@@ -49,6 +49,19 @@ export function seatRoot(): Uint8Array {
     return own;
 }
 
+/**
+ * Whether this browser keeps the bytes this page uses: they are read back as they were written. Where they are not, a
+ * seat lasts as long as the page, and a page loaded again is another seat.
+ */
+export function seatKept(): boolean {
+    const bytes = toHex(seatRoot());
+    try {
+        return localStorage.getItem(SEAT_KEY) === bytes;
+    } catch {
+        return false;
+    }
+}
+
 /** For tests: forget the bytes this page holds, as a page loaded again has. What the browser keeps is not touched. */
 export function forgetSeat(): void {
     own = null;

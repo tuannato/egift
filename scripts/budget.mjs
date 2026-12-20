@@ -13,6 +13,7 @@
  *   - the characters beside a countdown, fetched only where one has room, gzipped
  *   - the support page, fetched only when it is opened, gzipped
  *   - the giver's piece for a guarded link, fetched only when it is chosen, gzipped
+ *   - the receiver's piece for a guarded link, fetched only when one is opened, gzipped
  *   - the giver's screens (the create step and the screen after it), fetched only when a gift is being made, gzipped
  *   - a story: the player with its styles, each story's beats, each language's words, and each story's pictures
  *   - the number of files the host is given
@@ -74,6 +75,10 @@ const LIMITS = {
     // recipient. It stood at 15 kB when the limit was set (2026-12-13), and at 22 kB with the create screen's rule cards,
     // summary and rules page (2026-12-14), when the limit was raised from 20 kB.
     guardGiverGzip: 24 * KB,
+    // The receiver's piece for a guarded link (`ui/guardReceiver.ts` with what only it uses, and its styles), fetched only
+    // when a guarded link is opened: never by the shop before it draws, never for a plain link. It stood at 13 kB before
+    // the screens of names taken ahead, and at 15 kB with them, when the limit was set (2026-12-20).
+    guardReceiverGzip: 16 * KB,
     // One wrapper's layers, opening and tune: a file of its own (`src/wrappers/scenes.ts`), fetched only for the
     // wrappers a screen draws. They stood at 1 to 2.6 kB each when the limit was set (2026-12-15).
     sceneGzip: 8 * KB,
@@ -189,6 +194,11 @@ const giverFiles = named(/^guardGiver-.*\.js$/);
 if (giverFiles.length !== 1) fail.push(`giver's guarded piece: expected one file, found ${giverFiles.length}`);
 if (eager.some(f => /\/guardGiver-/.test(f))) fail.push("the shop fetches the giver's guarded piece at once");
 const giverGz = [...giverFiles, ...named(/^guardGiver-.*\.css$/)].reduce((s, f) => s + gzFile(f), 0);
+// The receiver's guarded piece: one script, with the style file that comes with it.
+const guardedFiles = named(/^guardReceiver-.*\.js$/);
+if (guardedFiles.length !== 1) fail.push(`receiver's guarded piece: expected one file, found ${guardedFiles.length}`);
+if (eager.some(f => /\/guardReceiver-/.test(f))) fail.push("the shop fetches the receiver's guarded piece at once");
+const guardedGz = [...guardedFiles, ...named(/^guardReceiver-.*\.css$/)].reduce((s, f) => s + gzFile(f), 0);
 // The giver's screens: one script (and a style file, if the bundler ever gives it one), fetched through the heavy piece.
 const screensFiles = named(/^giver-.*\.js$/);
 if (screensFiles.length !== 1) fail.push(`giver's screens: expected one file, found ${screensFiles.length}`);
@@ -362,6 +372,7 @@ const lines = [
     `characters beside a countdown, gzipped: ${check('characters beside a countdown (gzip)', castGz, LIMITS.castGzip)}`,
     `support page, gzipped: ${check('support page (gzip)', supportGz, LIMITS.supportGzip)}`,
     `giver's guarded piece, gzipped: ${check("giver's guarded piece (gzip)", giverGz, LIMITS.guardGiverGzip)}`,
+    `receiver's guarded piece, gzipped: ${check("receiver's guarded piece (gzip)", guardedGz, LIMITS.guardReceiverGzip)}`,
     `giver's screens, gzipped: ${check("giver's screens (gzip)", screensGz, LIMITS.giverScreensGzip)}`,
     `a receiver's first open of a plain link in ${DEFAULT_ID}, every script and style, gzipped: ${(receiverOpen / KB).toFixed(0)} kB in ${closure.size + closureCss.size} files`,
     `a giver's first open of the create step, beyond the shop, gzipped: ${(createOpen / KB).toFixed(0)} kB in ${createStep.size} files`,

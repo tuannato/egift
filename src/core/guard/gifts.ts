@@ -5,7 +5,7 @@ import { RIDDLE_ROUNDS } from '../limits';
 import { plainPlace } from '../lock';
 import { normaliseAnswer } from '../riddle';
 import type { PackageKey } from '../types';
-import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, fitsCount, readRule, type Board, type HoldStep, type Rule, type RuleWhen } from './rule';
+import { GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, fitsCount, readRule, type Board, type EarlyStep, type HoldStep, type Rule, type RuleWhen } from './rule';
 import { PASSWORD_MIN, SK_BYTES, giverProofOf, isBytes, kProofOf, lidOf, needSecret, openSk, proofHash, pwProofOf, rootFrom, sameBytes, sealKeyOf, sealSk, type GuardNew, type SealedGift } from './seal';
 
 /*
@@ -155,10 +155,12 @@ export interface GuardChoice {
     readonly seat?: 'any' | undefined;
     /** Without rounds: from this moment (unix seconds) nobody new is handed a gift; left out for no end. */
     readonly end?: number | undefined;
+    /** A set time with a draw: names are taken this many seconds ahead of it; left out for none. */
+    readonly early?: EarlyStep | undefined;
 }
 
 /** The fields of a rule that a choice may leave out: each there only when it was chosen. */
-export const chosen = (c: GuardChoice): object => ({ ...(c?.board !== undefined ? { board: c.board } : {}), ...(c?.holdSec !== undefined ? { holdSec: c.holdSec } : {}), ...(c?.each !== undefined ? { each: c.each } : {}), ...(c?.after !== undefined ? { after: c.after } : {}), ...(c?.seat !== undefined ? { seat: c.seat } : {}), ...(c?.end !== undefined ? { end: c.end } : {}) });
+export const chosen = (c: GuardChoice): object => ({ ...(c?.board !== undefined ? { board: c.board } : {}), ...(c?.holdSec !== undefined ? { holdSec: c.holdSec } : {}), ...(c?.each !== undefined ? { each: c.each } : {}), ...(c?.after !== undefined ? { after: c.after } : {}), ...(c?.seat !== undefined ? { seat: c.seat } : {}), ...(c?.end !== undefined ? { end: c.end } : {}), ...(c?.early !== undefined ? { early: c.early } : {}) });
 
 /** Everything a guarded link is made of, from one password: no part can say another thing than the others. */
 export interface Guarded {
