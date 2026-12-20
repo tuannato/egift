@@ -266,6 +266,7 @@ const LINK_GONE_COUNT = `UPDATE meta SET v = v + 1 WHERE k = 'gone' AND ${LINK_T
 const LINK_GONE_ENTRIES = `DELETE FROM entries WHERE lid = ?1 AND ${LINK_THERE}`;
 const LINK_GONE_NETS = `DELETE FROM nets WHERE lid = ?1 AND ${LINK_THERE}`;
 const LINK_GONE_WINDOWS = `DELETE FROM windows WHERE lid = ?1 AND ${LINK_THERE}`;
+const LINK_GONE_FUNDS = `DELETE FROM funds WHERE lid = ?1 AND ${LINK_THERE}`;
 const LINK_GONE = 'DELETE FROM links WHERE lid = ?1 AND version = ?2 RETURNING lid';
 
 /** Whether the record a batch was about was live before it: read from the batch's first statement. */
@@ -297,9 +298,9 @@ function wasBig(rows: SqlRows): boolean {
  * links): its place is free for a new link at once. What it wrote stays a record, counted among the records kept
  * until it is removed.
  *
- * `delete` removes, in the same step, the entries of the link's windows and the marks that they are closed. The
- * payments bound to a record that was deleted are removed by the timed sweep (`sqlSweep`); until then they stay bound
- * to a name that holds nothing.
+ * `delete` removes, in the same step, the entries of the link's windows, the marks that they are closed and the
+ * payments bound to the link: a payment is free for another link as soon as the record it funded is gone. The timed
+ * sweep (`sqlSweep`) removes any payment still bound to a name that holds nothing.
  */
 export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
     const millis = options.millis ?? Date.now;
@@ -376,7 +377,7 @@ export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
 
         async delete(lid: string, expectVersion: number): Promise<boolean> {
             const params = [text(lid), whole(expectVersion)];
-            const [was, ended, bigEnded, counted, , , , gone] = await batchOf(sql, [
+            const [was, ended, bigEnded, counted, , , , , gone] = await batchOf(sql, [
                 { sql: LINK_WAS, params },
                 { sql: LINK_END_COUNT, params },
                 { sql: LINK_END_BIG, params },
@@ -384,6 +385,7 @@ export function sqlStore(sql: Sql, options: SqlStoreOptions): Store {
                 { sql: LINK_GONE_ENTRIES, params },
                 { sql: LINK_GONE_NETS, params },
                 { sql: LINK_GONE_WINDOWS, params },
+                { sql: LINK_GONE_FUNDS, params },
                 { sql: LINK_GONE, params },
             ]);
             if (gone.length !== was.length || counted.length !== was.length || ended.length !== (wasLive(was) ? 1 : 0) || bigEnded.length !== (wasBig(was) ? 1 : 0)) throw new Error('The count of links does not agree with the links');
@@ -683,8 +685,23 @@ const SWEEP_LINKS_ENTRIES = `DELETE FROM entries WHERE lid IN (${OLD_LINKS})`;
 const SWEEP_LINKS_NETS = `DELETE FROM nets WHERE lid IN (${OLD_LINKS})`;
 const SWEEP_LINKS_WINDOWS = `DELETE FROM windows WHERE lid IN (${OLD_LINKS})`;
 const SWEEP_LINKS_FUNDS = `DELETE FROM funds WHERE lid IN (${OLD_LINKS})`;
-// Payments bound to a name that holds no record any more (?1 at the most).
-const SWEEP_FUNDS = 'DELETE FROM funds WHERE txid IN (SELECT f.txid FROM funds f WHERE NOT EXISTS (SELECT 1 FROM links l WHERE l.lid = f.lid) LIMIT ?1)';
+// Payments bound to a name that holds no record any more, one slice of the payments per run: those whose txid begins
+// with the two hex digits of the slice. The slice is the `meta` row 'funds', 0 to 255 (0 where the row is missing).
+// The removal and the step to the next slice read the same rows, from the one text below: were they ever to read
+// different ones, the step would wait for ever. A slice is read by its range of the key, never all of `funds`.
+const FUNDS_AT = "coalesce((SELECT v FROM meta WHERE k = 'funds'), 0)";
+const HEX = "'0123456789abcdef'";
+const FUNDS_FROM = `substr(${HEX}, ${FUNDS_AT} / 16 + 1, 1) || substr(${HEX}, ${FUNDS_AT} % 16 + 1, 1)`;
+const FUNDS_LEFT = `SELECT f.txid FROM funds f
+     WHERE f.txid >= ${FUNDS_FROM} AND f.txid < ${FUNDS_FROM} || 'g'
+       AND NOT EXISTS (SELECT 1 FROM links l WHERE l.lid = f.lid)`;
+// ?1 at the most.
+const SWEEP_FUNDS = `DELETE FROM funds WHERE txid IN (${FUNDS_LEFT} LIMIT ?1)`;
+// The next slice, only once this one holds none of those payments: a slice with more than one run removes is
+// finished first. After 255 comes 0. The row is made here where it is missing, as the step from 0 to 1.
+const SWEEP_FUNDS_NEXT = `INSERT INTO meta (k, v)
+SELECT 'funds', 1 WHERE NOT EXISTS (${FUNDS_LEFT})
+    ON CONFLICT (k) DO UPDATE SET v = (v + 1) % 256`;
 const SWEEP_LINKS = `DELETE FROM links WHERE lid IN (${OLD_LINKS})`;
 // The links whose time to be looked at has come (?1 now), the longest waiting first, ?3 at the most. Each is
 // given a later time (?2) as it is named, so that the next run names others even when no answer is written back.
@@ -701,7 +718,9 @@ RETURNING lid`;
  *
  * A run removes, each bounded: the seats and the closed marks of windows a day past their moment, and with them
  * those who stand in a line; counts whose
- * end has come; records `keepSec` after their insert, with all that hangs on them. Nothing is removed sooner
+ * end has come; payments bound to a name that holds no record, from one slice of the payments (all 256 slices are
+ * read in turn, a slice until it holds none); records `keepSec` after their insert, with all that hangs on them.
+ * Nothing is removed sooner
  * than `../ports.ts` allows. It then names the links whose `tidy` time has come: the platform's file calls the
  * guard's `tidy` for each and gives the answer to `sqlTidied`.
  */
@@ -721,6 +740,7 @@ export async function sqlSweep(sql: Sql, now: number, options: SqlSweepOptions):
         { sql: SWEEP_WINDOWS, params: day },
         { sql: SWEEP_MARKS, params: [at, most] },
         { sql: SWEEP_FUNDS, params: [most] },
+        { sql: SWEEP_FUNDS_NEXT, params: [] },
         { sql: SWEEP_LINKS_ENDED, params: old },
         { sql: SWEEP_LINKS_BIG, params: old },
         { sql: SWEEP_LINKS_COUNT, params: old },

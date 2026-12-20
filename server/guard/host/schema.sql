@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS nets (
 -- Single numbers. 'schema': the version of this file. 'made': links ever made. 'ended': links ever ended, by
 -- the guard or by the removal of a live record. 'gone': records ever removed. Made less ended is the number of
 -- live links; made less gone is the number of records kept. 'swept': when the timed sweep last ran. 'big': big
--- links live now (made by the first big link where it is missing).
+-- links live now (made by the first big link where it is missing). 'funds': the slice of `funds` the timed sweep
+-- reads next, 0 to 255 (made by the sweep where it is missing; written below).
 CREATE TABLE IF NOT EXISTS meta (
     k TEXT    PRIMARY KEY,
     v INTEGER NOT NULL
@@ -80,4 +81,7 @@ CREATE TABLE IF NOT EXISTS funds (
 CREATE INDEX IF NOT EXISTS funds_lid ON funds (lid);
 -- What is left of ended links, oldest first: the first to be removed when the records kept reach their most.
 CREATE INDEX IF NOT EXISTS links_live_made ON links (live, made);
+-- The timed sweep reads `funds` a slice at a time: the rows whose txid begins with the two hex digits of the slice.
+-- No step of the schema: the sweep makes the row itself on a database that lacks it.
+INSERT INTO meta (k, v) VALUES ('funds', 0) ON CONFLICT (k) DO NOTHING;
 UPDATE meta SET v = 2 WHERE k = 'schema' AND v < 2;

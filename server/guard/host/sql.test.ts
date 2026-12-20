@@ -1052,25 +1052,25 @@ describe('answers the adapters do not take', () => {
         const room: Record<string, unknown>[][] = [[], [], [], [], [], [], []];
         await expect(sqlStore(answering([...room, [{ version: 9 }], [], [], [{ here: 1 }], [{ bound: 0 }]]), { clock }).put('a', 'one', null)).rejects.toThrow();
         await expect(sqlStore(answering([...room, [], [], [{ v: 1 }], [{ here: 1 }], [{ bound: 0 }]]), { clock }).put('a', 'one', null)).rejects.toThrow();
-        // A delete: what the record was, the two counts, the count of big links, three removals, the record.
+        // A delete: what the record was, the two counts, the count of big links, four removals, the record.
         const live = [{ live: 1 }];
         const big = [{ live: 2 }];
         const over = [{ live: 0 }];
         const one = [{ v: 1 }];
         const gone = [{ lid: 'a' }];
-        expect(await sqlStore(answering([live, one, [], one, [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
-        expect(await sqlStore(answering([big, one, one, one, [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
-        expect(await sqlStore(answering([over, [], [], one, [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
-        expect(await sqlStore(answering([[], [], [], [], [], [], [], []]), { clock }).delete('a', 1)).toBe(false);
-        await expect(sqlStore(answering([live, [], [], one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([over, one, [], one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([live, one, [], [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([live, one, [], one, [], [], [], []]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([[], [], [], [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([[{ live: '1' }], one, [], one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        expect(await sqlStore(answering([live, one, [], one, [], [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
+        expect(await sqlStore(answering([big, one, one, one, [], [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
+        expect(await sqlStore(answering([over, [], [], one, [], [], [], [], gone]), { clock }).delete('a', 1)).toBe(true);
+        expect(await sqlStore(answering([[], [], [], [], [], [], [], [], []]), { clock }).delete('a', 1)).toBe(false);
+        await expect(sqlStore(answering([live, [], [], one, [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([over, one, [], one, [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([live, one, [], [], [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([live, one, [], one, [], [], [], [], []]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([[], [], [], [], [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([[{ live: '1' }], one, [], one, [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
         // The count of big links moves for a big link, and for no other.
-        await expect(sqlStore(answering([big, one, [], one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
-        await expect(sqlStore(answering([live, one, one, one, [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([big, one, [], one, [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
+        await expect(sqlStore(answering([live, one, one, one, [], [], [], [], gone]), { clock }).delete('a', 1)).rejects.toThrow();
         // An end: what the record was, the count, the count of big links, the write.
         const wrote = [{ version: 2 }];
         expect(await sqlStore(answering([live, one, [], wrote]), { clock }).end('a', 'over', 1)).toBe(true);
@@ -1478,7 +1478,8 @@ describe('the tables', () => {
         expect(count(db, "SELECT v FROM meta WHERE k = 'gone'")).toBe(1);
         expect(count(db, "SELECT v FROM meta WHERE k = 'swept'")).toBe(777);
         expect(count(db, "SELECT v FROM meta WHERE k = 'big'")).toBe(0);
-        expect(count(db, 'SELECT count(*) FROM meta')).toBe(6);
+        expect(count(db, "SELECT v FROM meta WHERE k = 'funds'")).toBe(1);
+        expect(count(db, 'SELECT count(*) FROM meta')).toBe(7);
         expect(await liveLinks(sql)).toBe(1);
     });
 
@@ -1535,7 +1536,9 @@ describe('the payments that funded a link, in SQL', () => {
         const { store, db } = sqlWorld();
         expect(await store.put('a', 'one', null, false, { funds: ['t1'] })).toBe(true);
         expect(await store.delete('a', (await store.get('a'))!.version)).toBe(true);
-        // Not swept yet: still bound to 'a'. The name made again with the same payment is written, without a throw.
+        // A row left bound to 'a', as a database written before a delete removed them holds until the sweep reads it.
+        db.prepare("INSERT INTO funds (txid, lid) VALUES ('t1', 'a')").run();
+        // The name made again with the same payment is written, without a throw.
         expect(await store.put('a', 'two', null, false, { funds: ['t1', 't2'] })).toBe(true);
         expect(count(db, "SELECT count(*) FROM funds WHERE lid = 'a'")).toBe(2);
     });
@@ -1549,14 +1552,20 @@ describe('the payments that funded a link, in SQL', () => {
         expect(count(db, "SELECT tidy FROM links WHERE lid = 'b'")).toBe(5_000);
     });
 
-    it('lets the payments of a deleted record go with the timed sweep', async () => {
-        const { store, sql, db } = sqlWorld();
-        expect(await store.put('a', 'one', null, false, { funds: ['t1'] })).toBe(true);
-        expect(await store.delete('a', (await store.get('a'))!.version)).toBe(true);
-        await sqlSweep(sql, 1_000_000, { keepSec: 1000, due: 0 });
-        expect(count(db, 'SELECT count(*) FROM funds')).toBe(0);
-        // Free again: a new link may name it.
-        expect(await store.put('b', 'one', null, false, { funds: ['t1'] })).toBe(true);
+    it('lets the payments of a deleted record go with it, in the same step', async () => {
+        const { store, db } = sqlWorld();
+        expect(await store.put('a', 'one', null, false, { funds: ['t1', 't2'] })).toBe(true);
+        expect(await store.put('b', 'one', null, false, { funds: ['t3'] })).toBe(true);
+        const version = (await store.get('a'))!.version;
+        // At another version nothing is removed, the payments neither.
+        expect(await store.delete('a', version + 1)).toBe(false);
+        expect(count(db, 'SELECT count(*) FROM funds')).toBe(3);
+        expect(await store.delete('a', version)).toBe(true);
+        expect(count(db, "SELECT count(*) FROM funds WHERE lid = 'a'")).toBe(0);
+        expect(count(db, "SELECT count(*) FROM funds WHERE lid = 'b'")).toBe(1);
+        // Free again at once, with no sweep between: a new link may name it.
+        expect(await store.put('c', 'one', null, false, { funds: ['t1'] })).toBe(true);
+        expect((db.prepare("SELECT lid FROM funds WHERE txid = 't1'").get() as { lid: string } | undefined)?.lid).toBe('c');
     });
 
     it('keeps the four counts in step with the rows when room is made', async () => {
@@ -1573,6 +1582,125 @@ describe('the payments that funded a link, in SQL', () => {
         expect(meta('big')).toBe(count(db, 'SELECT count(*) FROM links WHERE live = 2'));
         expect(count(db, 'SELECT count(*) FROM links WHERE live < 0')).toBe(0);
         expect((await Promise.all(['a', 'b'].map(l => store.get(l)))).every(r => r === null)).toBe(true);
+    });
+});
+
+describe('the payments left bound to a name that holds nothing, in SQL', () => {
+    const KEEP = 400 * 86400;
+    /** A txid in the slice `slice` (its first two hex digits), the `n`th of that slice. */
+    const inSlice = (slice: number, n: number): string => slice.toString(16).padStart(2, '0') + n.toString(16).padStart(62, '0');
+    const left = (db: DatabaseSync): number => count(db, 'SELECT count(*) FROM funds f WHERE NOT EXISTS (SELECT 1 FROM links l WHERE l.lid = f.lid)');
+    const at = (db: DatabaseSync): number => count(db, "SELECT coalesce((SELECT v FROM meta WHERE k = 'funds'), -1)");
+    /** One run of the sweep a second after the last, which removes nothing for its age. */
+    const runner = (sql: Sql, most?: number): (() => Promise<void>) => {
+        let now = 2_000_000;
+        return async () => {
+            expect((await sqlSweep(sql, (now += 1), { keepSec: KEEP, everySec: 1, due: 0, most })).ran).toBe(true);
+        };
+    };
+    const orphan = (db: DatabaseSync, txid: string): void => void db.prepare("INSERT INTO funds (txid, lid) VALUES (?, 'gone')").run(txid);
+
+    it('reads every slice in turn: one left in each is gone after one full pass, and a bound payment never goes', async () => {
+        const { store, sql, db } = sqlWorld();
+        const bound = Array.from({ length: 256 }, (_, i) => inSlice(i, 2));
+        for (let i = 0; i < 256; i += 32) expect(await store.put(`a${i}`, 'one', null, false, { funds: bound.slice(i, i + 32) })).toBe(true);
+        for (let i = 0; i < 256; i++) orphan(db, inSlice(i, 1));
+        const sweep = runner(sql);
+        for (let run = 1; run <= 256; run++) {
+            await sweep();
+            // One slice per run, in order: the slices not yet read keep theirs.
+            expect(left(db)).toBe(256 - run);
+            expect(at(db)).toBe(run % 256);
+        }
+        for (let run = 0; run < 300; run++) await sweep();
+        expect(count(db, 'SELECT count(*) FROM funds')).toBe(256);
+        expect((db.prepare('SELECT txid FROM funds ORDER BY txid').all() as { txid: string }[]).map(r => r.txid)).toEqual(bound);
+    });
+
+    it('finishes a slice that holds more than one run removes before it reads the next', async () => {
+        const { sql, db } = sqlWorld();
+        for (let n = 1; n <= 25; n++) orphan(db, inSlice(0, n));
+        for (let n = 1; n <= 10; n++) orphan(db, inSlice(1, n));
+        orphan(db, inSlice(2, 1));
+        const sweep = runner(sql, 10);
+        await sweep();
+        expect([left(db), at(db)]).toEqual([26, 0]);
+        await sweep();
+        expect([left(db), at(db)]).toEqual([16, 0]);
+        // The last five of the slice: then it holds none, and the next run reads the next slice.
+        await sweep();
+        expect([left(db), at(db)]).toEqual([11, 1]);
+        // Exactly as many as one run removes: emptied, and on in the same run.
+        await sweep();
+        expect([left(db), at(db)]).toEqual([1, 2]);
+        await sweep();
+        expect([left(db), at(db)]).toEqual([0, 3]);
+    });
+
+    it('works on a database that has no row for the slice, and makes it', async () => {
+        const { sql, db } = sqlWorld();
+        db.exec("DELETE FROM meta WHERE k = 'funds'");
+        orphan(db, inSlice(0, 1));
+        orphan(db, inSlice(0, 2));
+        orphan(db, inSlice(1, 1));
+        const sweep = runner(sql, 1);
+        // Slice 0 still holds one: the row is not made yet.
+        await sweep();
+        expect([left(db), at(db)]).toEqual([2, -1]);
+        await sweep();
+        expect([left(db), at(db)]).toEqual([1, 1]);
+        await sweep();
+        expect([left(db), at(db)]).toEqual([0, 2]);
+        // Made again by the schema, it keeps what the sweep wrote.
+        db.exec(schema);
+        expect(at(db)).toBe(2);
+    });
+
+    it('comes back to the first slice after the last', async () => {
+        const { sql, db } = sqlWorld();
+        db.exec("UPDATE meta SET v = 255 WHERE k = 'funds'");
+        orphan(db, inSlice(255, 1));
+        orphan(db, inSlice(0, 1));
+        const sweep = runner(sql);
+        await sweep();
+        expect([left(db), at(db)]).toEqual([1, 0]);
+        await sweep();
+        expect([left(db), at(db)]).toEqual([0, 1]);
+    });
+
+    it('reads a slice by its range of the key, and a link\'s payments by their index', async () => {
+        const db = database();
+        const seen: string[] = [];
+        const inner = shim(db);
+        const sql: Sql = {
+            all: (text, params) => (seen.push(text), inner.all(text, params)),
+            batch: list => (list.forEach(s => seen.push(s.sql)), inner.batch(list)),
+        };
+        await sqlSweep(sql, 2_000_000, { keepSec: KEEP, due: 0 });
+        await sqlStore(sql, { clock: { now: () => 1 } }).delete('a', 1);
+        const plan = (text: string, ...params: SqlValue[]): string =>
+            (db.prepare(`EXPLAIN QUERY PLAN ${text}`).all(...params) as { detail: string }[]).map(r => r.detail).join(' | ');
+        const slice = seen.filter(t => /^DELETE FROM funds WHERE txid IN|^INSERT INTO meta \(k, v\)\nSELECT 'funds'/.test(t));
+        expect(slice).toHaveLength(2);
+        for (const text of slice) {
+            const p = text.startsWith('DELETE') ? plan(text, 500) : plan(text);
+            expect(p).toContain('SEARCH f USING PRIMARY KEY (txid>? AND txid<?)');
+            expect(p).not.toMatch(/SCAN (f|funds)\b/);
+        }
+        const gone = seen.filter(t => t.startsWith('DELETE FROM funds WHERE lid = ?1'));
+        expect(gone).toHaveLength(1);
+        expect(plan(gone[0]!, 'a', 1)).toContain('COVERING INDEX funds_lid');
+    });
+
+    it('takes no more calls than before: two for a run, however many slices hold payments', async () => {
+        const { sql: inner, db } = sqlWorld();
+        for (let i = 0; i < 256; i++) for (let n = 1; n <= 3; n++) orphan(db, inSlice(i, n));
+        const sql = countedSql(inner, 100);
+        await sqlSweep(sql, 2_000_000, { keepSec: KEEP, due: 0, most: 2 });
+        expect(sql.calls()).toBe(2);
+        await sqlSweep(sql, 2_000_001, { keepSec: KEEP, everySec: 1, due: 0, most: 2 });
+        expect(sql.calls()).toBe(4);
+        expect([left(db), at(db)]).toEqual([3 * 256 - 3, 1]);
     });
 });
 
