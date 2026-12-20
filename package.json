@@ -14,7 +14,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "art:check": "node scripts/wrap-art.mjs"
+    "art:check": "node scripts/wrap-art.mjs",
+    "guard:bundle": "node scripts/guard-bundle.mjs",
+    "test:box": "vitest run --config scripts/guard-box.config.mjs"
   },
   "dependencies": {
     "chronik-client": "file:vendor/chronik-client-4.3.1.tgz",

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import { devGuard } from './dev/guard';
 
 /**
@@ -65,6 +65,8 @@ export default defineConfig({
     test: {
         environment: 'happy-dom',
         include: ['src/**/*.test.ts', 'server/**/*.test.ts'],
+        // The tests of the guard's host as a process of its own run apart (`pnpm test:box`).
+        exclude: [...configDefaults.exclude, 'server/**/*.box.test.ts'],
         testTimeout: 20000,
     },
 });

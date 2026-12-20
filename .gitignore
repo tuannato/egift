@@ -8,3 +8,8 @@ private/
 .env.*
 .dev.vars
 .dev.vars.*
+dist-guard
+*.db
+*.sqlite*
+*-wal
+*-shm
