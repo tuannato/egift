@@ -58,7 +58,7 @@ const LIMITS = {
     receiverBoardGzip: 11 * KB,
     // The summary of every batch on "Gifts sent" (`ui/sentEvery.ts`), fetched with its card on the list's first page:
     // never by the shop before it draws, never by a gift's recipient. What it shares with the batch's board is weighed
-    // with the board. Set with the owner's approval (2026-12-20).
+    // with the board. It stood at 4 kB when the limit was set (2026-12-20).
     sentEveryGzip: 6 * KB,
     // Each language's nickname list, fetched with the board, one language at a time. About 1 kB each.
     nickGzip: 2 * KB,

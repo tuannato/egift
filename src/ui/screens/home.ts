@@ -15,7 +15,7 @@ import { picked } from '../../wrappers/picks';
 import { doorUrl, thumbUrl } from '../../wrappers/artUrl';
 import { formatXec } from '../../core/money';
 import { tokenOnly } from '../../core/limits';
-import type { PackageState } from '../../core';
+import type { PackageState, TxDetail } from '../../core';
 import type { GiftTakes } from '../../core/receivers';
 import type { BoardControl } from '../sentBoard';
 import { readQueue } from '../readQueue';
@@ -385,31 +385,70 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     function inTurn<T>(ask: () => Promise<T>, lane?: Lane, opts?: QueueOptions): Promise<T> {
         return queue.inTurn(ask, lane, opts);
     }
-    /** The fundings being read (`Chain.detail`), by txid: a second ask while one is under way gets the same answer. */
+    /** The fundings asked (`Chain.detail`), by txid, until answered: a second ask gets the same answer. */
     const sentFundings = new Map<string, Promise<ReadonlySet<string> | null>>();
     /**
-     * Read a funding's input scripts, once: kept for the page (`snap`) once read, since a transaction never changes.
-     * Null when it could not be read: noted, and asked again at the next ask.
+     * Read a funding's input scripts, once, in `lane`: kept for the page (`snap`) once read, since a transaction never
+     * changes. Null when it could not be read: noted, and asked again at the next ask. A card that needs one the
+     * summary of every batch is waiting for hurries it.
      */
-    function readFunding(txid: string): Promise<ReadonlySet<string> | null> {
+    function askFunding(txid: string, lane: Lane): Promise<ReadonlySet<string> | null> {
         const had = snap.fundings.get(txid);
         if (had !== undefined) return Promise.resolve(had);
         const under = sentFundings.get(txid);
-        if (under !== undefined) return under;
-        const p = ctx.chain.detail!(txid).then(
-            tx => (tx === null ? null : new Set(tx.inputs.filter(x => x !== ''))),
-            () => null,
+        if (under !== undefined) {
+            if (lane === 'first') queue.hurry(`f:${txid}`);
+            return under;
+        }
+        const p: Promise<ReadonlySet<string> | null> = inTurn(
+            () =>
+                ctx.chain.detail!(txid).then(
+                    tx => (tx === null ? null : new Set(tx.inputs.filter(x => x !== ''))),
+                    () => null,
+                ),
+            lane,
+            {
+                key: `f:${txid}`,
+                drop: () => {
+                    if (sentFundings.get(txid) === p) sentFundings.delete(txid);
+                },
+            },
         );
         sentFundings.set(txid, p);
-        void p.then(r => {
-            if (sentFundings.get(txid) === p) sentFundings.delete(txid);
-            if (r === null) snap.failed.add(`f:${txid}`);
-            else {
-                snap.fundings.set(txid, r);
-                snap.failed.delete(`f:${txid}`);
-            }
-        });
+        p.then(
+            r => {
+                if (sentFundings.get(txid) === p) sentFundings.delete(txid);
+                if (r === null) snap.failed.add(`f:${txid}`);
+                else {
+                    snap.fundings.set(txid, r);
+                    snap.failed.delete(`f:${txid}`);
+                }
+            },
+            () => {
+                /* called off: asked again when it is wanted */
+            },
+        );
         return p;
+    }
+    /**
+     * The summary of every batch's read of a place's history, for a gift: in the later lane, known by the gift (a card
+     * that needs it hurries it). Once begun, it is kept for the next card (`takesBegun`); called off before, the gift's
+     * takes are let go, so that a card asks afresh.
+     */
+    function everyPast(gift: string, place: string): Promise<readonly TxDetail[]> {
+        return inTurn(
+            () => {
+                takesBegun.add(gift);
+                return ctx.chain.past ? ctx.chain.past(place) : Promise.resolve([]);
+            },
+            'later',
+            {
+                key: gift,
+                drop: () => {
+                    if (!takesBegun.has(gift)) sentTakes.delete(gift);
+                },
+            },
+        );
     }
     /**
      * A read of a state, once it comes: kept for the page (`snap`). A failed one keeps nothing, and is noted (the summary
@@ -1116,18 +1155,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                         ...(ctx.chain.tokenMeta ? { tokenMeta: (id: string) => (alive() ? ctx.chain.tokenMeta!(id) : gone()) } : {}),
                         ...(ctx.chain.detail
                             ? {
-                                  funding: (txid: string) => {
-                                      if (!alive()) return gone();
-                                      const had = snap.fundings.get(txid);
-                                      if (had !== undefined) return Promise.resolve(had);
-                                      // One the page is reading already: it goes first, and is not asked twice.
-                                      const under = sentFundings.get(txid);
-                                      if (under !== undefined) {
-                                          queue.hurry(`f:${txid}`);
-                                          return under;
-                                      }
-                                      return inTurn(() => (alive() ? readFunding(txid) : gone()), 'first', { key: `f:${txid}` });
-                                  },
+                                  // Read once for the page: one the summary of every batch is waiting for goes first.
+                                  funding: (txid: string) => (alive() ? askFunding(txid, 'first') : gone()),
                               }
                             : {}),
                         takes: sentTakes,
@@ -1432,7 +1461,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         // requests. Gifts made together are one card, however many they are.
         order.push(...bigs);
         const at = pageAt('sent', order.length);
-        const every = at === 0 ? everyCard(list.filter(k => batchOf(k) !== null), new Set(list.map(batchOf).filter(k => k !== null)).size, bigCount) : null;
+        const every = at === 0 ? everyCard(list.filter(k => batchOf(k) !== null), new Set(list.map(batchOf).filter(k => k !== null)).size, bigCount, batchOf) : null;
         const items = order.slice(at * PAGE_ROWS, (at + 1) * PAGE_ROWS).map(x => {
             if (typeof x !== 'string') return 'address' in x ? single(x) : bigCard(x);
             const ks = groups.get(x)!;
@@ -1450,8 +1479,11 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
      * big link keeps no gift's place: it counts for neither). Its label and title are here; the rest is its own file's
      * (`sentEvery.ts`), fetched with it.
      */
-    function everyCard(gifts: readonly Sent[], batches: number, bigs: { links: number; gifts: number }): HTMLElement | null {
+    function everyCard(gifts: readonly Sent[], batches: number, bigs: { links: number; gifts: number }, batchOf: (k: Sent) => string | null): HTMLElement | null {
         if (batches < 2) return null;
+        // A batch is guarded when every gift of it this browser remembers carries its rule.
+        const guarded = new Set(gifts.map(k => batchOf(k)!));
+        for (const k of gifts) if (k.rule === undefined) guarded.delete(batchOf(k)!);
         const id = `sent-every-${++boardIds}`;
         const card = h(
             'section',
@@ -1467,11 +1499,14 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             m => {
                 if (!alive()) return;
                 m.sentEvery(card, {
-                    gifts: gifts.map(k => ({ address: k.address, tokenOnly: k.tokenOnly === true })),
+                    gifts: gifts.map(k => ({ address: k.address, tokenOnly: k.tokenOnly === true, ...(k.opensAt === undefined ? {} : { opensAt: k.opensAt }), batch: batchOf(k)!, guarded: guarded.has(batchOf(k)!) })),
                     batches,
                     bigs,
                     snap,
                     state: everyState,
+                    past: everyPast,
+                    ...(ctx.chain.detail ? { funding: (txid: string) => askFunding(txid, 'later') } : {}),
+                    takes: sentTakes,
                     alive,
                 });
             },

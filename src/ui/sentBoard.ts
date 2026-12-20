@@ -1,7 +1,7 @@
 import { decodeCashAddress, encodeCashAddress } from 'ecashaddrjs';
 import { PAST_MAX } from '../core/limits';
 import { formatAtoms, formatXec } from '../core/money';
-import { board, giftOfState, takesOf } from '../core/receivers';
+import { board, giftOfState, payersOf, takesOf } from '../core/receivers';
 import type { Board, GiftTakes, Row } from '../core/receivers';
 import { pooledTxids, splitPooled } from '../core/receiversAll';
 import { plainOfTimed } from '../core/safetyNet';
@@ -110,16 +110,72 @@ function shortOf(script: string): string {
     return t('board.wallet.other');
 }
 
+/** The wallets that paid for each gift whose history was read (`payersOf`), by what was found of its takes. */
+const paidBy = new WeakMap<GiftTakes, ReadonlySet<string>>();
+/** The wallets that paid for a gift, when its history was read here: the same reading as its takes. */
+export const payersOfFound = (found: GiftTakes): ReadonlySet<string> | undefined => paidBy.get(found);
+
 /** Where a taken gift went, from its history (a timed gift: both of its places). */
-async function takesOfGift(g: BoardGift, deps: BoardDeps): Promise<GiftTakes> {
+export async function takesOfGift(g: BoardGift, deps: Pick<BoardDeps, 'past'>): Promise<GiftTakes> {
     const own = scriptOf(g.address);
     if (own === null) throw new Error('Not a gift address');
+    const read = (history: readonly TxDetail[], scripts: ReadonlySet<string>, whole?: boolean): GiftTakes => {
+        const found: GiftTakes = { kind: 'taken', takes: takesOf(history, scripts, whole) };
+        paidBy.set(found, payersOf(history, scripts, whole));
+        return found;
+    };
     const first = await deps.past(g.address);
-    if (!g.timed) return { kind: 'taken', takes: takesOf(first, new Set([own])) };
+    if (!g.timed) return read(first, new Set([own]));
     const plain = await plainOfTimed(first, own);
-    if (plain === null) return { kind: 'taken', takes: takesOf(first, new Set([own]), first.length < PAST_MAX) };
+    if (plain === null) return read(first, new Set([own]), first.length < PAST_MAX);
     const second = await deps.past(encodeCashAddress('ecash', 'p2pkh', plain.slice(6, 46)));
-    return { kind: 'taken', takes: takesOf([...first, ...second], new Set([own, plain]), first.length < PAST_MAX && second.length < PAST_MAX) };
+    return read([...first, ...second], new Set([own, plain]), first.length < PAST_MAX && second.length < PAST_MAX);
+}
+
+/** A line of a receivers' table: one wallet, ranked or set apart under a head. */
+export interface TableLine {
+    readonly script: string;
+    /** Its place among the ranked rows; null: set apart. */
+    readonly rank: number | null;
+    /** The head of the rows it is set apart under. */
+    readonly head?: string;
+    /** Its gift count stands out. */
+    readonly many: boolean;
+    /** Its cells after the wallet, in their columns' order: made only for the rows shown. */
+    cells(): readonly (HTMLTableCellElement | null)[];
+}
+
+/**
+ * Draw the rows of a receivers' table (both boards of "Gifts sent"): the first `shown` of `lines`, the ranked first,
+ * numbered, then each group set apart under its head, a group of rows. The keyboard stays on the same wallet once the
+ * table is drawn again, wherever its row went; `keys` remembers which row is which wallet.
+ */
+export function fillTable(table: HTMLTableElement, head: HTMLTableSectionElement, lines: readonly TableLine[], shown: number, cols: number, keys: WeakMap<Element, string>): void {
+    const bodies: HTMLTableSectionElement[] = [h('tbody', null)];
+    let lastHead: string | undefined;
+    const rowOf = new Map<string, HTMLElement>();
+    lines.slice(0, shown).forEach((line, i) => {
+        if (line.head !== undefined && line.head !== lastHead) {
+            lastHead = line.head;
+            // The head of the rows under it: a group of rows, not of columns.
+            bodies.push(h('tbody', { class: 'board-aside' }, h('tr', null, h('th', { scope: 'rowgroup', colspan: String(cols), class: 'board-asidehead' }, line.head))));
+        }
+        const tr = h(
+            'tr',
+            { 'data-n': String(i), tabindex: '-1', ...(line.many ? { 'data-many': 'yes' } : {}), ...(line.rank !== null && line.rank <= 3 ? { 'data-top': 'yes' } : {}) },
+            h('td', { class: 'board-r' }, line.rank === null ? '' : String(line.rank)),
+            h('th', { scope: 'row', class: 'board-w' }, shortOf(line.script)),
+            ...line.cells(),
+        );
+        bodies.at(-1)!.append(tr);
+        const key = `${line.head ?? ''}:${line.script}`;
+        rowOf.set(key, tr);
+        keys.set(tr, key);
+    });
+    const at = document.activeElement instanceof HTMLElement && table.contains(document.activeElement) ? document.activeElement.closest('tr') : null;
+    const had = at === null ? undefined : keys.get(at);
+    table.replaceChildren(head, ...bodies.filter(x => x.childElementCount > 0));
+    if (had !== undefined) rowOf.get(had)?.focus({ preventScroll: true });
 }
 
 /** A read called off because the card that asked for it is gone (`CardGone` in `screens/home.ts`). */
@@ -440,36 +496,14 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
                 tok === null ? null : tokHead,
             ),
         );
-        const cols = tok === null ? 4 : 5;
-        const bodies: HTMLTableSectionElement[] = [h('tbody', null)];
-        let lastAside: Aside | undefined;
-        // Which row is which wallet, to keep the keyboard on it (a row may move as answers come in).
-        const rowOf = new Map<string, HTMLElement>();
-        rows.slice(0, shown).forEach(({ row, rank, aside }, i) => {
-            if (aside !== undefined && aside !== lastAside) {
-                lastAside = aside;
-                // The head of the rows under it: a group of rows, not of columns.
-                bodies.push(h('tbody', { class: 'board-aside' }, h('tr', null, h('th', { scope: 'rowgroup', colspan: String(cols), class: 'board-asidehead' }, t(ASIDE[aside])))));
-            }
-            const tr = h(
-                'tr',
-                { 'data-n': String(i), tabindex: '-1', ...(row.gifts > 1 ? { 'data-many': 'yes' } : {}), ...(rank !== null && rank <= 3 ? { 'data-top': 'yes' } : {}) },
-                cell('board-r', rank === null ? '' : String(rank)),
-                h('th', { scope: 'row', class: 'board-w' }, shortOf(row.script)),
-                cell('board-n', String(row.gifts)),
-                cell('board-x', formatXec(row.sats, lang)),
-                tok === null ? null : cell('board-t', tokenText(row, tok.id)),
-            );
-            bodies.at(-1)!.append(tr);
-            const key = `${aside ?? ''}:${row.script}`;
-            rowOf.set(key, tr);
-            walletOf.set(tr, key);
-        });
-        // The keyboard stays where it was: on the same wallet once the table is drawn again, wherever its row went.
-        const at = document.activeElement instanceof HTMLElement && table.contains(document.activeElement) ? document.activeElement.closest('tr') : null;
-        const had = at === null ? undefined : walletOf.get(at);
-        table.replaceChildren(head, ...bodies.filter(x => x.childElementCount > 0));
-        if (had !== undefined) rowOf.get(had)?.focus({ preventScroll: true });
+        const lines = rows.map(({ row, rank, aside }) => ({
+            script: row.script,
+            rank,
+            ...(aside === undefined ? {} : { head: t(ASIDE[aside]) }),
+            many: row.gifts > 1,
+            cells: () => [cell('board-n', String(row.gifts)), cell('board-x', formatXec(row.sats, lang)), tok === null ? null : cell('board-t', tokenText(row, tok.id))],
+        }));
+        fillTable(table, head, lines, shown, tok === null ? 4 : 5, walletOf);
         more.hidden = shown >= rows.length;
         more.textContent = t('sent.group.more', { n: rows.length - shown });
         tokNote.hidden = tok === null || !tok.others;

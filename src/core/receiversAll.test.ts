@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { board, giftOfState, payersOf, takesOf } from './receivers';
 import type { GiftTakes, Receipt, Take } from './receivers';
-import { FUNDING_INPUTS_MAX, boardAll, fundersOf, pooledTxids, splitPooled, withFunders } from './receiversAll';
-import type { AllBatch } from './receiversAll';
+import { pooledTxids, splitPooled } from './receiversAll';
+import { FUNDING_INPUTS_MAX, boardAll, fundersOf, withFunders } from './boardAll';
+import type { AllBatch } from './boardAll';
 import type { PackageState, TxDetail } from './types';
 
 /*
@@ -104,6 +105,13 @@ describe('gifts taken together', () => {
         expect(b.taken).toBe(4);
         expect(b.ranked.map(r => [r.script, r.gifts])).toEqual([[ALICE, 1]]);
         expect(b.aside).toEqual([]);
+    });
+
+    it('a take credited with nothing of the gift makes no row, and counts the gift for none', () => {
+        const { rest, rows } = splitPooled([together(7, GIVER, 0n, 600, 'checked', 5_000n), together(7, GIVER, 0n, 600, 'checked', 5_000n)], new Set([id(7)]));
+        expect(rows).toEqual([]);
+        expect(board(rest).ranked).toEqual([]);
+        expect(board(rest).taken).toBe(2);
     });
 
     it('a transaction whose credit could not be followed counts what it paid, once', () => {

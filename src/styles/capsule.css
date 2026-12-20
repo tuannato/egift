@@ -826,14 +826,17 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .board-table th, .board-table td { height: 40px; padding: 0 4px; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .board-table thead th { height: 30px; padding-bottom: 4px; border-top: 0; vertical-align: bottom; font: 500 10px / 1.2 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
 /* The figures take what they need; the wallet column takes the rest, and an address too long for it ends in "…". */
-.board-table .board-r, .board-table .board-n, .board-table .board-x, .board-table .board-t { width: 1%; }
-.board-table thead :is(.board-n, .board-x, .board-t) { position: relative; }
+.board-table .board-r, .board-table .board-b, .board-table .board-n, .board-table .board-x, .board-table .board-t { width: 1%; }
+.board-table thead :is(.board-b, .board-n, .board-x, .board-t) { position: relative; }
 .board-hl { position: absolute; right: 4px; bottom: 4px; white-space: nowrap; }
 .board-table .board-w { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .board-table .board-r { min-width: 18px; color: var(--dim); }
 .board-table tr[data-top="yes"] .board-r { color: var(--ink); font-weight: 650; }
 .board-table tbody .board-w { font: 500 13px / 1.3 var(--mono); color: var(--ink); }
 .board-table .board-n { padding-left: 10px; text-align: right; color: var(--dim); }
+/* The board of every batch: how many batches a wallet received from. Its gifts' column leaves room for both labels. */
+.board-table .board-b { padding-left: 10px; text-align: right; color: var(--dim); }
+.board-all .board-n { padding-left: 20px; }
 .board-table tr[data-many="yes"] .board-n { color: var(--ink); font-weight: 650; }
 .board-table .board-x { padding-left: 12px; text-align: right; }
 .board-table tbody .board-x { font-weight: 600; color: var(--ink); }
@@ -847,6 +850,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .board-more[hidden] { display: none; }
 .board-note { margin: 0; padding: 8px 4px 6px; border-top: 1px solid var(--line); font: 500 12.5px / 1.45 var(--text); color: var(--dim); }
 .board-note[hidden] { display: none; }
+.board-note-top { border-top: 0; }
 .board-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 8px 4px 4px; border-top: 1px solid var(--line); font: 500 12.5px / 1.4 var(--text); color: var(--dim); }
 .board-foot:not(:has(> span:not([hidden]))) { display: none; }
 .board-foot [hidden] { display: none; }
@@ -855,7 +859,8 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 @media (max-width: 359px) {
     .board-table th, .board-table td { padding: 0 3px; }
     .board-table thead th { letter-spacing: 0.04em; }
-    .board-table .board-n, .board-table .board-t { padding-left: 6px; }
+    .board-table .board-b, .board-table .board-n, .board-table .board-t { padding-left: 6px; }
+    .board-all .board-n { padding-left: 14px; }
     .board-table .board-x { padding-left: 8px; }
     .board-table tbody .board-w { font-size: 12px; }
 }

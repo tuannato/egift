@@ -8,6 +8,7 @@ vi.mock('../stage', async orig => {
 
 import { createDemoChain, formatXec } from '../core';
 import type { DemoChain } from '../core';
+import type { TxDetail } from '../core/types';
 import { t } from '../i18n';
 import { rememberSentMany } from './kept';
 import { boot, buttonByText, flush, resetPage, type Booted } from './testkit';
@@ -37,18 +38,25 @@ const wallet = (b: number): string => '76a914' + b.toString(16).padStart(2, '0')
 
 let seeds = 0;
 /** Batches made one after another (the first is the oldest), each of `n` gifts funded with 2,000 XEC. */
-function batches(chain: DemoChain, ...sizes: number[]): string[][] {
+function batches(chain: DemoChain, ...sizes: (number | { n: number; paidBy?: string[]; rule?: boolean; unfunded?: number[]; opensAt?: number })[]): string[][] {
     const out: string[][] = [];
-    sizes.forEach((n, b) => {
+    sizes.forEach((x, b) => {
+        const o = typeof x === 'number' ? { n: x } : x;
         const at = Date.now() - 600_000 + b * 10_000;
         const seed = ++seeds;
-        const keys = Array.from({ length: n }, (_, i) => plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? seed : j === 1 ? i & 0xff : j === 2 ? i >> 8 : 0))));
-        expect(rememberSentMany(keys.map((k, i) => ({ address: k.address, at: at + i, wrapper: 'lixi', sats: '200000', part: `${i + 1}/${n}` })))).toBe(true);
-        for (const k of keys) chain.fund(k.address, 200_000n);
+        const keys = Array.from({ length: o.n }, (_, i) => plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? seed : j === 1 ? i & 0xff : j === 2 ? i >> 8 : 0))));
+        const rule = o.rule ? { rule: RULE, until: Math.floor(Date.now() / 1000) + 30 * 86400 } : {};
+        const opens = o.opensAt === undefined ? {} : { opensAt: o.opensAt };
+        expect(rememberSentMany(keys.map((k, i) => ({ address: k.address, at: at + i, wrapper: 'lixi', sats: '200000', part: `${i + 1}/${o.n}`, ...rule, ...opens })))).toBe(true);
+        keys.forEach((k, i) => {
+            if (o.unfunded?.includes(i)) return;
+            chain.fund(k.address, 200_000n, o.paidBy === undefined ? {} : { tx: { inputs: o.paidBy, outputs: [] } });
+        });
         out.push(keys.map(k => k.address));
     });
     return out;
 }
+const RULE = JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
 async function openSent(chain: DemoChain): Promise<void> {
     app = boot(chain, { stay: true });
     await flush();
@@ -258,5 +266,145 @@ describe('the summary of every batch: what it keeps while the page is loaded', (
         await flush();
         expect(said).toEqual([`${t('sent.sum.taken', { k: 0, n: 24 })}. ${t('sent.group.holds', { amount: formatXec(24n * 200_000n, 'en') })}`]);
         expect(live.closest('button')).toBeNull();
+    });
+});
+
+describe('the board of every batch, unfolded', () => {
+    const sum = (): HTMLButtonElement => every()!.querySelector<HTMLButtonElement>('.sent-sum')!;
+    const words = (): string => every()?.querySelector('.sent-sum-more')?.textContent ?? '';
+    const rows = (): HTMLElement[] => [...every()!.querySelectorAll<HTMLElement>('.board-all tr[data-n]')];
+    const cells = (r: HTMLElement): string[] => [...r.querySelectorAll('td')].map(c => c.firstChild?.textContent ?? '');
+    const heads = (): string[] => [...every()!.querySelectorAll('.board-all .board-asidehead')].map(x => x.textContent ?? '');
+    async function unfold(): Promise<void> {
+        await until(settled);
+        expect(words()).toBe(` · ${t('board.later')}`);
+        sum().click();
+        await until(() => !words().includes(t('board.reading')) && every()!.querySelector('.board-all tbody') !== null);
+        await flush();
+    }
+
+    it('one row per wallet across the batches: in how many, how many gifts (bold for more than one of a batch), whole XEC', async () => {
+        const chain = createDemoChain();
+        const [a, b] = batches(chain, 3, 3);
+        chain.steal(a![0]!, { to: [wallet(0xa1)] });
+        chain.steal(a![1]!, { to: [wallet(0xa1)] });
+        chain.steal(b![0]!, { to: [wallet(0xa1)] });
+        chain.steal(b![1]!, { to: [wallet(0xb2)] });
+        // Back to the wallet that paid: the demo's fundings are paid from the wallet of twenty zero bytes.
+        chain.steal(b![2]!, { to: [wallet(0x00)] });
+        const past = vi.spyOn(chain as Required<DemoChain>, 'past');
+        const detail = vi.spyOn(chain as Required<DemoChain>, 'detail');
+        await openSent(chain);
+        await unfold();
+        expect(sum().getAttribute('aria-expanded')).toBe('true');
+        expect(words()).toBe(` · ${t('board.wallets', { n: 2 })} · ${t('board.fair.one')}`);
+        // What arrived, the demo's fee taken off, in whole XEC.
+        expect(rows().map(r => [r.querySelector('th')!.textContent!.length > 0, ...cells(r)])).toEqual([
+            [true, '1', '2', '3', '5,991'],
+            [true, '2', '1', '1', '1,997'],
+            [true, '', '1', '1', '1,997'],
+        ]);
+        expect(heads()).toEqual([t('board.aside.funder')]);
+        expect(rows()[0]!.dataset.many).toBe('yes');
+        expect(rows()[0]!.querySelector('.board-n .sr-only')!.textContent).toContain(t('board.many.sr'));
+        expect(every()!.querySelector<HTMLElement>(`#${every()!.querySelector('.board-all')!.getAttribute('aria-describedby')}`)!.textContent).toBe(t('board.legend.many'));
+        expect(every()!.querySelector('.board-asidehead')!.getAttribute('scope')).toBe('rowgroup');
+        expect([...every()!.querySelectorAll('.board-all th[scope="col"]')].map(x => x.textContent)).toEqual(['#' + t('board.col.rank'), t('board.col.wallet'), t('board.col.batches') + t('board.col.batches.sr'), t('board.col.gifts'), 'XEC']);
+        // Every take said where it went: no history; each funding a take named, read once.
+        expect(past).not.toHaveBeenCalled();
+        expect(detail).toHaveBeenCalledTimes(5);
+        expect(new Set(detail.mock.calls.map(c => c[0])).size).toBe(5);
+        // One "Read again", in the card's foot.
+        expect([...every()!.querySelectorAll('button')].filter(x => x.textContent === t('board.again'))).toHaveLength(1);
+    });
+
+    it('a wallet that paid for one batch and received from another is set apart; not one that was one of many inputs', async () => {
+        const chain = createDemoChain();
+        const FRIEND = wallet(0xf1);
+        const MIXED = wallet(0xc4);
+        const [a, b, c] = batches(chain, 3, { n: 2, paidBy: [FRIEND] }, { n: 2, paidBy: [MIXED, wallet(0xc5), wallet(0xc6), wallet(0xc7)] });
+        chain.steal(a![0]!, { to: [FRIEND] });
+        chain.steal(a![1]!, { to: [MIXED] });
+        // A take of each other batch names its funding: that is how the board reads who paid for it.
+        chain.steal(b![0]!, { to: [wallet(0xd1)] });
+        chain.steal(c![0]!, { to: [wallet(0xd2)] });
+        await openSent(chain);
+        await unfold();
+        expect(heads()).toEqual([t('board.aside.funder')]);
+        const asideRows = [...every()!.querySelectorAll<HTMLElement>('.board-all .board-aside tr[data-n]')];
+        expect(asideRows).toHaveLength(1);
+        // Three wallets counted: the one of many inputs is one of them.
+        expect(words()).toBe(` · ${t('board.wallets', { n: 3 })}`);
+        expect(rows().filter(r => r.querySelector('.board-r')!.textContent !== '')).toHaveLength(3);
+    });
+
+    it('of a guarded batch, gifts taken together are set apart and counted for no wallet; of another, as its own board says', async () => {
+        const chain = createDemoChain();
+        const SWEEP = wallet(0xd9);
+        const [guarded, plainBatch] = batches(chain, { n: 2, rule: true }, 2);
+        // Each batch's two gifts taken in one transaction to one wallet: its state names no one, its history does.
+        const real = { read: chain.read.bind(chain), past: chain.past!.bind(chain) };
+        const histories = new Map<string, TxDetail[]>();
+        for (const [k, addrs] of [guarded!, plainBatch!].entries()) {
+            const funds = await Promise.all(addrs.map(async x => (await real.past(x)).at(-1)!));
+            const scripts = funds.map((f, i) => f.outputs.find(o => o.sats === 200_000n)!.script ?? String(i));
+            const sweep: TxDetail = { txid: (0xe0 + k).toString(16).padStart(64, '0'), time: Math.floor(Date.now() / 1000), inputs: scripts, prevOuts: funds.map(f => ({ txid: f.txid!, outIdx: f.outputs.findIndex(o => o.sats === 200_000n) })), outputs: [{ sats: 399_000n, script: SWEEP }] };
+            addrs.forEach((x, i) => histories.set(x, [sweep, funds[i]!]));
+        }
+        vi.spyOn(chain, 'read').mockImplementation(async (x: string) => (histories.has(x) ? { kind: 'taken', coins: [], xecSats: 0n, hasToken: false, allFinal: true, takenAt: 300 } : real.read(x)));
+        vi.spyOn(chain as Required<DemoChain>, 'past').mockImplementation(async (x: string) => histories.get(x) ?? real.past(x));
+        await openSent(chain);
+        await unfold();
+        expect(heads()).toEqual([t('board.aside.unsure'), t('board.aside.sweep')]);
+        // The unguarded batch's sweep counts its wallet; the guarded one's does not.
+        expect(words()).toBe(` · ${t('board.wallets.one')} · ${t('board.fair.one')}`);
+    });
+
+    it('a funding that cannot be read: its gifts are not read yet, and no wallet count is said; Read again reads it', async () => {
+        const chain = createDemoChain();
+        const [a, b] = batches(chain, 2, 2);
+        chain.steal(a![0]!, { to: [wallet(0xa1)] });
+        chain.steal(b![0]!, { to: [wallet(0xa1)] });
+        const real = chain.detail!.bind(chain);
+        let fail = true;
+        const first = (await chain.read(a![0]!)).takenBy!.from!;
+        vi.spyOn(chain as Required<DemoChain>, 'detail').mockImplementation(async (x: string) => {
+            if (x === first && fail) throw new Error('offline');
+            return real(x);
+        });
+        await openSent(chain);
+        await unfold();
+        expect(words()).toBe('');
+        expect(footText()).toContain(t('board.unread', { n: 1 }));
+        fail = false;
+        buttonByText(every()!, t('board.again')).click();
+        await until(() => words() === ` · ${t('board.wallets.one')}`);
+        expect(footText()).not.toContain(t('board.unread', { n: 1 }));
+    });
+
+    it('the first rows, then twenty more at each press, the keyboard on the first new one', async () => {
+        const chain = createDemoChain();
+        const [a, b] = batches(chain, 15, 15);
+        [...a!, ...b!].forEach((x, i) => chain.steal(x, { to: [wallet(0x20 + i)] }));
+        await openSent(chain);
+        await unfold();
+        expect(rows()).toHaveLength(8);
+        buttonByText(every()!, t('sent.group.more', { n: 20 })).click();
+        expect(rows()).toHaveLength(28);
+        expect((document.activeElement as HTMLElement).dataset.n).toBe('8');
+        buttonByText(every()!, t('sent.group.more', { n: 2 })).click();
+        expect(rows()).toHaveLength(30);
+    });
+
+    it('closing lines: gifts waiting, timed gifts not open yet, gifts not funded', async () => {
+        const chain = createDemoChain();
+        // A lock time is a whole minute.
+        const later = Math.floor(Date.now() / 60_000) * 60 + 4 * 86400;
+        const [a] = batches(chain, { n: 3, unfunded: [2] }, { n: 2, opensAt: later });
+        chain.steal(a![0]!, { to: [wallet(0xa1)] });
+        await openSent(chain);
+        await unfold();
+        const lines = [...every()!.querySelectorAll<HTMLElement>('.board-foot > span')].filter(x => !x.hidden).map(x => x.textContent);
+        expect(lines).toEqual([t('board.waiting.one'), t('board.timed', { n: 2 }), t('board.unfunded.one')]);
     });
 });
