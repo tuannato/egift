@@ -1,10 +1,11 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { QUICK, a10Main } from './a10';
+import { FULL, QUICK, a10Main, addressOf, giverOf } from './a10';
+import { netOf } from '../host/net';
 
 /*
  * The measure of the host under set loads, at a tenth of its size: it runs every load over a new database file,
@@ -19,7 +20,15 @@ const dirOf = (): string => {
     return dir;
 };
 
+// The measure asks no network: a fetch from anywhere in it fails the run.
+beforeEach(() => {
+    vi.stubGlobal('fetch', () => {
+        throw new Error('no network in a10');
+    });
+});
+
 afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -82,5 +91,37 @@ describe('a10', () => {
         const errors = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
         expect(await a10Main({ GUARD_DB: join(dirOf(), 'a10.db') }, ['--fast'], () => undefined)).toBe(2);
         expect(errors).toHaveBeenCalledWith(expect.stringContaining('usage'));
+    });
+});
+
+describe('the addresses of a10', () => {
+    const inRange = (address: string, prefix: number[], bits: number): boolean => {
+        const value = (q: number[]): number => q.reduce((a, b) => a * 256 + b, 0);
+        const quad = address.split('.').map(Number);
+        const span = 2 ** (32 - bits);
+        return Math.floor(value(quad) / span) === Math.floor(value(prefix) / span);
+    };
+
+    it('come from the ranges set aside for tests, and each asker is a network of its own', () => {
+        const nets = new Set<string>();
+        let askers = 0;
+        for (const load of [2, 3, 4]) {
+            for (let n = 0; n < Math.max(FULL.drawSeats, FULL.checkins, FULL.bigGifts); n++) {
+                const address = addressOf(load, n);
+                expect(inRange(address, [198, 18, 0, 0], 15), address).toBe(true);
+                nets.add(netOf(address)!);
+                askers++;
+            }
+        }
+        expect(nets.size).toBe(askers);
+        const givers = Array.from({ length: 768 }, (_, n) => giverOf(n));
+        for (const address of givers) expect(inRange(address, [192, 0, 2, 0], 24) || inRange(address, [198, 51, 100, 0], 24) || inRange(address, [203, 0, 113, 0], 24), address).toBe(true);
+        expect(new Set(givers.map(a => netOf(a))).size).toBe(768);
+    });
+
+    it('run out rather than leave those ranges', () => {
+        expect(() => addressOf(2, 4096)).toThrow();
+        expect(() => addressOf(32, 0)).toThrow();
+        expect(() => giverOf(768)).toThrow();
     });
 });

@@ -10,7 +10,7 @@ import { BODY_MAX } from '../wire';
 import type { HostEnv } from '../host/serve';
 import { openDb, type FileDb } from './db';
 import { SETTINGS, envOf } from './env';
-import { LIMITS, SWEEP_AGAIN_SEC, Work, handlerOf, listenOf, notifierOf, onClientError, refusalOf, requestOf, sweepTimer, takeSettings, type Exec, type RefusedSocket } from './main';
+import { LIMITS, SWEEP_AGAIN_SEC, TIMER_MOST_MS, Work, handlerOf, listenOf, notifierOf, onClientError, refusalOf, requestOf, serveMain, sweepTimer, takeSettings, type Exec, type RefusedSocket } from './main';
 import type { SweepTurn } from '../host/serve';
 
 /*
@@ -409,5 +409,84 @@ describe('the timer of the timed sweep', () => {
         timer.stop();
         await vi.advanceTimersByTimeAsync(3_600_000);
         expect(calls).toBe(6);
+    });
+
+    it('arms nothing more once stopped while a run is going, when that run ends', async () => {
+        vi.useFakeTimers();
+        let calls = 0;
+        let end: (turn: SweepTurn) => void = () => undefined;
+        const run = (): Promise<SweepTurn> => {
+            calls++;
+            return new Promise<SweepTurn>(done => (end = done));
+        };
+        const timer = sweepTimer(run, () => undefined, 1000, 5000);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(calls).toBe(1);
+        timer.stop();
+        end({ waiting: false, againSec: 60 });
+        await vi.advanceTimersByTimeAsync(3_600_000);
+        expect(calls).toBe(1);
+    });
+
+    it('waits no longer than a timer can hold, and goes on after a run that tells nothing', async () => {
+        vi.useFakeTimers();
+        let calls = 0;
+        const run = (): Promise<SweepTurn> => {
+            calls++;
+            if (calls === 1) return Promise.resolve(undefined as unknown as SweepTurn);
+            return Promise.resolve({ waiting: false, againSec: 3_000_000 });
+        };
+        const timer = sweepTimer(run, () => undefined, 1000, 5000);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(calls).toBe(1);
+        // Nothing told: the next after the time for a run that told nothing.
+        await vi.advanceTimersByTimeAsync(SWEEP_AGAIN_SEC * 1000);
+        expect(calls).toBe(2);
+        // More than a timer holds: the next after the longest it holds, not at once.
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(calls).toBe(2);
+        await vi.advanceTimersByTimeAsync(TIMER_MOST_MS - 1001);
+        expect(calls).toBe(2);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(calls).toBe(3);
+        timer.stop();
+    });
+});
+
+describe('the guard as a service', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('takes its settings so that the salt is gone from the environment it was started with once it serves', async () => {
+        const dir = dirOf();
+        const source: Record<string, string | undefined> = {
+            GUARD_DB: join(dir, 'g.db'),
+            GUARD_SOCKET: join(dir, 'g.sock'),
+            GUARD_SALT: SALT,
+            PATH: '/bin',
+        };
+        const signals = new Map<string, () => void>();
+        vi.spyOn(process, 'on').mockImplementation(((name: string, fn: () => void) => {
+            signals.set(name, fn);
+            return process;
+        }) as typeof process.on);
+        let exited: (code: unknown) => void = () => undefined;
+        const exit = new Promise(done => (exited = done));
+        vi.spyOn(process, 'exit').mockImplementation(((code: unknown) => {
+            exited(code);
+        }) as typeof process.exit);
+        const said: string[] = [];
+        vi.spyOn(process.stdout, 'write').mockImplementation(((text: string) => {
+            said.push(String(text));
+            return true;
+        }) as typeof process.stdout.write);
+        expect(await serveMain(source)).toBe(0);
+        expect('GUARD_SALT' in source).toBe(false);
+        expect(source.GUARD_DB).toBe(join(dir, 'g.db'));
+        expect(said[0]).toMatch(/^guard: listening on /);
+        signals.get('SIGTERM')!();
+        expect(await exit).toBe(0);
+        expect(said.at(-1)).toBe('guard: stopped\n');
     });
 });

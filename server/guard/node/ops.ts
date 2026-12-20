@@ -58,11 +58,11 @@ export function soonOf(db: DatabaseSync, from: number, to: number): { readonly a
 
 /* ---- clears ---- */
 
-/** The count of `clears`, at ?1 now. */
+/** The count of `clears`, at ?1 now. The time is only compared here, so it counts the same bound as a real number. */
 const CLEARS = `SELECT count(*) AS clears_late FROM links
 WHERE live > 0 AND json_extract(data, '$.rule.early') IS NOT NULL AND json_extract(data, '$.cl') IS NULL
   AND json_extract(data, '$.rule.when.t') + json_extract(data, '$.rule.windowSec')
-      + 2 * coalesce(json_extract(data, '$.rule.holdSec'), 900) <= CAST(?1 AS INTEGER) - 900`;
+      + 2 * coalesce(json_extract(data, '$.rule.holdSec'), 900) <= ?1 - 900`;
 
 /** The count of `clears` at `now`. */
 export function clearsOf(db: DatabaseSync, now: number): number {

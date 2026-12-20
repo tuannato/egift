@@ -48,6 +48,7 @@ describe('the page\'s road', () => {
     };
 
     it('asks this same origin, as it always has, when the build names no host', async () => {
+        vi.stubEnv('VITE_GUARD_BASE', '');
         const calls = sent();
         expect(await fetchSend('look', '{"lid":"x"}')).toEqual({ ok: true });
         await fetchSend('quote?own=1', '{"count":2}');
@@ -77,6 +78,7 @@ describe('the page\'s road', () => {
     });
 
     it('reads a crowd turned away in front of the guard as busy, on this same origin', async () => {
+        vi.stubEnv('VITE_GUARD_BASE', '');
         for (const status of [429, 503]) {
             vi.stubGlobal('fetch', async () => new Response('Too many', { status }));
             expect(await fetchSend('ask', '{}')).toEqual({ refused: 'busy' });

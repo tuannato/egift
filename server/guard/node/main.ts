@@ -337,6 +337,9 @@ export const SWEEP_RUN_MS = 5 * 60_000;
 /** When a run did not tell when to come again (it failed, or was not over in time): the next, in seconds. */
 export const SWEEP_AGAIN_SEC = SWEEP_EVERY_LEAST;
 
+/** The longest delay a timer holds, in milliseconds: a longer one would fire at once. */
+export const TIMER_MOST_MS = 2 ** 31 - 1;
+
 /** The timer of the timed sweep, and how to stop it. */
 export interface SweepTimer {
     stop(): void;
@@ -352,7 +355,7 @@ export function sweepTimer(run: () => Promise<SweepTurn>, keep: (work: Promise<u
     let over = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const arm = (ms: number): void => {
-        if (!over) timer = setTimeout(tick, ms);
+        if (!over) timer = setTimeout(tick, Math.min(ms, TIMER_MOST_MS));
     };
     const tick = (): void => {
         timer = undefined;
@@ -366,10 +369,12 @@ export function sweepTimer(run: () => Promise<SweepTurn>, keep: (work: Promise<u
         }
         keep(ran);
         let late: ReturnType<typeof setTimeout> | undefined;
-        const timedOut = new Promise<null>(done => (late = setTimeout(() => done(null), runMs)));
+        const timedOut = new Promise<null>(done => (late = setTimeout(() => done(null), Math.min(runMs, TIMER_MOST_MS))));
         void Promise.race([ran.catch(() => null), timedOut]).then(turn => {
             clearTimeout(late);
-            const again = turn !== null && Number.isFinite(turn.againSec) && turn.againSec > 0 ? turn.againSec : SWEEP_AGAIN_SEC;
+            // A run that resolved to nothing tells nothing either.
+            const told = turn?.againSec;
+            const again = typeof told === 'number' && Number.isFinite(told) && told > 0 ? told : SWEEP_AGAIN_SEC;
             arm(again * 1000);
         });
     };
@@ -526,8 +531,9 @@ export function listenOf(source: Environment): Listen | null {
 }
 
 /**
- * The guard's settings, read once from `source`; the salt is then taken out of it, so that nothing started later
- * by the process, and nothing that reads its environment, is handed it.
+ * The guard's settings, read once from `source`; the salt is then taken out of it, so that later reads of `source`
+ * do not find it and no program the process starts later is handed it. The environment the process was started with
+ * is not changed by this.
  */
 export function takeSettings(source: Record<string, string | undefined>): HostEnv {
     const env = envOf(source);

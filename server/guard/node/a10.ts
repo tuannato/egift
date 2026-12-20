@@ -134,10 +134,27 @@ function seatOf(load: number, n: number): string {
     return b64(bytes);
 }
 
+/*
+ * The addresses of the loads are made up, from the ranges set aside for documentation and tests (198.18.0.0/15 for
+ * the askers; 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 for the givers). They only name an asker to the guard
+ * inside this process; nothing is sent to them.
+ */
+
+/** Askers per load: each load has a block of its own. */
+const ASKERS_MOST = 4096;
 /** The address of asker number `n` of a load: each a network of its own. */
-const addressOf = (load: number, n: number): string => `198.${18 + load}.${(n >> 8) & 0xff}.${n & 0xff}`;
+export function addressOf(load: number, n: number): string {
+    const at = load * ASKERS_MOST + n;
+    if (!Number.isSafeInteger(at) || n < 0 || n >= ASKERS_MOST || load < 0 || at >= 1 << 17) throw new Error('a10: no address for this asker');
+    return `198.${18 + (at >> 16)}.${(at >> 8) & 0xff}.${at & 0xff}`;
+}
+const GIVER_BLOCKS = ['192.0.2', '198.51.100', '203.0.113'];
 /** The address of the giver of link number `n`. */
-const giverOf = (n: number): string => `192.0.${(n >> 8) & 0xff}.${n & 0xff}`;
+export function giverOf(n: number): string {
+    const block = GIVER_BLOCKS[n >> 8];
+    if (!Number.isSafeInteger(n) || n < 0 || block === undefined) throw new Error('a10: no address for this giver');
+    return `${block}.${n & 0xff}`;
+}
 
 /* ---- The pretend chain ---- */
 
