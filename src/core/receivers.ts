@@ -87,31 +87,12 @@ function shareOut(raws: readonly bigint[], part: bigint): bigint[] {
 }
 
 /**
- * The takes in a gift's history (`Chain.past`, newest first; a timed gift's two histories may be given together, a
- * transaction in both is counted once), oldest first. `own`: the gift's own scripts, lowercase hex. `whole`: the
- * history holds the gift's first transaction (a page shorter than `PAST_MAX` does); when it may not, the wallet that
- * paid is not known and no destination is called "back to it". Its default only fits ONE page: a caller that merges
- * two histories (a timed gift) must pass it, true only when each page was shorter than `PAST_MAX`.
- *
- * `own` must hold EVERY script of the gift (a timed gift: its lock place and its plain address), with the histories of
- * all of them merged: a move from one of its places to another would otherwise look like a receiver.
- *
- * Oldest first by block height (not yet in a block: last), then by time, then as given, and then every transaction
- * after the ones in the page that made the coins it spends (`afterMakers`): a funding and its take in one block, with
- * one stamp, may come in either order. Block time stamps are a
- * miner's word and need not rise from one block to the next. Within one block with one stamp the funding is taken to
- * be the first given among them (chronik's order): a stranger paying the gift in the very block it was funded could
- * be taken for the payer. Rare and accepted: it changes only the "back to the wallet that paid" flag and the cap.
- *
- * The credit (`credit: 'checked'`): a coin at the gift made by a payer transaction (every input one of the funding's
- * input scripts: the funding, and the giver's own top-ups from that wallet) carries its value. The credit of the
- * gift's coins a take spends goes first to its change back at the gift, output by output, at most each output's
- * value; what is left, its destinations share in proportion to what they were paid. Unknown when a spent coin was made by a
- * transaction not in the page, by one whose credit was unknown, or when the input does not say which coin it spends.
+ * A gift's history as `takesOf` reads it: oldest first (see there), what each transaction paid out of the gift
+ * (`sharesOf`), and the input scripts of the transaction that funded it, when `whole` lets that be known.
  */
-export function takesOf(history: readonly TxDetail[], own: ReadonlySet<string>, whole: boolean = history.length < PAST_MAX): Take[] {
+function funded(history: readonly TxDetail[], own: ReadonlySet<string>, whole: boolean, who: string): { txs: TxDetail[]; spends: (ReturnType<typeof sharesOf>)[]; payers: Set<string> } {
     // Cheap guards on `own`: lowercase hex output scripts, at least one (the rule reads nothing else of the gift).
-    if (own.size === 0 || [...own].some(s => !/^(?:[0-9a-f]{2})+$/.test(s))) throw new Error('takesOf: own must be the gift\'s lowercase hex scripts');
+    if (own.size === 0 || [...own].some(s => !/^(?:[0-9a-f]{2})+$/.test(s))) throw new Error(`${who}: own must be the gift's lowercase hex scripts`);
     const seen = new Set<string>();
     const txs: TxDetail[] = [];
     // Oldest first: the given order reversed, then by time where both are known (two histories merged).
@@ -135,6 +116,43 @@ export function takesOf(history: readonly TxDetail[], own: ReadonlySet<string>, 
         return xec >= 0 ? xec : spends.findIndex(s => s === null);
     })() : -1;
     const payers = new Set(fundingAt < 0 ? [] : txs[fundingAt]!.inputs.filter(s => s !== ''));
+    return { txs, spends, payers };
+}
+
+/**
+ * The wallets that paid for a gift: the input scripts of the transaction that funded it, read from its history as
+ * `takesOf` reads it (the same arguments), so that the two never disagree. Empty when the history may not hold the
+ * funding (`whole` false) or names none of its inputs.
+ */
+export function payersOf(history: readonly TxDetail[], own: ReadonlySet<string>, whole: boolean = history.length < PAST_MAX): ReadonlySet<string> {
+    return funded(history, own, whole, 'payersOf').payers;
+}
+
+/**
+ * The takes in a gift's history (`Chain.past`, newest first; a timed gift's two histories may be given together, a
+ * transaction in both is counted once), oldest first. `own`: the gift's own scripts, lowercase hex. `whole`: the
+ * history holds the gift's first transaction (a page shorter than `PAST_MAX` does); when it may not, the wallet that
+ * paid is not known and no destination is called "back to it". Its default only fits ONE page: a caller that merges
+ * two histories (a timed gift) must pass it, true only when each page was shorter than `PAST_MAX`.
+ *
+ * `own` must hold EVERY script of the gift (a timed gift: its lock place and its plain address), with the histories of
+ * all of them merged: a move from one of its places to another would otherwise look like a receiver.
+ *
+ * Oldest first by block height (not yet in a block: last), then by time, then as given, and then every transaction
+ * after the ones in the page that made the coins it spends (`afterMakers`): a funding and its take in one block, with
+ * one stamp, may come in either order. Block time stamps are a
+ * miner's word and need not rise from one block to the next. Within one block with one stamp the funding is taken to
+ * be the first given among them (chronik's order): a stranger paying the gift in the very block it was funded could
+ * be taken for the payer. Rare and accepted: it changes only the "back to the wallet that paid" flag and the cap.
+ *
+ * The credit (`credit: 'checked'`): a coin at the gift made by a payer transaction (every input one of the funding's
+ * input scripts: the funding, and the giver's own top-ups from that wallet) carries its value. The credit of the
+ * gift's coins a take spends goes first to its change back at the gift, output by output, at most each output's
+ * value; what is left, its destinations share in proportion to what they were paid. Unknown when a spent coin was made by a
+ * transaction not in the page, by one whose credit was unknown, or when the input does not say which coin it spends.
+ */
+export function takesOf(history: readonly TxDetail[], own: ReadonlySet<string>, whole: boolean = history.length < PAST_MAX): Take[] {
+    const { txs, spends, payers } = funded(history, own, whole, 'takesOf');
     const known = payers.size > 0;
     const onPage = new Set(txs.map(tx => tx.txid).filter((t): t is string => t !== undefined));
     /** The credit each coin at the gift carries, by `txid:outIdx`: XEC, and atoms per token id. A coin of a transaction in the page and not here carries none. */
