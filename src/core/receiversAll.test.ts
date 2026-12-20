@@ -218,6 +218,14 @@ describe('the board of every batch', () => {
         expect([r.wallets, r.fair]).toEqual([3, 1]);
     });
 
+    it('one transaction that took gifts of two batches is counted once, whether its credit was followed or not', () => {
+        const x: AllBatch = { most: 1, gifts: [together(7, GIVER, 1_000n, 600, 'unknown', 4_000n), together(7, GIVER, 1_000n, 600, 'unknown', 4_000n)] };
+        const y: AllBatch = { most: 1, gifts: [together(7, GIVER, 1_000n, 600, 'unknown', 4_000n), together(7, GIVER, 1_000n, 600, 'unknown', 4_000n)] };
+        expect(boardAll([x, y], new Set()).aside.map(r => [r.group, r.gifts, r.batches, r.sats])).toEqual([['pooled', 4, 2, 4_000n]]);
+        const followed = (b: AllBatch): AllBatch => ({ ...b, gifts: b.gifts.map(() => together(7, GIVER, 1_000n, 600)) });
+        expect(boardAll([followed(x), followed(y)], new Set()).aside.map(r => [r.group, r.gifts, r.batches, r.sats])).toEqual([['pooled', 4, 2, 4_000n]]);
+    });
+
     it('"take each" to a wallet that never paid, and a one-gift leftover of a take-all, still rank', () => {
         const each: AllBatch = { most: 1, gifts: [plain(GIVER, 1_000n), plain(GIVER, 1_000n), plain(GIVER, 1_000n)] };
         // A take-all that found one gift left: its transaction spent that gift's coins alone.

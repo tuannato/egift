@@ -103,13 +103,22 @@ export function boardAll(batches: readonly AllBatch[], funders: ReadonlySet<stri
         unread += b.unread;
         for (const r of b.ranked) add(r, undefined);
         for (const r of b.aside) add(r, r.flag === 'payer' ? 'funder' : r.flag);
-        for (const r of rows) add(r, 'pooled');
+        // Its figures below, over every batch at once.
+        for (const r of rows) add({ ...r, sats: 0n, tokens: [] }, 'pooled');
         // This batch's wallets, as its own summary counts them: back to a wallet that paid left out (and the gifts taken
         // together, which `board()` never saw).
         const per = new Map<string, number>();
         for (const r of [...b.ranked, ...b.aside]) if (r.gifts > 0 && r.flag !== 'payer') per.set(r.script, (per.get(r.script) ?? 0) + r.gifts);
         for (const s of per.keys()) wallets.add(s);
         if (Math.max(0, ...per.values()) >= 2) fair++;
+    }
+    // A transaction that took gifts of several batches is counted once: what a credit that could not be followed paid
+    // is its whole payment, not once for each batch.
+    for (const r of splitPooled(marked.flatMap(b => b.gifts), pooled).rows) {
+        const a = acc.get(`pooled:${r.script}`);
+        if (a === undefined) continue;
+        a.sats = r.sats;
+        a.tokens = new Map(r.tokens.map(t => [t.tokenId, t.atoms]));
     }
     const all: AllRow[] = [...acc.values()].map(a => ({
         script: a.script,
