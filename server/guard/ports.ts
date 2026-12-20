@@ -169,11 +169,14 @@ export type Entry = readonly [seat: string, net: string];
  * `all` gives the entries ordered by rank ascending, as text, and those of one rank by seat ascending, and closes
  * the window in the same step. The ranks themselves are not given back: the order of the list is all the guard
  * reads of them, so an adapter must order by exactly this rule and by nothing else (not by arrival, not by row).
+ * `has` says whether a seat is in a window, before or after `all` and until `clear`: one read of one key, which
+ * neither closes the window nor changes anything.
  */
 export interface Entries {
     add(lid: string, release: number, seat: string, net: string, rank: string, mostOfNet: number, mostInAll: number): Promise<'in' | 'net' | 'full' | 'closed'>;
     all(lid: string, release: number): Promise<Entry[]>;
     clear(lid: string, release: number): Promise<void>;
+    has(lid: string, release: number, seat: string): Promise<boolean>;
 }
 
 /** A link's record and those who stand in its line, read together. */
@@ -490,6 +493,8 @@ export class MemoryEntries implements Entries {
     private readonly closed = new Set<string>();
     lag = false;
     adds = 0;
+    /** How often `has` was asked, for a test. */
+    reads = 0;
 
     async add(lid: string, release: number, seat: string, net: string, rank: string, mostOfNet: number, mostInAll: number): Promise<'in' | 'net' | 'full' | 'closed'> {
         if (this.lag) await turn();
@@ -514,6 +519,12 @@ export class MemoryEntries implements Entries {
     async clear(lid: string, release: number): Promise<void> {
         this.closed.add(`${lid}:${release}`);
         this.rows.delete(`${lid}:${release}`);
+    }
+
+    async has(lid: string, release: number, seat: string): Promise<boolean> {
+        if (this.lag) await turn();
+        this.reads++;
+        return (this.rows.get(`${lid}:${release}`) ?? []).some(e => e[0] === seat);
     }
 
     /** Those who wait in a window, in the order they came, for a test: unlike `all`, looking does not close it. */

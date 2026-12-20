@@ -482,6 +482,8 @@ const WINDOW_CLEAR = `INSERT INTO windows (lid, release, n, closed) VALUES (?1, 
     ON CONFLICT (lid, release) DO UPDATE SET closed = 1, n = 0`;
 const ENTRY_CLEAR = 'DELETE FROM entries WHERE lid = ?1 AND release = ?2';
 const NET_CLEAR = 'DELETE FROM nets WHERE lid = ?1 AND release = ?2';
+// One row by its key: whether the seat is in the window.
+const ENTRY_HAS = 'SELECT 1 AS here FROM entries WHERE lid = ?1 AND release = ?2 AND seat = ?3';
 
 /**
  * The entries of `../ports.ts` over SQL. `add` is one batch: the seat, the two counts it is judged by, and the
@@ -531,6 +533,12 @@ export function sqlEntries(sql: Sql): Entries {
                 { sql: ENTRY_CLEAR, params: window },
                 { sql: NET_CLEAR, params: window },
             ]);
+        },
+
+        async has(lid: string, release: number, seat: string): Promise<boolean> {
+            const rows = await sql.all(ENTRY_HAS, [text(lid), whole(release), text(seat)]);
+            if (rows.length > 1) throw new Error('A seat is in a window twice');
+            return rows.length === 1;
         },
     };
 }
