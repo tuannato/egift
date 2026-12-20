@@ -73,11 +73,29 @@ describe('the read queue of "Gifts sent"', () => {
         q.hurry('y');
         await a.answer('card');
         await a.answer('card2');
-        // A later ask for a hurried key goes first too (a timed gift's second place, asked while its first is read).
-        void q.inTurn(a.ask('sum-y2'), 'later', { key: 'y' });
+        // A later ask that follows on from it goes first too (a timed gift's second place).
+        void q.inTurn(a.ask('sum-y2'), 'later', { key: 'y', then: true });
         await a.answer('sum-y');
         await a.answer('sum-y2');
         expect(a.order).toEqual(['card', 'card2', 'sum-y', 'sum-y2', 'sum-x']);
+    });
+
+    it('an ask under a hurried key made afresh ("Read again") waits behind the cards again', async () => {
+        const q = readQueue(1);
+        const a = asks();
+        void q.inTurn(a.ask('card'));
+        void q.inTurn(a.ask('sum-y'), 'later', { key: 'y' });
+        q.hurry('y');
+        await a.answer('card');
+        await a.answer('sum-y');
+        // A card hurries what it already had, as it does when it asks for a read the page holds.
+        q.hurry('y');
+        void q.inTurn(a.ask('card2'));
+        void q.inTurn(a.ask('again-y'), 'later', { key: 'y' });
+        void q.inTurn(a.ask('card3'));
+        await a.answer('card2');
+        await a.answer('card3');
+        expect(a.order).toEqual(['card', 'sum-y', 'card2', 'card3', 'again-y']);
     });
 
     it('calling off drops each later ask not begun from where it was kept, then refuses it; what began goes on', async () => {

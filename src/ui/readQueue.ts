@@ -4,8 +4,9 @@
  * lane is for what the page reads beyond its cards (the summary of every batch): one of its asks begins only when the
  * first lane is empty and no card is in the middle of its rows (`asking`), so that a card's next row, asked a moment
  * after the one before it came back, never waits behind it. A card that needs what a later ask is waiting for hurries it
- * into the first lane (`hurry`). Later asks that have not begun can be called off together (`callOff`): each is taken
- * out of wherever it was kept first, so that nobody is handed a refusal to ask again.
+ * into the first lane (`hurry`), and the asks that follow on from it (`then`); an ask under the same key made afresh
+ * (a "Read again") is a later one again. Later asks that have not begun can be called off together (`callOff`): each is
+ * taken out of wherever it was kept first, so that nobody is handed a refusal to ask again.
  */
 
 export type Lane = 'first' | 'later';
@@ -15,12 +16,14 @@ export interface QueueOptions {
     readonly key?: string;
     /** Take the ask out of wherever it was kept: run when it is called off, before it is refused. */
     readonly drop?: () => void;
+    /** It follows on from an earlier ask under the same key (a timed gift's second place): hurried if that one was. */
+    readonly then?: boolean;
 }
 
 export interface ReadQueue {
     /** Ask in turn, in the first lane unless told otherwise. */
     inTurn<T>(ask: () => Promise<T>, lane?: Lane, opts?: QueueOptions): Promise<T>;
-    /** A card needs what the later asks under `key` are for: those not begun move to the first lane, and so do later ones. */
+    /** A card needs what the later asks under `key` are for: those not begun move to the first lane, and so do those that follow on from them. */
     hurry(key: string): void;
     /** A card begins a run of asks, one row after another: no later ask begins until the returned function is called. */
     asking(): () => void;
@@ -63,6 +66,8 @@ export function readQueue(atOnce: number): ReadQueue {
                         });
                 };
                 const job: Job = { run, refuse: reject, ...(opts.key === undefined ? {} : { key: opts.key }), ...(opts.drop === undefined ? {} : { drop: opts.drop }) };
+                // An ask made afresh ends the hurry of its key: what a card needed then was had.
+                if (opts.key !== undefined && opts.then !== true) hurried.delete(opts.key);
                 const late = lane === 'later' && !(opts.key !== undefined && hurried.has(opts.key));
                 (late ? later : first).push(job);
                 pump();

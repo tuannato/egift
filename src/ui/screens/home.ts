@@ -453,6 +453,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             'later',
             {
                 key: gift,
+                // A timed gift's second place follows on from its first: hurried with it.
+                then: place !== gift,
                 drop: () => {
                     if (!takesBegun.has(gift)) sentTakes.delete(gift);
                 },
