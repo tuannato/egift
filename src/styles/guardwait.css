@@ -16,8 +16,11 @@
 .timed-mark svg { width: 12px; height: 12px; display: block; }
 
 /* ---------- Names taken ahead of a draw (`ui/guardCheckin.ts`) ---------- */
-/* The press that puts the name in: the countdown's own full-width button, a little closer to the figure. */
-.below--wait .timed .ck-go { margin-top: 8px; min-height: 46px; }
+/* The press that puts the name in: the countdown's own full-width button, where the line of words of any other wait
+   stands. A block, so that the space over it is that line's (the margins meet), as tall as a finger needs, and the line
+   under it a little closer: the warning stands where it stands on any other wait, or higher. */
+.below--wait .timed .ck-go { display: flex; margin-top: 8px; min-height: 44px; }
+.below--wait .timed .ck-go + .note { margin-top: 6px; }
 /* The line that says the name is in takes the focus after the press: no ring for a pointer's. */
 .ck-in:focus:not(:focus-visible) { outline: none; }
 /* Where to come back, said first under the warning: in the colour of the words. */
