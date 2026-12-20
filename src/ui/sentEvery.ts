@@ -393,6 +393,8 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
         }
         const mine = { asked: asks.length, done: 0 };
         busy = mine;
+        // Said as it begins: what was said before is said again once it is done, changed or not.
+        saidLive = '';
         live.textContent = t('sent.every.reading', { k: 0, n: asks.length });
         draw();
         let off = false;

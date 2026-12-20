@@ -396,6 +396,26 @@ describe('the board of every batch, unfolded', () => {
         expect(rows()).toHaveLength(30);
     });
 
+    it('read again with the board open: the status says the reading, then the figures once it is done', async () => {
+        const chain = createDemoChain();
+        const [a, b] = batches(chain, 2, 2);
+        chain.steal(a![0]!, { to: [wallet(0xa1)] });
+        chain.steal(b![0]!, { to: [wallet(0xa2)] });
+        await openSent(chain);
+        await unfold();
+        const live = every()!.querySelector<HTMLElement>('[role="status"]')!;
+        const whole = (sum().textContent ?? '').trim();
+        await until(() => live.textContent === whole);
+        // Each text put in it, in order, however the observer's calls are grouped.
+        const said: string[] = [];
+        new MutationObserver(recs => recs.forEach(r => r.addedNodes.forEach(n => said.push(n.textContent ?? '')))).observe(live, { childList: true });
+        buttonByText(every()!, t('board.again')).click();
+        expect(settled()).toBe(false);
+        await until(settled);
+        await flush();
+        expect(said).toEqual([t('sent.every.reading', { k: 0, n: 2 }), whole]);
+    });
+
     it('closing lines: gifts waiting, timed gifts not open yet, gifts not funded', async () => {
         const chain = createDemoChain();
         // A lock time is a whole minute.
