@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { HOLD_SEC, type Rule } from '../../src/core/guard/rule';
-import { AGAIN_ALL_MS, AGAIN_MOST_MS, AGAIN_MS, FRESH_SEC, IDLE_LOOK_SEC, IDLE_SEC, KEEP_GONE_SEC, KEEP_LOOK_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, LOOK_FRESH_SEC, LOOP_MAX, NEW_PER_HOUR, TXIDS_MAX } from './guard';
+import { AGAIN_ALL_MS, AGAIN_MOST_MS, AGAIN_MS, FRESH_SEC, IDLE_LOOK_SEC, IDLE_SEC, KEEP_GONE_SEC, KEEP_LOOK_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, LOOK_FRESH_SEC, LOOP_MAX, NEW_PER_HOUR, TXIDS_MAX, linkTag } from './guard';
 import { RULE, T0, ask, funded, giftOf, link, record, seat, txid, turns, world } from './testkit';
 import { BODY_MAX, b64 } from './wire';
 
@@ -1006,5 +1006,27 @@ describe('a write that lost to another', () => {
         expect(waits).toEqual([2 * AGAIN_MS, 4 * AGAIN_MS]);
         expect(w.store.ended.has(l.lid)).toBe(true);
         expect(w.store.live()).toBe(0);
+    });
+});
+
+describe('a network\'s name at one link', () => {
+    it('is spelled the same for ever: these names were written under these salts, and a record keeps them for 400 days', () => {
+        const salt = new Uint8Array(32).fill(9);
+        const lid = b64(new Uint8Array(16).fill(7));
+        expect(linkTag(salt, lid, '203.0.113.7')).toBe('FhxpkoMeOU09UZ7w8G5MuA');
+        expect(linkTag(salt, lid, '2001:db8:0:1::/64')).toBe('mu2kSw0kcCOPt7Nb4zIEQA');
+        expect(linkTag(new Uint8Array(32).fill(8), lid, '203.0.113.7')).not.toBe('FhxpkoMeOU09UZ7w8G5MuA');
+    });
+
+    it('is the name the guard writes into the record', async () => {
+        const w = world();
+        const l = await funded(w, 2);
+        const net = '203.0.113.77';
+        expect(giftOf(await ask(w, l, 1, net))).toBeGreaterThanOrEqual(0);
+        expect(record(w, l).nets).toEqual([linkTag(w.salt, l.lid, net)]);
+    });
+
+    it('is no name at all for what is not the name of a link', () => {
+        expect(() => linkTag(new Uint8Array(32), 'not a link', '203.0.113.7')).toThrow();
     });
 });

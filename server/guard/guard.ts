@@ -1530,6 +1530,23 @@ function bindingOf(c: { readonly mains: readonly number[]; readonly fees: readon
     return fee === undefined ? 'fee' : [ids[main]!, ids[fee]!];
 }
 
+/**
+ * A network as one link keeps it, in its record (for 400 days), in its windows and in its password counts: the keyed
+ * hash, under the server's salt, of the link's name and the network together. One network has another name at every
+ * link, so the store does not say that two links were asked from one network. The link's name goes first as its 16
+ * bytes, always that long, so no two pairs of link and network are ever the same message. The guard names a network
+ * by this alone, so whatever else reads a record's names reads them with this same function.
+ */
+export function linkTag(salt: Uint8Array, lid: string, net: string): string {
+    const name = unb64(lid, LID_BYTES);
+    if (name === null) throw new Error('Not the name of a link');
+    const text = utf8(net);
+    const message = new Uint8Array(name.length + text.length);
+    message.set(name);
+    message.set(text, name.length);
+    return b64(mac(salt, message).slice(0, 16));
+}
+
 export function makeGuard(deps: GuardDeps): Guard {
     if (!(deps.salt instanceof Uint8Array) || deps.salt.length < 16) throw new Error('The salt must be at least 16 bytes');
 
@@ -1540,20 +1557,8 @@ export function makeGuard(deps: GuardDeps): Guard {
      * record or a window.
      */
     const tagOf = (net: string): string => b64(mac(deps.salt, utf8(net)).slice(0, 16));
-    /**
-     * A network as one link keeps it, in its record (for 400 days), in its windows and in its password counts: the
-     * keyed hash of the link's name and the network together. One network has another name at every link, so
-     * the store does not say that two links were asked from one network. The link's name goes first as its 16
-     * bytes, always that long, so no two pairs of link and network are ever the same message.
-     */
-    const linkTag = (lid: string, net: string): string => {
-        const name = unb64(lid, LID_BYTES)!;
-        const text = utf8(net);
-        const message = new Uint8Array(name.length + text.length);
-        message.set(name);
-        message.set(text, name.length);
-        return b64(mac(deps.salt, message).slice(0, 16));
-    };
+    /** A network as one link keeps it (`linkTag`), under this guard's salt. */
+    const tagAt = (lid: string, net: string): string => linkTag(deps.salt, lid, net);
 
     /**
      * Nothing far away is waited for without an end, so that a link's turn always passes to the next request. A
@@ -2407,7 +2412,7 @@ export function makeGuard(deps: GuardDeps): Guard {
         const seat = f.seat;
         const now = deps.clock.now();
         // The network's name at this link, and no other: what the record, the window and the password counts keep.
-        const tag = linkTag(lid, net);
+        const tag = tagAt(lid, net);
         const held = await load(lid, now);
         // A gift's number past a hundred is one only a big link has: for any other, the request is bad, as it always was.
         if (about !== null && about >= GIFTS_MAX && (held === null || held === 'dead' || !isBig(held.rec.pkh.length))) return BAD;
