@@ -543,6 +543,9 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 .ribbon svg[data-shape="arrow"] g[data-for="arrow"] path,
 .ribbon svg[data-shape="check"] g[data-for="check"] path { animation: draw 240ms ease-out both; }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+/* A guide that stands still: its glyph is there from the first frame, never drawn in. */
+.guide--still .ribbon g { transition: none; }
+.guide--still .ribbon svg[data-shape] g[data-for] path { animation: none; }
 
 /* ---------- Motion ---------- */
 .enter { animation: rise 180ms ease-out both; animation-delay: var(--enter-delay, 0ms); }

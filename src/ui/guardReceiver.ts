@@ -204,6 +204,8 @@ interface Held {
     readonly at: number;
     /** The guard already read it as gone when it handed it to this page (a link opened again after the take). */
     readonly gone: boolean;
+    /** Won in a draw this page was in, among more seats than there were gifts: how many (`ownDraw`). */
+    readonly drawn?: number;
 }
 
 /** The gifts the giver lets everyone see, in the order the guard first named them, and what this page read at their places. */
@@ -1371,7 +1373,9 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         // names: the gift is shown as kept for nobody, rather than a promise put on screen that no guard made.
         const held = a.held !== null && a.held <= serverNow() + HELD_MOST_SEC ? a.held : null;
         const at = held === null ? serverNow() : held - (m.look?.look.holdSec ?? HOLD_SEC);
-        return { gift: a.gift, key, places: a.places, held, second: a.second, first: !again && !m.serverSaid, again, more: a.more, at, gone: a.gone };
+        // Won in this page's own draw: how many names it was drawn from goes with the gift, for as long as it is on screen.
+        const d = a.drawn;
+        return { gift: a.gift, key, places: a.places, held, second: a.second, first: !again && !m.serverSaid, again, more: a.more, at, gone: a.gone, ...(ownDraw(d) ? { drawn: d.entries } : {}) };
     }
     async function run(o: Opts): Promise<void> {
         if (o.quiet !== true || scene === null) put({ s: 'load', text: o.draw === true ? 'gd.draw.reading' : 'gd.load' });
@@ -1615,6 +1619,7 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
                 return looks > 0 ? null : holdNow();
             },
             board: () => entry?.compact() ?? null,
+            invite: () => (g.drawn === undefined ? null : t('gd.drawn.won', { n: g.drawn })),
             note(open) {
                 if (!open) return g.again ? h('p', { class: 'note' }, t('gd.again')) : g.first ? serverLine() : null;
                 fine = left() > 0 ? h('p', { class: 'note' }) : null;

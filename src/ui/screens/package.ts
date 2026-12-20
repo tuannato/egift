@@ -1745,6 +1745,11 @@ export interface SharedPart {
     note?(open: boolean): HTMLElement | null;
     /** A guarded link: how long the gift is still kept for this person, as the screen says it; null while it is not sure. */
     held?(): StoryHold | null;
+    /**
+     * A guarded link: the line over the closed gift in place of the invitation, said beside a check that stands still
+     * (a draw's winner is told how many names it was drawn from). Null, or left out: the invitation.
+     */
+    invite?(): string | null;
 }
 
 /**
@@ -2708,8 +2713,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
         hd.open().then(done, done);
     }
 
-    function guide(shape: RibbonShape, text: string): HTMLElement {
-        return h('p', { class: 'guide' }, ribbon(shape), h('span', null, text));
+    /** `still`: the glyph is there from the first frame, never drawn in. */
+    function guide(shape: RibbonShape, text: string, still = false): HTMLElement {
+        return h('p', { class: still ? 'guide guide--still' : 'guide' }, ribbon(shape), h('span', null, text));
     }
 
     /**
@@ -2996,7 +3002,9 @@ function openPackage(root: HTMLElement, ctx: Ctx, link: PackageLink, key: Packag
             below.append(sealedBlock({ label: t('gift.amount.label'), address: place.address, refLabel: t('gift.ref.label'), mark: numberMarks(lang)[1] }));
             // One of several gifts behind the link: said, with how many are left, between the invitation and the slide.
             if (!opened) {
-                below.append(h('div', { class: 'invite' }, guide('bow', t('pkg.invite')), part ? h('div', { class: 'many-head' }, part.lead, (part.bar.live(false), part.bar.el)) : null, openBtn()));
+                const won = part?.invite?.() ?? null;
+                const head = won === null ? guide('bow', t('pkg.invite')) : guide('check', won, true);
+                below.append(h('div', { class: 'invite' }, head, part ? h('div', { class: 'many-head' }, part.lead, (part.bar.live(false), part.bar.el)) : null, openBtn()));
                 // Moved into a new box: fitted again to the width it has there. It says the count: the badge steps aside.
                 part?.bar.fit();
                 part?.bar.count();

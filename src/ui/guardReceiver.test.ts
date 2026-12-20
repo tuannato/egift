@@ -1945,6 +1945,38 @@ describe('a draw in numbers', () => {
         }
         expect(seen[0]).toEqual(seen[1]);
     }, 60_000);
+
+    it('drawn: over the closed gift, how many names it was drawn from, beside a check that stands still; in another language too', async () => {
+        const w = await inDraw({ gifts: 2, others: 3, first: true });
+        later(w);
+        await until(invited);
+        const head = $('.invite .guide')!;
+        expect(head.textContent).toBe(t('gd.drawn.won', { n: 4 }));
+        expect(head.classList.contains('guide--still')).toBe(true);
+        expect(head.querySelector('.ribbon svg')!.getAttribute('data-shape')).toBe('check');
+        expect(text()).not.toContain(t('pkg.invite'));
+        const css = readFileSync(join(process.cwd(), 'src/styles/frame.css'), 'utf8');
+        expect(css).toContain('.guide--still .ribbon g { transition: none; }');
+        expect(css).toContain('.guide--still .ribbon svg[data-shape] g[data-for] path { animation: none; }');
+        setLang('vi');
+        await until(() => $('.invite .guide')?.textContent === tables_forTest().vi['gd.drawn.won'].replace('{n}', '4'));
+        setLang('en');
+        await until(() => $('.invite .guide')?.textContent === t('gd.drawn.won', { n: 4 }));
+        // The page loaded again: the gift is handed again, and the draw is not this page's to speak of.
+        reload(w);
+        await until(invited);
+        expect($('.invite .guide')!.textContent).toBe(t('pkg.invite'));
+        expect($('.invite .guide')!.classList.contains('guide--still')).toBe(false);
+    }, 40_000);
+
+    it('drawn where every name had a gift: the invitation, as without a draw', async () => {
+        const w = await inDraw({ gifts: 3, others: 1 });
+        later(w);
+        await until(invited);
+        expect($('.invite .guide')!.textContent).toBe(t('pkg.invite'));
+        expect($('.invite .guide .ribbon svg')!.getAttribute('data-shape')).toBe('bow');
+        expect(text()).not.toContain(t('gd.drawn.won', { n: 2 }));
+    }, 30_000);
 });
 
 describe('a browser or an answer the page can do nothing with', () => {
