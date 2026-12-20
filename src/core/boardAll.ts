@@ -81,7 +81,7 @@ export function boardAll(batches: readonly AllBatch[], funders: ReadonlySet<stri
     let waiting = 0;
     let unread = 0;
     let fair = 0;
-    const add = (row: Row, group: AllGroup | undefined): void => {
+    const add = (row: Row, group: AllGroup | undefined, many = row.gifts > 1): void => {
         const k = `${group ?? ''}:${row.script}`;
         let a = acc.get(k);
         if (a === undefined) {
@@ -93,7 +93,7 @@ export function boardAll(batches: readonly AllBatch[], funders: ReadonlySet<stri
         for (const t of row.tokens) a.tokens.set(t.tokenId, (a.tokens.get(t.tokenId) ?? 0n) + t.atoms);
         if (row.first !== undefined && (a.first === undefined || row.first < a.first)) a.first = row.first;
         a.batches++;
-        if (row.gifts > 1) a.many = true;
+        if (many) a.many = true;
     };
     for (const batch of marked) {
         const { rest, rows } = splitPooled(batch.gifts, pooled);
@@ -101,16 +101,19 @@ export function boardAll(batches: readonly AllBatch[], funders: ReadonlySet<stri
         taken += b.taken;
         waiting += b.waiting;
         unread += b.unread;
-        for (const r of b.ranked) add(r, undefined);
-        for (const r of b.aside) add(r, r.flag === 'payer' ? 'funder' : r.flag);
-        // Its figures below, over every batch at once.
-        for (const r of rows) add({ ...r, sats: 0n, tokens: [] }, 'pooled');
         // This batch's wallets, as its own summary counts them: back to a wallet that paid left out (and the gifts taken
         // together, which `board()` never saw).
         const per = new Map<string, number>();
         for (const r of [...b.ranked, ...b.aside]) if (r.gifts > 0 && r.flag !== 'payer') per.set(r.script, (per.get(r.script) ?? 0) + r.gifts);
         for (const s of per.keys()) wallets.add(s);
         if (Math.max(0, ...per.values()) >= 2) fair++;
+        // A wallet counted for more than one gift of this batch over several of its rows stands out on each of them, as
+        // it counts in `fair`.
+        const many = (r: Row): boolean => r.gifts > 1 || (r.gifts > 0 && r.flag !== 'payer' && per.get(r.script)! >= 2);
+        for (const r of b.ranked) add(r, undefined, many(r));
+        for (const r of b.aside) add(r, r.flag === 'payer' ? 'funder' : r.flag, many(r));
+        // Its figures below, over every batch at once.
+        for (const r of rows) add({ ...r, sats: 0n, tokens: [] }, 'pooled');
     }
     // A transaction that took gifts of several batches is counted once: what a credit that could not be followed paid
     // is its whole payment, not once for each batch.

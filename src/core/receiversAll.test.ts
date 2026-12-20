@@ -218,6 +218,18 @@ describe('the board of every batch', () => {
         expect([r.wallets, r.fair]).toEqual([3, 1]);
     });
 
+    it('a wallet counted for two gifts of one batch over two of its rows stands out on both, as it counts in the batches where one received more than one', () => {
+        const half: GiftTakes = { kind: 'taken', takes: [{ txid: id(30), time: 400, to: [rc(ALICE, 900n), rc(BOB, 100n)], unsure: true, credit: 'checked' }] };
+        const b = boardAll([{ gifts: [plain(ALICE, 1_000n), half] }, C], new Set());
+        expect(b.fair).toBe(1);
+        expect([...b.ranked, ...b.aside].filter(r => r.script === ALICE).map(r => [r.group ?? 'ranked', r.gifts, r.many])).toEqual([
+            ['ranked', 2, true],
+            ['unsure', 1, true],
+        ]);
+        // BOB's part of the same take counts for no gift: not bold.
+        expect(b.aside.find(r => r.script === BOB)!.many).toBe(false);
+    });
+
     it('one transaction that took gifts of two batches is counted once, whether its credit was followed or not', () => {
         const x: AllBatch = { most: 1, gifts: [together(7, GIVER, 1_000n, 600, 'unknown', 4_000n), together(7, GIVER, 1_000n, 600, 'unknown', 4_000n)] };
         const y: AllBatch = { most: 1, gifts: [together(7, GIVER, 1_000n, 600, 'unknown', 4_000n), together(7, GIVER, 1_000n, 600, 'unknown', 4_000n)] };
