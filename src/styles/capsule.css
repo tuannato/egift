@@ -24,6 +24,9 @@
     --th-dim: #a3a3aa;
     --th-mute: #7f7f87;
     --th-faint: #515158;
+    --th-link: #f5f5f2;
+    --th-card-dim: #a3a3aa;
+    --th-card-mute: #7f7f87;
 
     /* What the frame builds from it. */
     --void: var(--th-ground);
@@ -33,6 +36,8 @@
     --mute: var(--th-mute);
     --faint: var(--th-faint);
     --accent: var(--th-accent);
+    /* A text button on a card: the accent, taken toward ink on a light surface until it reads (`theme.ts`). */
+    --link: var(--th-link);
     --on-accent: var(--th-on-accent);
     --signal: var(--th-accent);
     --line: color-mix(in srgb, var(--th-ink) 13%, transparent);
@@ -778,7 +783,8 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 /* Keeping a record of a gift that was taken home. */
 .keep-box { padding-top: 16px; border-top: 1px solid var(--line); }
 .kept-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-.kept-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-field); background: var(--fill); }
+/* A card's quiet text stands on its fill, a button on it or the panel it unfolds: on a light surface it is a step nearer ink (`theme.ts`). */
+.kept-card { --dim: var(--th-card-dim); --mute: var(--th-card-mute); display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-field); background: var(--fill); }
 .kept-wish { font-size: 17px; line-height: 1.35; }
 .kept-line { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 /* Gifts made together: one card, a line for each gift. */
@@ -823,7 +829,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .board-asidehead { height: 32px; font: 600 11.5px / 1.3 var(--text); color: var(--dim); white-space: normal; }
 .board-table .board-asidehead { height: auto; padding: 8px 4px 4px; white-space: normal; }
 .board-table .sr-only, .sent-group .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.board-more { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 40px; border: 0; border-top: 1px solid var(--line); background: none; font: 600 13px / 1 var(--text); color: var(--accent); cursor: pointer; }
+.board-more { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 40px; border: 0; border-top: 1px solid var(--line); background: none; font: 600 13px / 1 var(--text); color: var(--link); cursor: pointer; }
 .board-more[hidden] { display: none; }
 .board-note { margin: 0; padding: 8px 4px 6px; border-top: 1px solid var(--line); font: 500 12.5px / 1.45 var(--text); color: var(--dim); }
 .board-note[hidden] { display: none; }
@@ -831,7 +837,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .board-foot:not(:has(> span:not([hidden]))) { display: none; }
 .board-foot [hidden] { display: none; }
 .board-grp { display: inline-flex; align-items: center; gap: 6px; }
-.board-again { padding: 0; border: 0; background: none; font: 600 12.5px / 1.4 var(--text); color: var(--accent); cursor: pointer; }
+.board-again { padding: 0; border: 0; background: none; font: 600 12.5px / 1.4 var(--text); color: var(--link); cursor: pointer; }
 @media (max-width: 359px) {
     .board-table th, .board-table td { padding: 0 3px; }
     .board-table thead th { letter-spacing: 0.04em; }

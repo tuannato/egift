@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { WRAPPERS } from './index';
-import { THEME_CONTRAST, contrast, luminance, wrapperProblems } from '../stage';
+import { THEME_CONTRAST, contrast, luminance, mix, wrapperProblems } from '../stage';
 import type { WrapperDef } from '../stage';
-import { READABLE_FLOOR, themeTokens } from '../ui/theme';
+import { READABLE_FLOOR, cardFill, themeTokens } from '../ui/theme';
 
 describe('themes', () => {
     it('every shipped wrapper carries a theme and a blurb, and passes the validator', () => {
@@ -25,6 +25,34 @@ describe('themes', () => {
             // The frame, not the wrapper, picks the colours of a warning, an error and a success: always readable.
             for (const c of [tk.danger, tk.warn, tk.ok]) expect(contrast(c, tk.surface), `${id} ${c}`).toBeGreaterThanOrEqual(READABLE_FLOOR);
         }
+    });
+
+    it('on a card in a light wrapper, a text button and the quiet text read at 4.5:1; a dark wrapper keeps its accent and its dim', () => {
+        let changed = 0;
+        for (const w of [...WRAPPERS, undefined]) {
+            const tk = themeTokens(w);
+            const id = w?.id ?? 'neutral';
+            // A card's fill at its most ink: the card, a button on it or the panel it unfolds, the scene seen through glass.
+            const fill = cardFill(tk);
+            if (tk.tone === 'dark') {
+                expect(tk.link, id).toBe(tk.accent);
+                expect(tk.cardDim, id).toBe(tk.dim);
+                expect(tk.cardMute, id).toBe(tk.mute);
+                continue;
+            }
+            for (const [name, from, got] of [['link', tk.accent, tk.link], ['cardDim', tk.dim, tk.cardDim], ['cardMute', tk.mute, tk.cardMute]] as const) {
+                expect(contrast(got, fill), `${id} ${name}`).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                // At least the fills alone (12% ink over the surface): the scene seen through glass only adds to them.
+                expect(contrast(got, mix(tk.ink, tk.material === 'wire' ? mix(tk.accent, tk.surface, 0.07) : tk.surface, 0.12)), `${id} ${name}`).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                // The first step toward ink that reads, four in a hundred at a time: one step less would not.
+                const k = Array.from({ length: 26 }, (_, i) => i).find(i => mix(tk.ink, from, i * 0.04) === got);
+                expect(k, `${id} ${name}`).toBeDefined();
+                if (k! > 0) expect(contrast(mix(tk.ink, from, (k! - 1) * 0.04), fill), `${id} ${name}`).toBeLessThan(READABLE_FLOOR);
+                if (got !== from) changed++;
+            }
+        }
+        // Light wrappers whose accent did not read as text on a card: their links are darker now.
+        expect(changed).toBeGreaterThan(0);
     });
 
     it('the validator refuses a theme that would hide text', () => {

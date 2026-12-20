@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { wrapperProblems } from '../stage';
+import { READABLE_FLOOR, contrast, wrapperProblems } from '../stage';
 import type { Face } from '../stage';
 import { formatRecipe } from '../core/recipe';
-import { themeTokens } from '../ui/theme';
+import { cardFill, themeTokens } from '../ui/theme';
 import { WRAPPERS, wrapperById } from './index';
 import { ACCENTS, accentFor, dressed, toneOf } from './looks';
 
@@ -28,6 +28,17 @@ describe('dressing a wrapper', () => {
                     expect(d.open).toBe(w.open);
                     expect(d.sound).toBe(w.sound);
                 }
+            }
+        }
+    });
+
+    it('in every shared accent, the text buttons on a card of a light wrapper read at 4.5:1; on a dark one they are its accent', () => {
+        for (const w of WRAPPERS) {
+            for (let accent = 0; accent < ACCENTS.length; accent++) {
+                const tk = themeTokens(dressed(w, formatRecipe({ accent })));
+                const fill = cardFill(tk);
+                if (tk.tone === 'light') expect(contrast(tk.link, fill), `${w.id} accent ${accent}`).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                else expect(tk.link, `${w.id} accent ${accent}`).toBe(tk.accent);
             }
         }
     });

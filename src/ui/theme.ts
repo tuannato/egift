@@ -43,6 +43,15 @@ export interface ThemeTokens extends ThemeDef {
     readonly ok: string;
     /** Whether the surface is a light or a dark one. */
     readonly tone: 'light' | 'dark';
+    /**
+     * The colour of a text button on a card ("Read again", "Show more"). The accent is the art's colour, never checked
+     * as text: on a light surface it is taken toward ink, four in a hundred at a time, until it reads at 4.5:1 on the
+     * card's fill at its most ink (`cardFill`). On a dark surface it is the accent itself.
+     */
+    readonly link: string;
+    /** Secondary and quietest text on a card (`.kept-card`): on a light surface, `dim` and `mute` taken toward ink the same way. */
+    readonly cardDim: string;
+    readonly cardMute: string;
 }
 
 /** The quietest mix of ink into the surface that still has `floor` contrast, starting from `from`. */
@@ -62,18 +71,45 @@ function signal(kind: keyof typeof SIGNALS, surface: string): string {
     return readableOn(saturated ? SIGNALS[kind].slice(1) : SIGNALS[kind], surface);
 }
 
+/**
+ * The fill a card's text may stand on with the most ink in it: a card (6.5% ink over the capsule), a button on it (5%
+ * more) or the panel that unfolds from it (4% more): about 12% ink over the surface. A capsule one sees through (glass,
+ * wire) lets the scene behind it darken a light surface by about as much again as half of that: measured on the stills
+ * of the light wrappers, the panel in a card stood at 16% ink. Wire tints its fills with its accent.
+ */
+export function cardFill(th: ThemeDef): string {
+    const through = th.material === 'glass' || th.material === 'wire';
+    return mix(th.ink, th.material === 'wire' ? mix(th.accent, th.surface, 0.07) : th.surface, through ? 0.18 : 0.12);
+}
+
+/** `from` taken toward `ink`, four in a hundred at a time, until it has `floor` contrast on `fill`: `from` itself when it has. */
+function towardInk(from: string, ink: string, fill: string, floor: number): string {
+    for (let step = 0; step <= 25; step++) {
+        const c = mix(ink, from, step * 0.04);
+        if (contrast(c, fill) >= floor) return c;
+    }
+    return ink;
+}
+
 /** Everything the frame needs to wear a wrapper. Pure. A wrapper without a theme gets the neutral one. */
 export function themeTokens(def: Pick<WrapperDef, 'theme'> | undefined): ThemeTokens {
     const th = def?.theme ?? NEUTRAL;
+    const dim = quiet(th.ink, th.surface, 0.66, 6);
+    const mute = quiet(th.ink, th.surface, 0.5, READABLE_FLOOR);
+    const tone = surfaceTone(th.surface);
+    const fill = cardFill(th);
     return {
         ...th,
-        dim: quiet(th.ink, th.surface, 0.66, 6),
-        mute: quiet(th.ink, th.surface, 0.5, READABLE_FLOOR),
+        dim,
+        mute,
         faint: quiet(th.ink, th.surface, 0.3, 2.2),
         danger: signal('danger', th.surface),
         warn: signal('warn', th.surface),
         ok: signal('ok', th.surface),
-        tone: surfaceTone(th.surface),
+        tone,
+        link: tone === 'light' ? towardInk(th.accent, th.ink, fill, READABLE_FLOOR) : th.accent,
+        cardDim: tone === 'light' ? towardInk(dim, th.ink, fill, READABLE_FLOOR) : dim,
+        cardMute: tone === 'light' ? towardInk(mute, th.ink, fill, READABLE_FLOOR) : mute,
     };
 }
 
@@ -93,6 +129,9 @@ export function applyTheme(def: Pick<WrapperDef, 'theme' | 'id' | 'sound'> | und
     set('--th-dim', tk.dim);
     set('--th-mute', tk.mute);
     set('--th-faint', tk.faint);
+    set('--th-link', tk.link);
+    set('--th-card-dim', tk.cardDim);
+    set('--th-card-mute', tk.cardMute);
     set('--danger', tk.danger);
     set('--warn', tk.warn);
     set('--ok', tk.ok);
