@@ -1017,7 +1017,7 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'sent.every.label': "所有批次",
     'sent.every.title': "{n} 份禮物，分 {b} 批建立",
     'sent.every.merged': "這個瀏覽器記得的 {n} 份禮物，分 {b} 批建立",
-    'sent.every.remembers': "按這個瀏覽器記得的 {n} 份禮物計算",
+    'sent.every.remembers': "按這個瀏覽器記得的批次中的 {n} 份禮物計算",
     'sent.every.readAt': "{time} 讀取",
     'sent.every.reading': "正在讀取 {k}/{n} 份禮物…",
     'sent.every.newest': "已讀取最新的 {n} 份禮物",

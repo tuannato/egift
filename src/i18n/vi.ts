@@ -1015,7 +1015,7 @@ export const vi = {
     'sent.every.label': "Tất cả các lượt",
     'sent.every.title': "{n} quà, tạo trong {b} lượt",
     'sent.every.merged': "{n} quà trình duyệt này nhớ, tạo trong {b} lượt",
-    'sent.every.remembers': "Tính trên {n} quà trình duyệt này nhớ",
+    'sent.every.remembers': "Tính trên {n} quà của các lượt trình duyệt này nhớ",
     'sent.every.readAt': "đọc lúc {time}",
     'sent.every.reading': "Đang đọc {k}/{n} quà…",
     'sent.every.newest': "Đã đọc {n} quà mới nhất",

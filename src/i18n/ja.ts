@@ -1017,7 +1017,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'sent.every.label': "すべての回",
     'sent.every.title': "{n} 個のギフト、{b} 回に分けて作成",
     'sent.every.merged': "このブラウザが覚えている {n} 個のギフト、{b} 回に分けて作成",
-    'sent.every.remembers': "このブラウザが覚えている {n} 個のギフトで集計",
+    'sent.every.remembers': "このブラウザが覚えている回の {n} 個のギフトで集計",
     'sent.every.readAt': "{time} に読み取り",
     'sent.every.reading': "{k}/{n} 個のギフトを読み取り中…",
     'sent.every.newest': "新しい {n} 個のギフトを読み取りました",

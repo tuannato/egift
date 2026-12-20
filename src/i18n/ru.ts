@@ -1017,7 +1017,7 @@ export const ru: Record<keyof typeof vi, string> = {
     'sent.every.label': "Все партии",
     'sent.every.title': "Подарков: {n} · партий: {b}",
     'sent.every.merged': "Подарков в памяти браузера: {n} · партий: {b}",
-    'sent.every.remembers': "Подсчёт по подаркам в памяти браузера: {n}",
+    'sent.every.remembers': "Подсчёт по подаркам партий в памяти браузера: {n}",
     'sent.every.readAt': "прочитано в {time}",
     'sent.every.reading': "Читаем подарки: {k}/{n}…",
     'sent.every.newest': "Прочитаны новейшие подарки: {n}",

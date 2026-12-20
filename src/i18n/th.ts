@@ -1017,7 +1017,7 @@ export const th: Record<keyof typeof vi, string> = {
     'sent.every.label': "ทุกรอบ",
     'sent.every.title': "ของขวัญ {n} ชิ้น สร้างใน {b} รอบ",
     'sent.every.merged': "ของขวัญ {n} ชิ้นที่เบราว์เซอร์นี้จำได้ สร้างใน {b} รอบ",
-    'sent.every.remembers': "นับจากของขวัญ {n} ชิ้นที่เบราว์เซอร์นี้จำได้",
+    'sent.every.remembers': "นับจากของขวัญ {n} ชิ้นในรอบที่เบราว์เซอร์นี้จำได้",
     'sent.every.readAt': "อ่านเมื่อ {time}",
     'sent.every.reading': "กำลังอ่านของขวัญ {k}/{n} ชิ้น…",
     'sent.every.newest': "อ่านของขวัญล่าสุด {n} ชิ้นแล้ว",

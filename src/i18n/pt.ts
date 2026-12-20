@@ -1017,7 +1017,7 @@ export const pt: Record<keyof typeof vi, string> = {
     'sent.every.label': "Todos os lotes",
     'sent.every.title': "{n} presentes, criados em {b} lotes",
     'sent.every.merged': "{n} presentes que este navegador lembra, criados em {b} lotes",
-    'sent.every.remembers': "Contado sobre {n} presentes que este navegador lembra",
+    'sent.every.remembers': "Contado sobre {n} presentes dos lotes que este navegador lembra",
     'sent.every.readAt': "lido às {time}",
     'sent.every.reading': "Lendo {k}/{n} presentes…",
     'sent.every.newest': "Lidos os {n} presentes mais recentes",

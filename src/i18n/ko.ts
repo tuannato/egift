@@ -1017,7 +1017,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'sent.every.label': "모든 회차",
     'sent.every.title': "선물 {n}개, {b}회에 걸쳐 만듦",
     'sent.every.merged': "이 브라우저가 기억하는 선물 {n}개, {b}회에 걸쳐 만듦",
-    'sent.every.remembers': "이 브라우저가 기억하는 선물 {n}개 기준",
+    'sent.every.remembers': "이 브라우저가 기억하는 회차의 선물 {n}개 기준",
     'sent.every.readAt': "{time}에 읽음",
     'sent.every.reading': "선물 {k}/{n}개 읽는 중…",
     'sent.every.newest': "최근 선물 {n}개를 읽음",

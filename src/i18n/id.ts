@@ -1017,7 +1017,7 @@ export const id: Record<keyof typeof vi, string> = {
     'sent.every.label': "Semua gelombang",
     'sent.every.title': "{n} hadiah, dibuat dalam {b} gelombang",
     'sent.every.merged': "{n} hadiah yang diingat browser ini, dibuat dalam {b} gelombang",
-    'sent.every.remembers': "Dihitung dari {n} hadiah yang diingat browser ini",
+    'sent.every.remembers': "Dihitung dari {n} hadiah dalam gelombang yang diingat browser ini",
     'sent.every.readAt': "dibaca pukul {time}",
     'sent.every.reading': "Membaca {k}/{n} hadiah…",
     'sent.every.newest': "Sudah membaca {n} hadiah terbaru",
