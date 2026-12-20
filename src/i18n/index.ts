@@ -192,7 +192,12 @@ export function t(key: Key, vars?: Record<string, string | number | bigint>): st
     // Every enabled language has every key (its file is typed so); English stands in if a table is somehow not there.
     const s = (tables[current] ?? en)[key];
     if (!vars) return s;
-    return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+    // A value that ends with a full stop (a date such as "20.12.") where the words go on with one: a single stop.
+    return s.replace(/\{(\w+)\}(\.?)/g, (m, k: string, stop: string) => {
+        if (!(k in vars)) return m;
+        const v = String(vars[k]);
+        return stop !== '' && v.endsWith('.') ? v : v + stop;
+    });
 }
 
 export function tables_forTest(): Record<Lang, Record<Key, string>> {

@@ -26,6 +26,16 @@ describe('i18n', () => {
         expect(t('take.confirm', { amount: '1' })).toContain('{fee}');
     });
 
+    it('a value that ends with a full stop where the sentence ends is followed by no second one', () => {
+        setLang('de');
+        expect(t('gd.end.until', { time: '23:30 Mittwoch, 23.12.' })).toBe('Ausgabe bis 23:30 Mittwoch, 23.12.');
+        expect(t('gd.end.until', { time: '23:30' })).toBe('Ausgabe bis 23:30.');
+        setLang('vi');
+        expect(t('gd.end.until', { time: '23:30 Thứ Tư, 23/12' })).toMatch(/23\/12\.$/);
+        setLang('en');
+        expect(t('take.confirm', { amount: '1.' })).toContain('{fee}');
+    });
+
     it('keeps <html lang> in sync and stores only the language', () => {
         localStorage.clear();
         setLang('vi');
