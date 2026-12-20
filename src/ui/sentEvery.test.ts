@@ -11,6 +11,7 @@ import type { DemoChain } from '../core';
 import type { TxDetail } from '../core/types';
 import { t } from '../i18n';
 import { rememberSentMany } from './kept';
+import { sentSnapForTests } from './screens/home';
 import { boot, buttonByText, flush, resetPage, type Booted } from './testkit';
 import { plainGift } from '../core/testkit';
 
@@ -259,6 +260,51 @@ describe('the summary of every batch: what it keeps while the page is loaded', (
         vi.spyOn(window, 'confirm').mockReturnValue(true);
         buttonByText(app!.root, t('sent.group.forget')).click();
         await until(() => settled() && takenText() === t('sent.sum.taken', { k: 0, n: 6 }));
+    });
+
+    it('a batch forgotten while its gifts are being read: nothing of it is kept once the reads come back', async () => {
+        const chain = createDemoChain();
+        const [a, b] = batches(chain, 3, 3);
+        const real = chain.read.bind(chain);
+        let go: () => void = () => {};
+        const gate = new Promise<void>(r => (go = r));
+        const read = vi.spyOn(chain, 'read').mockImplementation(async (x: string) => {
+            if (b!.includes(x)) await gate;
+            return real(x);
+        });
+        await openSent(chain);
+        await until(() => read.mock.calls.some(c => b!.includes(c[0])));
+        vi.spyOn(window, 'confirm').mockReturnValue(true);
+        // The newest batch's card is the first.
+        buttonByText(app!.root, t('sent.group.forget')).click();
+        go();
+        await until(() => every() === null);
+        await flush(20);
+        const snap = sentSnapForTests();
+        expect(b!.filter(x => snap.states.has(x) || snap.failed.has(x))).toEqual([]);
+        expect(a!.every(x => snap.states.has(x))).toBe(true);
+    });
+
+    it('a change of language while it reads: what was called off is no failure, and it ends with every figure', async () => {
+        const chain = createDemoChain();
+        batches(chain, 12, 12);
+        const real = chain.read.bind(chain);
+        let go: () => void = () => {};
+        const gate = new Promise<void>(r => (go = r));
+        vi.spyOn(chain, 'read').mockImplementation(async (x: string) => {
+            await gate;
+            return real(x);
+        });
+        await openSent(chain);
+        await until(() => every() !== null);
+        (app!.root.querySelector('.lang-item[data-lang="vi"]') as HTMLButtonElement | null)?.click();
+        await flush();
+        app!.stop();
+        await openSent(chain);
+        go();
+        await until(() => settled() && takenText() === t('sent.sum.taken', { k: 0, n: 24 }));
+        expect([...sentSnapForTests().failed]).toEqual([]);
+        expect(every()!.querySelector<HTMLElement>('.sent-every-reading')!.hidden).toBe(true);
     });
 
     it('says when it begins reading and when it is done, outside the figures', async () => {

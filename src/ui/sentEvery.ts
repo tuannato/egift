@@ -361,16 +361,19 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
                 });
                 p = mine;
             }
+            // Kept only while this card is on the page: a gift forgotten meanwhile is not kept again (the next card finds
+            // the reading in `deps.takes`).
             p.then(
                 r => {
                     asking.delete(g.address);
+                    if (!deps.alive()) return;
                     snap.takes.set(g.address, r);
                     snap.failed.delete(`p:${g.address}`);
                     later();
                 },
                 (e: unknown) => {
                     asking.delete(g.address);
-                    if (!gone(e)) snap.failed.add(`p:${g.address}`);
+                    if (deps.alive() && !gone(e)) snap.failed.add(`p:${g.address}`);
                     later();
                 },
             );

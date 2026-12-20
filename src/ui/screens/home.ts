@@ -94,8 +94,11 @@ function keepState(address: string, st: PackageState): void {
     snap.states.set(address, st);
     snap.failed.delete(address);
 }
-/** A gift forgotten: nothing of it is kept. */
+/** How often each gift was forgotten in the page's life: a read begun before the last time keeps nothing of it. */
+const forgets = new Map<string, number>();
+/** A gift forgotten: nothing of it is kept, nor of a read of it still under way. */
 function forgetSnap(address: string): void {
+    forgets.set(address, (forgets.get(address) ?? 0) + 1);
     snap.states.delete(address);
     snap.takes.delete(address);
     snap.failed.delete(address);
@@ -111,6 +114,9 @@ function mostOf(ks: readonly Sent[]): number | undefined {
     return rule === null ? undefined : netMost(rule, partOf(ks[0]!.part)?.n ?? ks.length);
 }
 
+/** For tests: what "Gifts sent" read and keeps. */
+export const sentSnapForTests = (): SentSnap => snap;
+
 /** For tests. */
 export function resetHome(): void {
     worn = null;
@@ -123,6 +129,7 @@ export function resetHome(): void {
     snap.failed.clear();
     snap.readAt = null;
     snap.window = 0;
+    forgets.clear();
 }
 
 interface Door {
@@ -465,13 +472,17 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
      * A read of a state, once it comes: kept for the page (`snap`). A failed one keeps nothing, and is noted (the summary
      * of every batch asks it again only on a press); one called off is not a failure.
      */
-    const keepRead = (address: string, p: Promise<PackageState>): void =>
+    const keepRead = (address: string, p: Promise<PackageState>): void => {
+        const n = forgets.get(address);
         void p.then(
-            st => keepState(address, st),
+            st => {
+                if (forgets.get(address) === n) keepState(address, st);
+            },
             (e: unknown) => {
-                if (!(e instanceof CardGone)) snap.failed.add(address);
+                if (!(e instanceof CardGone) && forgets.get(address) === n) snap.failed.add(address);
             },
         );
+    };
     /**
      * The summary of every batch's read of a state: in the later lane, behind every card's read, and shared with the
      * cards (a card that needs it hurries it). Called off when the summary is not on the page any more: first taken out
@@ -1171,7 +1182,10 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                               }
                             : {}),
                         takes: sentTakes,
-                        found: (a, r) => snap.takes.set(a, r),
+                        // Not once the card is gone: a gift forgotten meanwhile is not kept again (the next card finds it in `sentTakes`).
+                        found: (a, r) => {
+                            if (alive()) snap.takes.set(a, r);
+                        },
                         hurry: a => queue.hurry(a),
                         changed: () => {
                             sayTaken();
@@ -1244,7 +1258,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                     let failed = false;
                     const upTo = shown;
                     for (const r of rows.slice(0, upTo)) {
-                        if (mine !== asked) return;
+                        // Nor once the card is gone (a forgotten batch): its gifts are not read again for it.
+                        if (mine !== asked || !alive()) return;
                         let p = read(r.k.address, fresh);
                         try {
                             let st: PackageState;
