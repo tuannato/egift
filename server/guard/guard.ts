@@ -1,4 +1,4 @@
-import { END_AHEAD_SEC, END_MIN_SEC, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_ENDED_SEC, KEEP_SEC, START_AHEAD_SEC, TXIDS_MAX, fitsCount, freeFrom, holdOf, isBig, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
+import { END_AHEAD_SEC, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, KEEP_ENDED_SEC, KEEP_SEC, START_AHEAD_SEC, TXIDS_MAX, endMinOf, fitsCount, freeFrom, holdOf, isBig, readRule, roundsOf, ruleJson, type Rule, type RuleWhen } from '../../src/core/guard/rule';
 import { FLOOR_SATS, GIFTS_MAX } from '../../src/core/limits';
 import { FundsTaken, StoreFull, marginOf, type Entry, type GuardDeps, type Place, type Stored, type Timer, type TxOutput, type TxRead, type Usage } from './ports';
 import { FEE_BIG_SATS, FEE_SMALL_SATS, IDLE_AT, SURGE_AT, isProject } from './fee';
@@ -1990,13 +1990,14 @@ export function makeGuard(deps: GuardDeps): Guard {
         if (own(f, 'rule')) {
             const rule = readRule(f.rule);
             if (rule === null || !fitsCount(rule, count)) return BAD;
-            // An end comes at least END_MIN_SEC after the start, and at most END_AHEAD_SEC after it (a day more, for a
-            // clock that is off). The start is the set time, or the guard's own now: never a device's clock. From the
-            // guard's now, half the least length is asked, since the page counted from its own clock.
+            // An end comes at least its least length after the start (`endMinOf`: an hour, or the draw at the set time
+            // and its hold where they are longer), and at most END_AHEAD_SEC after it (a day more, for a clock that is
+            // off). The start is the set time, or the guard's own now: never a device's clock. From the guard's now,
+            // half the least length is asked, since the page counted from its own clock.
             if (rule.end !== undefined) {
                 const w = rule.when;
                 const from = w.kind === 'at' ? w.t : deps.clock.now();
-                if (rule.end < from + (w.kind === 'at' ? END_MIN_SEC : END_MIN_SEC / 2) || rule.end > from + END_AHEAD_SEC + DAY) return BAD;
+                if (rule.end < from + (w.kind === 'at' ? endMinOf(rule) : endMinOf(rule) / 2) || rule.end > from + END_AHEAD_SEC + DAY) return BAD;
             }
         }
         const usage = await store.usage();

@@ -18,7 +18,7 @@ export type EndChoice = 'none' | '1h' | '3h' | '1d' | '3d' | '7d' | 'pick';
  * stands in `endAt`. It starts at three days for every new link, and is never kept for the next one.
  * `fresh`: nothing chosen yet for this gift, so the panel may start from the choices the giver kept last time.
  */
-export const freshGuard = (): { when: 'now' | 'at' | 'drip'; at: string; k: string; every: string; window: number; perNet: string; hold: 60 | 180 | 900 | 1800; pwOn: boolean; password: string; board: 'count' | 'given' | 'all'; each: 'link' | 'round'; after: 'stay' | 'free' | 'stop'; seat: 'one' | 'any'; end: EndChoice; endAt: string; fresh: boolean } => ({ when: 'now', at: '', k: '3', every: '10', window: 0, perNet: '3', hold: 900, pwOn: false, password: '', board: 'all', each: 'link', after: 'stay', seat: 'one', end: '3d', endAt: '', fresh: true });
+export const freshGuard = (): { when: 'now' | 'at' | 'drip'; at: string; k: string; every: string; window: number; perNet: string; hold: 60 | 180 | 900 | 1800 | 3600; pwOn: boolean; password: string; board: 'count' | 'given' | 'all'; each: 'link' | 'round'; after: 'stay' | 'free' | 'stop'; seat: 'one' | 'any'; end: EndChoice; endAt: string; fresh: boolean } => ({ when: 'now', at: '', k: '3', every: '10', window: 0, perNet: '3', hold: 900, pwOn: false, password: '', board: 'all', each: 'link', after: 'stay', seat: 'one', end: '3d', endAt: '', fresh: true });
 
 /**
  * What the person has typed on the create step, kept so a language switch does not empty the form. Never the secret.

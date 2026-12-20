@@ -28,7 +28,7 @@
  */
 import { normaliseAnswer } from '../core';
 import { chosen, type GuardChoice } from '../core/guard/gifts';
-import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX as GUARD_K_MAX, END_AHEAD_DAYS, END_AHEAD_SEC, END_MIN_SEC, HOLD_SEC, HOLD_STEPS, KEEP_ENDED_SEC, KEEP_SEC, PER_NET_MAX as GUARD_PER_NET_MAX, START_AHEAD_DAYS, START_AHEAD_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, freeFrom, holdOf, isHoldStep, readRule, roundsOf, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
+import { DRIP_EVERY_MAX_SEC, DRIP_K_MAX as GUARD_K_MAX, END_AHEAD_DAYS, END_AHEAD_SEC, HOLD_SEC, HOLD_STEPS, KEEP_ENDED_SEC, KEEP_SEC, PER_NET_MAX as GUARD_PER_NET_MAX, START_AHEAD_DAYS, START_AHEAD_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, endMinOf, freeFrom, holdOf, isHoldStep, readRule, roundsOf, type Board, type Rule, type RuleWhen } from '../core/guard/rule';
 import { PASSWORD_MIN, canSeal } from '../core/guard/seal';
 import { GIFTS_MAX, isLockTime } from '../core/limits';
 import { getLang, t, type Key } from '../i18n';
@@ -82,8 +82,11 @@ export const END_PRESETS = [
     ['7d', 7 * 86400],
 ] as const;
 
-/** The lengths a handed gift may be kept for its receiver, in seconds: the rule's own, the usual one among them. */
-const HOLD_CHOICES = [...HOLD_STEPS, HOLD_SEC].sort((a, b) => a - b);
+/**
+ * The lengths a handed gift may be kept for its receiver, in seconds: the rule's own, the usual one among them. Not the
+ * hour yet: this page offers it once the receivers' screens say it.
+ */
+const HOLD_CHOICES = [...HOLD_STEPS.filter(sec => sec !== 3600), HOLD_SEC].sort((a, b) => a - b);
 /** A hold this short or shorter is enough only for somebody whose wallet is ready: the panel says so. */
 const HOLD_SHORT = 180;
 
@@ -1011,9 +1014,12 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         if (len !== undefined) return Math.ceil((from + len) / 60) * 60;
         const x = parseWhen(g.endAt);
         if (x === 'gap') return t('create.timed.err.gap');
-        if (x === null || !isLockTime(x) || x < from + END_MIN_SEC || x > from + END_AHEAD_SEC) return t('guard.need.end', { min: fmtSpan(END_MIN_SEC), days: END_AHEAD_DAYS });
+        const least = endLeast();
+        if (x === null || !isLockTime(x) || x < from + least || x > from + END_AHEAD_SEC) return t('guard.need.end', { min: fmtSpan(least), days: END_AHEAD_DAYS });
         return x;
     };
+    /** The least length of an end after the start, for the draw and the hold chosen now (`endMinOf`). */
+    const endLeast = (): number => endMinOf({ windowSec: windowNow(), holdSec: g.hold });
     /** The gap between rounds, in minutes: always one of the fixed steps. */
     const everyMin = (): number => whole(g.every, 1, everyMax) ?? EVERY_DEFAULT;
     /** The lengths a draw may have now: with rounds, shorter than the gap between two of them. */
@@ -1194,7 +1200,7 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         endField.hidden = g.end !== 'pick';
         // The picker offers only what the check takes, where the start is known.
         const from = endFrom();
-        endAt.min = from !== null ? whenValue(Math.ceil((from + END_MIN_SEC) / 60) * 60) : '';
+        endAt.min = from !== null ? whenValue(Math.ceil((from + endLeast()) / 60) * 60) : '';
         endAt.max = from !== null ? whenValue(Math.floor((from + END_AHEAD_SEC) / 60) * 60) : '';
         const end = endNow();
         const bad = typeof end === 'string';

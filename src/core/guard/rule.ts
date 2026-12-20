@@ -38,6 +38,10 @@ import { BIG_GIFTS_MAX, GIFTS_MAX, isLockTime } from '../limits';
  * WITHOUT ROUNDS ONLY (`now`, `at`), an end (`end`): a moment, a whole minute in unix seconds, from which nobody new is
  * handed a gift, and what is left stays with the giver. It does not lock the gifts: the giver may still take them back
  * before it. With `at` it comes after the set time. Left out: no end. Rounds have their own way to stop (`after`).
+ * WITH A SET TIME AND A DRAW ONLY (`at`, a window), names taken ahead (`early`): for this long before the set time a
+ * browser may put its name in the draw of the set time's window, and come back once it is drawn (`comeBackOf`); those
+ * who come at the set time are entered as ever, in the same draw. One of a few lengths (`EARLY_STEPS`), written last.
+ * Left out: names are taken from the set time only.
  *
  * The cap per network is what shares the gifts out among those who come: it is a number for each network, the
  * giver's own choice.
@@ -49,8 +53,11 @@ import { BIG_GIFTS_MAX, GIFTS_MAX, isLockTime } from '../limits';
  */
 export const HOLD_SEC = 900;
 /** The other lengths a giver may choose, in seconds. Never the usual one: that is said by leaving the field out. */
-export const HOLD_STEPS = [60, 180, 1800] as const;
+export const HOLD_STEPS = [60, 180, 1800, 3600] as const;
 export type HoldStep = (typeof HOLD_STEPS)[number];
+/** How long before a set time with a draw its names may be taken (`early`), in seconds: half an hour to a day. */
+export const EARLY_STEPS = [1800, 3600, 7200, 10800, 21600, 43200, 86400] as const;
+export type EarlyStep = (typeof EARLY_STEPS)[number];
 /** How long a window lasts when the giver did not say: what the create screen starts from. */
 export const WINDOW_DEFAULT_SEC = 30;
 /** The shortest and the longest window a giver may set. */
@@ -81,10 +88,10 @@ export const START_AHEAD_DAYS = 60;
 export const START_AHEAD_SEC = START_AHEAD_DAYS * 86400;
 
 /**
- * The end a giver may set (`end`): at least this long after the hand-out starts (longer than the longest draw and the
- * longest hold together, so that every promise of a draw is called for before it), and at most this many days after.
- * `readRule` does not hold a rule to them: a rule kept by a page is read again later, and must not be dropped if they
- * change. The giver's page holds the choice to them, and the guard asks again before anything is paid.
+ * The end a giver may set (`end`): at least this long after the hand-out starts, and never before a draw at the set
+ * time and its hold are over, so that every promise of a draw is called for before it (`endMinOf`); and at most this
+ * many days after. `readRule` does not hold a rule to them: a rule kept by a page is read again later, and must not be
+ * dropped if they change. The giver's page holds the choice to them, and the guard asks again before anything is paid.
  */
 export const END_MIN_SEC = 3600;
 export const END_AHEAD_DAYS = 60;
@@ -129,6 +136,8 @@ export interface Rule {
     readonly seat?: 'any';
     /** Without rounds: from this moment (unix seconds) nobody new is handed a gift; left out: no end. */
     readonly end?: number;
+    /** With a set time and a draw: names are taken this long before the set time; left out: from the set time only. */
+    readonly early?: EarlyStep;
 }
 
 /** With rounds: how many there are, and when one gap after the last one began is. */
@@ -149,6 +158,8 @@ export type Board = 'given' | 'all';
 
 /** One of the lengths a giver may choose beside the usual one. */
 export const isHoldStep = (x: unknown): x is HoldStep => (HOLD_STEPS as readonly unknown[]).includes(x);
+/** One of the lengths names may be taken ahead for. */
+export const isEarlyStep = (x: unknown): x is EarlyStep => (EARLY_STEPS as readonly unknown[]).includes(x);
 
 /**
  * How long a link keeps a handed gift for its receiver, in seconds: the rule's own length when it is one of the
@@ -194,12 +205,13 @@ function readWhen(w: unknown): RuleWhen | null {
  * one order, or null for anything that is not exactly a rule: an unknown field, another `v`, a value out of its
  * limits, a window without a set time or as long as a drip's round, a board of a kind this file does not know, a
  * hold that is not one of the listed lengths (the usual one written out is not: it is said by no field), a choice
- * about rounds without rounds or of a kind this file does not know.
+ * about rounds without rounds or of a kind this file does not know, names taken ahead without a set time and a draw or
+ * for a length not listed.
  * Never throws.
  */
 export function readRule(x: unknown): Rule | null {
     try {
-        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board', 'holdSec', 'each', 'after', 'seat', 'end'])) return null;
+        if (!hasExactly(x, ['v', 'when', 'windowSec', 'perNet', 'password'], ['board', 'holdSec', 'each', 'after', 'seat', 'end', 'early'])) return null;
         if (x.v !== 1 || typeof x.password !== 'boolean') return null;
         const when = readWhen(x.when);
         if (when === null) return null;
@@ -233,11 +245,15 @@ export function readRule(x: unknown): Rule | null {
         const seat = Object.prototype.hasOwnProperty.call(x, 'seat') ? x.seat : undefined;
         if (seat !== undefined && (seat !== 'any' || perNet < 2)) return null;
         const seated: Rule = seat === undefined ? rounds : { ...rounds, seat };
-        // Last of all, the end: without rounds only, a whole minute, and after the set time. Never held against a clock.
+        // Then the end: without rounds only, a whole minute, and after the set time. Never held against a clock.
         const end = Object.prototype.hasOwnProperty.call(x, 'end') ? x.end : undefined;
-        if (end === undefined) return seated;
-        if (when.kind === 'drip' || !isLockTime(end) || (when.kind === 'at' && end <= when.t)) return null;
-        return { ...seated, end };
+        if (end !== undefined && (when.kind === 'drip' || !isLockTime(end) || (when.kind === 'at' && end <= when.t))) return null;
+        const ended: Rule = end === undefined ? seated : { ...seated, end };
+        // Last of all, names taken ahead: a listed length, with a set time and a draw only.
+        const early = Object.prototype.hasOwnProperty.call(x, 'early') ? x.early : undefined;
+        if (early === undefined) return ended;
+        if (!isEarlyStep(early) || when.kind !== 'at' || windowSec === 0) return null;
+        return { ...ended, early };
     } catch {
         return null;
     }
@@ -245,8 +261,8 @@ export function readRule(x: unknown): Rule | null {
 
 /**
  * Does a rule go with a link of this many gifts? A big link (`isBig`) shows no board and opens no window: both would
- * be a list or a draw over every gift, which a link of that size does not carry. Every rule goes with a link of
- * `GIFTS_MAX` gifts or fewer.
+ * be a list or a draw over every gift, which a link of that size does not carry. Without a window it takes no names
+ * ahead either. Every rule goes with a link of `GIFTS_MAX` gifts or fewer.
  */
 export function fitsCount(rule: Rule, count: number): boolean {
     return !isBig(count) || (rule.board === undefined && rule.windowSec === 0);
@@ -272,11 +288,29 @@ export function ruleJson(rule: Rule): string {
 export const RULE_TEXT_MAX = 300;
 
 /**
- * Does a rule use a choice that a server from before it would not know (`seat`, `after` 'stop', or an end)? A page then
- * shows the rule to the server before anything is paid (`quote`), so that an older server says no while nothing is
- * lost.
+ * Does a rule use a choice that a server from before it would not know (`seat`, `after` 'stop', an end, a hold of an
+ * hour, or names taken ahead)? A page then shows the rule to the server before anything is paid (`quote`), so that an
+ * older server says no while nothing is lost.
  */
-export const newerRule = (rule: Rule): boolean => rule.seat !== undefined || rule.after === 'stop' || rule.end !== undefined;
+export const newerRule = (rule: Rule): boolean =>
+    rule.seat !== undefined || rule.after === 'stop' || rule.end !== undefined || rule.holdSec === 3600 || rule.early !== undefined;
+
+/**
+ * The least length of an end after the start (`END_MIN_SEC`), or the draw at the set time and its hold where they are
+ * longer: an end never comes while a winner may still come for its gift. From the set time; the guard asks half of it
+ * of a link that starts when it is made, counted from its own clock.
+ */
+export const endMinOf = (rule: { readonly windowSec: number; readonly holdSec?: unknown }): number => Math.max(END_MIN_SEC, rule.windowSec + holdOf(rule));
+
+/**
+ * When one whose name was taken ahead comes back for the draw at the set time: from the end of its window to the end of
+ * a winner's hold, each a whole minute, rounded down so that neither is said later than it is. Null without a set time.
+ */
+export function comeBackOf(rule: { readonly when: RuleWhen; readonly windowSec: number; readonly holdSec?: unknown }): { readonly from: number; readonly to: number } | null {
+    if (rule.when.kind !== 'at') return null;
+    const end = rule.when.t + rule.windowSec;
+    return { from: Math.floor(end / 60) * 60, to: Math.floor((end + holdOf(rule)) / 60) * 60 };
+}
 
 /** From when a link hands out nothing to anybody new: its end, or one gap after the last round began with "stop"; null for never. */
 export const stopAtOf = (rule: Rule, count: number): number | null =>

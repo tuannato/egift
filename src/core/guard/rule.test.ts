@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIFTS_MAX, LOCK_MAX_TIME, LOCK_MIN_TIME } from '../limits';
 import { T_2027 } from '../testkit';
-import { DRIP_K_MAX, END_AHEAD_DAYS, END_MIN_SEC, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, KEEP_ENDED_SEC, KEEP_SEC, PER_NET_MAX, RULE_TEXT_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, forgetOf, freeFrom, holdOf, isRule, netMost, newerRule, parseRule, readRule, roundsOf, ruleJson, safeAfterStop, stopAtOf, type Rule } from './rule';
+import { DRIP_K_MAX, EARLY_STEPS, END_AHEAD_DAYS, END_MIN_SEC, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, KEEP_ENDED_SEC, KEEP_SEC, PER_NET_MAX, RULE_TEXT_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, comeBackOf, endMinOf, fitsCount, forgetOf, freeFrom, holdOf, isRule, netMost, newerRule, parseRule, readRule, roundsOf, ruleJson, safeAfterStop, stopAtOf, type Rule } from './rule';
 
 const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false };
 
@@ -186,7 +186,7 @@ describe('the rule of a guarded link', () => {
     });
 
     it('a hold is one of the listed lengths, written after the board; the usual one is no field', () => {
-        expect([...HOLD_STEPS]).toEqual([60, 180, 1800]);
+        expect([...HOLD_STEPS]).toEqual([60, 180, 1800, 3600]);
         expect((HOLD_STEPS as readonly number[]).includes(HOLD_SEC)).toBe(false);
         const whens: Rule['when'][] = [{ kind: 'now' }, { kind: 'at', t: T_2027 }, { kind: 'drip', t: T_2027, k: GIFTS_MAX, everySec: 86400 }];
         for (const when of whens) {
@@ -231,7 +231,7 @@ describe('the rule of a guarded link', () => {
     });
 
     it('the usual hold written out, and any length not listed, is not a rule', () => {
-        for (const holdSec of [900, 0, 1, 59, 61, 300, 3600, 21600, 86400, -60, 60.5, '60', '1800', null, true, false, [60], { n: 60 }, Infinity, Number.NaN]) {
+        for (const holdSec of [900, 0, 1, 59, 61, 300, 7200, 21600, 86400, -60, 60.5, '60', '1800', null, true, false, [60], { n: 60 }, Infinity, Number.NaN]) {
             expect(readRule({ ...base, holdSec }), JSON.stringify(holdSec)).toBeNull();
             expect(isRule({ ...base, holdSec })).toBe(false);
             expect(() => ruleJson({ ...base, holdSec } as unknown as Rule)).toThrow();
@@ -436,6 +436,118 @@ describe('the rule of a guarded link', () => {
             expect(forgetOf(at, made)).toBe(T_2027 - 86400 + KEEP_SEC);
             // "Stop" after the rounds keeps the link as long as any other.
             expect(forgetOf({ ...drip, after: 'stop' }, made)).toBe(T_2027 - 86400 + KEEP_SEC);
+        });
+    });
+
+    describe('a hold of an hour', () => {
+        const at: Rule = { v: 1, when: { kind: 'at', t: T_2027 }, windowSec: 30, perNet: 2, password: false };
+
+        it('goes with any rule, written where every hold is, and reads back', () => {
+            for (const rule of [{ ...base, holdSec: 3600 } as Rule, { ...at, holdSec: 3600 } as Rule, { ...at, board: 'given', holdSec: 3600, seat: 'any', end: T_2027 + 86400 } as Rule]) {
+                expect(parseRule(ruleJson(rule))).toEqual(rule);
+                expect(holdOf(rule)).toBe(3600);
+            }
+            expect(ruleJson({ ...base, holdSec: 3600 })).toBe('{"v":1,"when":{"kind":"now"},"windowSec":0,"perNet":2,"password":false,"holdSec":3600}');
+        });
+
+        it('makes the rule a newer one; every other length does not', () => {
+            expect(newerRule({ ...base, holdSec: 3600 })).toBe(true);
+            for (const holdSec of [60, 180, 1800] as const) expect(newerRule({ ...base, holdSec })).toBe(false);
+            expect(newerRule(base)).toBe(false);
+        });
+    });
+
+    describe('the least end', () => {
+        it('an hour, or the draw at the set time and its hold where they are longer', () => {
+            expect(endMinOf({ windowSec: 0 })).toBe(END_MIN_SEC);
+            expect(endMinOf({ windowSec: 600, holdSec: 1800 })).toBe(END_MIN_SEC);
+            expect(endMinOf({ windowSec: 30, holdSec: 3600 })).toBe(3630);
+            expect(endMinOf({ windowSec: 600, holdSec: 3600 })).toBe(4200);
+            // A hold that is no listed length is the usual one, as everywhere.
+            expect(endMinOf({ windowSec: 600, holdSec: 7200 })).toBe(END_MIN_SEC);
+        });
+
+        it('an end at the least of a draw of ten minutes and an hour\'s hold comes after its winners and their gifts', () => {
+            const rule: Rule = { v: 1, when: { kind: 'at', t: T_2027 }, windowSec: 600, perNet: 2, password: false, holdSec: 3600 };
+            const end = T_2027 + endMinOf(rule);
+            expect(safeAfterStop({ ...rule, end }, 5)).toBe(end + 2 * 3600);
+        });
+    });
+
+    describe('names taken ahead', () => {
+        const at: Rule = { v: 1, when: { kind: 'at', t: T_2027 }, windowSec: 30, perNet: 2, password: false };
+
+        it('the lengths a giver may choose', () => {
+            expect([...EARLY_STEPS]).toEqual([1800, 3600, 7200, 10800, 21600, 43200, 86400]);
+        });
+
+        it('go with a set time and a draw, are written last, and read back', () => {
+            for (const early of EARLY_STEPS) {
+                const rule: Rule = { ...at, early };
+                const text = ruleJson(rule);
+                expect(text).toBe(`${ruleJson(at).slice(0, -1)},"early":${early}}`);
+                expect(parseRule(text)).toEqual(rule);
+            }
+            const most: Rule = { ...at, board: 'all', holdSec: 3600, seat: 'any', end: T_2027 + 86400, early: 7200 };
+            expect(ruleJson(most)).toBe(`{"v":1,"when":{"kind":"at","t":${T_2027}},"windowSec":30,"perNet":2,"password":false,"board":"all","holdSec":3600,"seat":"any","end":${T_2027 + 86400},"early":7200}`);
+            expect(parseRule(ruleJson(most))).toEqual(most);
+            // Whatever order its fields came in, one spelling; before the end is another, and no rule's text.
+            expect(ruleJson(Object.fromEntries(Object.entries(most).reverse()) as unknown as Rule)).toBe(ruleJson(most));
+            expect(parseRule(ruleJson(most).replace(`,"end":${T_2027 + 86400},"early":7200`, `,"early":7200,"end":${T_2027 + 86400}`))).toBeNull();
+        });
+
+        it('a rule without them is spelled as it always was', () => {
+            expect(ruleJson(at)).toBe(`{"v":1,"when":{"kind":"at","t":${T_2027}},"windowSec":30,"perNet":2,"password":false}`);
+            expect(readRule({ ...at, early: undefined })).toEqual(at);
+            expect(Object.keys(readRule({ ...at, early: undefined })!)).toEqual(Object.keys(at));
+        });
+
+        it('are refused without a set time, without a draw, for a length not listed, or of another kind', () => {
+            expect(isRule({ ...base, early: 3600 })).toBe(false);
+            expect(isRule({ ...at, windowSec: 0, early: 3600 })).toBe(false);
+            expect(isRule({ v: 1, when: { kind: 'drip', t: T_2027, k: 2, everySec: 600 }, windowSec: 30, perNet: 2, password: false, early: 3600 })).toBe(false);
+            for (const early of [0, 60, 900, 1799, 1801, 5400, 172800, -3600, 3600.5, '3600', null, true, [3600], Infinity, Number.NaN]) {
+                expect(readRule({ ...at, early }), JSON.stringify(early)).toBeNull();
+                expect(() => ruleJson({ ...at, early } as unknown as Rule)).toThrow();
+            }
+            // One from a prototype is not the rule's own.
+            expect(readRule(Object.assign(Object.create({ early: 3600 }), at))).toEqual(at);
+        });
+
+        it('make the rule a newer one, shown to the guard before anything is paid', () => {
+            expect(newerRule(at)).toBe(false);
+            for (const early of EARLY_STEPS) expect(newerRule({ ...at, early })).toBe(true);
+        });
+
+        it('never go with a big link, which has no draw', () => {
+            expect(fitsCount({ ...at, early: 3600 }, GIFTS_MAX)).toBe(true);
+            expect(fitsCount({ ...at, early: 3600 }, GIFTS_MAX + 1)).toBe(false);
+        });
+
+        it('an older reader takes no rule with them: its fields were these, and names ahead are not among them', () => {
+            const OLD = new Set(['v', 'when', 'windowSec', 'perNet', 'password', 'board', 'holdSec', 'each', 'after', 'seat', 'end']);
+            expect(Object.keys(JSON.parse(ruleJson({ ...at, early: 3600 })) as object).filter(k => !OLD.has(k))).toEqual(['early']);
+        });
+
+        it('the longest rule with them reads back, within what is read', () => {
+            const most: Rule = { v: 1, when: { kind: 'at', t: LOCK_MAX_TIME - 3600 * 3 - 7 }, windowSec: 600, perNet: PER_NET_MAX, password: true, board: 'given', holdSec: 3600, seat: 'any', end: LOCK_MAX_TIME - 7, early: 86400 };
+            const text = ruleJson(most);
+            expect(text.length).toBeLessThanOrEqual(220);
+            expect(text.length).toBeLessThan(RULE_TEXT_MAX);
+            expect(parseRule(text)).toEqual(most);
+        });
+
+        it('when one whose name was taken comes back: from the end of the draw to the end of a winner\'s hold, in whole minutes', () => {
+            const ahead: Rule = { ...at, early: 7200 };
+            expect(comeBackOf(ahead)).toEqual({ from: T_2027, to: T_2027 + HOLD_SEC });
+            expect(comeBackOf({ ...at, windowSec: 600, holdSec: 3600 })).toEqual({ from: T_2027 + 600, to: T_2027 + 4200 });
+            expect(comeBackOf({ ...at, windowSec: 90, holdSec: 60 })).toEqual({ from: T_2027 + 60, to: T_2027 + 120 });
+            // Over midnight: a set time five minutes before it, a draw of ten minutes and an hour's hold.
+            const t = T_2027 - 300;
+            expect(comeBackOf({ ...at, when: { kind: 'at', t }, windowSec: 600, holdSec: 3600 })).toEqual({ from: T_2027 + 300, to: T_2027 + 3900 });
+            expect(new Date(t * 1000).getUTCDate()).not.toBe(new Date((T_2027 + 300) * 1000).getUTCDate());
+            expect(comeBackOf(base)).toBeNull();
+            expect(comeBackOf({ ...base, when: { kind: 'drip', t: T_2027, k: 1, everySec: 600 }, windowSec: 30 })).toBeNull();
         });
     });
 });
