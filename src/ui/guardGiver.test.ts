@@ -24,7 +24,7 @@ import { setBigGuardedForTests } from '../core/gate';
 import { RESCUE_PREFIX, fromRescue, rescueLine } from '../core/rescue';
 import { findGifts } from '../recover/recover';
 import { KEEP_SEC as SERVER_KEEP_SEC, TXIDS_MAX as SERVER_TXIDS_MAX } from '../../server/guard/guard';
-import { HOLD_SEC, KEEP_ENDED_SEC, KEEP_SEC, START_AHEAD_DAYS, TXIDS_MAX } from '../core/guard/rule';
+import { HOLD_SEC, HOLD_STEPS, KEEP_ENDED_SEC, KEEP_SEC, START_AHEAD_DAYS, TXIDS_MAX } from '../core/guard/rule';
 import { setLang, t, tables_forTest } from '../i18n';
 import '../i18n/all';
 import { loadSent, rememberSentMany } from './kept';
@@ -1848,6 +1848,27 @@ describe('how long a gift is kept for the one it went to', () => {
         expect(chosen()).toEqual(['900']);
         saveGuardPrefs({ hold: 61 as 60 });
         expect(JSON.parse(localStorage.getItem('gift.guard')!)).toEqual({ v: 2 });
+    }, 60_000);
+
+    it('a kept length that no button offers is not taken: the usual one is chosen, and the rule carries no hold', async () => {
+        await guarded(3);
+        for (const sec of HOLD_STEPS) {
+            localStorage.setItem('gift.guard', JSON.stringify({ v: 2, hold: sec }));
+            await restart();
+            const offered = radios().some(x => x.dataset.sec === String(sec));
+            expect(chosen(), String(sec)).toEqual([offered ? String(sec) : '900']);
+        }
+        localStorage.setItem('gift.guard', JSON.stringify({ v: 2, hold: Math.max(...HOLD_STEPS) }));
+        await restart();
+        app!.guard.force = { refused: 'busy' };
+        submit();
+        const hold = buttonByText(app!.root, t('create.confirm.hold'));
+        app!.root.querySelector<HTMLInputElement>('#f-wrote')?.click();
+        hold.click();
+        hold.click();
+        await until(() => app!.root.querySelector('.guard-fail') !== null);
+        const sent = news().at(-1)!.rule as { holdSec?: number };
+        expect(sent.holdSec === undefined || radios().some(x => x.dataset.sec === String(sent.holdSec))).toBe(true);
     }, 60_000);
 
     it('the rule in words always says it; in short words only when it is not the usual one', () => {

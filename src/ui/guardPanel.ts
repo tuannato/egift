@@ -457,7 +457,8 @@ export function guardPanel(o: { onChange: () => void }): GuardPanel {
         if (kept.when !== undefined) g.when = kept.when;
         if (kept.window !== undefined) g.window = kept.window;
         if (kept.perNet !== undefined) g.perNet = String(kept.perNet);
-        if (kept.hold !== undefined) g.hold = kept.hold;
+        // A kept length no button offers (kept by a page that offered more) is not taken: the usual one stays.
+        if (kept.hold !== undefined && HOLD_CHOICES.includes(kept.hold)) g.hold = kept.hold;
         if (kept.k !== undefined) g.k = String(kept.k);
         if (kept.every !== undefined) g.every = String(kept.every);
         if (kept.pwOn !== undefined) g.pwOn = kept.pwOn;
