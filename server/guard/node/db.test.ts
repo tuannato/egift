@@ -9,7 +9,7 @@ import type { Rule } from '../../../src/core/guard/rule';
 import type { Answer } from '../guard';
 import { FakeChain, RULE, T0, link, seat, type TestLink } from '../testkit';
 import { dbSql, kept, serve, sweepOnce, type Db, type DbResult, type DbStatement, type HostEnv } from '../host/serve';
-import { BUSY_MS, dbOver, openDb, type FileDb } from './db';
+import { BUSY_MS, dbOver, openDb, prepareFile, type FileDb } from './db';
 
 /*
  * The guard's database in one file: the platform's shapes over it, a batch that is one transaction with nothing of
@@ -57,6 +57,31 @@ describe('the file', () => {
         expect(await rowsOf(again, 'PRAGMA journal_mode')).toEqual([{ journal_mode: 'wal' }]);
         expect(await rowsOf(again, 'PRAGMA synchronous')).toEqual([{ synchronous: 2 }]);
         expect(await rowsOf(again, 'PRAGMA busy_timeout')).toEqual([{ timeout: BUSY_MS }]);
+    });
+
+    it('is set to write-ahead mode and to wait for the disk on every commit by the guard itself, whatever the connection was', () => {
+        const sqlite = new DatabaseSync(fileIn());
+        sqlite.exec('PRAGMA journal_mode = DELETE');
+        sqlite.exec('PRAGMA synchronous = NORMAL');
+        prepareFile(sqlite);
+        expect({ ...sqlite.prepare('PRAGMA journal_mode').get() }).toEqual({ journal_mode: 'wal' });
+        expect({ ...sqlite.prepare('PRAGMA synchronous').get() }).toEqual({ synchronous: 2 });
+        sqlite.close();
+    });
+
+    it('is refused when it does not take write-ahead mode or the wait for the disk', () => {
+        for (const ignored of ['PRAGMA journal_mode = WAL', 'PRAGMA synchronous = FULL']) {
+            const real = new DatabaseSync(fileIn());
+            real.exec('PRAGMA synchronous = NORMAL');
+            // A connection that does not take one of the two settings.
+            const sqlite = {
+                exec: (sql: string) => (sql === ignored ? undefined : real.exec(sql)),
+                prepare: (sql: string) => real.prepare(sql),
+            } as unknown as DatabaseSync;
+            expect(() => prepareFile(sqlite), ignored).toThrow(/write-ahead|disk/);
+            expect(real.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'links'").get(), ignored).toEqual({ n: 0 });
+            real.close();
+        }
     });
 
     it('gives rows as plain objects, a whole number as a number and text as text, and takes nothing else', async () => {

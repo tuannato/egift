@@ -51,22 +51,39 @@ function valuesOf(values: readonly unknown[]): (string | number)[] {
 export function openDb(path: string): FileDb {
     const sqlite = new DatabaseSync(path);
     try {
-        sqlite.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
-        sqlite.exec('PRAGMA journal_mode = WAL');
-        sqlite.exec('PRAGMA synchronous = FULL');
-        sqlite.exec('BEGIN IMMEDIATE');
-        try {
-            sqlite.exec(schema);
-            sqlite.exec('COMMIT');
-        } catch (first) {
-            rollback(sqlite);
-            throw first;
-        }
+        prepareFile(sqlite);
     } catch (err) {
         sqlite.close();
         throw err;
     }
     return dbOver(sqlite);
+}
+
+/** What a setting of the connection reads as now. */
+const settingOf = (sqlite: DatabaseSync, name: string): unknown => {
+    const row = sqlite.prepare(`PRAGMA ${name}`).get() as Record<string, unknown> | undefined;
+    return row === undefined ? undefined : Object.values(row)[0];
+};
+
+/**
+ * Sets the connection up for the guard, and makes the tables where they are missing. The file's mode and the wait for
+ * the disk are read back once set: a file that does not take them (one on a file system where the write-ahead log
+ * cannot be kept) is refused, and the guard does not start, rather than run with writes that might not be on the disk.
+ */
+export function prepareFile(sqlite: DatabaseSync): void {
+    sqlite.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+    sqlite.exec('PRAGMA journal_mode = WAL');
+    sqlite.exec('PRAGMA synchronous = FULL');
+    if (String(settingOf(sqlite, 'journal_mode')).toLowerCase() !== 'wal') throw new Error('The database file is not in write-ahead mode');
+    if (Number(settingOf(sqlite, 'synchronous')) !== 2) throw new Error('The database does not wait for the disk on every commit');
+    sqlite.exec('BEGIN IMMEDIATE');
+    try {
+        sqlite.exec(schema);
+        sqlite.exec('COMMIT');
+    } catch (first) {
+        rollback(sqlite);
+        throw first;
+    }
 }
 
 /** Rolls back the open transaction; if that fails too, it is the first failure that is told, by the caller. */
