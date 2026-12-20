@@ -224,6 +224,28 @@ const CHAIN = 1300;
 /** A page waits this long for an answer. */
 const PAGE = 15000;
 
+/**
+ * The same database with no time at all: a call is done before any made-up moment passes, so a read and the write
+ * after it see nothing of anybody else between them.
+ */
+function atOnce(db: DatabaseSync): Sql {
+    const run = (sql: string, params: readonly SqlValue[]): SqlRows => db.prepare(sql).all(...params) as SqlRows;
+    return {
+        all: async (sql, params) => run(sql, params),
+        batch: async list => {
+            db.exec('BEGIN');
+            try {
+                const out = list.map(x => run(x.sql, x.params));
+                db.exec('COMMIT');
+                return out;
+            } catch (err) {
+                db.exec('ROLLBACK');
+                throw err;
+            }
+        },
+    };
+}
+
 /** A database that does one call at a time. */
 function queueing(db: DatabaseSync, time: MadeUpTime): Sql {
     let free = 0;
@@ -577,15 +599,17 @@ describe('a crowd at one link with a line, at a database that does one thing at 
         const r = await rush({
             people: 200,
             gifts: 100,
-            besides: async ({ store, db, l, wait }) => {
+            besides: async ({ db, l, now, wait }) => {
                 while (standing === 0) {
                     await wait(50);
                     standing = Number((db.prepare('SELECT count(*) AS n FROM entries').get() as { n: number }).n);
                 }
-                for (;;) {
-                    const held = await store.get(l.lid);
-                    if (held && (await store.delete(l.lid, held.version))) return;
-                }
+                // Read and deleted in one go, the moment people are first seen standing: when the delete falls does
+                // not hang on how long anybody's calls take.
+                const store = sqlStore(atOnce(db), { clock: { now } });
+                const held = await store.get(l.lid);
+                expect(held).not.toBeNull();
+                expect(await store.delete(l.lid, held!.version)).toBe(true);
             },
         });
         expect(r.record).toBeNull();
