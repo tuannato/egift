@@ -8,18 +8,24 @@
  * build settings (`vite.config.ts`) are not read: they are the page's, not the guard's.
  *
  * The commit the file is made from is written into it, for `version` to tell: `GUARD_COMMIT` from the environment
- * when it is set, else the checkout's `HEAD`. A checkout whose tracked files have changes not yet committed makes no
- * file then: the file would tell a commit whose code it does not hold. Files git does not track do not count.
+ * when it is set, else the checkout's `HEAD`. The file is then made only from what that commit holds: a checkout
+ * whose tracked files have changes not yet committed makes no file, and neither does one where a file git does not
+ * track went into it (a file of the checkout can stand in for a tracked one of the same name). Either way the file
+ * would tell a commit whose code it does not hold. The packages it takes in are pinned by the lockfile, not by git.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, relative, sep } from 'node:path';
 import { build } from 'vite';
 
 const OUT_DIR = 'dist-guard';
 const OUT_FILE = 'guard.mjs';
 
+/** The commit named in the environment, or '' when none is. */
+const namedCommit = () => (process.env.GUARD_COMMIT ?? '').trim().toLowerCase();
+
 function commitOf() {
-    const set = (process.env.GUARD_COMMIT ?? '').trim().toLowerCase();
+    const set = namedCommit();
     if (set !== '') {
         if (!/^[0-9a-f]{7,40}$/.test(set)) throw new Error('guard-bundle: GUARD_COMMIT is not a commit');
         return set;
@@ -32,11 +38,43 @@ function commitOf() {
 const ENTRY = 'server/guard/node/cli.ts';
 
 /**
- * Makes the file from `entry` into `outDir`, with `commit` written in, and gives its path. A caller that names the
- * commit itself (a test) is not asked whether the checkout has changes.
+ * The modules among `ids` (as the build names them) that lie in the checkout at `root` and are not among `tracked`
+ * (paths from `root`, with `/` between their parts). Modules the build made up itself, and the packages, are not asked
+ * about.
  */
-export async function bundle({ entry = ENTRY, outDir = OUT_DIR, commit = commitOf() } = {}) {
-    await build({
+export function untrackedOf(ids, tracked, root) {
+    const known = new Set(tracked);
+    const found = new Set();
+    for (const id of ids) {
+        if (typeof id !== 'string' || id.startsWith('\0')) continue;
+        const path = id.split('?')[0];
+        if (!isAbsolute(path)) continue;
+        const from = relative(root, path);
+        if (from === '' || from.startsWith('..') || isAbsolute(from)) continue;
+        const parts = from.split(sep);
+        if (parts.includes('node_modules')) continue;
+        const name = parts.join('/');
+        if (!known.has(name)) found.add(name);
+    }
+    return [...found].sort();
+}
+
+/** The files git tracks in the checkout, and where it is. */
+function trackedFiles() {
+    const root = realpathSync(execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim());
+    const tracked = execFileSync('git', ['-C', root, 'ls-files', '-z', '--full-name'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(name => name !== '');
+    return { root, tracked };
+}
+
+/**
+ * Makes the file from `entry` into `outDir`, with `commit` written in, and gives its path. A caller that names the
+ * commit itself (a test), here or in GUARD_COMMIT, is not asked whether the checkout has changes or what it tracks.
+ */
+export async function bundle({ entry = ENTRY, outDir = OUT_DIR, commit } = {}) {
+    // Only a commit taken from the checkout itself is held to what the checkout tracks.
+    const fromCheckout = commit === undefined && namedCommit() === '';
+    commit ??= commitOf();
+    const built = await build({
         configFile: false,
         logLevel: 'warn',
         publicDir: false,
@@ -56,6 +94,14 @@ export async function bundle({ entry = ENTRY, outDir = OUT_DIR, commit = commitO
             },
         },
     });
+    if (fromCheckout) {
+        const outputs = Array.isArray(built) ? built : [built];
+        const ids = outputs.flatMap(o => (o && Array.isArray(o.output) ? o.output.flatMap(part => part.moduleIds ?? []) : []));
+        if (ids.length === 0) throw new Error('guard-bundle: the build named none of the files that went into it');
+        const { root, tracked } = trackedFiles();
+        const stray = untrackedOf(ids, tracked, root);
+        if (stray.length > 0) throw new Error(`guard-bundle: files git does not track went into it (${stray.join(', ')}); commit them or remove them, or name the commit with GUARD_COMMIT`);
+    }
     const file = `${outDir}/${OUT_FILE}`;
     const code = readFileSync(file, 'utf8');
     // The file asks Node for its own modules and for nothing else.
