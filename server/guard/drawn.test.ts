@@ -112,6 +112,45 @@ describe('a draw in numbers', () => {
         expect(await ask(w, l, won1, `n${won1}`)).toMatchObject({ drawn: { end: T + 70, entries: 2, gifts: 1, holding: 2 } });
     });
 
+    it('a winner of the older draw who comes after the newer one is handed its gift with neither draw\'s numbers', async () => {
+        const w = world();
+        const l = await funded(w, 3, ROUNDS);
+        w.clock.t = T + 1;
+        for (const s of [1, 2]) expect(await ask(w, l, s, `n${s}`)).toEqual({ wait: T + 10, draw: true });
+        const [won0, lost0] = ranked(w, l, [1, 2]) as [number, number];
+        w.clock.t = T + 10;
+        expect(await ask(w, l, lost0, `n${lost0}`)).toMatchObject({ drawn: { end: T + 10 } });
+        w.clock.t = T + 62;
+        for (const s of [lost0, 3]) expect(await ask(w, l, s, `n${s}`)).toEqual({ wait: T + 70, draw: true });
+        const [, lost1] = ranked(w, l, [lost0, 3]) as [number, number];
+        w.clock.t = T + 71;
+        expect(await ask(w, l, lost1, `n${lost1}`)).toMatchObject({ drawn: { end: T + 70 } });
+        expect(record(w, l).dr).toMatchObject({ e: T + 70 });
+        // Its promise still stands: the gift is the older draw's, and the numbers kept now are the newer's.
+        const late = await ask(w, l, won0, `n${won0}`);
+        expect(giftOf(late)).toBeGreaterThanOrEqual(0);
+        expect(told(late)).toBe(false);
+    });
+
+    it('a wait after a draw says its numbers only while the newest window the record marks is that draw\'s own', async () => {
+        const w = world();
+        const l = await funded(w, 3, ROUNDS);
+        w.clock.t = T + 1;
+        for (const s of [1, 2]) expect(await ask(w, l, s, `n${s}`)).toEqual({ wait: T + 10, draw: true });
+        w.clock.t = T + 62;
+        for (const s of [3, 4]) expect(await ask(w, l, s, `n${s}`)).toEqual({ wait: T + 70, draw: true });
+        const [, lost1] = ranked(w, l, [3, 4]) as [number, number];
+        w.clock.t = T + 71;
+        expect(await ask(w, l, lost1, `n${lost1}`)).toMatchObject({ drawn: { end: T + 70 } });
+        expect(record(w, l).rw).toBe(T + 60);
+        // Numbers of the first round's draw beside a record whose newest window is the second's (as a guard from before
+        // the numbers could leave it between two versions): none is said.
+        rewrite(w, l, rec => {
+            rec.dr = { e: T + 10, n: 2, k: 1 };
+        });
+        expect(await ask(w, l, lost1, `n${lost1}`)).toEqual({ wait: T + 120 });
+    });
+
     it('in a newer window a wait owed to a seat that lost a gift says nothing of the older draw: before anyone entered it, and after', async () => {
         const w = world();
         const l = await funded(w, 3, ROUNDS);
