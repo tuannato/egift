@@ -1,7 +1,7 @@
 /*
  * The giver's choices for a guarded link, kept so that the next one starts the same way: when the gifts go out, the
- * draw, the most per network, how long a handed gift is kept, a round's size and gap, whether a password is wanted, and
- * what receivers may see of the gifts. One key, a small JSON object of numbers, two words of three each, and a yes or
+ * draw, the most per network, how long a handed gift is kept, how long ahead names are taken, a round's size and gap,
+ * whether a password is wanted, and what receivers may see of the gifts. One key, a small JSON object of numbers, two words of three each, and a yes or
  * no. Never the password itself, never a time (a time kept would soon be past), never anything about a gift.
  *
  * Read field by field: a field that is missing, unknown or out of the rule's own bounds is left out, and the panel
@@ -13,7 +13,7 @@
  * never chose. Such a missing `board` is read as nothing kept, so the giver starts at today's default (every gift);
  * "the gifts handed out" and "every gift" kept then stand. With `v`, every value stands, the counts only included.
  */
-import { DRIP_EVERY_MAX_SEC, DRIP_EVERY_MIN_SEC, DRIP_K_MAX as GUARD_K_MAX, PER_NET_MAX as GUARD_PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, isHoldStep, type HoldStep } from '../core/guard/rule';
+import { DRIP_EVERY_MAX_SEC, DRIP_EVERY_MIN_SEC, DRIP_K_MAX as GUARD_K_MAX, PER_NET_MAX as GUARD_PER_NET_MAX, WINDOW_MAX_SEC, WINDOW_MIN_SEC, isEarlyStep, isHoldStep, type EarlyStep, type HoldStep } from '../core/guard/rule';
 import { GIFTS_MAX } from '../core/limits';
 
 /** What is kept for the panel: no more than it offers (`guardPanel.ts`). */
@@ -38,6 +38,8 @@ export interface GuardPrefs {
     readonly board?: 'count' | 'given' | 'all';
     /** Seconds a handed gift is kept for its receiver; missing: the usual length. */
     readonly hold?: HoldStep;
+    /** Seconds ahead of a set time with a draw that names are taken; missing: none. */
+    readonly early?: EarlyStep;
 }
 
 const within = (n: unknown, min: number, max: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max;
@@ -58,6 +60,7 @@ function cleanPrefs(x: unknown, versioned: boolean): GuardPrefs {
         ...(typeof r.pwOn === 'boolean' ? { pwOn: r.pwOn } : {}),
         ...(r.board === 'given' || r.board === 'all' || (versioned && r.board === 'count') ? { board: r.board } : {}),
         ...(isHoldStep(r.hold) ? { hold: r.hold } : {}),
+        ...(isEarlyStep(r.early) ? { early: r.early } : {}),
     };
 }
 

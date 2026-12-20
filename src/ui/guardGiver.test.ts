@@ -1736,6 +1736,7 @@ describe('how long a gift is kept for the one it went to', () => {
         ['180', '3 min'],
         ['900', '15 min'],
         ['1800', '30 min'],
+        ['3600', '1 h'],
     ];
     const restart = async (): Promise<void> => {
         app!.stop();
@@ -1744,7 +1745,7 @@ describe('how long a gift is kept for the one it went to', () => {
         await guarded(3);
     };
 
-    it('is one choice of four lengths that starts at the usual one, named and explained in view', async () => {
+    it('is one choice of five lengths that starts at the usual one, named and explained in view', async () => {
         await guarded(3);
         expect(radios().map(x => [x.dataset.sec, x.textContent])).toEqual(options);
         expect(chosen()).toEqual(['900']);
@@ -1754,20 +1755,20 @@ describe('how long a gift is kept for the one it went to', () => {
         for (const id of group().getAttribute('aria-describedby')!.split(' ')) expect($(`#${id}`).closest('details')).toBeNull();
         expect($('#f-guard-hold-hint').textContent).toBe(t('guard.hold.why'));
         expect(says()).toBe('');
-        for (const [sec, short] of [['60', true], ['180', true], ['900', false], ['1800', false]] as const) {
+        for (const [sec, short] of [['60', true], ['180', true], ['900', false], ['1800', false], ['3600', false]] as const) {
             choose(sec);
             expect(says().includes(t('guard.hold.short')), sec).toBe(short);
             expect(chosen(), sec).toEqual([sec]);
         }
     }, 40_000);
 
-    it('is one stop of the Tab key, and the arrow keys go round the four lengths', async () => {
+    it('is one stop of the Tab key, and the arrow keys go round the five lengths', async () => {
         await guarded(3);
         const stops = (): (string | undefined)[] => radios().filter(x => x.tabIndex === 0).map(x => x.dataset.sec);
         expect(stops()).toEqual(['900']);
         const key = (k: string): void => void (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
         radios()[2]!.focus();
-        for (const [k, sec] of [['ArrowRight', '1800'], ['ArrowDown', '60'], ['ArrowUp', '1800'], ['ArrowLeft', '900'], ['Home', '900']] as const) {
+        for (const [k, sec] of [['ArrowRight', '1800'], ['ArrowDown', '3600'], ['ArrowDown', '60'], ['ArrowUp', '3600'], ['ArrowUp', '1800'], ['ArrowLeft', '900'], ['Home', '900']] as const) {
             key(k);
             expect([chosen(), stops(), (document.activeElement as HTMLElement).dataset.sec], k).toEqual([[sec], [sec], sec]);
         }

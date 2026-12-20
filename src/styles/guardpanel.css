@@ -4,6 +4,11 @@
 .seg--stack { flex-direction: column; }
 .seg--stack .seg-part { flex: none; min-height: 44px; padding: 8px 14px; text-align: start; font-size: 14px; }
 
+/* The five lengths a gift is kept: on one line, every press as wide as the others; where they do not fit, two and
+   three, each line the whole width. */
+.guard-seg-pair.guard-seg-2 { flex-grow: 2; }
+.guard-seg-pair.guard-seg-3 { flex-grow: 3; grid-template-columns: 1fr 1fr 1fr; }
+
 /* "No | Yes" for a password: two short answers, each as wide as its word, with room for a thumb. */
 .guard-pw-on .seg-part { min-width: max-content; min-height: 44px; padding: 0 18px; font-size: 14px; }
 

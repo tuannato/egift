@@ -16,9 +16,10 @@ export type EndChoice = 'none' | '1h' | '3h' | '1d' | '3d' | '7d' | 'pick';
  * all, or handed to nobody new. `seat`: one gift for a browser, or no limit beside the number per network.
  * `end`: without rounds, when nobody new is handed a gift: none, a length after the start, or the date and time that
  * stands in `endAt`. It starts at three days for every new link, and is never kept for the next one.
+ * `early`: at a set time with a draw, how many seconds ahead of it names are taken; 0 for none.
  * `fresh`: nothing chosen yet for this gift, so the panel may start from the choices the giver kept last time.
  */
-export const freshGuard = (): { when: 'now' | 'at' | 'drip'; at: string; k: string; every: string; window: number; perNet: string; hold: 60 | 180 | 900 | 1800 | 3600; pwOn: boolean; password: string; board: 'count' | 'given' | 'all'; each: 'link' | 'round'; after: 'stay' | 'free' | 'stop'; seat: 'one' | 'any'; end: EndChoice; endAt: string; fresh: boolean } => ({ when: 'now', at: '', k: '3', every: '10', window: 0, perNet: '3', hold: 900, pwOn: false, password: '', board: 'all', each: 'link', after: 'stay', seat: 'one', end: '3d', endAt: '', fresh: true });
+export const freshGuard = (): { when: 'now' | 'at' | 'drip'; at: string; k: string; every: string; window: number; perNet: string; hold: 60 | 180 | 900 | 1800 | 3600; pwOn: boolean; password: string; board: 'count' | 'given' | 'all'; each: 'link' | 'round'; after: 'stay' | 'free' | 'stop'; seat: 'one' | 'any'; end: EndChoice; endAt: string; early: 0 | 1800 | 3600 | 7200 | 10800 | 21600 | 43200 | 86400; fresh: boolean } => ({ when: 'now', at: '', k: '3', every: '10', window: 0, perNet: '3', hold: 900, pwOn: false, password: '', board: 'all', each: 'link', after: 'stay', seat: 'one', end: '3d', endAt: '', early: 0, fresh: true });
 
 /**
  * What the person has typed on the create step, kept so a language switch does not empty the form. Never the secret.

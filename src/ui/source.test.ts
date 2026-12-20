@@ -110,10 +110,11 @@ describe('source hygiene', () => {
         expect(s).toContain('localStorage.setItem(GUARD_KEY, JSON.stringify({ v: PREFS_V, ...cleanPrefs(p, true) }));');
         expect(/location|\.hash\b|secret\b|\.sk\b|decodeFragment|encodeLink|\.link\b|password\b|\.at\b|address|sats|wish/i.test(s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))).toBe(false);
         // The fields it may hold, each read on its own: the choices of the panel, and what receivers may see as one of
-        // three words (the counts only, only where the way they are kept is marked), and how long a gift is kept as one
-        // of the rule's own lengths.
-        expect([...s.matchAll(/\{ (\w+): r\.\1 \}/g)].map(m => m[1])).toEqual(['when', 'window', 'perNet', 'k', 'every', 'pwOn', 'board', 'hold']);
+        // three words (the counts only, only where the way they are kept is marked), and how long a gift is kept and how
+        // long ahead names are taken, each as one of the rule's own lengths.
+        expect([...s.matchAll(/\{ (\w+): r\.\1 \}/g)].map(m => m[1])).toEqual(['when', 'window', 'perNet', 'k', 'every', 'pwOn', 'board', 'hold', 'early']);
         expect(s).toContain('isHoldStep(r.hold) ? { hold: r.hold } : {}');
+        expect(s).toContain('isEarlyStep(r.early) ? { early: r.early } : {}');
         expect(s).toContain("r.board === 'given' || r.board === 'all' || (versioned && r.board === 'count') ? { board: r.board } : {}");
     });
 

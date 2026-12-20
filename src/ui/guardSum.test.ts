@@ -91,7 +91,7 @@ function cases(): { form: Form; gifts: number; offers: boolean }[] {
     const fields: Record<string, readonly unknown[]> = {
         end: ['none', ...END_PRESETS.map(p => p[0]), 'pick'],
         window: [0, 10, 30, 60, 120, 300, 600],
-        hold: [60, 180, 900, 1800],
+        hold: [60, 180, 900, 1800, 3600],
         perNet: ['1', '2', '3', '6', '10'],
         each: ['link', 'round'],
         after: ['stay', 'free', 'stop'],
@@ -143,6 +143,12 @@ describe('the summary of the rules', () => {
             p.sync({ working: false, gifts: c.gifts });
             const st = p.state();
             const at = `${JSON.stringify(c.form)} gifts ${c.gifts} offers ${c.offers}`;
+            // An end of an hour after a set time with a draw, and a hold of an hour, is shorter than the draw and its hold:
+            // the panel makes no rule of it, and says why at the end's row.
+            if (c.form.when === 'at' && c.form.end === '1h' && c.form.hold === 3600 && (c.form.window ?? 0) > 0 && c.gifts <= GIFTS_MAX) {
+                expect('choice' in st, at).toBe(false);
+                continue;
+            }
             expect('choice' in st, at).toBe(true);
             if (!('choice' in st)) continue;
             const rule = ruleOf(st.choice, st.password)!;
