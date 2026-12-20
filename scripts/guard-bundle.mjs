@@ -8,8 +8,8 @@
  * build settings (`vite.config.ts`) are not read: they are the page's, not the guard's.
  *
  * The commit the file is made from is written into it, for `version` to tell: `GUARD_COMMIT` from the environment
- * when it is set, else the checkout's `HEAD`. Changes not yet committed are not marked: the file tells the commit
- * they were made on.
+ * when it is set, else the checkout's `HEAD`. A checkout whose tracked files have changes not yet committed makes no
+ * file then: the file would tell a commit whose code it does not hold. Files git does not track do not count.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -24,12 +24,17 @@ function commitOf() {
         if (!/^[0-9a-f]{7,40}$/.test(set)) throw new Error('guard-bundle: GUARD_COMMIT is not a commit');
         return set;
     }
+    const changed = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8' }).trim();
+    if (changed !== '') throw new Error('guard-bundle: tracked files have changes not committed; commit them first, or name the commit with GUARD_COMMIT');
     return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim().toLowerCase();
 }
 
 const ENTRY = 'server/guard/node/cli.ts';
 
-/** Makes the file from `entry` into `outDir`, with `commit` written in, and gives its path. */
+/**
+ * Makes the file from `entry` into `outDir`, with `commit` written in, and gives its path. A caller that names the
+ * commit itself (a test) is not asked whether the checkout has changes.
+ */
 export async function bundle({ entry = ENTRY, outDir = OUT_DIR, commit = commitOf() } = {}) {
     await build({
         configFile: false,
@@ -62,6 +67,10 @@ export async function bundle({ entry = ENTRY, outDir = OUT_DIR, commit = commitO
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-    const file = await bundle();
-    process.stdout.write(`${file}\n`);
+    try {
+        process.stdout.write(`${await bundle()}\n`);
+    } catch (err) {
+        process.stderr.write(`${err instanceof Error ? err.message : 'guard-bundle: failed'}\n`);
+        process.exit(1);
+    }
 }
