@@ -814,7 +814,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .sent-every-merged { display: none; }
 .sent-every-reading { display: grid; gap: 6px; }
 .sent-every-bar { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: hidden; }
-.sent-every-fill { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--fill, 0)); transform-origin: left center; }
+.sent-every-fill { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--done, 0)); transform-origin: left center; }
 .sent-every-foot, .sent-every-more { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
 .sent-every-link { padding: 0; border: 0; background: none; font: 600 12.5px / 1.4 var(--text); color: var(--link); cursor: pointer; }
 .sent-every-link:disabled { cursor: default; opacity: 0.6; }

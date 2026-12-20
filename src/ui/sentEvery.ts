@@ -96,7 +96,7 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
 
     // The board, folded under the button.
     const legendId = `${id}-legend`;
-    const table = h('table', { class: 'board-table board-all', 'aria-label': t('board.label.all'), 'aria-describedby': legendId });
+    const table = h('table', { class: 'board-table board-all', 'aria-label': t('board.label.all') });
     const more = h('button', { type: 'button', class: 'board-more', hidden: true });
     const legend = h('p', { class: 'board-note', id: legendId, hidden: true }, t('board.legend.many'));
     const tokNote = h('p', { class: 'board-note', hidden: true }, t('board.tok.xec'));
@@ -222,7 +222,7 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
         reading.hidden = busy === null;
         if (busy !== null) {
             reading.lastElementChild!.textContent = t('sent.every.reading', { k: busy.done, n: busy.asked });
-            fill.style.setProperty('--fill', String(busy.asked === 0 ? 0 : busy.done / busy.asked));
+            fill.style.setProperty('--done', String(busy.asked === 0 ? 0 : busy.done / busy.asked));
         }
         moreLine.hidden = left <= 0;
         newest.textContent = t('sent.every.newest', { n: gifts.length });
@@ -299,6 +299,9 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
         more.hidden = shown >= rows.length;
         more.textContent = t('sent.group.more', { n: Math.min(MORE_ROWS, rows.length - shown) });
         legend.hidden = !rows.some(x => x.row.many);
+        // The legend describes the table only while a figure stands out.
+        if (legend.hidden) table.removeAttribute('aria-describedby');
+        else table.setAttribute('aria-describedby', legendId);
         tokNote.hidden = !rows.some(x => x.row.tokens.length > 0);
         for (const [el, n, one, many] of [
             [waitLine, waiting, 'board.waiting.one', 'board.waiting'],

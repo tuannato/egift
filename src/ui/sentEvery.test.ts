@@ -344,6 +344,17 @@ describe('the board of every batch, unfolded', () => {
         await flush();
     }
 
+    it('with no figure that stands out, the legend is hidden and describes nothing', async () => {
+        const chain = createDemoChain();
+        const [a] = batches(chain, 3, 3);
+        chain.steal(a![0]!, { to: [wallet(0xa1)] });
+        await openSent(chain);
+        await unfold();
+        expect(rows()).toHaveLength(1);
+        expect(every()!.querySelector('.board-all')!.hasAttribute('aria-describedby')).toBe(false);
+        expect([...every()!.querySelectorAll<HTMLElement>('.board-note')].find(x => x.textContent === t('board.legend.many'))!.hidden).toBe(true);
+    });
+
     it('one row per wallet across the batches: in how many, how many gifts (bold for more than one of a batch), whole XEC', async () => {
         const chain = createDemoChain();
         const [a, b] = batches(chain, 3, 3);
