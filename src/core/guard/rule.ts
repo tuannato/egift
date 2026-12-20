@@ -135,6 +135,16 @@ export interface Rule {
 export const roundsOf = (w: { readonly k: number }, count: number): number => Math.ceil(count / w.k);
 export const freeFrom = (w: { readonly t: number; readonly k: number; readonly everySec: number }, count: number): number => w.t + roundsOf(w, count) * w.everySec;
 
+/**
+ * The most gifts of a link of `count` that one network can be handed by its rule: `perNet`, in each round where the
+ * number is for each round, and every gift where what is left after the rounds is free for all. More than this of one
+ * link, taken in one transaction, was taken by one who holds more keys than a network is handed: the giver.
+ */
+export function netMost(rule: Rule, count: number): number {
+    if (rule.after === 'free') return count;
+    return rule.each === 'round' && rule.when.kind === 'drip' ? rule.perNet * roundsOf(rule.when, count) : rule.perNet;
+}
+
 export type Board = 'given' | 'all';
 
 /** One of the lengths a giver may choose beside the usual one. */

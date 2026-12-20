@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIFTS_MAX, LOCK_MAX_TIME, LOCK_MIN_TIME } from '../limits';
 import { T_2027 } from '../testkit';
-import { DRIP_K_MAX, END_AHEAD_DAYS, END_MIN_SEC, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, KEEP_ENDED_SEC, KEEP_SEC, PER_NET_MAX, RULE_TEXT_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, forgetOf, freeFrom, holdOf, isRule, newerRule, parseRule, readRule, roundsOf, ruleJson, safeAfterStop, stopAtOf, type Rule } from './rule';
+import { DRIP_K_MAX, END_AHEAD_DAYS, END_MIN_SEC, GUARD_GIFTS_MAX, GUARD_GIFTS_MIN, HOLD_SEC, HOLD_STEPS, KEEP_ENDED_SEC, KEEP_SEC, PER_NET_MAX, RULE_TEXT_MAX, WINDOW_DEFAULT_SEC, WINDOW_MAX_SEC, WINDOW_MIN_SEC, forgetOf, freeFrom, holdOf, isRule, netMost, newerRule, parseRule, readRule, roundsOf, ruleJson, safeAfterStop, stopAtOf, type Rule } from './rule';
 
 const base: Rule = { v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 2, password: false };
 
@@ -327,6 +327,18 @@ describe('the rule of a guarded link', () => {
         // One gap after the last round began.
         expect(freeFrom(w, 30)).toBe(T_2027 + 6 * 600);
         expect(freeFrom(w, 31)).toBe(T_2027 + 7 * 600);
+    });
+
+    it('the most gifts one network can be handed: its number, its number each round, or every gift once what is left is free for all', () => {
+        expect(netMost(base, 10)).toBe(2);
+        expect(netMost({ ...base, seat: 'any' }, 10)).toBe(2);
+        const drip: Rule = { ...base, when: { kind: 'drip', t: T_2027, k: 3, everySec: 60 } };
+        expect(netMost(drip, 10)).toBe(2);
+        expect(netMost({ ...drip, after: 'stop' }, 10)).toBe(2);
+        // Four rounds of three (the last of one): two in each.
+        expect(netMost({ ...drip, each: 'round' }, 10)).toBe(8);
+        expect(netMost({ ...drip, after: 'free' }, 10)).toBe(10);
+        expect(netMost({ ...drip, each: 'round', after: 'free' }, 10)).toBe(10);
     });
 
     it('what is read is a fresh object, not the one given', () => {

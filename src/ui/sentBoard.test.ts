@@ -428,7 +428,7 @@ describe('gifts taken together, on the board of one batch', () => {
     const histories = new Map<string, TxDetail[]>([...[0, 1, 2].map(i => [places[i]!.address, [sweep, fund(i)]] as [string, TxDetail[]]), [places[3]!.address, [alone, fund(3)]]]);
     const takenState: PackageState = { kind: 'taken', coins: [], xecSats: 0n, hasToken: false, allFinal: true, takenAt: 300 };
 
-    async function open(guarded: boolean, h = histories): Promise<{ words: HTMLElement; panel: HTMLElement }> {
+    async function open(most?: number, h = histories): Promise<{ words: HTMLElement; panel: HTMLElement }> {
         const known = new Map<string, PackageState | null>(places.map(p => [p.address, takenState]));
         const button = document.createElement('button');
         const words = document.createElement('span');
@@ -438,7 +438,7 @@ describe('gifts taken together, on the board of one batch', () => {
         sentBoard(button, words, panel, {
             gifts: places.map(p => ({ address: p.address, timed: false })),
             total: 4,
-            guarded,
+            most,
             known,
             read: async a => known.get(a)!,
             past: async a => h.get(a) ?? [],
@@ -454,7 +454,7 @@ describe('gifts taken together, on the board of one batch', () => {
     const rowsOf = (panel: HTMLElement): string[][] => [...panel.querySelectorAll('tr[data-n]')].map(r => [r.querySelector('.board-r')!.textContent!, r.querySelector('.board-n')!.textContent!, r.querySelector('.board-x')!.textContent!]);
 
     it('of a guarded batch: set apart under their own head, counted once, and for no wallet', async () => {
-        const { words, panel } = await open(true);
+        const { words, panel } = await open(2);
         expect(words.textContent).toBe(` · ${t('board.wallets.one')}`);
         expect(heads(panel)).toEqual([t('board.aside.sweep')]);
         // Each gift is credited with its own money the transaction moved, as on any board.
@@ -468,17 +468,19 @@ describe('gifts taken together, on the board of one batch', () => {
 
     it('of a guarded batch, taken together back to the wallet that paid: set apart as that, as the gift link\'s own board says', async () => {
         const back: TxDetail = { ...sweep, outputs: [{ sats: 29_500n, script: PAYER }] };
-        const { words, panel } = await open(true, new Map([...histories].map(([a, x]) => [a, x[0] === sweep ? [back, x[1]!] : x])));
+        const { words, panel } = await open(2, new Map([...histories].map(([a, x]) => [a, x[0] === sweep ? [back, x[1]!] : x])));
         expect(heads(panel)).toEqual([t('board.aside.payer')]);
         expect(rowsOf(panel).map(r => r[1])).toEqual(['1', '3']);
         expect(words.textContent).toBe(` · ${t('board.wallets.one')}`);
     });
 
-    it('of any other batch: as before, unsure, and its wallet counted', async () => {
-        const { words, panel } = await open(false);
-        expect(words.textContent).toBe(` · ${t('board.wallets', { n: 2 })} · ${t('board.most.one', { m: 3 })}`);
-        expect(heads(panel)).toEqual([t('board.aside.unsure')]);
-        expect(rowsOf(panel).map(r => r[1])).toEqual(['1', '3']);
+    it('of any other batch, or of a guarded one whose rule hands one network as many: as before, unsure, and its wallet counted', async () => {
+        for (const most of [undefined, 3]) {
+            const { words, panel } = await open(most);
+            expect(words.textContent).toBe(` · ${t('board.wallets', { n: 2 })} · ${t('board.most.one', { m: 3 })}`);
+            expect(heads(panel)).toEqual([t('board.aside.unsure')]);
+            expect(rowsOf(panel).map(r => r[1])).toEqual(['1', '3']);
+        }
     });
     it('the keyboard stays on the same wallet when an answer moves its row', async () => {
         const BOB = wallet(0xb2);

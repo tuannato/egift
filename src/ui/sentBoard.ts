@@ -39,11 +39,11 @@ export interface BoardDeps {
     /** How many gifts the batch was made with ("12/45": 45). */
     readonly total: number;
     /**
-     * The batch was made with a guard (`Sent.rule`): the guard hands a receiver one gift's key at a time, and only the
-     * giver holds them all. Its gifts taken together, in one transaction to one script, are then listed apart
-     * (`core/receiversAll.ts`), counted for no wallet.
+     * The batch was made with a guard (`Sent.rule`): the most of its gifts one network can be handed (`netMost`). The
+     * guard hands a receiver one gift's key at a time, and only the giver holds them all: more of its gifts than this
+     * taken together, in one transaction to one script, are listed apart (`core/receiversAll.ts`), counted for no wallet.
      */
-    readonly guarded?: boolean;
+    readonly most?: number;
     /** What the card read of each gift: its state, or null when the read failed. Shared with the card. */
     readonly known: Map<string, PackageState | null>;
     /** The card's read of a gift's state (cached, in its queue). */
@@ -440,7 +440,7 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
         const pending = all.filter(x => x.kind === 'pending').length;
         const read = all.filter((x): x is GiftTakes => x.kind !== 'pending');
         // A guarded batch's gifts taken together are taken out before the board counts its wallets.
-        const { rest, rows: pooled } = deps.guarded === true ? splitPooled(read, pooledTxids(read.map(now => ({ guarded: true, now })))) : { rest: read, rows: [] };
+        const { rest, rows: pooled } = splitPooled(read, pooledTxids(read.map(now => ({ batch: 0, most: deps.most, now }))));
         const b = board(rest);
         const facts = walletFacts(b);
         // The summary: what is known for sure, and nothing guessed. The facts that ask for a look stand out.

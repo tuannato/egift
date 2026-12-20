@@ -32,7 +32,7 @@ import { applyTheme, themeTokens } from '../theme';
 import { setAmbient } from '../ambient';
 import { setUserText } from '../text';
 import { fold } from '../layout';
-import { parseRule, safeAfterStop, stopAtOf } from '../../core/guard/rule';
+import { netMost, parseRule, safeAfterStop, stopAtOf } from '../../core/guard/rule';
 import { capFirst, fmtDay, ruleShort } from '../guardWords';
 import { isFav, loadFavs, toggleFav } from '../fav';
 import { ribbon } from '../ribbon';
@@ -100,6 +100,15 @@ function forgetSnap(address: string): void {
     snap.takes.delete(address);
     snap.failed.delete(address);
     snap.failed.delete(`p:${address}`);
+}
+
+/**
+ * The gifts of a batch, guarded when every one of them this browser remembers carries its rule (`Sent.rule`): the most of
+ * them one network can be handed (`netMost`). Undefined for any other batch.
+ */
+function mostOf(ks: readonly Sent[]): number | undefined {
+    const rule = ks.every(k => k.rule !== undefined) ? parseRule(ks[0]!.rule!) : null;
+    return rule === null ? undefined : netMost(rule, partOf(ks[0]!.part)?.n ?? ks.length);
 }
 
 /** For tests. */
@@ -1116,7 +1125,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                     boardCtl = m.sentBoard(sumBtn, walletWords, boardPanel, {
                         gifts: sorted.map(k => ({ address: k.address, timed: k.opensAt !== undefined })),
                         total: n,
-                        guarded: sorted.every(k => k.rule !== undefined),
+                        most: mostOf(sorted),
                         known,
                         read: a => {
                             if (!alive()) return gone();
@@ -1481,9 +1490,9 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
      */
     function everyCard(gifts: readonly Sent[], batches: number, bigs: { links: number; gifts: number }, batchOf: (k: Sent) => string | null): HTMLElement | null {
         if (batches < 2) return null;
-        // A batch is guarded when every gift of it this browser remembers carries its rule.
-        const guarded = new Set(gifts.map(k => batchOf(k)!));
-        for (const k of gifts) if (k.rule === undefined) guarded.delete(batchOf(k)!);
+        const byBatch = new Map<string, Sent[]>();
+        for (const k of gifts) byBatch.set(batchOf(k)!, [...(byBatch.get(batchOf(k)!) ?? []), k]);
+        const most = new Map([...byBatch].map(([b, ks]) => [b, mostOf(ks)]));
         const id = `sent-every-${++boardIds}`;
         const card = h(
             'section',
@@ -1499,7 +1508,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             m => {
                 if (!alive()) return;
                 m.sentEvery(card, {
-                    gifts: gifts.map(k => ({ address: k.address, tokenOnly: k.tokenOnly === true, ...(k.opensAt === undefined ? {} : { opensAt: k.opensAt }), batch: batchOf(k)!, guarded: guarded.has(batchOf(k)!) })),
+                    gifts: gifts.map(k => ({ address: k.address, tokenOnly: k.tokenOnly === true, ...(k.opensAt === undefined ? {} : { opensAt: k.opensAt }), batch: batchOf(k)!, most: most.get(batchOf(k)!) })),
                     batches,
                     bigs,
                     snap,

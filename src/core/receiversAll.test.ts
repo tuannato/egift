@@ -75,35 +75,45 @@ describe('payersOf: the wallets that paid, as takesOf reads them', () => {
 });
 
 describe('gifts taken together', () => {
-    it('of a guarded batch: two or more gifts in one transaction to one script', () => {
+    it('of a guarded batch: more of its gifts in one transaction to one script than one network can be handed', () => {
         const gifts = [together(7, GIVER, 1_000n), together(7, GIVER, 1_000n), together(7, GIVER, 1_000n), plain(ALICE, 1_000n)];
-        expect(pooledTxids(gifts.map(now => ({ guarded: true, now })))).toEqual(new Set([id(7)]));
+        expect(pooledTxids(gifts.map(now => ({ batch: 0, most: 1, now })))).toEqual(new Set([id(7)]));
+        expect(pooledTxids(gifts.map(now => ({ batch: 0, most: 2, now })))).toEqual(new Set([id(7)]));
+    });
+
+    it('never as many as one network can be handed: a receiver may hold them all, and the take stays as the board files it', () => {
+        const three = [together(7, GIVER, 1_000n), together(7, GIVER, 1_000n), together(7, GIVER, 1_000n)];
+        expect(pooledTxids(three.map(now => ({ batch: 0, most: 3, now }))).size).toBe(0);
+        // Over two batches, as many of each as a network can be handed of it: still a receiver's.
+        expect(pooledTxids([...three, together(7, GIVER, 1_000n)].map((now, i) => ({ batch: i % 2, most: 2, now }))).size).toBe(0);
+        // More of one of them: only the giver holds them, and the gifts of the other batch in it are the giver's too.
+        expect(pooledTxids([...three, together(7, GIVER, 1_000n)].map((now, i) => ({ batch: i === 3 ? 1 : 0, most: 2, now })))).toEqual(new Set([id(7)]));
     });
 
     it('never of an unguarded batch, nor of one whose rule this browser lost, nor across guarded and unguarded gifts', () => {
         const two = [together(7, GIVER, 1_000n), together(7, GIVER, 1_000n)];
-        expect(pooledTxids(two.map(now => ({ guarded: false, now }))).size).toBe(0);
-        expect(pooledTxids(two.map((now, i) => ({ guarded: i === 0, now }))).size).toBe(0);
+        expect(pooledTxids(two.map(now => ({ batch: 0, now }))).size).toBe(0);
+        expect(pooledTxids([...two, together(7, GIVER, 1_000n)].map((now, i) => (i < 2 ? { batch: 0, most: 1, now } : { batch: 1, now }))).size).toBe(0);
     });
 
     it('never one gift alone: the other gift not read yet, a one-gift leftover, a take a state named (no txid)', () => {
-        expect(pooledTxids([{ guarded: true, now: together(7, GIVER, 1_000n) }, { guarded: true, now: unread }]).size).toBe(0);
-        expect(pooledTxids([{ guarded: true, now: plain(GIVER, 1_000n) }, { guarded: true, now: plain(GIVER, 1_000n) }]).size).toBe(0);
+        expect(pooledTxids([{ batch: 0, most: 1, now: together(7, GIVER, 1_000n) }, { batch: 0, most: 1, now: unread }]).size).toBe(0);
+        expect(pooledTxids([{ batch: 0, most: 1, now: plain(GIVER, 1_000n) }, { batch: 0, most: 1, now: plain(GIVER, 1_000n) }]).size).toBe(0);
     });
 
     it('never a take back to a wallet that paid: it stays set apart as that, as the gift link\'s own board files it', () => {
         const back = (): GiftTakes => ({ kind: 'taken', takes: [{ txid: id(7), time: 500, to: [rc(PAYER, 1_000n, true)], unsure: true, credit: 'checked' }] });
         const gifts = [back(), back(), back()];
-        expect(pooledTxids(gifts.map(now => ({ guarded: true, now }))).size).toBe(0);
+        expect(pooledTxids(gifts.map(now => ({ batch: 0, most: 1, now }))).size).toBe(0);
         expect(board(gifts).aside.map(r => [r.flag, r.gifts])).toEqual([['payer', 3]]);
         // On the board of every batch, a wallet that paid for another batch is one too.
-        const b = boardAll([{ guarded: true, gifts: [together(7, PAYER2, 1_000n), together(7, PAYER2, 1_000n)] }], fundersOf([new Set([PAYER2])]));
+        const b = boardAll([{ most: 1, gifts: [together(7, PAYER2, 1_000n), together(7, PAYER2, 1_000n)] }], fundersOf([new Set([PAYER2])]));
         expect(b.aside.map(r => [r.group, r.gifts])).toEqual([['funder', 2]]);
     });
 
     it('never a transaction that paid several scripts', () => {
         const two: GiftTakes = { kind: 'taken', takes: [{ txid: id(8), to: [rc(GIVER, 500n), rc(BOB, 500n)], unsure: true, credit: 'checked' }] };
-        expect(pooledTxids([two, two].map(now => ({ guarded: true, now }))).size).toBe(0);
+        expect(pooledTxids([two, two].map(now => ({ batch: 0, most: 1, now }))).size).toBe(0);
     });
 
     it('set apart in rows of their own: credited once per transaction, each gift counted where nothing else counts it', () => {
@@ -160,9 +170,9 @@ describe('wallets that paid for a batch', () => {
 
 describe('the board of every batch', () => {
     // Three batches: A (guarded), B and C. ALICE receives in all three, twice in A; BOB twice in B; CAROL once in C.
-    const A: AllBatch = { guarded: true, gifts: [plain(ALICE, 5_000n, 100), plain(ALICE, 5_000n, 110), plain(BOB, 5_000n, 120), together(7, GIVER, 5_000n, 900), together(7, GIVER, 5_000n, 900), waiting] };
-    const B: AllBatch = { guarded: false, gifts: [plain(BOB, 2_000n, 200), plain(BOB, 2_000n, 210), plain(ALICE, 2_000n, 220), plain(PAYER, 2_000n, 230), unread] };
-    const C: AllBatch = { guarded: false, gifts: [plain(CAROL, 9_999n, 300), plain(ALICE, 1_000n, 310), waiting, waiting] };
+    const A: AllBatch = { most: 1, gifts: [plain(ALICE, 5_000n, 100), plain(ALICE, 5_000n, 110), plain(BOB, 5_000n, 120), together(7, GIVER, 5_000n, 900), together(7, GIVER, 5_000n, 900), waiting] };
+    const B: AllBatch = { gifts: [plain(BOB, 2_000n, 200), plain(BOB, 2_000n, 210), plain(ALICE, 2_000n, 220), plain(PAYER, 2_000n, 230), unread] };
+    const C: AllBatch = { gifts: [plain(CAROL, 9_999n, 300), plain(ALICE, 1_000n, 310), waiting, waiting] };
 
     it('a row per wallet across batches: how many batches, how many gifts, more than one of one batch, ranked by XEC', () => {
         const b = boardAll([A, B, C], new Set());
@@ -193,22 +203,26 @@ describe('the board of every batch', () => {
     });
 
     it('an unguarded batch taken together stays as its own board files it: unsure, counted as one wallet', () => {
-        const swept: AllBatch = { guarded: false, gifts: [together(7, GIVER, 5_000n), together(7, GIVER, 5_000n), together(7, GIVER, 5_000n)] };
+        const swept: AllBatch = { gifts: [together(7, GIVER, 5_000n), together(7, GIVER, 5_000n), together(7, GIVER, 5_000n)] };
         const b = boardAll([swept, C], new Set());
         expect(b.aside.map(r => [r.group, r.script, r.gifts, r.many])).toEqual([['unsure', GIVER, 3, true]]);
         // The fairness count is what the batches' own cards say ("1 wallet received 3"): the swept batch counts.
         expect([b.wallets, b.fair]).toEqual([3, 1]);
         // The same batch with its rule: set apart, counted for nobody.
-        const g = boardAll([{ ...swept, guarded: true }, C], new Set());
+        const g = boardAll([{ ...swept, most: 2 }, C], new Set());
         expect(g.aside.map(r => [r.group, r.gifts])).toEqual([['pooled', 3]]);
         expect([g.wallets, g.fair]).toEqual([2, 0]);
+        // With a rule that hands one network three of them: one receiver may have taken them, as on the batch without one.
+        const r = boardAll([{ ...swept, most: 3 }, C], new Set());
+        expect(r.aside.map(x => [x.group, x.script, x.gifts, x.many])).toEqual([['unsure', GIVER, 3, true]]);
+        expect([r.wallets, r.fair]).toEqual([3, 1]);
     });
 
     it('"take each" to a wallet that never paid, and a one-gift leftover of a take-all, still rank', () => {
-        const each: AllBatch = { guarded: true, gifts: [plain(GIVER, 1_000n), plain(GIVER, 1_000n), plain(GIVER, 1_000n)] };
+        const each: AllBatch = { most: 1, gifts: [plain(GIVER, 1_000n), plain(GIVER, 1_000n), plain(GIVER, 1_000n)] };
         // A take-all that found one gift left: its transaction spent that gift's coins alone.
         const alone: GiftTakes = { kind: 'taken', takes: [{ txid: id(8), time: 900, to: [rc(GIVER, 1_000n)], unsure: false, credit: 'checked' }] };
-        const leftover: AllBatch = { guarded: true, gifts: [alone, plain(BOB, 1_000n)] };
+        const leftover: AllBatch = { most: 1, gifts: [alone, plain(BOB, 1_000n)] };
         const b = boardAll([each, leftover], new Set());
         expect(b.ranked.map(r => [r.script, r.gifts, r.batches, r.many])).toEqual([[GIVER, 4, 2, true], [BOB, 1, 1, false]]);
         expect(b.aside).toEqual([]);
@@ -216,7 +230,6 @@ describe('the board of every batch', () => {
 
     it('groups come in their order, each in the order taken; a credit that could not be followed is never ranked', () => {
         const odd: AllBatch = {
-            guarded: false,
             gifts: [
                 { kind: 'taken', takes: [{ txid: id(20), time: 50, to: [rc(BOB, 100n), rc(CAROL, 100n)], unsure: true, credit: 'checked' }] },
                 { kind: 'taken', takes: [{ txid: id(21), time: 40, to: [rc(ALICE, 700n)], unsure: false, credit: 'unknown' }] },
@@ -234,7 +247,7 @@ describe('the board of every batch', () => {
     });
 
     it('nothing read: no row, every gift counted as what it is', () => {
-        const b = boardAll([{ guarded: false, gifts: [unread, unread] }, { guarded: true, gifts: [waiting] }], new Set());
+        const b = boardAll([{ gifts: [unread, unread] }, { most: 1, gifts: [waiting] }], new Set());
         expect([b.ranked, b.aside, b.taken, b.waiting, b.unread, b.wallets, b.fair]).toEqual([[], [], 0, 1, 2, 0, 0]);
     });
 });

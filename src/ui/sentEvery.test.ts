@@ -38,14 +38,14 @@ const wallet = (b: number): string => '76a914' + b.toString(16).padStart(2, '0')
 
 let seeds = 0;
 /** Batches made one after another (the first is the oldest), each of `n` gifts funded with 2,000 XEC. */
-function batches(chain: DemoChain, ...sizes: (number | { n: number; paidBy?: string[]; rule?: boolean; unfunded?: number[]; opensAt?: number })[]): string[][] {
+function batches(chain: DemoChain, ...sizes: (number | { n: number; paidBy?: string[]; rule?: boolean; perNet?: number; unfunded?: number[]; opensAt?: number })[]): string[][] {
     const out: string[][] = [];
     sizes.forEach((x, b) => {
         const o = typeof x === 'number' ? { n: x } : x;
         const at = Date.now() - 600_000 + b * 10_000;
         const seed = ++seeds;
         const keys = Array.from({ length: o.n }, (_, i) => plainGift(Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? seed : j === 1 ? i & 0xff : j === 2 ? i >> 8 : 0))));
-        const rule = o.rule ? { rule: RULE, until: Math.floor(Date.now() / 1000) + 30 * 86400 } : {};
+        const rule = o.rule ? { rule: ruleOf(o.perNet ?? 1), until: Math.floor(Date.now() / 1000) + 30 * 86400 } : {};
         const opens = o.opensAt === undefined ? {} : { opensAt: o.opensAt };
         expect(rememberSentMany(keys.map((k, i) => ({ address: k.address, at: at + i, wrapper: 'lixi', sats: '200000', part: `${i + 1}/${o.n}`, ...rule, ...opens })))).toBe(true);
         keys.forEach((k, i) => {
@@ -56,7 +56,8 @@ function batches(chain: DemoChain, ...sizes: (number | { n: number; paidBy?: str
     });
     return out;
 }
-const RULE = JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet: 3, password: false });
+/** A guarded batch's rule: one network is handed `perNet` of its gifts. */
+const ruleOf = (perNet: number): string => JSON.stringify({ v: 1, when: { kind: 'now' }, windowSec: 0, perNet, password: false });
 async function openSent(chain: DemoChain): Promise<void> {
     app = boot(chain, { stay: true });
     await flush();
@@ -339,9 +340,18 @@ describe('the board of every batch, unfolded', () => {
     });
 
     it('of a guarded batch, gifts taken together are set apart and counted for no wallet; of another, as its own board says', async () => {
+        await togetherIn(1, [t('board.aside.unsure'), t('board.aside.sweep')], ` · ${t('board.wallets.one')} · ${t('board.fair.one')}`);
+    });
+
+    it('of a guarded batch whose rule hands one network as many as were taken together: as any other batch\'s', async () => {
+        await togetherIn(2, [t('board.aside.unsure')], ` · ${t('board.wallets.one')} · ${t('board.fair', { n: 2 })}`);
+    });
+
+    /** A guarded batch (one network handed `perNet` of its gifts) and another, each of two gifts taken in one transaction to one wallet. */
+    async function togetherIn(perNet: number, heads_: string[], said: string): Promise<void> {
         const chain = createDemoChain();
         const SWEEP = wallet(0xd9);
-        const [guarded, plainBatch] = batches(chain, { n: 2, rule: true }, 2);
+        const [guarded, plainBatch] = batches(chain, { n: 2, rule: true, perNet }, 2);
         // Each batch's two gifts taken in one transaction to one wallet: its state names no one, its history does.
         const real = { read: chain.read.bind(chain), past: chain.past!.bind(chain) };
         const histories = new Map<string, TxDetail[]>();
@@ -355,10 +365,16 @@ describe('the board of every batch, unfolded', () => {
         vi.spyOn(chain as Required<DemoChain>, 'past').mockImplementation(async (x: string) => histories.get(x) ?? real.past(x));
         await openSent(chain);
         await unfold();
-        expect(heads()).toEqual([t('board.aside.unsure'), t('board.aside.sweep')]);
-        // The unguarded batch's sweep counts its wallet; the guarded one's does not.
-        expect(words()).toBe(` · ${t('board.wallets.one')} · ${t('board.fair.one')}`);
-    });
+        expect(heads()).toEqual(heads_);
+        // The unguarded batch's sweep counts its wallet; the guarded one's only where one network could hold both.
+        expect(words()).toBe(said);
+        // The guarded batch's own card (the older of the two) files it the same way.
+        const card = [...app!.root.querySelectorAll<HTMLElement>('.sent-group')][1]!;
+        card.querySelector<HTMLButtonElement>('.sent-sum')!.click();
+        const own = (): string[] => [...card.querySelectorAll('.board-asidehead')].map(x => x.textContent ?? '');
+        await until(() => own().length > 0);
+        expect(own()).toEqual([heads_.at(-1)]);
+    }
 
     it('a guarded batch whose histories could not all be read: no wallet count is said; Read again reads them', async () => {
         const chain = createDemoChain();

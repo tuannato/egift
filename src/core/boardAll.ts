@@ -57,9 +57,9 @@ export interface AllBoard {
     readonly fair: number;
 }
 
-/** One batch for the board of every batch: its gifts, and whether it is guarded (`Sent.rule`). */
+/** One batch for the board of every batch: its gifts, and, guarded (`Sent.rule`), the most of them one network can be handed (`netMost`). */
 export interface AllBatch {
-    readonly guarded: boolean;
+    readonly most?: number;
     readonly gifts: readonly GiftTakes[];
 }
 
@@ -73,7 +73,7 @@ export interface AllBatch {
 export function boardAll(batches: readonly AllBatch[], funders: ReadonlySet<string>): AllBoard {
     // A take to a wallet that paid is set apart as that, before gifts taken together are looked for.
     const marked = batches.map(b => ({ ...b, gifts: b.gifts.map(g => withFunders(g, funders)) }));
-    const pooled = pooledTxids(marked.flatMap(b => b.gifts.map(now => ({ guarded: b.guarded, now }))));
+    const pooled = pooledTxids(marked.flatMap((b, batch) => b.gifts.map(now => ({ batch, most: b.most, now }))));
     interface Acc { script: string; group?: AllGroup; gifts: number; sats: bigint; tokens: Map<string, bigint>; first?: number; batches: number; many: boolean }
     const acc = new Map<string, Acc>();
     const wallets = new Set<string>();

@@ -39,9 +39,10 @@ export interface EveryGift {
     readonly tokenOnly: boolean;
     /** A timed gift: the time before which nobody can take it, unix seconds. */
     readonly opensAt?: number;
-    /** Its batch (`batchOf` in `screens/home.ts`), and whether that batch was made with a guard (`Sent.rule`). */
+    /** Its batch (`batchOf` in `screens/home.ts`). */
     readonly batch: string;
-    readonly guarded: boolean;
+    /** That batch was made with a guard (`Sent.rule`): the most of its gifts one network can be handed (`netMost`). */
+    readonly most?: number;
 }
 
 export interface EveryDeps {
@@ -157,7 +158,7 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
      * (its take may be one of gifts taken together, and its payers are fundings too).
      */
     function boardNow(): { b: AllBoard; pending: number; blind: boolean } {
-        const batches = new Map<string, { guarded: boolean; gifts: GiftTakes[] }>();
+        const batches = new Map<string, { most?: number; gifts: GiftTakes[] }>();
         const fundings: ReadonlySet<string>[] = [];
         let pending = 0;
         let blind = false;
@@ -169,7 +170,7 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
                 if (f !== undefined) fundings.push(f);
                 else if (snap.failed.has(`f:${from}`)) blind = true;
             }
-            if (g.guarded && snap.failed.has(`p:${g.address}`)) blind = true;
+            if (g.most !== undefined && snap.failed.has(`p:${g.address}`)) blind = true;
             const found = snap.takes.get(g.address);
             const paid = found === undefined ? undefined : payersOfFound(found);
             if (paid !== undefined) fundings.push(paid);
@@ -178,7 +179,7 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
                 pending++;
                 continue;
             }
-            const batch = batches.get(g.batch) ?? { guarded: g.guarded, gifts: [] };
+            const batch = batches.get(g.batch) ?? { most: g.most, gifts: [] };
             batch.gifts.push(x);
             batches.set(g.batch, batch);
         }

@@ -6,19 +6,24 @@ import type { GiftTakes, Row, Take } from './receivers';
  * every batch (`boardAll.ts`). Pure, like the board itself: it reads only what it is given. The rows and their flags
  * are the board's own; what is added here is grouping.
  *
- * Gifts taken together. Of a guarded batch, the guard hands each receiver one gift's key at a time; only the giver holds
- * every key (the rescue line). One transaction that moved two or more of its gifts, paying one script, is the giver's
- * "take back all", or the like: it is set apart, never ranked, and counts for no wallet. Of any other batch, whoever has
- * the link holds every key, so the same transaction is a receiver's, and stays as the board files it.
+ * Gifts taken together. Of a guarded batch, the guard hands each receiver one gift's key at a time, and one network no
+ * more than its rule allows (`netMost`); only the giver holds every key (the rescue line). One transaction that moved
+ * more of its gifts than that, paying one script, is the giver's "take back all", or the like: it is set apart, never
+ * ranked, and counts for no wallet. One that moved fewer may be a receiver's, who held several of them: it stays as the
+ * board files it. Of any other batch, whoever has the link holds every key, so the same transaction is a receiver's, and
+ * stays as the board files it.
  *
  * Wallets that paid, across batches, are the board of every batch's own rule (`boardAll.ts`), kept out of this file
  * so that the board of one batch never carries it: its takes back to its own funding are already flagged
  * (`Receipt.payer`).
  */
 
-/** One gift as these rules see it: whether its batch is guarded (`Sent.rule`), and what is known of where it went. */
+/** One gift as these rules see it: its batch, and what is known of where it went. */
 export interface PooledGift {
-    readonly guarded: boolean;
+    /** Which of the batches given it is of. */
+    readonly batch: number;
+    /** Its batch is guarded (`Sent.rule`): the most of its gifts one network can be handed (`netMost`). Missing: not guarded. */
+    readonly most?: number;
     readonly now: GiftTakes;
 }
 
@@ -26,24 +31,27 @@ export interface PooledGift {
 const toOne = (take: Take): boolean => take.to.length === 1 && take.to[0]!.script !== '';
 
 /**
- * The transactions that took two or more of `gifts` at once, each paying one script, every gift they took being of a
- * guarded batch. A take known from a state alone (`takenBy`) carries no txid: it took one gift, and is never one of them.
- * A take back to a wallet that paid (`Receipt.payer`) is set apart as that, as the gift link's own board sets it.
+ * The transactions that took more of one batch's gifts at once than one network can be handed (`most`), each paying one
+ * script, every gift they took being of a guarded batch. A take known from a state alone (`takenBy`) carries no txid: it
+ * took one gift, and is never one of them. A take back to a wallet that paid (`Receipt.payer`) is set apart as that, as
+ * the gift link's own board sets it.
  */
 export function pooledTxids(gifts: readonly PooledGift[]): Set<string> {
-    const seen = new Map<string, { gifts: Set<number>; guarded: boolean; one: boolean }>();
-    gifts.forEach((g, i) => {
-        if (g.now.kind !== 'taken') return;
+    const seen = new Map<string, { n: Map<number, number>; over: boolean; guarded: boolean; one: boolean }>();
+    for (const g of gifts) {
+        if (g.now.kind !== 'taken') continue;
         for (const take of g.now.takes) {
             if (take.txid === undefined || take.to.some(r => r.payer)) continue;
-            const s = seen.get(take.txid) ?? { gifts: new Set<number>(), guarded: true, one: true };
-            s.gifts.add(i);
-            s.guarded &&= g.guarded;
+            const s = seen.get(take.txid) ?? { n: new Map<number, number>(), over: false, guarded: true, one: true };
+            const n = (s.n.get(g.batch) ?? 0) + 1;
+            s.n.set(g.batch, n);
+            s.over ||= n > (g.most ?? n);
+            s.guarded &&= g.most !== undefined;
             s.one &&= toOne(take);
             seen.set(take.txid, s);
         }
-    });
-    return new Set([...seen].filter(([, s]) => s.gifts.size >= 2 && s.guarded && s.one).map(([txid]) => txid));
+    }
+    return new Set([...seen].filter(([, s]) => s.over && s.guarded && s.one).map(([txid]) => txid));
 }
 
 /**
