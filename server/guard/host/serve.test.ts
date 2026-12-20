@@ -9,7 +9,7 @@ import { failoverMemory } from '../failover';
 import { CHAIN_TRIES, EMPTY_SEC, KEEP_SEC, KEEP_UNFUNDED_SEC, STORE_MS, type Answer } from '../guard';
 import { RULE, T0, link, seat, txid, type TestLink } from '../testkit';
 import { unb64 } from '../wire';
-import { BIG_MOST_DEFAULT, FETCHES_MOST, SQL_MOST_LEAST, SWEEP_EVERY, SWEEP_EVERY_LEAST, SWEEP_NEEDS, SWEEP_ONE_IN, TIDY_MOST, TIDY_SQL_NEEDS, FEE_MOST_XEC, chainOver, countedFetch, kept, serve, settingsOf, soonOf, type Kept, type Db, type DbResult, type DbStatement, type HostEnv, type ServeOptions } from './serve';
+import { BIG_MOST_DEFAULT, FETCHES_MOST, SQL_MOST_LEAST, SWEEP_EVERY, SWEEP_EVERY_LEAST, SWEEP_NEEDS, SWEEP_ONE_IN, TIDY_MOST, TIDY_SQL_NEEDS, FEE_MOST_XEC, chainOver, countedFetch, kept, serve, settingsOf, soonOf, sweepOnce, type Kept, type SweepTurn, type Db, type DbResult, type DbStatement, type HostEnv, type ServeOptions } from './serve';
 import { CALLS_MOST, LINKS_MOST, ROWS_MOST, SQL_CALLS_MOST, TIDY_FIRST_SEC } from './sql';
 
 /*
@@ -811,6 +811,103 @@ describe('the sweep after an answer', () => {
         w.clock.t += 3600;
         await run(w);
         expect(liveOf(w, unpaid)).toBe(0);
+    });
+});
+
+describe('the sweep by a timer of the host', () => {
+    const swept = (w: World): number | null => numberIn(w.db, "SELECT v FROM meta WHERE k = 'swept'");
+    const tidyOf = (w: World, l: TestLink): number | null => numberIn(w.db, 'SELECT tidy FROM links WHERE lid = ?1', l.lid);
+    const liveOf = (w: World, l: TestLink): number | null => numberIn(w.db, 'SELECT live FROM links WHERE lid = ?1', l.lid);
+    const OLD = T0 + Math.max(TIDY_FIRST_SEC, KEEP_UNFUNDED_SEC) + 1;
+    /** What the timer keeps: the nodes' memory of the world's requests, and a time of its own. */
+    const timerOf = (w: World): Kept => ({ nodes: w.kept.nodes, sweepAt: null });
+    const once = (w: World, timer: Kept): Promise<SweepTurn> => sweepOnce(w.env, { fetch: w.nodes.fetch, clock: w.clock, kept: timer });
+
+    it('leaves no sweep to a request, by chance or because a sweep left links waiting', async () => {
+        const w = world({ GUARD_FETCH_MOST: String(CHAIN_TRIES + 1) });
+        const unpaid = await held(w, 7, RULE, () => []);
+        w.clock.t = OLD;
+        const timer = timerOf(w);
+        expect(await once(w, timer)).toEqual({ waiting: true, againSec: soonOf(SWEEP_EVERY) });
+        expect(timer.sweepAt).toBe(OLD + soonOf(SWEEP_EVERY));
+        // The timer's own time is read by no request.
+        expect(w.kept.sweepAt).toBeNull();
+        expect(liveOf(w, unpaid)).toBe(1);
+        // A request after the shorter time, with chance saying yes and a time of the requests' own come, sweeps nothing.
+        w.clock.t = OLD + 60;
+        w.kept.sweepAt = OLD;
+        w.sweeps = () => true;
+        const calls = w.db.calls;
+        expect(await (await w.post('look', { lid: seat(1) }, undefined, { timed: true })).json()).toEqual({ refused: 'unknown' });
+        expect(w.waited).toHaveLength(0);
+        expect(w.db.calls).toBe(calls + 1);
+        expect(swept(w)).toBe(OLD);
+        // The timer's next run reads the rest.
+        expect(await once(w, timer)).toEqual({ waiting: false, againSec: SWEEP_EVERY });
+        expect(swept(w)).toBe(OLD + 60);
+        expect(liveOf(w, unpaid)).toBe(0);
+        expect(timer.sweepAt).toBeNull();
+    });
+
+    it('does what the sweep after an answer does, with a budget of its own', async () => {
+        const w = world();
+        const paid = await held(w, 2);
+        expect(giftOf(await w.say('ask', askBody(paid, 1)))).toBeGreaterThanOrEqual(0);
+        const unpaid = await held(w, 7, RULE, () => []);
+        const timer = timerOf(w);
+        // Before their time nothing is named.
+        expect(await once(w, timer)).toEqual({ waiting: false, againSec: SWEEP_EVERY });
+        expect(swept(w)).toBe(T0);
+        expect(tidyOf(w, paid)).toBe(T0 + TIDY_FIRST_SEC);
+        w.clock.t = OLD;
+        w.nodes.urls.length = 0;
+        const before = w.db.calls;
+        expect(await once(w, timer)).toEqual({ waiting: false, againSec: SWEEP_EVERY });
+        expect(w.db.calls - before + w.nodes.urls.length).toBeLessThanOrEqual(CALLS_MOST);
+        expect(swept(w)).toBe(OLD);
+        expect(tidyOf(w, paid)).toBeGreaterThan(OLD + 3600);
+        expect(liveOf(w, paid)).toBe(1);
+        expect(liveOf(w, unpaid)).toBe(0);
+        expect(tidyOf(w, unpaid)).toBe(T0 + KEEP_SEC);
+        // Within the interval a second run finds the run already made: its one small statement, and nothing else.
+        const calls = w.db.calls;
+        expect(await once(w, timer)).toEqual({ waiting: false, againSec: SWEEP_EVERY });
+        expect(w.db.calls).toBe(calls + 1);
+    });
+
+    it('keeps to the interval the setting says, and to its least', async () => {
+        for (const [setting, every] of [['60', 60], ['120', 120], ['59', 600]] as const) {
+            const w = world({ GUARD_SWEEP_EVERY: setting });
+            const timer = timerOf(w);
+            expect(await once(w, timer), setting).toEqual({ waiting: false, againSec: every });
+            w.clock.t = T0 + every - 1;
+            await once(w, timer);
+            expect(swept(w), setting).toBe(T0);
+            w.clock.t = T0 + every;
+            await once(w, timer);
+            expect(swept(w), setting).toBe(T0 + every);
+        }
+    });
+
+    it('touches no database while the guard is off or has no salt, and never throws', async () => {
+        for (const env of [{ GUARD_MODE: 'off' }, { GUARD_MODE: undefined }, { GUARD_SALT: 'c2hvcnQ=' }, { GUARD_MODE: 'off', GUARD_SWEEP_EVERY: '60' }]) {
+            const w = world(env);
+            expect(await once(w, timerOf(w))).toEqual({ waiting: false, againSec: env.GUARD_SWEEP_EVERY === '60' ? 60 : SWEEP_EVERY });
+            expect(w.db.calls).toBe(0);
+        }
+        const w = world();
+        w.db.broken = true;
+        expect(await once(w, timerOf(w))).toEqual({ waiting: false, againSec: SWEEP_EVERY });
+        expect(await sweepOnce(null as unknown as HostEnv)).toEqual({ waiting: false, againSec: SWEEP_EVERY });
+    });
+
+    it('leaves the requests of a host that does not say `timed` as they were', async () => {
+        const w = world();
+        w.sweeps = () => true;
+        await w.say('look', { lid: seat(1) });
+        expect(w.waited).toHaveLength(1);
+        await Promise.all(w.waited);
+        expect(swept(w)).toBe(T0);
     });
 });
 

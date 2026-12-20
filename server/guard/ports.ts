@@ -24,7 +24,9 @@
  *     added with, and `all` gives the seats by that rank, smallest first (two of one rank by their seats): the
  *     order of a draw is the order of this list, and the guard takes it as it comes.
  *  4. Forgetting. Records, counts and entries are swept by their dates (the list further down says when), by the
- *     adapter's own timed run: the hosted adapter runs it after an answer was sent, at most once in an interval.
+ *     adapter's own timed run: the hosted adapter runs it after an answer was sent, or, on a host that keeps
+ *     running between requests, by a timer of its own and never after an answer; either way at most once in an
+ *     interval.
  *     That includes links nobody paid for and nobody asks about: the guard forgets only what a request comes by,
  *     or what the adapter's timed run names to it (`Guard.tidy`, which applies the guard's own rules to one link
  *     and says when to come again). Before a record that might hold paid gifts is deleted early, the chain is
@@ -66,7 +68,8 @@
  *     processor; the figures are the constants at the head of `guard.ts`) is checked against what the platform's
  *     plan allows one request before the adapter goes live. The hosted adapter counts the calls to the database
  *     and the questions to the nodes that one request makes, the timed run after its answer included, and ends
- *     with "try again" (for the chain: 'unknown') rather than make one more than its settings allow.
+ *     with "try again" (for the chain: 'unknown') rather than make one more than its settings allow. A timed run
+ *     started by the host's own timer counts its calls the same way, as one request of its own.
  * 16. Every call the adapter makes outward (the store, the counts, the entries, each node) has a timeout of its own.
  * 17. The line, where the adapter has one. It is kept where the store is. `get` and `join` read the record and the
  *     line in one step, the record as the store's own `get` reads it; `put` is the store's own compare-and-swap, and

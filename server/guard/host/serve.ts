@@ -16,6 +16,8 @@
  *  - After the answer, now and then: the timed sweep, on what the answer left of that budget. It does not start
  *    when little is left, and names no more links than what is left can carry. Nothing the guard decides waits
  *    for it, and nothing it does or fails at reaches the answer.
+ *  - Or, on a host that runs the sweep by a timer of its own (`ServeOptions.timed`), never after an answer: the host
+ *    calls `sweepOnce`, which makes the means of one request for the sweep alone.
  *
  * While the switch is off, or the salt is not one the guard can use, the database is not touched at all.
  * Nothing is logged, and no text of an error leaves this file.
@@ -117,7 +119,10 @@ export interface HostContext {
     waitUntil(promise: Promise<unknown>): void;
 }
 
-/** What a test brings in place of the world; the platform's file brings none of it. */
+/**
+ * What a test brings in place of the world; the platform's file brings none of it. A host that keeps running between
+ * requests says here that it runs the sweep itself (`timed`).
+ */
 export interface ServeOptions {
     /** The chain, in place of the one made of the page's list. Its questions are its own and are not counted. */
     readonly chain?: Chain;
@@ -133,6 +138,20 @@ export interface ServeOptions {
     readonly unpaidNew?: true;
     /** The checker of a first gift's signature, in place of the vendored one loaded on first use. */
     readonly checker?: () => Promise<Checker>;
+    /**
+     * The host runs the timed sweep by a timer of its own (`sweepOnce`): no request tries it after its answer, by
+     * chance or because a sweep left links waiting. Left out: requests try it, as on the platform.
+     */
+    readonly timed?: true;
+}
+
+/** What the timed sweep is given in place of the world, when a test brings it; the host brings none of it. */
+export type SweepOptions = Pick<ServeOptions, 'chain' | 'fetch' | 'clock' | 'kept'>;
+
+/** What one run of `sweepOnce` tells its caller: whether links still wait, and in how many seconds to run again. */
+export interface SweepTurn {
+    readonly waiting: boolean;
+    readonly againSec: number;
 }
 
 /* ---- The settings ---- */
@@ -434,6 +453,11 @@ export interface Kept {
 export const kept = (): Kept => ({ nodes: failoverMemory(), sweepAt: null });
 
 const KEPT: Kept = kept();
+/**
+ * What the timer's sweep keeps: the nodes' memory is the requests' own, so that both ask the node that answered last;
+ * its `sweepAt` is its own, and no request reads it.
+ */
+const TIMED: Kept = { nodes: KEPT.nodes, sweepAt: null };
 
 const CLOCK: Clock = { now: () => Math.floor(Date.now() / 1000) };
 const RANDOM: Random = { bytes: n => crypto.getRandomValues(new Uint8Array(n)) };
@@ -530,12 +554,13 @@ function guardOver(means: Means, set: Settings, clock: Clock, unpaidNew = false,
  * next run then comes sooner than the interval: `sqlSweep` lets one start `soonOf` the interval after the last
  * while a link is due, and `kept.sweepAt` has the first request from that moment try it without leaving it to
  * chance. That is the bound: one run in that shorter time at the most, whoever asks and however many, and only
- * for as long as a link waits. The run ends at the first thing that fails. Never throws.
+ * for as long as a link waits. The run ends at the first thing that fails. Never throws. Says whether it left a link
+ * waiting.
  */
-async function sweep(means: Means, set: Settings, clock: Clock, state: Kept): Promise<void> {
+async function sweep(means: Means, set: Settings, clock: Clock, state: Kept): Promise<boolean> {
     try {
         const { sql } = means;
-        if (sql.left() < SWEEP_NEEDS) return;
+        if (sql.left() < SWEEP_NEEDS) return false;
         const soon = soonOf(set.sweepEvery);
         // Its own two calls, and a whole look at each link it names.
         const due = Math.min(set.tidyMost, Math.floor((sql.left() - 2) / TIDY_SQL_NEEDS));
@@ -555,8 +580,33 @@ async function sweep(means: Means, set: Settings, clock: Clock, state: Kept): Pr
             await sqlTidied(sql, lid, next);
         }
         if (waiting) state.sweepAt = clock.now() + soon;
+        return waiting;
     } catch {
         /* The next run does what this one did not. */
+        return false;
+    }
+}
+
+/**
+ * One run of the timed sweep, for a host that runs it by a timer of its own (`ServeOptions.timed`). It is given the
+ * means of one request, fresh and for itself alone: its own budget of calls, the same settings, the nodes' memory
+ * the requests share. It does what the sweep after an answer does, and tells its caller when to come again: after
+ * the interval, or after the shorter time (`soonOf`) while a link waits. While the switch is off, or there is no
+ * salt the guard can use, it touches nothing and says to come again after the interval. Never throws.
+ */
+export async function sweepOnce(env: HostEnv, more: SweepOptions = {}): Promise<SweepTurn> {
+    let every = SWEEP_EVERY;
+    try {
+        every = countOf(env?.GUARD_SWEEP_EVERY, SWEEP_EVERY, SWEEP_EVERY_LEAST);
+        const set = settingsOf(env);
+        if (set === null) return { waiting: false, againSec: every };
+        const clock = more.clock ?? CLOCK;
+        const state = more.kept ?? TIMED;
+        state.sweepAt = null;
+        const waiting = await sweep(meansOf(env.DB, set, more, state.nodes), set, clock, state);
+        return { waiting, againSec: waiting ? soonOf(set.sweepEvery) : set.sweepEvery };
+    } catch {
+        return { waiting: false, againSec: every };
     }
 }
 
@@ -584,12 +634,12 @@ export async function serve(request: Request, env: HostEnv, ctx: HostContext, mo
         },
     });
     const asked = means as Means | null;
-    if (asked !== null) {
+    if (asked !== null && more.timed !== true) {
         try {
             // A sweep that left links waiting is followed by one from the first request after its shorter time.
             const waited = state.sweepAt !== null && clock.now() >= state.sweepAt;
             if (waited) state.sweepAt = null;
-            if (waited || (more.sweeps ?? byChance)()) ctx.waitUntil(sweep(asked, set, clock, state));
+            if (waited || (more.sweeps ?? byChance)()) ctx.waitUntil(sweep(asked, set, clock, state).then(() => undefined));
         } catch {
             /* The answer is made already and goes out as it is. */
         }
