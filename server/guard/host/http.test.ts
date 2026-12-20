@@ -484,3 +484,311 @@ describe('the door: when something fails', () => {
         expect(written).toBe(0);
     });
 });
+
+describe('the door: a page on another host of the site', () => {
+    /** The guard on a host of its own; the page stays at ORIGIN. */
+    const API = `api.${HOST}`;
+    const AT = `https://${API}`;
+
+    /** What every answer to the page carries, whatever its status. */
+    const PAGED: Readonly<Record<string, string>> = {
+        ...ALWAYS,
+        'cross-origin-resource-policy': 'same-site',
+        'access-control-allow-origin': ORIGIN,
+        vary: 'Origin',
+    };
+
+    function paged(more: Partial<HostDeps> = {}, says?: Parameters<typeof fake>[0]): ReturnType<typeof fake> {
+        const made = fake(says);
+        return { ...made, deps: { ...made.deps, hosts: [API], pages: [ORIGIN], ...more } };
+    }
+
+    /** A request to the guard's host, from the page, as a browser sends it across the site. */
+    function from(op: string, a: Ask = {}): Request {
+        return ask(op, { url: `${AT}/api/guard/${op}`, ...a, headers: { 'sec-fetch-site': 'same-site', ...a.headers } });
+    }
+
+    /** The answer, with the page's headers checked; the body as `read` gives it. */
+    async function readPaged(response: Response): Promise<{ status: number; json: unknown }> {
+        for (const [name, value] of Object.entries(PAGED)) expect(response.headers.get(name), name).toBe(value);
+        expect(response.headers.get('access-control-allow-credentials')).toBeNull();
+        const text = await response.text();
+        return { status: response.status, json: text === '' ? NOTHING : (JSON.parse(text) as unknown) };
+    }
+
+    it('reaches the guard from the page, with the body and the network, and the page may read the answer', async () => {
+        const { deps, calls, made } = paged();
+        for (const op of OPS) expect(await readPaged(await handle(from(op), deps)), op).toEqual({ status: 200, json: { ok: true } });
+        expect(calls.map(c => [c.op, c.net])).toEqual(OPS.map(op => [op, '203.0.113.7']));
+        expect(made()).toBe(OPS.length);
+    });
+
+    it('still hands the guard what the address of a quote says', async () => {
+        const { deps } = paged();
+        const owned: unknown[] = [];
+        const guard = deps.guard();
+        const spy: HostDeps = {
+            ...deps,
+            guard: () => ({ ...guard, handle: async (op, body, net, more) => (owned.push(more), guard.handle(op, body, net, more)) }),
+        };
+        await handle(from('quote', { url: `${AT}/api/guard/quote?own=1` }), spy);
+        await handle(from('quote'), spy);
+        expect(owned).toEqual([{ own: true }, undefined]);
+    });
+
+    /** Each row: a request from the page, how the door is set, and what it is answered. */
+    const ROWS: readonly (readonly [name: string, request: () => Request, more: Partial<HostDeps>, status: number, json: unknown])[] = [
+        ['the switch off', () => from('ask'), { mode: 'off' }, 404, NOTHING],
+        ['a host that is not listed', () => from('ask'), { hosts: ['other.example'] }, 404, NOTHING],
+        ['an operation there is not', () => from('lost'), {}, 404, BAD],
+        ['GET', () => from('ask', { method: 'GET' }), {}, 405, BAD],
+        ['Sec-Fetch-Site cross-site', () => from('ask', { headers: { 'sec-fetch-site': 'cross-site' } }), {}, 403, BAD],
+        ['text/plain', () => from('ask', { headers: { 'content-type': 'text/plain' } }), {}, 415, BAD],
+        ['no address', () => from('ask', { without: ['x-test-address'] }), {}, 503, BUSY],
+        ['a new link while none is taken', () => from('new'), { mode: 'no-new' }, 200, BUSY],
+        ['a body that is not JSON', () => from('ask', { body: '{"lid":' }), {}, 200, BAD],
+        ['a body past its most', () => from('ask', { body: `{"p":"${'a'.repeat(BODY_MAX)}"}` }), {}, 200, BAD],
+        [
+            'the list of hosts that cannot be read',
+            () => from('ask'),
+            { hosts: undefined as unknown as string[] },
+            200,
+            BUSY,
+        ],
+    ];
+
+    it.each(ROWS)('lets the page read every answer, whatever its status: %s', async (_name, request, more, status, json) => {
+        const { deps, calls, made } = paged(more);
+        expect(await readPaged(await handle(request(), { ...deps, ...more }))).toEqual({ status, json });
+        expect(calls).toEqual([]);
+        expect(made()).toBe(0);
+    });
+
+    it('lets the page read "try again" when the guard fails', async () => {
+        const { deps } = paged({}, () => {
+            throw new Error('private words');
+        });
+        expect(await readPaged(await handle(from('ask'), deps))).toEqual({ status: 200, json: BUSY });
+    });
+
+    it('names the method it takes to the page too', async () => {
+        const { deps } = paged();
+        expect((await handle(from('ask', { method: 'PUT' }), deps)).headers.get('allow')).toBe('POST');
+    });
+
+    it.each<[string | null, number]>([
+        [null, 200],
+        ['same-site', 200],
+        ['same-origin', 403],
+        ['cross-site', 403],
+        ['none', 403],
+    ])('takes the page with Sec-Fetch-Site %s as %i', async (site, status) => {
+        const { deps, calls } = paged();
+        const request = site === null ? ask('ask', { url: `${AT}/api/guard/ask` }) : from('ask', { headers: { 'sec-fetch-site': site } });
+        const got = await readPaged(await handle(request, deps));
+        expect(got.status).toBe(status);
+        expect(calls).toHaveLength(status === 200 ? 1 : 0);
+    });
+
+    it.each<[string | null, number]>([
+        [null, 200],
+        ['same-origin', 200],
+        ['same-site', 403],
+        ['cross-site', 403],
+        ['none', 403],
+    ])('still takes its own origin, with Sec-Fetch-Site %s as %i, and adds no CORS header for it', async (site, status) => {
+        const { deps, calls } = paged();
+        const headers: Record<string, string> = { origin: AT, ...(site === null ? {} : { 'sec-fetch-site': site }) };
+        const response = await handle(ask('ask', { url: `${AT}/api/guard/ask`, headers }), deps);
+        expect((await read(response)).status).toBe(status);
+        expect(calls).toHaveLength(status === 200 ? 1 : 0);
+    });
+
+    it.each<[string, Record<string, string>]>([
+        ['another site', { origin: 'https://elsewhere.example', 'sec-fetch-site': 'cross-site' }],
+        ['another site that says same-site', { origin: 'https://elsewhere.example', 'sec-fetch-site': 'same-site' }],
+        ['another host of the site', { origin: `https://other.${HOST}`, 'sec-fetch-site': 'same-site' }],
+        ['the page without https', { origin: `http://${HOST}`, 'sec-fetch-site': 'same-site' }],
+        ['the page with a port', { origin: `${ORIGIN}:8443`, 'sec-fetch-site': 'same-site' }],
+        ['the page with a slash after it', { origin: `${ORIGIN}/`, 'sec-fetch-site': 'same-site' }],
+        ['the page in capitals', { origin: `https://GIFT.example`, 'sec-fetch-site': 'same-site' }],
+        ['the Origin null', { origin: 'null', 'sec-fetch-site': 'cross-site' }],
+    ])('refuses %s, and adds no CORS header to the answer', async (_name, headers) => {
+        const { deps, calls } = paged();
+        expect(await read(await handle(ask('ask', { url: `${AT}/api/guard/ask`, headers }), deps))).toEqual({ status: 403, json: BAD });
+        expect(calls).toEqual([]);
+    });
+
+    it('refuses a request with no Origin, and adds no CORS header', async () => {
+        const { deps } = paged();
+        expect(await read(await handle(ask('ask', { url: `${AT}/api/guard/ask`, without: ['origin'] }), deps))).toEqual({ status: 403, json: BAD });
+    });
+
+    it('takes no page at all when none is named, and adds no CORS header', async () => {
+        for (const pages of [undefined, [] as string[]]) {
+            const { deps, calls } = paged({ pages });
+            expect(await read(await handle(from('ask'), { ...deps, pages }))).toEqual({ status: 403, json: BAD });
+            expect(await read(await handle(from('ask', { method: 'OPTIONS' }), { ...deps, pages }))).toEqual({ status: 405, json: BAD });
+            expect(calls).toEqual([]);
+        }
+    });
+});
+
+describe('the door: the page\'s preflight', () => {
+    const API = `api.${HOST}`;
+    const AT = `https://${API}`;
+
+    function preflight(path: string, headers: Record<string, string> = {}): Request {
+        return new Request(`${AT}/api/guard/${path}`, {
+            method: 'OPTIONS',
+            headers: { origin: ORIGIN, 'sec-fetch-site': 'same-site', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type', ...headers },
+        });
+    }
+
+    /** A door that counts what it was asked: the guard, the address and `version`. */
+    function counted(more: Partial<HostDeps> = {}): { deps: HostDeps; asked: () => number } {
+        const { deps, made } = fake();
+        let asked = 0;
+        return {
+            deps: {
+                ...deps,
+                hosts: [API],
+                pages: [ORIGIN],
+                addressOf: () => (asked++, '203.0.113.7'),
+                version: async () => (asked++, { schema: 2, commit: null }),
+                ...more,
+            },
+            asked: () => asked + made(),
+        };
+    }
+
+    it.each(['new', 'quote', 'quote?own=1', 'look', 'ask', 'funded', 'drop', 'version'])('answers it on %s with 204, no body, and the method and header the page sends', async path => {
+        const { deps, asked } = counted();
+        const response = await handle(preflight(path), deps);
+        expect(response.status).toBe(204);
+        expect(await response.text()).toBe('');
+        expect(Object.fromEntries(response.headers)).toEqual({
+            ...ALWAYS,
+            'cross-origin-resource-policy': 'same-site',
+            'access-control-allow-origin': ORIGIN,
+            'access-control-allow-methods': 'POST',
+            'access-control-allow-headers': 'content-type',
+            'access-control-max-age': '7200',
+            vary: 'Origin',
+        });
+        // Neither the guard, nor the address, nor what `version` reads.
+        expect(asked()).toBe(0);
+    });
+
+    it('is a method like any other from anyone but the page: 405, with no CORS header', async () => {
+        const { deps, asked } = counted();
+        const others: readonly Record<string, string>[] = [{ origin: 'https://elsewhere.example', 'sec-fetch-site': 'cross-site' }, { origin: AT, 'sec-fetch-site': 'same-origin' }, { origin: 'null' }];
+        for (const headers of others) {
+            expect(await read(await handle(preflight('ask', headers), deps)), headers.origin).toEqual({ status: 405, json: BAD });
+        }
+        expect(await read(await handle(new Request(`${AT}/api/guard/ask`, { method: 'OPTIONS' }), deps))).toEqual({ status: 405, json: BAD });
+        expect(asked()).toBe(0);
+    });
+
+    it('comes after the switch, the host and the path', async () => {
+        const { deps, asked } = counted();
+        const off = await handle(preflight('ask'), { ...deps, mode: 'off' });
+        expect(off.status).toBe(404);
+        expect(await off.text()).toBe('');
+        expect((await handle(preflight('ask'), { ...deps, hosts: ['other.example'] })).status).toBe(404);
+        const lost = await handle(preflight('lost'), deps);
+        expect(lost.status).toBe(404);
+        expect(lost.headers.get('access-control-allow-methods')).toBeNull();
+        expect(asked()).toBe(0);
+    });
+});
+
+describe('the door: version', () => {
+    const VERSION = { schema: 2, commit: '3c9e716' };
+
+    function told(said: () => Promise<unknown> = async () => VERSION): { deps: HostDeps; asked: () => number; made: () => number } {
+        const { deps, made } = fake();
+        let asked = 0;
+        return {
+            deps: {
+                ...deps,
+                version: () => {
+                    asked++;
+                    return said() as ReturnType<NonNullable<HostDeps['version']>>;
+                },
+            },
+            asked: () => asked,
+            made,
+        };
+    }
+
+    it('tells the schema and the commit, reads once, and never asks the guard', async () => {
+        const { deps, asked, made } = told();
+        expect(await read(await handle(ask('version', { body: '{}' }), deps))).toEqual({ status: 200, json: { version: VERSION } });
+        expect(asked()).toBe(1);
+        expect(made()).toBe(0);
+    });
+
+    it.each(['on', 'no-new', 'no-quote'] as const)('is told in the mode %s', async mode => {
+        const { deps, made } = told();
+        expect(await read(await handle(ask('version'), { ...deps, mode }))).toEqual({ status: 200, json: { version: VERSION } });
+        expect(made()).toBe(0);
+    });
+
+    it('says nothing, as everything does, while the switch is off', async () => {
+        const { deps, asked } = told();
+        expect(await read(await handle(ask('version'), { ...deps, mode: 'off' }))).toEqual({ status: 404, json: NOTHING });
+        expect(asked()).toBe(0);
+    });
+
+    it('passes the same door as every operation', async () => {
+        const { deps, asked, made } = told();
+        const rows: readonly (readonly [Request, number, unknown])[] = [
+            [ask('version', { method: 'GET' }), 405, BAD],
+            [ask('version', { without: ['origin'] }), 403, BAD],
+            [ask('version', { headers: { origin: 'https://elsewhere.example' } }), 403, BAD],
+            [ask('version', { headers: { 'sec-fetch-site': 'cross-site' } }), 403, BAD],
+            [ask('version', { headers: { 'content-type': 'text/plain' } }), 415, BAD],
+            [ask('version', { without: ['x-test-address'] }), 503, BUSY],
+            [ask('version', { body: `{"p":"${'a'.repeat(BODY_MAX)}"}` }), 200, BAD],
+            [ask('version', { body: new Uint8Array([0x7b, 0xff, 0x7d]) }), 200, BAD],
+        ];
+        for (const [request, status, json] of rows) expect(await read(await handle(request, deps))).toEqual({ status, json });
+        expect(asked()).toBe(0);
+        expect(made()).toBe(0);
+    });
+
+    it('does not look at what its body says', async () => {
+        const { deps, asked } = told();
+        for (const body of ['', '{', '[1]', null]) expect((await read(await handle(ask('version', { body }), deps))).json).toEqual({ version: VERSION });
+        expect(asked()).toBe(4);
+    });
+
+    it('answers busy when it cannot be read, or is not there', async () => {
+        const failing = told(async () => {
+            throw new Error('private words');
+        });
+        const response = await handle(ask('version'), failing.deps);
+        expect(await response.clone().text()).not.toContain('private');
+        expect(await read(response)).toEqual({ status: 200, json: BUSY });
+        const { deps } = fake();
+        expect(await read(await handle(ask('version'), deps))).toEqual({ status: 200, json: BUSY });
+    });
+
+    it('tells numbers and text and nothing else', async () => {
+        const odd = told(async () => ({ schema: '2', commit: 7, more: 'x' }));
+        expect((await read(await handle(ask('version'), odd.deps))).json).toEqual({ version: { schema: null, commit: null } });
+        const none = told(async () => ({ schema: null, commit: null }));
+        expect((await read(await handle(ask('version'), none.deps))).json).toEqual({ version: { schema: null, commit: null } });
+    });
+
+    it('is read by the page on another host of the site', async () => {
+        const { deps } = told();
+        const response = await handle(
+            ask('version', { url: `https://api.${HOST}/api/guard/version`, headers: { 'sec-fetch-site': 'same-site' } }),
+            { ...deps, hosts: [`api.${HOST}`], pages: [ORIGIN] },
+        );
+        expect(response.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+        expect(await response.json()).toEqual({ version: VERSION });
+    });
+});

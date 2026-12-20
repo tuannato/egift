@@ -38,9 +38,13 @@
  *     under it is live.
  *  7. The clock. Whole seconds, from one source for every guard of the service.
  *  8. Nothing of a body, a record or a proof is ever logged, and no error text that could carry one.
- *  9. The same origin only. A request whose `Origin` header is there and is not the page's own origin is refused;
- *     the content type must be `application/json`; the method must be POST; and no CORS header is ever sent, on
- *     any answer: the guard is asked by its own page and by nothing else.
+ *  9. Its own page only. A request is taken when its `Origin` is the guard's own origin and the browser says the
+ *     same origin (or says nothing), or when its `Origin` is that of a page the operator named on another host of
+ *     the same site and the browser says the same site (or says nothing); any other is refused. The content type
+ *     must be `application/json`; the method must be POST, but for the preflight of such a page. CORS headers are
+ *     sent only to a page the operator named, on every answer to it, and name that page's origin: never any
+ *     origin, never credentials. With no page named, no CORS header is ever sent: the guard is asked by its own
+ *     page and by nothing else.
  * 10. Every answer carries `cache-control: no-store` and `x-content-type-options: nosniff`.
  * 11. The body is cut off at the most bytes of its operation (`bodyMaxOf`: BODY_NEW_MAX for `new`, BODY_MAX for
  *     every other) while it is being read, not measured after it was read whole.

@@ -27,7 +27,7 @@ import { CHAIN_TRIES, KEEP_SEC, makeGuard, type Guard } from '../guard';
 import { FEE_BIG_XEC, FEE_SMALL_XEC, SURGE_AT } from '../fee';
 import type { Chain, Clock, Random } from '../ports';
 import { nodeChain } from './chain';
-import { handle, type HostDeps } from './http';
+import { handle, type HostDeps, type Version } from './http';
 import { CALLS_MOST, LINKS_MOST, ROWS_MOST, SQL_CALLS_MOST, callBudget, countedSql, sqlEntries, sqlLine, sqlMarks, sqlStore, sqlSweep, sqlTidied, type Budget, type CountedSql, type Sql, type SqlRows, type SqlValue } from './sql';
 
 /* ---- The platform's shapes, as far as they are used ---- */
@@ -56,6 +56,14 @@ export interface HostEnv {
     readonly GUARD_MODE?: string;
     /** The hosts the guard answers on, separated by commas. */
     readonly GUARD_HOSTS?: string;
+    /**
+     * The origins of the pages that may ask the guard from another host of the same site, separated by commas
+     * (`https://gift.example`). Each is read as a URL and only its origin is kept; one that is not an https URL is
+     * left out. Left out, or empty: the page's own origin only (`HostDeps.pages`).
+     */
+    readonly GUARD_PAGES?: string;
+    /** The commit the guard was built from, as `version` tells it: 7 to 40 hexadecimal digits. Anything else: not known. */
+    readonly GUARD_COMMIT?: string;
     /** The guard's salt in base64: at least 16 bytes. Missing or shorter: the guard is off. */
     readonly GUARD_SALT?: string;
     /**
@@ -132,6 +140,10 @@ export interface ServeOptions {
 export interface Settings {
     readonly mode: 'no-new' | 'no-quote' | 'on';
     readonly hosts: readonly string[];
+    /** Origins, as a URL spells them. */
+    readonly pages: readonly string[];
+    /** Small letters; null: not known. */
+    readonly commit: string | null;
     readonly salt: Uint8Array;
     readonly linksMost: number;
     readonly rowsMost: number;
@@ -239,6 +251,8 @@ export function settingsOf(env: HostEnv | null | undefined): Settings | null {
         return {
             mode,
             hosts,
+            pages: pagesOf(env.GUARD_PAGES),
+            commit: commitOf(env.GUARD_COMMIT),
             salt,
             linksMost: countOf(env.GUARD_LINKS_MOST, LINKS_MOST),
             rowsMost: countOf(env.GUARD_ROWS_MOST, ROWS_MOST),
@@ -259,6 +273,32 @@ export function settingsOf(env: HostEnv | null | undefined): Settings | null {
     } catch {
         return null;
     }
+}
+
+/**
+ * The pages' origins, each as a URL spells it, so that a slash at the end or capital letters still name the same
+ * origin; an entry that is not an https URL is left out, and so is one already there.
+ */
+function pagesOf(text: unknown): string[] {
+    const pages: string[] = [];
+    if (typeof text !== 'string') return pages;
+    for (const entry of text.split(',')) {
+        const word = entry.trim();
+        if (word.length === 0) continue;
+        try {
+            const url = new URL(word);
+            if (url.protocol === 'https:' && !pages.includes(url.origin)) pages.push(url.origin);
+        } catch {
+            /* not a URL: left out */
+        }
+    }
+    return pages;
+}
+
+/** The commit setting in small letters, or null when it is not 7 to 40 hexadecimal digits. */
+function commitOf(text: unknown): string | null {
+    const word = typeof text === 'string' ? text.trim().toLowerCase() : '';
+    return /^[0-9a-f]{7,40}$/.test(word) ? word : null;
 }
 
 /** The most a fee setting is taken as, in XEC: a page draws no request for more (`FEE_MOST_XEC` there too). */
@@ -315,6 +355,16 @@ export function dbSql(db: Db | undefined): Sql {
             return results.map(rowsOf);
         },
     };
+}
+
+/** The one number `version` reads: the schema of the database. It writes nothing and reads no count. */
+const SCHEMA_OF = "SELECT v FROM meta WHERE k = 'schema'";
+
+/** What `version` tells, from one read of the database; a failure is told on as one. */
+async function versionOf(db: Db | undefined, set: Settings): Promise<Version> {
+    const rows = await dbSql(db).all(SCHEMA_OF, []);
+    const v = rows[0]?.v;
+    return { schema: typeof v === 'number' && Number.isSafeInteger(v) ? v : null, commit: set.commit };
 }
 
 /* ---- The chain ---- */
@@ -513,7 +563,10 @@ export async function serve(request: Request, env: HostEnv, ctx: HostContext, mo
     const response = await handle(request, {
         mode: set.mode,
         hosts: set.hosts,
+        pages: set.pages,
         addressOf,
+        // Read without a guard: it is counted nowhere, and a request that asked only this starts no sweep.
+        version: () => versionOf(env.DB, set),
         guard: () => {
             means = meansOf(env.DB, set, more, state.nodes);
             return guardOver(means, set, clock, more.unpaidNew === true, set.proof === 'try' ? laterOf(ctx) : undefined, more.checker);

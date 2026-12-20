@@ -1080,3 +1080,149 @@ describe('the settings', () => {
         for (const bad of ['', '-5', '1.5', 'often']) expect(numbers(bad, bad), bad).toEqual([CALLS_MOST, SWEEP_EVERY]);
     });
 });
+
+describe('a page on another host of the site', () => {
+    const API = `api.${HOST}`;
+    const lid = { lid: seat(1) };
+
+    /** A world whose guard is on a host of its own, with the page at ORIGIN named as the setting writes it. */
+    function apart(pages: string | undefined): World {
+        return world({ GUARD_HOSTS: API, GUARD_PAGES: pages });
+    }
+
+    function fromPage(w: World, op: string, init: { method?: string; headers?: Record<string, string>; body?: unknown } = {}): Promise<Response> {
+        const method = init.method ?? 'POST';
+        const headers = { origin: ORIGIN, 'sec-fetch-site': 'same-site', 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7', ...init.headers };
+        const request = new Request(`https://${API}/api/guard/${op}`, { method, headers, ...(method === 'POST' ? { body: JSON.stringify(init.body ?? {}) } : {}) });
+        return serve(request, w.env, { waitUntil: p => void w.waited.push(p) }, { fetch: w.nodes.fetch, clock: w.clock, sweeps: () => w.sweeps(), kept: w.kept, unpaidNew: true });
+    }
+
+    it('reads the pages as URLs and keeps their https origins alone', () => {
+        const base: HostEnv = { GUARD_MODE: 'on', GUARD_HOSTS: HOST, GUARD_SALT: SALT };
+        const pages = (text?: string): readonly string[] => settingsOf({ ...base, GUARD_PAGES: text })!.pages;
+        expect(pages()).toEqual([]);
+        expect(pages('')).toEqual([]);
+        expect(pages(' , ')).toEqual([]);
+        expect(pages('https://Gift.Example/')).toEqual([ORIGIN]);
+        expect(pages(' https://gift.example , https://GIFT.example:443/x?y#z, https://b.example:8443/ ')).toEqual([ORIGIN, 'https://b.example:8443']);
+        expect(pages('http://gift.example, gift.example, *, null, https://, ftp://gift.example')).toEqual([]);
+        expect(pages(7 as unknown as string)).toEqual([]);
+    });
+
+    it('is taken, and may read the answer, while the door is shut to every other site', async () => {
+        const w = apart('https://Gift.Example/');
+        const res = await fromPage(w, 'look', { body: lid });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+        expect(res.headers.get('vary')).toBe('Origin');
+        expect(res.headers.get('cross-origin-resource-policy')).toBe('same-site');
+        expect(res.headers.get('access-control-allow-credentials')).toBeNull();
+        // The guard's own word for a link it does not hold: the request reached it.
+        expect(await res.json()).toEqual({ refused: 'unknown' });
+        expect(w.db.calls).toBeGreaterThan(0);
+        const other = await fromPage(w, 'look', { body: lid, headers: { origin: 'https://elsewhere.example', 'sec-fetch-site': 'cross-site' } });
+        expect(other.status).toBe(403);
+        expect(other.headers.get('access-control-allow-origin')).toBeNull();
+    });
+
+    it('has its preflight answered with no database, no node and no sweep', async () => {
+        const w = apart('https://Gift.Example/');
+        w.sweeps = () => true;
+        w.kept.sweepAt = w.clock.t - 1;
+        for (const path of ['look', 'quote?own=1', 'version']) {
+            const res = await fromPage(w, path, { method: 'OPTIONS', headers: { 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+            expect(res.status, path).toBe(204);
+            expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+            expect(res.headers.get('access-control-allow-methods')).toBe('POST');
+            expect(res.headers.get('access-control-max-age')).toBe('7200');
+        }
+        expect(w.db.calls).toBe(0);
+        expect(w.nodes.urls).toEqual([]);
+        expect(w.waited).toHaveLength(0);
+    });
+
+    it('is not taken where no page is named: its preflight is a method like any other, and no answer carries a CORS header', async () => {
+        for (const pages of [undefined, '', 'http://gift.example']) {
+            const w = apart(pages);
+            const pre = await fromPage(w, 'look', { method: 'OPTIONS' });
+            expect(pre.status, String(pages)).toBe(405);
+            expect(pre.headers.get('access-control-allow-origin')).toBeNull();
+            const post = await fromPage(w, 'look', { body: lid });
+            expect(post.status).toBe(403);
+            expect([...post.headers.keys()].filter(k => k.startsWith('access-control-'))).toEqual([]);
+            expect(post.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+            expect(w.db.calls).toBe(0);
+        }
+    });
+
+    it('lets the page read "busy" when the database fails', async () => {
+        const w = apart('https://Gift.Example/');
+        w.db.broken = true;
+        const res = await fromPage(w, 'look', { body: lid });
+        expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+        const text = await res.text();
+        expect(JSON.parse(text)).toEqual(BUSY);
+        expect(text).not.toContain('links');
+    });
+});
+
+describe('version', () => {
+    /** Every change the database ever took, on its one connection. */
+    const changes = (w: World): number | null => numberIn(w.db, 'SELECT total_changes()');
+
+    it('tells the schema of the database and the commit, in one read, with no write, no guard and no sweep', async () => {
+        const w = world({ GUARD_COMMIT: ' 3C9E716 ' });
+        w.sweeps = () => true;
+        w.kept.sweepAt = w.clock.t - 1;
+        const before = changes(w);
+        const schema = numberIn(w.db, "SELECT v FROM meta WHERE k = 'schema'");
+        expect(schema).toBeGreaterThanOrEqual(2);
+        expect(await w.say('version', {})).toEqual({ version: { schema, commit: '3c9e716' } });
+        expect(w.db.calls).toBe(1);
+        expect(changes(w)).toBe(before);
+        expect(w.waited).toHaveLength(0);
+        // The sweep that was due is still due: the next request that reaches the guard runs it.
+        expect(w.kept.sweepAt).toBe(w.clock.t - 1);
+        expect(w.nodes.urls).toEqual([]);
+    });
+
+    it('reads a commit of 7 to 40 hexadecimal digits, and nothing else', () => {
+        const base: HostEnv = { GUARD_MODE: 'on', GUARD_HOSTS: HOST, GUARD_SALT: SALT };
+        const commit = (text?: string): string | null => settingsOf({ ...base, GUARD_COMMIT: text })!.commit;
+        expect(commit('3c9e716')).toBe('3c9e716');
+        expect(commit('a'.repeat(40))).toBe('a'.repeat(40));
+        for (const bad of [undefined, '', '3c9e71', 'a'.repeat(41), 'main', '3c9e716 x', 'g'.repeat(7), 7 as unknown as string]) expect(commit(bad), String(bad)).toBeNull();
+    });
+
+    it('tells null for what it does not know', async () => {
+        const w = world();
+        w.db.sqlite.exec("DELETE FROM meta WHERE k = 'schema'");
+        expect(await w.say('version', {})).toEqual({ version: { schema: null, commit: null } });
+    });
+
+    it('says nothing, and reads nothing, while the switch is off', async () => {
+        for (const mode of [undefined, 'off']) {
+            const w = world({ GUARD_MODE: mode, GUARD_COMMIT: '3c9e716' });
+            const res = await w.post('version', {});
+            expect(res.status).toBe(404);
+            expect(await res.text()).toBe('');
+            expect(w.db.calls).toBe(0);
+        }
+    });
+
+    it('answers busy when the database fails, and nothing the database said goes anywhere', async () => {
+        const w = world();
+        w.db.broken = true;
+        const res = await w.post('version', {});
+        const text = await res.text();
+        expect(res.status).toBe(200);
+        expect(JSON.parse(text)).toEqual(BUSY);
+        expect(text).not.toContain('links');
+        expect(w.waited).toHaveLength(0);
+    });
+
+    it('answers busy where no database is bound', async () => {
+        const w = world({ DB: undefined });
+        expect(await w.say('version', {})).toEqual(BUSY);
+    });
+});
