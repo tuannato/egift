@@ -83,6 +83,16 @@ describe('i18n', () => {
         }
     });
 
+    it('a draw\'s winner reads its line where the invitation stood, and in no language is it longer, at a thousand names', () => {
+        // How wide a line is set: a character of East Asian width counts two, a mark that sits on another none.
+        const wide = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u;
+        const width = (s: string): number => [...s].reduce((n, ch) => n + (/\p{M}/u.test(ch) ? 0 : wide.test(ch) ? 2 : 1), 0);
+        for (const [lang, table] of Object.entries(tables_forTest())) {
+            const won = table['gd.drawn.won'].replace('{n}', '1000');
+            expect(width(won), `${lang}: ${won}`).toBeLessThanOrEqual(width(table['pkg.invite']));
+        }
+    });
+
     it('the picker lists English first, then by tag; a browser language maps to the page language', () => {
         expect(LANGS[0]).toBe('en');
         const tags = LANGS.slice(1).map(l => LANG_INFO[l].tag);
