@@ -5,6 +5,8 @@ import { CHRONIK_HOSTS } from '../core';
 import { TOKEN_ICON_HOST } from './tokens';
 
 const HOSTS = ['chronik.e.cash', 'chronik-native1.fabien.cash', 'chronik-native2.fabien.cash', 'chronik-native3.fabien.cash', 'chronik.pay2stay.com', 'chronik1.ecashlive.net'];
+/** The guard's own host, under the page's domain: asked over https alone (`src/ui/guardClient.ts`). */
+const GUARD_HOST = 'api.egift.cash';
 
 describe('public/_headers', () => {
     const text = readFileSync(join(process.cwd(), 'public/_headers'), 'utf8');
@@ -18,8 +20,8 @@ describe('public/_headers', () => {
             .map(d => [d[0], d.slice(1)]),
     );
 
-    it('csp-names-every-chronik-host-and-no-other', () => {
-        const want = ["'self'", ...HOSTS.map(h => 'https://' + h), ...HOSTS.map(h => 'wss://' + h)].sort();
+    it('csp-names-every-chronik-host-the-guard-host-and-no-other', () => {
+        const want = ["'self'", 'https://' + GUARD_HOST, ...HOSTS.map(h => 'https://' + h), ...HOSTS.map(h => 'wss://' + h)].sort();
         expect([...directives['connect-src']].sort()).toEqual(want);
         if (CHRONIK_HOSTS.length > 0) expect(CHRONIK_HOSTS.map(u => new URL(u).host).sort()).toEqual([...HOSTS].sort());
     });

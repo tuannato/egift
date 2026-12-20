@@ -61,8 +61,9 @@
   of it.
 - The chain is read through the public Chronik nodes listed in
   `src/core/chain/chronik.ts`; the Content-Security-Policy allows the page's
-  own origin (where a guarded link's guard answers, see "Guarded links"),
-  those hosts and one host for token icons, nothing else.
+  own origin, `https://api.egift.cash` (the guard's own host under the same
+  domain; a guarded link's guard answers on one of the two, see "Guarded
+  links"), those nodes and one host for token icons, nothing else.
 
 ## How it was checked
 
@@ -227,8 +228,11 @@ What it is:
   of any gift. If the tab closes, or the guard is down, after the payment and
   before the guard took the link, the gifts come back with the rescue line and
   the fee does not; the funding screen says so.
-- The page talks to the guard by POST to `/api/guard/…` on its own origin,
-  with no cookie and no referrer. The part after `#` is still never sent.
+- The page talks to the guard by POST to `/api/guard/…`, on its own origin
+  or on the guard's own host under the same domain, `api.egift.cash`; that
+  host hears the request, and no other site may read its answers. Either way
+  there is no cookie and no referrer. The part after `#` is still never
+  sent.
   What is sent comes from it: the link's name at the guard (16 bytes), a
   proof of having the link, a proof of having the password, and the seat (see
   below).

@@ -4,9 +4,10 @@
  * request, one answer, and every way it can fail folded into a few that a screen can put into words. A receiver's
  * page loads it too, so nothing a giver alone needs is here.
  *
- * A request is a POST of JSON to `/api/guard/<operation>` on this same origin, with no cookie and no referrer
- * (the address of a gift page carries its secret after `#`, which a browser never sends, and nothing else of the
- * address is the guard's business). Nothing is ever stored, and nothing is ever logged.
+ * A request is a POST of JSON to `/api/guard/<operation>`, with no cookie and no referrer (the address of a gift
+ * page carries its secret after `#`, which a browser never sends, and nothing else of the address is the guard's
+ * business). It goes to this same origin, or to the guard's own host when the build names one (`guardBaseOf`).
+ * Nothing is ever stored, and nothing is ever logged.
  */
 
 /** `quote?own=1`: a quote from a page that can have a new link's first gift sign for it, said in the address only. */
@@ -38,15 +39,34 @@ export const GUARD_WAIT_MS = 15_000;
 
 const REFUSALS: readonly string[] = ['bad', 'unknown', 'exists', 'password', 'network', 'unfunded', 'full', 'fee', 'far'];
 
+/**
+ * Where the guard is, from the build's setting (`VITE_GUARD_BASE`): the origin of a host of its own, written as
+ * `https://` and a host, with nothing after it but a slash; or '' for this same origin, which is also what anything
+ * else gives. It is the build's alone: nothing the page is shown or opened with chooses it.
+ */
+export function guardBaseOf(text: unknown): string {
+    if (typeof text !== 'string' || text.trim() === '') return '';
+    try {
+        const url = new URL(text.trim());
+        const bare = url.protocol === 'https:' && url.username === '' && url.password === '' && url.pathname === '/' && url.search === '' && url.hash === '';
+        return bare ? url.origin : '';
+    } catch {
+        return '';
+    }
+}
+
 /** The page's own road to the guard. */
 export const fetchSend: GuardSend = async (op, body, waitMs = GUARD_WAIT_MS) => {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), waitMs);
+    const base = guardBaseOf(import.meta.env.VITE_GUARD_BASE);
     try {
-        const res = await fetch(`/api/guard/${op}`, {
+        // The one place the guard's address is written.
+        const res = await fetch(`${base}/api/guard/${op}`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body,
+            ...(base === '' ? {} : { mode: 'cors' as const }),
             credentials: 'omit',
             referrerPolicy: 'no-referrer',
             cache: 'no-store',

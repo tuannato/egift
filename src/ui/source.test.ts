@@ -156,6 +156,17 @@ describe('source hygiene', () => {
         }
     });
 
+    it('the guard\'s address is written in one place, from the build\'s setting, and never from where the page was opened', () => {
+        const code = (f: string): string => readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+        const page = sources.filter(f => f.startsWith(root));
+        expect(page.filter(f => code(f).includes('/api/guard')).map(f => f.slice(root.length))).toEqual(['/ui/guardClient.ts']);
+        const s = code(page.find(f => f.endsWith('ui/guardClient.ts'))!);
+        expect(s.match(/\/api\/guard/g)).toHaveLength(1);
+        expect(s.match(/fetch\(/g)).toHaveLength(1);
+        expect(s).toContain('import.meta.env.VITE_GUARD_BASE');
+        expect(/location|\bdocument\b|\bwindow\b|\bhref\b/.test(s)).toBe(false);
+    });
+
     it('no file under src reaches the hosted guard or the platform\'s functions: they are the server\'s, never the page\'s', () => {
         const all = files(root).filter(f => f.endsWith('.ts'));
         expect(all.length).toBeGreaterThan(sources.filter(f => f.startsWith(root)).length);

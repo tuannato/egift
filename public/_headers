@@ -13,10 +13,13 @@
 # img-src names one outside host, icons.etokens.cash, for token icons only
 # (src/ui/tokens.ts says when one is asked for).
 # connect-src names the six chronik hosts, https:// for reads and wss:// for
-# the live feed, and nothing else. src/ui/csp.test.ts holds this line to that.
+# the live feed, and the guard's own host under the same domain, https://
+# only (src/ui/guardClient.ts asks it when the build names it; otherwise the
+# page asks its own origin), and nothing else. src/ui/csp.test.ts holds this
+# line to that.
 
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' https://icons.etokens.cash; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; media-src 'none'; manifest-src 'self'; connect-src 'self' https://chronik.e.cash https://chronik-native1.fabien.cash https://chronik-native2.fabien.cash https://chronik-native3.fabien.cash https://chronik.pay2stay.com https://chronik1.ecashlive.net wss://chronik.e.cash wss://chronik-native1.fabien.cash wss://chronik-native2.fabien.cash wss://chronik-native3.fabien.cash wss://chronik.pay2stay.com wss://chronik1.ecashlive.net; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' https://icons.etokens.cash; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; media-src 'none'; manifest-src 'self'; connect-src 'self' https://api.egift.cash https://chronik.e.cash https://chronik-native1.fabien.cash https://chronik-native2.fabien.cash https://chronik-native3.fabien.cash https://chronik.pay2stay.com https://chronik1.ecashlive.net wss://chronik.e.cash wss://chronik-native1.fabien.cash wss://chronik-native2.fabien.cash wss://chronik-native3.fabien.cash wss://chronik.pay2stay.com wss://chronik1.ecashlive.net; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer

@@ -36,8 +36,13 @@ const script = chunks[0].code.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g
 if (/\bimport\s*\(|\bfrom\s*["']\.{0,2}\//.test(script.slice(0, 4000))) throw new Error('recover-page: the script still asks for another file');
 
 // The file may talk to the eCash hosts the site talks to, and to nothing else: read from the site's own headers.
+// Those also name the guard's own host, which this file never asks: it is left out.
+const GUARD_ORIGIN = 'https://api.egift.cash';
 const headers = readFileSync('public/_headers', 'utf8');
-const connect = /connect-src 'self' ([^;]+);/.exec(headers)?.[1];
+const connect = /connect-src 'self' ([^;]+);/.exec(headers)?.[1]
+    ?.split(/\s+/)
+    .filter(source => source !== '' && source !== GUARD_ORIGIN)
+    .join(' ');
 if (!connect || !/^https:\/\/\S+( (https|wss):\/\/\S+)+$/.test(connect.trim())) throw new Error('recover-page: no chronik hosts in public/_headers');
 const csp = `default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src ${connect.trim()}; img-src 'none'; base-uri 'none'; form-action 'none'`;
 
