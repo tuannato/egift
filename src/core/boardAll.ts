@@ -71,7 +71,9 @@ export interface AllBatch {
  * counted as each batch's own summary counts them (`walletFacts`), less those set apart here.
  */
 export function boardAll(batches: readonly AllBatch[], funders: ReadonlySet<string>): AllBoard {
-    const pooled = pooledTxids(batches.flatMap(b => b.gifts.map(now => ({ guarded: b.guarded, now }))));
+    // A take to a wallet that paid is set apart as that, before gifts taken together are looked for.
+    const marked = batches.map(b => ({ ...b, gifts: b.gifts.map(g => withFunders(g, funders)) }));
+    const pooled = pooledTxids(marked.flatMap(b => b.gifts.map(now => ({ guarded: b.guarded, now }))));
     interface Acc { script: string; group?: AllGroup; gifts: number; sats: bigint; tokens: Map<string, bigint>; first?: number; batches: number; many: boolean }
     const acc = new Map<string, Acc>();
     const wallets = new Set<string>();
@@ -93,11 +95,8 @@ export function boardAll(batches: readonly AllBatch[], funders: ReadonlySet<stri
         a.batches++;
         if (row.gifts > 1) a.many = true;
     };
-    for (const batch of batches) {
-        const { rest, rows } = splitPooled(
-            batch.gifts.map(g => withFunders(g, funders)),
-            pooled,
-        );
+    for (const batch of marked) {
+        const { rest, rows } = splitPooled(batch.gifts, pooled);
         const b = board(rest);
         taken += b.taken;
         waiting += b.waiting;

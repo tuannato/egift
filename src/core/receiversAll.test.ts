@@ -91,6 +91,16 @@ describe('gifts taken together', () => {
         expect(pooledTxids([{ guarded: true, now: plain(GIVER, 1_000n) }, { guarded: true, now: plain(GIVER, 1_000n) }]).size).toBe(0);
     });
 
+    it('never a take back to a wallet that paid: it stays set apart as that, as the gift link\'s own board files it', () => {
+        const back = (): GiftTakes => ({ kind: 'taken', takes: [{ txid: id(7), time: 500, to: [rc(PAYER, 1_000n, true)], unsure: true, credit: 'checked' }] });
+        const gifts = [back(), back(), back()];
+        expect(pooledTxids(gifts.map(now => ({ guarded: true, now }))).size).toBe(0);
+        expect(board(gifts).aside.map(r => [r.flag, r.gifts])).toEqual([['payer', 3]]);
+        // On the board of every batch, a wallet that paid for another batch is one too.
+        const b = boardAll([{ guarded: true, gifts: [together(7, PAYER2, 1_000n), together(7, PAYER2, 1_000n)] }], fundersOf([new Set([PAYER2])]));
+        expect(b.aside.map(r => [r.group, r.gifts])).toEqual([['funder', 2]]);
+    });
+
     it('never a transaction that paid several scripts', () => {
         const two: GiftTakes = { kind: 'taken', takes: [{ txid: id(8), to: [rc(GIVER, 500n), rc(BOB, 500n)], unsure: true, credit: 'checked' }] };
         expect(pooledTxids([two, two].map(now => ({ guarded: true, now }))).size).toBe(0);

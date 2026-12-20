@@ -428,7 +428,7 @@ describe('gifts taken together, on the board of one batch', () => {
     const histories = new Map<string, TxDetail[]>([...[0, 1, 2].map(i => [places[i]!.address, [sweep, fund(i)]] as [string, TxDetail[]]), [places[3]!.address, [alone, fund(3)]]]);
     const takenState: PackageState = { kind: 'taken', coins: [], xecSats: 0n, hasToken: false, allFinal: true, takenAt: 300 };
 
-    async function open(guarded: boolean): Promise<{ words: HTMLElement; panel: HTMLElement }> {
+    async function open(guarded: boolean, h = histories): Promise<{ words: HTMLElement; panel: HTMLElement }> {
         const known = new Map<string, PackageState | null>(places.map(p => [p.address, takenState]));
         const button = document.createElement('button');
         const words = document.createElement('span');
@@ -441,7 +441,7 @@ describe('gifts taken together, on the board of one batch', () => {
             guarded,
             known,
             read: async a => known.get(a)!,
-            past: async a => histories.get(a) ?? [],
+            past: async a => h.get(a) ?? [],
             takes: new Map<string, Promise<GiftTakes>>(),
             changed: () => {},
             alive: () => true,
@@ -464,6 +464,14 @@ describe('gifts taken together, on the board of one batch', () => {
         ]);
         // The head of a group of rows.
         expect(panel.querySelector('.board-asidehead')!.getAttribute('scope')).toBe('rowgroup');
+    });
+
+    it('of a guarded batch, taken together back to the wallet that paid: set apart as that, as the gift link\'s own board says', async () => {
+        const back: TxDetail = { ...sweep, outputs: [{ sats: 29_500n, script: PAYER }] };
+        const { words, panel } = await open(true, new Map([...histories].map(([a, x]) => [a, x[0] === sweep ? [back, x[1]!] : x])));
+        expect(heads(panel)).toEqual([t('board.aside.payer')]);
+        expect(rowsOf(panel).map(r => r[1])).toEqual(['1', '3']);
+        expect(words.textContent).toBe(` · ${t('board.wallets.one')}`);
     });
 
     it('of any other batch: as before, unsure, and its wallet counted', async () => {

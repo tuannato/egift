@@ -28,13 +28,14 @@ const toOne = (take: Take): boolean => take.to.length === 1 && take.to[0]!.scrip
 /**
  * The transactions that took two or more of `gifts` at once, each paying one script, every gift they took being of a
  * guarded batch. A take known from a state alone (`takenBy`) carries no txid: it took one gift, and is never one of them.
+ * A take back to a wallet that paid (`Receipt.payer`) is set apart as that, as the gift link's own board sets it.
  */
 export function pooledTxids(gifts: readonly PooledGift[]): Set<string> {
     const seen = new Map<string, { gifts: Set<number>; guarded: boolean; one: boolean }>();
     gifts.forEach((g, i) => {
         if (g.now.kind !== 'taken') return;
         for (const take of g.now.takes) {
-            if (take.txid === undefined) continue;
+            if (take.txid === undefined || take.to.some(r => r.payer)) continue;
             const s = seen.get(take.txid) ?? { gifts: new Set<number>(), guarded: true, one: true };
             s.gifts.add(i);
             s.guarded &&= g.guarded;
