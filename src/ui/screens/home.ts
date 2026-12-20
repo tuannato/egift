@@ -411,12 +411,39 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         });
         return p;
     }
-    /** A card's read of a state, once it comes: kept for the page (`snap`). A failed one keeps nothing. */
+    /**
+     * A read of a state, once it comes: kept for the page (`snap`). A failed one keeps nothing, and is noted (the summary
+     * of every batch asks it again only on a press); one called off is not a failure.
+     */
     const keepRead = (address: string, p: Promise<PackageState>): void =>
         void p.then(
             st => keepState(address, st),
-            () => {},
+            (e: unknown) => {
+                if (!(e instanceof CardGone)) snap.failed.add(address);
+            },
         );
+    /**
+     * The summary of every batch's read of a state: in the later lane, behind every card's read, and shared with the
+     * cards (a card that needs it hurries it). Called off when the summary is not on the page any more: first taken out
+     * of the cache, so that a card asks afresh.
+     */
+    function everyState(address: string, fresh: boolean): Promise<PackageState> {
+        if (fresh) sentStates.delete(address);
+        const had = sentStates.get(address);
+        if (had) return had;
+        const p: Promise<PackageState> = inTurn(() => ctx.chain.read(address), 'later', {
+            key: address,
+            drop: () => {
+                if (sentStates.get(address) === p) sentStates.delete(address);
+            },
+        });
+        sentStates.set(address, p);
+        keepRead(address, p);
+        p.catch(() => {
+            if (sentStates.get(address) === p) sentStates.delete(address);
+        });
+        return p;
+    }
 
     // ---- The counter ----
     const body = h('div', { class: 'home-body' });
@@ -1376,6 +1403,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         const order: (Sent | string | BigSent)[] = [];
         // The records of big links come with their file: the list is drawn again once it is here.
         const bigs = bigKept?.loadBig() ?? [];
+        const bigCount = { links: bigs.length, gifts: bigs.reduce((n, b) => n + b.n, 0) };
         if (bigKept === null && anyBigKept()) {
             const gen = sentGen;
             void import('../bigSent').then(
@@ -1404,6 +1432,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         // requests. Gifts made together are one card, however many they are.
         order.push(...bigs);
         const at = pageAt('sent', order.length);
+        const every = at === 0 ? everyCard(list.filter(k => batchOf(k) !== null), new Set(list.map(batchOf).filter(k => k !== null)).size, bigCount) : null;
         const items = order.slice(at * PAGE_ROWS, (at + 1) * PAGE_ROWS).map(x => {
             if (typeof x !== 'string') return 'address' in x ? single(x) : bigCard(x);
             const ks = groups.get(x)!;
@@ -1413,12 +1442,51 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         const lost = wayBack(t('sent.paste.sum'), 'home.sent.paste', t('sent.paste.body'), undefined, pasteOpen);
         pasteOpen = false;
         lost.classList.add('sent-paste-fold');
-        return page(t('sent.page.title'), h('p', { class: 'note' }, t('sent.page.lead')), lost, h('ul', { class: 'kept-list' }, ...items), pager('sent', order.length), fold(t('sent.warn.sum'), { id: 'home.sent.warn' }, h('p', { class: 'note' }, t('sent.warn'))));
+        return page(t('sent.page.title'), h('p', { class: 'note' }, t('sent.page.lead')), every, lost, h('ul', { class: 'kept-list' }, ...items), pager('sent', order.length), fold(t('sent.warn.sum'), { id: 'home.sent.warn' }, h('p', { class: 'note' }, t('sent.warn'))));
+    }
+
+    /**
+     * The summary of every batch, on the first page of "Gifts sent" once this browser remembers two batches or more (a
+     * big link keeps no gift's place: it counts for neither). Its label and title are here; the rest is its own file's
+     * (`sentEvery.ts`), fetched with it.
+     */
+    function everyCard(gifts: readonly Sent[], batches: number, bigs: { links: number; gifts: number }): HTMLElement | null {
+        if (batches < 2) return null;
+        const id = `sent-every-${++boardIds}`;
+        const card = h(
+            'section',
+            { class: 'kept-card sent-every', 'aria-labelledby': id },
+            h('h2', { class: 'label sent-every-label', id }, t('sent.every.label')),
+            h('p', { class: 'kept-line sent-every-title' }, t('sent.every.title', { n: gifts.length, b: batches })),
+            // On a narrow screen, one line says both what is counted and what this browser remembers.
+            h('p', { class: 'kept-line sent-every-merged' }, t('sent.every.merged', { n: gifts.length, b: batches })),
+        );
+        const gen = sentGen;
+        const alive = (): boolean => !disposed && gen === sentGen && view === 'sent';
+        void import('../sentEvery').then(
+            m => {
+                if (!alive()) return;
+                m.sentEvery(card, {
+                    gifts: gifts.map(k => ({ address: k.address, tokenOnly: k.tokenOnly === true })),
+                    batches,
+                    bigs,
+                    snap,
+                    state: everyState,
+                    alive,
+                });
+            },
+            () => {
+                /* no summary: the cards say what they read */
+            },
+        );
+        return card;
     }
 
     function renderBody(): void {
         sentGen++;
         dropUnstarted();
+        // What the summary of every batch asked and nobody began is called off: it asks again once it is drawn.
+        queue.callOff(() => new CardGone());
         boxesUsed.clear();
         const nodes = view === 'kept' ? kept() : view === 'sent' ? sent() : view === 'how' ? how() : view === 'about' ? about() : view === 'workshop' ? workshop() : view === 'market' ? market() : view === 'support' ? support() : shelf();
         // A box whose card is not drawn any more is let go, with whatever it held.
@@ -1509,6 +1577,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
     document.addEventListener('visibilitychange', onSight);
     return () => {
         disposed = true;
+        queue.callOff(() => new CardGone());
         clearTimeout(storyNote);
         clearTimeout(watchNote);
         closeStory();

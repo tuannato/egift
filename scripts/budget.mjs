@@ -56,6 +56,10 @@ const LIMITS = {
     // only when its button is pressed: never by the shop, never before the receiver asks. The rule it shares with the
     // giver's board is in a file of their own, weighed with each. It stood at 9 kB when the limit was set (2026-12-04).
     receiverBoardGzip: 11 * KB,
+    // The summary of every batch on "Gifts sent" (`ui/sentEvery.ts`), fetched with its card on the list's first page:
+    // never by the shop before it draws, never by a gift's recipient. What it shares with the batch's board is weighed
+    // with the board. Set with the owner's approval (2026-12-20).
+    sentEveryGzip: 6 * KB,
     // Each language's nickname list, fetched with the board, one language at a time. About 1 kB each.
     nickGzip: 2 * KB,
     // The characters that stand beside a countdown (`ui/waitCast.ts`), fetched only on a screen that waits and only where
@@ -162,7 +166,7 @@ const nickFiles = named(/^nick-.*\.js$/);
 if (boardFiles.length !== 1) fail.push(`receivers' board: expected one file, found ${boardFiles.length}`);
 if (receiverFiles.length !== 1) fail.push(`receivers' board on a gift's screen: expected one file, found ${receiverFiles.length}`);
 if (nickFiles.length !== 13) fail.push(`nicknames: expected one file per language (13), found ${nickFiles.length}`);
-const KNOWN = /^(?:heavy|signing|takes|request|support|scene|tune|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|receiverBoard|nick|waitCast|giver|story|beats|storyWords)-/;
+const KNOWN = /^(?:heavy|signing|takes|request|support|scene|tune|looks|link|index|timedPanel|qrCard|qrFull|sentBoard|sentEvery|receiverBoard|nick|waitCast|giver|story|beats|storyWords)-/;
 const sharedOf = f => [...readFileSync(`dist/assets/${f}`, 'utf8').matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map(m => m[1]).filter(n => !KNOWN.test(n));
 const shared = [...new Set([...boardFiles, ...receiverFiles].flatMap(sharedOf))];
 if (shared.length > 1) fail.push(`receivers' boards: expected at most one file shared by them, found ${shared.join(', ')}`);
@@ -170,6 +174,11 @@ if (eager.some(f => /\/(?:sentBoard|receiverBoard|nick|takes)-/.test(f) || share
 const sharedGz = shared.reduce((s, f) => s + gzFile(f), 0);
 const boardGz = boardFiles.reduce((s, f) => s + gzFile(f), 0) + sharedGz;
 const receiverGz = receiverFiles.reduce((s, f) => s + gzFile(f), 0) + sharedGz;
+// The summary of every batch: one file of its own, fetched with its card.
+const everyFiles = named(/^sentEvery-.*\.js$/);
+if (everyFiles.length !== 1) fail.push(`summary of every batch: expected one file, found ${everyFiles.length}`);
+if (eager.some(f => /\/sentEvery-/.test(f))) fail.push('the shop fetches the summary of every batch at once');
+const everyGz = everyFiles.reduce((s, f) => s + gzFile(f), 0);
 const castFiles = named(/^waitCast-.*\.js$/);
 if (castFiles.length !== 1) fail.push(`characters beside a countdown: expected one file, found ${castFiles.length}`);
 if (eager.some(f => /\/waitCast-/.test(f))) fail.push('the shop fetches the characters beside a countdown at once');
@@ -348,6 +357,7 @@ const lines = [
     `the scenes' shared part, gzipped: ${check("the scenes' shared part (gzip)", tuneGz, LIMITS.tuneGzip)}`,
     `receivers' board, gzipped: ${check("receivers' board (gzip)", boardGz, LIMITS.boardGzip)}`,
     `receivers' board on a gift's screen, gzipped: ${check("receivers' board on a gift's screen (gzip)", receiverGz, LIMITS.receiverBoardGzip)}`,
+    `summary of every batch, gzipped: ${check('summary of every batch (gzip)', everyGz, LIMITS.sentEveryGzip)}`,
     `nicknames, largest language, gzipped: ${check('nicknames of one language (gzip)', nickMax, LIMITS.nickGzip)}`,
     `characters beside a countdown, gzipped: ${check('characters beside a countdown (gzip)', castGz, LIMITS.castGzip)}`,
     `support page, gzipped: ${check('support page (gzip)', supportGz, LIMITS.supportGzip)}`,

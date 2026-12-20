@@ -808,6 +808,20 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .sent-sum[aria-expanded="true"] .sent-sum-chev { transform: rotate(180deg); }
 .sent-board { display: grid; padding: 4px 10px 6px; border-radius: var(--r-field); background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
 .sent-board[hidden] { display: none; }
+/* The summary of every batch (`ui/sentEvery.ts`): the batches' figures, what is being read, and the way to read more. */
+.sent-every [hidden] { display: none; }
+.sent-every .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.sent-every-merged { display: none; }
+.sent-every-reading { display: grid; gap: 6px; }
+.sent-every-bar { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: hidden; }
+.sent-every-fill { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--fill, 0)); transform-origin: left center; }
+.sent-every-foot, .sent-every-more { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.sent-every-link { padding: 0; border: 0; background: none; font: 600 12.5px / 1.4 var(--text); color: var(--link); cursor: pointer; }
+.sent-every-link:disabled { cursor: default; opacity: 0.6; }
+@media (max-width: 359px) {
+    .sent-every-title, .sent-every-remembers, .sent-every-remembers + .sent-every-dot { display: none; }
+    .sent-every-merged { display: block; }
+}
 .board-table { width: 100%; border-collapse: collapse; font: 500 12.5px / 1.3 var(--mono); font-variant-numeric: tabular-nums; }
 .board-table th, .board-table td { height: 40px; padding: 0 4px; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .board-table thead th { height: 30px; padding-bottom: 4px; border-top: 0; vertical-align: bottom; font: 500 10px / 1.2 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
