@@ -148,7 +148,8 @@ export interface TableLine {
 /**
  * Draw the rows of a receivers' table (both boards of "Gifts sent"): the first `shown` of `lines`, the ranked first,
  * numbered, then each group set apart under its head, a group of rows. The keyboard stays on the same wallet once the
- * table is drawn again, wherever its row went; `keys` remembers which row is which wallet.
+ * table is drawn again, wherever its row went (its row under the same head, else its first); `keys` remembers which
+ * row is which wallet.
  */
 export function fillTable(table: HTMLTableElement, head: HTMLTableSectionElement, lines: readonly TableLine[], shown: number, cols: number, keys: WeakMap<Element, string>): void {
     const bodies: HTMLTableSectionElement[] = [h('tbody', null)];
@@ -170,12 +171,13 @@ export function fillTable(table: HTMLTableElement, head: HTMLTableSectionElement
         bodies.at(-1)!.append(tr);
         const key = `${line.head ?? ''}:${line.script}`;
         rowOf.set(key, tr);
+        if (!rowOf.has(line.script)) rowOf.set(line.script, tr);
         keys.set(tr, key);
     });
     const at = document.activeElement instanceof HTMLElement && table.contains(document.activeElement) ? document.activeElement.closest('tr') : null;
     const had = at === null ? undefined : keys.get(at);
     table.replaceChildren(head, ...bodies.filter(x => x.childElementCount > 0));
-    if (had !== undefined) rowOf.get(had)?.focus({ preventScroll: true });
+    if (had !== undefined) (rowOf.get(had) ?? rowOf.get(had.split(':')[1]!))?.focus({ preventScroll: true });
 }
 
 /** A read called off because the card that asked for it is gone (`CardGone` in `screens/home.ts`). */
@@ -519,6 +521,8 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
     return {
         refresh(): void {
             if (started) for (const g of deps.gifts) need(g);
+            // Asked now, not at the next frame: a read asked meanwhile does not go first.
+            readFundings();
             later();
         },
         again: readAgain,

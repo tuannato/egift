@@ -13,7 +13,7 @@ import type { GiftTakes } from '../core/receivers';
 import type { PackageState, TxDetail } from '../core/types';
 import { t } from '../i18n';
 import { rememberSentMany } from './kept';
-import { BOARD_FIRST_ROWS, sentBoard } from './sentBoard';
+import { BOARD_FIRST_ROWS, fillTable, sentBoard, type TableLine } from './sentBoard';
 import { boot, buttonByText, flush, resetPage, type Booted } from './testkit';
 import { T_2027, plainGift } from '../core/testkit';
 
@@ -523,6 +523,55 @@ describe('gifts taken together, on the board of one batch', () => {
         const at = (document.activeElement as HTMLElement).closest('tr')!;
         expect(at.querySelector('th')!.textContent).toBe(name);
         expect(at.dataset.n).toBe('1');
+    });
+});
+
+describe('the fundings a batch\'s states name', () => {
+    it('are asked as soon as the card says its last state is read, not at the next frame', () => {
+        const [x, y] = [plainGift(new Uint8Array(16).fill(7)), plainGift(new Uint8Array(16).fill(8))];
+        const taken = (from: string): PackageState => ({ kind: 'taken', xecSats: 0n, hasToken: false, allFinal: true, coins: [], takenBy: { script: wallet(0xa1), sats: 1_000n, from } });
+        const known = new Map<string, PackageState | null>([[x.address, taken('aa'.repeat(32))]]);
+        const funding = vi.fn(async (_txid: string) => new Set<string>());
+        const ctl = sentBoard(document.createElement('button'), document.createElement('span'), document.createElement('div'), {
+            gifts: [x, y].map(k => ({ address: k.address, timed: false })),
+            total: 2,
+            known,
+            read: async a => known.get(a)!,
+            past: async () => [],
+            funding,
+            takes: new Map<string, Promise<GiftTakes>>(),
+            changed: () => {},
+            alive: () => true,
+        });
+        expect(funding).not.toHaveBeenCalled();
+        known.set(y.address, taken('bb'.repeat(32)));
+        ctl.refresh();
+        expect(funding.mock.calls.map(c => c[0])).toEqual(['aa'.repeat(32), 'bb'.repeat(32)]);
+    });
+});
+
+describe('the rows of a receivers\' table, drawn again', () => {
+    const line = (script: string, rank: number | null, head?: string): TableLine => ({ script, rank, many: false, cells: () => [], ...(head === undefined ? {} : { head }) });
+    const A = wallet(0xa1);
+    const B = wallet(0xb2);
+
+    it('the keyboard stays on the same wallet when its row moves under another head, and on the same row of a wallet in two', () => {
+        const table = document.createElement('table');
+        const head = document.createElement('thead');
+        document.body.append(table);
+        const keys = new WeakMap<Element, string>();
+        const focused = (): string => keys.get((document.activeElement as HTMLElement).closest('tr')!)!;
+        fillTable(table, head, [line(B, 1), line(A, null, 'Unsure')], 9, 2, keys);
+        table.querySelectorAll<HTMLElement>('tr[data-n]')[1]!.focus();
+        // Its history read: ranked now.
+        fillTable(table, head, [line(A, 1), line(B, 2)], 9, 2, keys);
+        expect(focused()).toBe(`:${A}`);
+        // In two places, the second focused: it stays there.
+        fillTable(table, head, [line(A, 1), line(A, null, 'Unsure')], 9, 2, keys);
+        table.querySelectorAll<HTMLElement>('tr[data-n]')[1]!.focus();
+        fillTable(table, head, [line(B, 1), line(A, 2), line(A, null, 'Unsure')], 9, 2, keys);
+        expect(focused()).toBe(`Unsure:${A}`);
+        table.remove();
     });
 });
 
