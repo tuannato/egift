@@ -157,14 +157,28 @@ describe('the summary of every batch: what it reads, folded', () => {
         await until(settled);
         expect(every()!.querySelector('.sent-every-title')!.textContent).toBe(t('sent.every.title', { n: 163, b: 3 }));
         expect(takenText()).toBe(t('sent.sum.taken', { k: 0, n: 100 }));
+        // What is still there is "at least" while the older gifts are not read.
+        const holds = (): string => every()!.querySelector('.sent-total')!.textContent ?? '';
+        expect(holds()).toBe(t('sent.group.holds.least', { amount: formatXec(100n * 200_000n, 'en') }));
         // The newest hundred, and the nine rows the oldest batch's card shows.
         expect(read.mock.calls).toHaveLength(100 + 9);
         const older = buttonByText(every()!, t('sent.every.older', { n: 63 }));
         expect(every()!.querySelector('.sent-every-more')!.textContent).toContain(t('sent.every.newest', { n: 100 }));
         older.click();
         await until(() => settled() && takenText() === t('sent.sum.taken', { k: 0, n: 163 }));
+        expect(holds()).toBe(t('sent.group.holds', { amount: formatXec(163n * 200_000n, 'en') }));
         expect(new Set(read.mock.calls.map(x => x[0])).size).toBe(163);
         expect(every()!.querySelector<HTMLElement>('.sent-every-more')!.hidden).toBe(true);
+    });
+
+    it('what is still there counts the XEC of a gift as its card does: none of one that holds a token and a few sats', async () => {
+        const chain = createDemoChain();
+        const [a] = batches(chain, { n: 2, unfunded: [1] }, 2);
+        chain.fund(a![1]!, 546n, { token: true });
+        chain.fund(a![1]!, 900n);
+        await openSent(chain);
+        await until(settled);
+        expect(every()!.querySelector('.sent-total')!.textContent).toBe(t('sent.group.holds', { amount: formatXec(3n * 200_000n, 'en') }));
     });
 
     it('a big link is counted in neither, and said so', async () => {

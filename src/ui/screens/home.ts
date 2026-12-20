@@ -1508,7 +1508,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             m => {
                 if (!alive()) return;
                 m.sentEvery(card, {
-                    gifts: gifts.map(k => ({ address: k.address, tokenOnly: k.tokenOnly === true, ...(k.opensAt === undefined ? {} : { opensAt: k.opensAt }), batch: batchOf(k)!, most: most.get(batchOf(k)!) })),
+                    gifts: gifts.map(k => ({ address: k.address, ...(k.opensAt === undefined ? {} : { opensAt: k.opensAt }), batch: batchOf(k)!, most: most.get(batchOf(k)!) })),
                     batches,
                     bigs,
                     snap,

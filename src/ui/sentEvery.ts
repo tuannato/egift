@@ -1,5 +1,6 @@
 import { boardAll, fundersOf } from '../core/boardAll';
 import type { AllBatch, AllBoard, AllGroup } from '../core/boardAll';
+import { tokenOnly } from '../core/limits';
 import { formatXec } from '../core/money';
 import { giftOfState } from '../core/receivers';
 import type { GiftTakes } from '../core/receivers';
@@ -35,8 +36,6 @@ const MORE_ROWS = 20;
 /** A gift of a batch, as the summary reads it. */
 export interface EveryGift {
     readonly address: string;
-    /** Made with a token only: what it still holds in XEC is not counted. */
-    readonly tokenOnly: boolean;
     /** A timed gift: the time before which nobody can take it, unix seconds. */
     readonly opensAt?: number;
     /** Its batch (`batchOf` in `screens/home.ts`). */
@@ -205,7 +204,8 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
             }
             read++;
             if (st.kind === 'taken') taken++;
-            if (st.kind === 'funded' && !g.tokenOnly) {
+            // What a gift of a token holds in XEC is no gift of XEC: counted as the cards count it.
+            if (st.kind === 'funded' && !tokenOnly(st)) {
                 sum += st.xecSats;
                 anyThere = true;
             }
@@ -215,14 +215,15 @@ export function sentEvery(card: HTMLElement, deps: EveryDeps): void {
         // "At least" until every gift in view is read.
         const all = read === gifts.length;
         takenWords.textContent = read === 0 && busy !== null ? t('sent.group.reading') : t(all ? 'sent.sum.taken' : 'sent.sum.taken.least', { k: taken, n: gifts.length });
+        const left = deps.gifts.length - gifts.length;
         holds.hidden = !anyThere;
-        if (anyThere) holds.textContent = t(all ? 'sent.group.holds' : 'sent.group.holds.least', { amount: formatXec(sum, lang) });
+        // What is still there is "at least" while older gifts are not read either.
+        if (anyThere) holds.textContent = t(all && left <= 0 ? 'sent.group.holds' : 'sent.group.holds.least', { amount: formatXec(sum, lang) });
         reading.hidden = busy === null;
         if (busy !== null) {
             reading.lastElementChild!.textContent = t('sent.every.reading', { k: busy.done, n: busy.asked });
             fill.style.setProperty('--fill', String(busy.asked === 0 ? 0 : busy.done / busy.asked));
         }
-        const left = deps.gifts.length - gifts.length;
         moreLine.hidden = left <= 0;
         newest.textContent = t('sent.every.newest', { n: gifts.length });
         older.textContent = t('sent.every.older', { n: Math.min(EVERY_STEP, left) });
