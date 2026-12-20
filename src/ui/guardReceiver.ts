@@ -1374,8 +1374,11 @@ export function mountGuarded(root: HTMLElement, ctx: Ctx, link: PackageLink, kit
         const held = a.held !== null && a.held <= serverNow() + HELD_MOST_SEC ? a.held : null;
         const at = held === null ? serverNow() : held - (m.look?.look.holdSec ?? HOLD_SEC);
         // Won in this page's own draw: how many names it was drawn from goes with the gift, for as long as it is on screen.
+        // That draw handed this page its gift: its numbers are not said later under "not your turn yet".
         const d = a.drawn;
-        return { gift: a.gift, key, places: a.places, held, second: a.second, first: !again && !m.serverSaid, again, more: a.more, at, gone: a.gone, ...(ownDraw(d) ? { drawn: d.entries } : {}) };
+        const won = ownDraw(d) ? { drawn: d.entries } : {};
+        if (d?.end === m.drew) delete m.drew;
+        return { gift: a.gift, key, places: a.places, held, second: a.second, first: !again && !m.serverSaid, again, more: a.more, at, gone: a.gone, ...won };
     }
     async function run(o: Opts): Promise<void> {
         if (o.quiet !== true || scene === null) put({ s: 'load', text: o.draw === true ? 'gd.draw.reading' : 'gd.load' });

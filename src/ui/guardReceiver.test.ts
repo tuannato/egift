@@ -137,7 +137,7 @@ interface World {
 const SATS = (i: number): bigint => BigInt(100_000 + i * 1000);
 
 /** A guarded link left with the guard as its giver's page leaves it, its gifts paid for (unless `fund` says which, or none). */
-async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNet?: number; password?: string; board?: Board; holdSec?: 60 | 180 | 1800; fund?: readonly number[]; told?: boolean; known?: boolean; at?: number; wrapper?: string } = {}): Promise<World> {
+async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNet?: number; password?: string; board?: Board; holdSec?: 60 | 180 | 1800; seat?: 'any'; fund?: readonly number[]; told?: boolean; known?: boolean; at?: number; wrapper?: string } = {}): Promise<World> {
     const chain = createDemoChain();
     const guard = fakeGuard(chain);
     const clock = (sec: number): void => {
@@ -149,7 +149,7 @@ async function world(o: { n?: number; when?: RuleWhen; windowSec?: number; perNe
     const n = o.n ?? 3;
     const keys = Array.from({ length: n }, (_, i) => deriveKey(m, i));
     const places = keys.map(key => plainPlace(key).address);
-    const g = await makeGuarded(k, m, o.password, keys, { when: o.when ?? { kind: 'now' }, windowSec: o.windowSec ?? 0, perNet: o.perNet ?? 3, board: o.board, holdSec: o.holdSec });
+    const g = await makeGuarded(k, m, o.password, keys, { when: o.when ?? { kind: 'now' }, windowSec: o.windowSec ?? 0, perNet: o.perNet ?? 3, board: o.board, holdSec: o.holdSec, seat: o.seat });
     const lid = b64urlEncode(g.body.lid);
     if (o.known !== false) expect(await guard.send('new', JSON.stringify({ ...newToWire(g.body), rule: g.rule }))).toEqual({ ok: true });
     const fund = (i: number): void => chain.fund(places[i]!, SATS(i), { txid: 'ab'.repeat(32), outIdx: i });
@@ -1692,9 +1692,9 @@ describe('a draw in numbers', () => {
      * this page, which the draw's chance puts after them all (`first`: before them). Ends with the page in the draw.
      * `one`: two gifts, handed out in rounds of one an hour apart, so that the draw has room for one.
      */
-    async function inDraw(o: { gifts?: number; others: number; first?: boolean; board?: Board; one?: boolean }): Promise<World> {
+    async function inDraw(o: { gifts?: number; others: number; first?: boolean; board?: Board; one?: boolean; seat?: 'any' }): Promise<World> {
         const when: RuleWhen = o.one === true ? { kind: 'drip', t: T, k: 1, everySec: 3600 } : { kind: 'at', t: T };
-        const w = await world({ n: o.one === true ? 2 : o.gifts, when, windowSec: 30, at: T + 1, board: o.board });
+        const w = await world({ n: o.one === true ? 2 : o.gifts, when, windowSec: 30, at: T + 1, board: o.board, seat: o.seat });
         edit = null;
         w.tamper((op, a) => (op === 'ask' && edit !== null ? edit(a) : a));
         const seats = Array.from({ length: o.others }, (_, i) => i + 1);
@@ -1968,6 +1968,24 @@ describe('a draw in numbers', () => {
         expect($('.invite .guide')!.textContent).toBe(t('pkg.invite'));
         expect($('.invite .guide')!.classList.contains('guide--still')).toBe(false);
     }, 40_000);
+
+    it('drawn, taken home, and told to wait for another while the other gift is kept for its winner: the line of today, not the draw\'s numbers', async () => {
+        const w = await inDraw({ gifts: 2, others: 3, first: true, seat: 'any' });
+        later(w);
+        await until(invited);
+        expect($('.invite .guide')!.textContent).toBe(t('gd.drawn.won', { n: 4 }));
+        await takeHomeFrom(w, await reveal(w));
+        await until(() => $<HTMLButtonElement>('.guard-more button') !== null && $('.guard-more')!.closest('[hidden]') === null);
+        let told: unknown;
+        edit = a => ((told = a.drawn), a);
+        $<HTMLButtonElement>('.guard-more button')!.click();
+        await until(() => title() === t('gd.turn.title'));
+        // The guard told the numbers with that wait: this page won the draw they are of.
+        expect(w.sent('ask').filter(b => 'more' in b)).toHaveLength(1);
+        expect(told).toMatchObject({ end: T + 30, entries: 4, gifts: 2 });
+        expect(certain()).toBe(t('gd.turn.taken'));
+        expect(bar()).toBe(t('pkg.bar.held.one'));
+    }, 60_000);
 
     it('drawn where every name had a gift: the invitation, as without a draw', async () => {
         const w = await inDraw({ gifts: 3, others: 1 });
