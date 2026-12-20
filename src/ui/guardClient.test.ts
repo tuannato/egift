@@ -3,7 +3,7 @@
  * the setting says.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchSend, guardBaseOf } from './guardClient';
+import { fetchSend, guardBaseOf, guardCall } from './guardClient';
 
 /** Every request the page sent, as `fetch` was given it; each is answered `{ ok: true }`. */
 function sent(): { url: string; init: RequestInit }[] {
@@ -76,13 +76,20 @@ describe('the page\'s road', () => {
         expect(calls[0]!.init.mode).toBeUndefined();
     });
 
-    it('reads a crowd turned away in front of the guard as busy, wherever the guard is', async () => {
-        for (const base of ['', 'https://api.gift.example']) {
-            vi.stubEnv('VITE_GUARD_BASE', base);
-            for (const status of [429, 503]) {
-                vi.stubGlobal('fetch', async () => new Response('Too many', { status }));
-                expect(await fetchSend('ask', '{}')).toEqual({ refused: 'busy' });
-            }
+    it('reads a crowd turned away in front of the guard as busy, on this same origin', async () => {
+        for (const status of [429, 503]) {
+            vi.stubGlobal('fetch', async () => new Response('Too many', { status }));
+            expect(await fetchSend('ask', '{}')).toEqual({ refused: 'busy' });
         }
+    });
+
+    it('tells an answer from the guard\'s own host that the page may not read as unreachable', async () => {
+        // A browser hands the page no answer across the site that does not say the page may read it: fetch rejects.
+        vi.stubEnv('VITE_GUARD_BASE', 'https://api.gift.example');
+        vi.stubGlobal('fetch', async () => {
+            throw new TypeError('Failed to fetch');
+        });
+        await expect(fetchSend('ask', '{}')).rejects.toBeInstanceOf(TypeError);
+        expect(await guardCall(fetchSend, 'ask', '{}', () => true)).toEqual({ ok: false, why: 'unreachable' });
     });
 });

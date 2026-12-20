@@ -35,16 +35,23 @@ if (chunks.length !== 1) throw new Error(`recover-page: expected one script, got
 const script = chunks[0].code.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
 if (/\bimport\s*\(|\bfrom\s*["']\.{0,2}\//.test(script.slice(0, 4000))) throw new Error('recover-page: the script still asks for another file');
 
-// The file may talk to the eCash hosts the site talks to, and to nothing else: read from the site's own headers.
-// Those also name the guard's own host, which this file never asks: it is left out.
-const GUARD_ORIGIN = 'https://api.egift.cash';
+// The file may talk to the eCash hosts the site talks to, and to nothing else: read from the site's own headers,
+// keeping a source only when its host is one of the chain's hosts, as the page itself lists them
+// (`src/core/chain/hosts.ts`). The headers also name other hosts (the guard's own), which this file never asks: a
+// rule by the list, not by a name, so no host added to the headers later can reach this file without being a chain host.
+const listed = /CHRONIK_HOSTS: readonly string\[\] = \[([\s\S]*?)\];/.exec(readFileSync('src/core/chain/hosts.ts', 'utf8'))?.[1] ?? '';
+const chain = [...listed.matchAll(/^\s*'(https:\/\/[^']+)',/gm)].map(m => new URL(m[1]).host);
+// Every string in the list must be read as a host, or the list was written in a way this reading does not know.
+if (chain.length === 0 || chain.length !== (listed.match(/['"`]/g) ?? []).length / 2) throw new Error('recover-page: the chain hosts in src/core/chain/hosts.ts were not all read');
 const headers = readFileSync('public/_headers', 'utf8');
-const connect = /connect-src 'self' ([^;]+);/.exec(headers)?.[1]
-    ?.split(/\s+/)
-    .filter(source => source !== '' && source !== GUARD_ORIGIN)
-    .join(' ');
-if (!connect || !/^https:\/\/\S+( (https|wss):\/\/\S+)+$/.test(connect.trim())) throw new Error('recover-page: no chronik hosts in public/_headers');
-const csp = `default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src ${connect.trim()}; img-src 'none'; base-uri 'none'; form-action 'none'`;
+const sources = /connect-src 'self' ([^;]+);/.exec(headers)?.[1]?.split(/\s+/).filter(source => source !== '') ?? [];
+const kept = sources.filter(source => /^(https|wss):\/\/[^/\s]+$/.test(source) && chain.includes(new URL(source).host));
+// Every chain host, for reads and for news, or the file could not do its work: the build stops instead.
+const missing = chain.flatMap(host => [`https://${host}`, `wss://${host}`]).filter(source => !kept.includes(source));
+if (missing.length > 0) throw new Error(`recover-page: public/_headers does not name ${missing.join(' ')}`);
+const connect = kept.join(' ');
+if (!/^https:\/\/\S+( (https|wss):\/\/\S+)+$/.test(connect)) throw new Error('recover-page: no chronik hosts in public/_headers');
+const csp = `default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src ${connect}; img-src 'none'; base-uri 'none'; form-action 'none'`;
 
 const style = `
 :root{color-scheme:light dark;--ink:#16202b;--dim:#5b6875;--line:#c9d2dc;--fill:#f3f6f9;--bg:#fff;--accent:#0b6bcb;--bad:#b3261e}
