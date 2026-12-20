@@ -26,7 +26,8 @@ function specifiers(file: string): string[] {
 }
 
 function resolveFile(from: string, spec: string): string | null {
-    const base = resolve(dirname(from), spec);
+    // A file read as text (`?raw`) is the file itself.
+    const base = resolve(dirname(from), spec.replace(/\?raw$/, ''));
     for (const f of [base, `${base}.ts`, join(base, 'index.ts'), base.replace(/\.js$/, '.ts')]) if (existsSync(f) && statSync(f).isFile()) return f;
     return null;
 }
@@ -64,6 +65,18 @@ describe("what the server's code reaches", () => {
         expect([...packages.keys()]).toContain('@noble/curves/secp256k1.js');
         expect(files.has(join(ROOT, 'server/guard/own.ts'))).toBe(true);
         expect(files.has(join(ROOT, 'src/core/guard/own.ts'))).toBe(true);
+    });
+
+    it('of a host that runs as one process is Node\'s own modules and the server\'s own files, and no package', () => {
+        const NODE = join(ROOT, 'server/guard/node');
+        const own = walk(NODE).filter(isOwn);
+        expect(own.map(f => relative(NODE, f)).sort()).toEqual(expect.arrayContaining(['cli.ts', 'db.ts', 'main.ts', 'ops.ts']));
+        const bad = own.flatMap(f =>
+            specifiers(f)
+                .filter(spec => (spec.startsWith('.') ? !(resolveFile(f, spec) ?? '').startsWith(join(ROOT, 'server') + '/') : !spec.startsWith('node:')))
+                .map(spec => `${relative(ROOT, f)} -> ${spec}`),
+        );
+        expect(bad).toEqual([]);
     });
 
     it('would see one that did', () => {
