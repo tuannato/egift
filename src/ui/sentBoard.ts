@@ -44,6 +44,10 @@ export interface BoardDeps {
     tokenMeta?(tokenId: string): Promise<TokenMeta | null>;
     /** What was found of each taken gift's takes, by address: kept by the page while it is up, so a card drawn again reads nothing again. */
     readonly takes: Map<string, Promise<GiftTakes>>;
+    /** What was found of a gift's takes, once it is: for the page to keep beyond the card. */
+    found?(address: string, takes: GiftTakes): void;
+    /** The board needs what the page is reading of a gift for itself (its history): that read goes before the page's others. */
+    hurry?(address: string): void;
     /** A state the board read itself is in `known`: the card says so too. */
     changed(): void;
     /**
@@ -208,6 +212,7 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
         if (g.timed && st.kind === 'empty') return;
         if (giftOfState(st, g.timed) !== null) return;
         let p = deps.takes.get(g.address);
+        if (p !== undefined) deps.hurry?.(g.address);
         if (p === undefined) {
             const mine = takesOfGift(g, deps);
             p = mine;
@@ -220,7 +225,10 @@ export function sentBoard(button: HTMLButtonElement, words: HTMLElement, panel: 
         seeking.add(g.address);
         let again = false;
         p.then(
-            r => found.set(g.address, r),
+            r => {
+                found.set(g.address, r);
+                deps.found?.(g.address, r);
+            },
             (e: unknown) => {
                 if (!deps.alive()) return;
                 // Called off for an earlier card while this one is here: read once more, not "not read yet".

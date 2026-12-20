@@ -18,6 +18,8 @@ import { tokenOnly } from '../../core/limits';
 import type { PackageState } from '../../core';
 import type { GiftTakes } from '../../core/receivers';
 import type { BoardControl } from '../sentBoard';
+import { readQueue } from '../readQueue';
+import type { Lane, QueueOptions } from '../readQueue';
 import { h, svg } from '../dom';
 import { newerParts, offerReload } from '../staleBuild';
 import type { Dispose } from '../dom';
@@ -64,12 +66,54 @@ let view: View = 'shelf';
 /** The page in view of each list: kept across a change of language, like the view itself. */
 const listPage = { kept: 0, sent: 0 };
 
+/**
+ * What "Gifts sent" read from the chain, kept for as long as the page is loaded: a list drawn anew, a change of
+ * language (the shop is drawn anew) or the view left and come back to asks none of it again for the summary of every
+ * batch. The cards' reads write it as well as the summary's; a read that failed never takes the place of what was read
+ * before it. Nothing of it is stored: a reload starts it empty. A gift forgotten is taken out of it.
+ */
+export interface SentSnap {
+    /** Each gift's state, by address, as last read. */
+    readonly states: Map<string, PackageState>;
+    /** Where each taken gift went, as its history said. */
+    readonly takes: Map<string, GiftTakes>;
+    /** The input scripts of each funding transaction read, by txid. */
+    readonly fundings: Map<string, ReadonlySet<string>>;
+    /** What could not be read at the last ask (addresses; a funding as `f:<txid>`, a history as `p:<address>`): asked again only on a press. */
+    readonly failed: Set<string>;
+    /** When the summary's last reading ended, ms. */
+    readAt: number | null;
+    /** How many of the newest gifts the summary reads: none until it first did, once in the page's life. */
+    window: number;
+}
+const snap: SentSnap = { states: new Map(), takes: new Map(), fundings: new Map(), failed: new Set(), readAt: null, window: 0 };
+/** A state read: kept, and what was found of the gift's takes let go when the gift is no longer as it was. */
+function keepState(address: string, st: PackageState): void {
+    const was = snap.states.get(address);
+    if (was !== undefined && (was.kind !== st.kind || was.takenAt !== st.takenAt)) snap.takes.delete(address);
+    snap.states.set(address, st);
+    snap.failed.delete(address);
+}
+/** A gift forgotten: nothing of it is kept. */
+function forgetSnap(address: string): void {
+    snap.states.delete(address);
+    snap.takes.delete(address);
+    snap.failed.delete(address);
+    snap.failed.delete(`p:${address}`);
+}
+
 /** For tests. */
 export function resetHome(): void {
     worn = null;
     view = 'shelf';
     listPage.kept = 0;
     listPage.sent = 0;
+    snap.states.clear();
+    snap.takes.clear();
+    snap.fundings.clear();
+    snap.failed.clear();
+    snap.readAt = null;
+    snap.window = 0;
 }
 
 interface Door {
@@ -335,22 +379,18 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
         for (const [a, p] of sentStates) if (notStarted.has(p)) sentStates.delete(a);
         for (const a of sentTakes.keys()) if (!takesBegun.has(a)) sentTakes.delete(a);
     }
-    // The sent list's questions to the chain wait their turn: a few at once, however many cards the page has.
-    let reading = 0;
-    const waiting: (() => void)[] = [];
-    function inTurn<T>(ask: () => Promise<T>): Promise<T> {
-        return new Promise<T>((resolve, reject) => {
-            const run = (): void => {
-                reading++;
-                ask().then(resolve, reject).finally(() => {
-                    reading--;
-                    waiting.shift()?.();
-                });
-            };
-            if (reading < SENT_READS_AT_ONCE) run();
-            else waiting.push(run);
-        });
+    // The sent list's questions to the chain wait their turn: a few at once, however many cards the page has, the
+    // cards' first (`readQueue.ts`).
+    const queue = readQueue(SENT_READS_AT_ONCE);
+    function inTurn<T>(ask: () => Promise<T>, lane?: Lane, opts?: QueueOptions): Promise<T> {
+        return queue.inTurn(ask, lane, opts);
     }
+    /** A card's read of a state, once it comes: kept for the page (`snap`). A failed one keeps nothing. */
+    const keepRead = (address: string, p: Promise<PackageState>): void =>
+        void p.then(
+            st => keepState(address, st),
+            () => {},
+        );
 
     // ---- The counter ----
     const body = h('div', { class: 'home-body' });
@@ -834,7 +874,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
             if (!p) {
                 p = inTurn(() => ctx.chain.read(address));
                 sentStates.set(address, p);
-            }
+                keepRead(address, p);
+            } else queue.hurry(address);
             return p;
         };
         /** The amount a gift was made with, as this browser keeps it. */
@@ -987,7 +1028,10 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                         read: a => {
                             if (!alive()) return gone();
                             const had = sentStates.get(a);
-                            if (had) return had;
+                            if (had) {
+                                queue.hurry(a);
+                                return had;
+                            }
                             // In the same queue as every read of the list, and dropped there once the card is gone.
                             let begun = false;
                             let mine: Promise<PackageState> | undefined;
@@ -1000,6 +1044,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                             // Its turn may have come at once (the queue was free): then it is under way already.
                             if (!begun) notStarted.add(p);
                             sentStates.set(a, p);
+                            keepRead(a, p);
                             p.catch(() => {
                                 if (sentStates.get(a) === p) sentStates.delete(a);
                             });
@@ -1016,6 +1061,8 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                                 : gone(),
                         ...(ctx.chain.tokenMeta ? { tokenMeta: (id: string) => (alive() ? ctx.chain.tokenMeta!(id) : gone()) } : {}),
                         takes: sentTakes,
+                        found: (a, r) => snap.takes.set(a, r),
+                        hurry: a => queue.hurry(a),
                         changed: () => {
                             sayTaken();
                             sayTotal();
@@ -1080,7 +1127,9 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                 const mine = ++asked;
                 busy = true;
                 syncRead();
-                // One after another, and only the rows shown: a batch is up to `GIFTS_MAX` questions.
+                // One after another, and only the rows shown: a batch is up to `GIFTS_MAX` questions. While they are
+                // asked, nothing the page reads beyond its cards begins, not even between two rows (`readQueue.ts`).
+                const done = queue.asking();
                 void (async () => {
                     let failed = false;
                     const upTo = shown;
@@ -1123,7 +1172,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                     told();
                     // A gift that could not be read says so in the summary ("not read yet"); this asks again.
                     syncRead();
-                })();
+                })().finally(done);
             };
             ask(false);
             item.append(
@@ -1154,6 +1203,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                                     sentStates.delete(k.address);
                                     sentTakes.delete(k.address);
                                     takesBegun.delete(k.address);
+                                    forgetSnap(k.address);
                                 }
                                 if (!anySent()) view = 'shelf';
                                 renderBody();
@@ -1222,6 +1272,7 @@ export function mountHome(root: HTMLElement, ctx: Ctx): Dispose {
                                 if (!window.confirm(t('sent.forget.confirm'))) return;
                                 forgetSent(k.address);
                                 sentStates.delete(k.address);
+                                forgetSnap(k.address);
                                 if (!anySent()) view = 'shelf';
                                 renderBody();
                             },
