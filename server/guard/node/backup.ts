@@ -7,6 +7,12 @@
 import { chmodSync, existsSync } from 'node:fs';
 import { DatabaseSync, backup as copy } from 'node:sqlite';
 
+/**
+ * How many pages one step of the copy takes: the most Node takes (the largest signed whole number of 32 bits), far
+ * more pages than a database of the guard holds, so the copy is one step.
+ */
+export const PAGES_IN_ONE_STEP = 2 ** 31 - 1;
+
 /** Takes the copy of the database at `from` into `to`. Says the code to exit with. */
 export async function backupMain(from: string | undefined, args: readonly string[]): Promise<number> {
     const to = args[0];
@@ -26,7 +32,7 @@ export async function backupMain(from: string | undefined, args: readonly string
     try {
         source = new DatabaseSync(from, { readOnly: true });
         // Every page in one step: a copy made in many steps starts again whenever the guard writes between two.
-        await copy(source, to, { rate: -1 });
+        await copy(source, to, { rate: PAGES_IN_ONE_STEP });
         chmodSync(to, 0o600);
     } catch {
         process.stderr.write('guard backup: the copy could not be made\n');
