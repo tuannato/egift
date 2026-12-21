@@ -203,7 +203,21 @@ export const NEVER_STORY: StoryLoaders = {
     words: () => new Promise(() => {}),
 };
 
+/**
+ * A link with `download` hands its file over and leaves the page where it is, as a browser does. The test DOM would
+ * follow it as a plain link, and the page's address would then be the file's for every test after.
+ */
+const keepsAddress = new WeakSet<Document>();
+function downloadsStayOnPage(): void {
+    if (keepsAddress.has(document)) return;
+    keepsAddress.add(document);
+    document.addEventListener('click', e => {
+        if (e.target instanceof Element && e.target.closest('a[download]') !== null) e.preventDefault();
+    });
+}
+
 export function resetPage(lang: Lang = 'en'): void {
+    downloadsStayOnPage();
     scenesAsAsked();
     setSceneWaitForTests(null);
     madeBodies(true);
