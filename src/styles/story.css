@@ -30,6 +30,12 @@
     box-sizing: border-box; flex: none; width: 100%; max-width: 560px; height: var(--story-top); margin: 0 auto;
     display: flex; align-items: center; gap: 12px; padding: 0 10px;
 }
+/* This row stands on the room, which is dark under every wrapper, not on the card. A light wrapper's ink cannot be seen
+   there: its words, the speaker, the marks and the ring of the focus take the card's paper instead. */
+:root[data-tone="light"] .story-top {
+    --ink: var(--surface); --mute: color-mix(in srgb, var(--surface) 70%, var(--void)); --accent: var(--surface); --signal: var(--surface);
+    --story-wait: 50%; --story-done: 70%;
+}
 .story-spk {
     flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
     display: grid; place-items: center; cursor: pointer;
@@ -41,8 +47,8 @@
 .story-spk[aria-pressed="false"] .story-wave { display: none; }
 .story-spk[aria-pressed="false"] .story-cross { display: block; }
 .story-marks { flex: 1; display: flex; justify-content: center; gap: 6px; }
-.story-mark { width: 18px; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--ink, #f5f5f2) 25%, transparent); }
-.story-mark.is-done { background: color-mix(in srgb, var(--ink, #f5f5f2) 60%, transparent); }
+.story-mark { width: 18px; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--ink, #f5f5f2) var(--story-wait, 25%), transparent); }
+.story-mark.is-done { background: color-mix(in srgb, var(--ink, #f5f5f2) var(--story-done, 60%), transparent); }
 .story-mark.is-now { background: var(--accent, #f5f5f2); }
 .story-close {
     flex: none; min-height: 44px; padding: 0 8px; border: 0; background: none; cursor: pointer;
