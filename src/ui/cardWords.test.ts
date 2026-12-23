@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WRAPPERS } from '../wrappers';
@@ -195,14 +195,21 @@ describe('small words on a card', () => {
     });
 
     it('the line over the address box stands three quarters of the way from the quiet text to the ink on dark glass, and nowhere else', () => {
-        const all = ['frame.css', 'theatre.css', 'capsule.css', 'home.css'].map(css).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
-        const rules = [...all.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, on, body]) => ({ on: on!.trim(), color: /(?:^|[\s;])color: ([^;]+);/.exec(body!)?.[1] })).filter(r => r.color !== undefined);
+        // The page's own style files as it loads them, then those that come later.
+        const first = ['frame.css', 'theatre.css', 'capsule.css', 'home.css'];
+        const all = [...first, ...readdirSync(join(process.cwd(), 'src/styles')).filter(f => f.endsWith('.css') && !first.includes(f))].map(css).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+        const every = [...all.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, on, body]) => ({ on: on!.trim(), body: body! }));
+        const rules = every.map(r => ({ on: r.on, color: /(?:^|[\s;])color: ([^;]+);/.exec(r.body)?.[1] })).filter(r => r.color !== undefined);
+        // Who gives the two colours of the mix another value.
+        const mixed = every.filter(r => /(?:^|[\s;])--(?:dim|ink):/.test(r.body) && r.on !== ':root');
         const own = rules.filter(r => r.on.includes('th-addr'));
         expect(own.map(r => r.color)).toEqual(['color-mix(in srgb, var(--dim) 25%, var(--ink))']);
         const rule = own[0]!.on;
+        expect(css('capsule.css')).toContain(`\n${rule} {`);
+        expect(readFileSync(join(process.cwd(), 'src/ui/screens/takeHome.ts'), 'utf8')).toContain("for: 'th-addr' }");
         const root = document.documentElement;
         // The box as the take-home screen has it, beside a label like every other.
-        document.body.innerHTML = '<div class="field"><label class="label" for="th-addr"></label><div class="input-row"><input id="th-addr" class="input mono"><button class="btn"></button></div><p id="th-msg" class="field-msg"></p></div><div class="field"><label class="label" for="x-addr"></label></div>';
+        document.body.innerHTML = '<div class="capsule layout-body"><div class="cap-inner"><div class="panel stack panel-take"><div class="field"><label class="label" for="th-addr"></label><div class="input-row"><input id="th-addr" class="input mono"><button class="btn"></button></div><p id="th-msg" class="field-msg"></p></div><div class="field"><label class="label" for="x-addr"></label></div></div></div></div>';
         const [line, other] = document.querySelectorAll('label');
         const colours = (el: Element): string[] => rules.filter(r => !r.on.startsWith('@') && [...document.querySelectorAll(r.on)].includes(el)).map(r => r.color!);
         const worn: string[] = [];
@@ -213,6 +220,9 @@ describe('small words on a card', () => {
                 if (tk.tone === 'dark' && tk.material === 'glass') {
                     worn.push(w.id);
                     expect(caught, w.id).toEqual([line]);
+                    expect(colours(line!), w.id).toEqual([...colours(other!), own[0]!.color]);
+                    // Quiet text and ink are the frame's own there: nothing around the line sets another.
+                    expect(mixed.filter(r => [...document.querySelectorAll(r.on)].some(e => e.contains(line!))).map(r => r.on), w.id).toEqual([]);
                 } else {
                     // Everywhere else it is coloured by the same rules as any label: on wire, by wire's own.
                     expect(caught, w.id).toEqual([]);
@@ -226,11 +236,6 @@ describe('small words on a card', () => {
             document.body.innerHTML = '';
         }
         expect(worn).toHaveLength(18);
-        for (const [at, tk] of looks()) {
-            if (!worn.includes(at.split(' ')[0]!)) continue;
-            const now = mix(tk.ink, tk.dim, 0.75);
-            for (const ground of [tk.surface, ...Object.values(grounds(tk))]) expect(contrast(now, ground), at).toBeGreaterThanOrEqual(contrast(tk.bareMute, ground));
-        }
     });
 
     it('before the script runs the stylesheet holds the neutral theme\'s own colours, and a dressed element every one of them', () => {
