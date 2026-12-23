@@ -205,6 +205,8 @@ body > .footer, .shell > .footer { display: none; }
 .gift { gap: 16px; }
 .label { font-size: 10px; letter-spacing: 0.14em; color: var(--mute); }
 :root:lang(vi) .label { font-size: 10.5px; letter-spacing: 0.1em; }
+/* The line over the address box: what the person does next, so on dark glass it stands nearer the ink than the labels around it. */
+:root[data-tone="dark"][data-material="glass"] label[for="th-addr"] { color: color-mix(in srgb, var(--dim) 25%, var(--ink)); }
 h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 var(--display); letter-spacing: var(--d-track); color: var(--ink); }
 .wish { padding: 0; }
 .wish-title { margin-bottom: 6px; }

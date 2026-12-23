@@ -194,6 +194,45 @@ describe('small words on a card', () => {
         }
     });
 
+    it('the line over the address box stands three quarters of the way from the quiet text to the ink on dark glass, and nowhere else', () => {
+        const all = ['frame.css', 'theatre.css', 'capsule.css', 'home.css'].map(css).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+        const rules = [...all.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, on, body]) => ({ on: on!.trim(), color: /(?:^|[\s;])color: ([^;]+);/.exec(body!)?.[1] })).filter(r => r.color !== undefined);
+        const own = rules.filter(r => r.on.includes('th-addr'));
+        expect(own.map(r => r.color)).toEqual(['color-mix(in srgb, var(--dim) 25%, var(--ink))']);
+        const rule = own[0]!.on;
+        const root = document.documentElement;
+        // The box as the take-home screen has it, beside a label like every other.
+        document.body.innerHTML = '<div class="field"><label class="label" for="th-addr"></label><div class="input-row"><input id="th-addr" class="input mono"><button class="btn"></button></div><p id="th-msg" class="field-msg"></p></div><div class="field"><label class="label" for="x-addr"></label></div>';
+        const [line, other] = document.querySelectorAll('label');
+        const colours = (el: Element): string[] => rules.filter(r => !r.on.startsWith('@') && [...document.querySelectorAll(r.on)].includes(el)).map(r => r.color!);
+        const worn: string[] = [];
+        try {
+            for (const w of WRAPPERS) {
+                const tk = applyTheme(w);
+                const caught = [...document.querySelectorAll(rule)];
+                if (tk.tone === 'dark' && tk.material === 'glass') {
+                    worn.push(w.id);
+                    expect(caught, w.id).toEqual([line]);
+                } else {
+                    // Everywhere else it is coloured by the same rules as any label: on wire, by wire's own.
+                    expect(caught, w.id).toEqual([]);
+                    expect(colours(line!), w.id).toEqual(colours(other!));
+                    expect(colours(line!).at(-1), w.id).toBe(tk.material === 'wire' ? 'color-mix(in srgb, var(--link) 70%, var(--ink))' : 'var(--mute)');
+                }
+            }
+        } finally {
+            applyTheme(undefined);
+            root.removeAttribute('style');
+            document.body.innerHTML = '';
+        }
+        expect(worn).toHaveLength(18);
+        for (const [at, tk] of looks()) {
+            if (!worn.includes(at.split(' ')[0]!)) continue;
+            const now = mix(tk.ink, tk.dim, 0.75);
+            for (const ground of [tk.surface, ...Object.values(grounds(tk))]) expect(contrast(now, ground), at).toBeGreaterThanOrEqual(contrast(tk.bareMute, ground));
+        }
+    });
+
     it('before the script runs the stylesheet holds the neutral theme\'s own colours, and a dressed element every one of them', () => {
         const cap = css('capsule.css');
         const root = cap.slice(cap.indexOf(':root {'), cap.indexOf('/* What the frame builds from it. */'));
