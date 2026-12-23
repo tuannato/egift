@@ -42,7 +42,7 @@
 .guard-kind[aria-checked="true"] { background: transparent; box-shadow: inset 0 0 0 2px var(--accent); }
 .guard-kind:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .guard-kind:disabled { opacity: 0.6; cursor: default; }
-.guard-kind-dot { grid-row: 1 / span 2; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--mute); }
+.guard-kind-dot { grid-row: 1 / span 2; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--off); }
 .guard-kind[aria-checked="true"] .guard-kind-dot { box-shadow: inset 0 0 0 5px var(--accent); }
 .guard-kind-name { min-width: 0; font: 600 15px / 1.3 var(--text); color: var(--ink); overflow-wrap: anywhere; }
 .guard-kind-says { grid-column: 2; min-width: 0; font: 400 13px / 1.4 var(--text); color: var(--dim); overflow-wrap: anywhere; }
@@ -65,7 +65,7 @@
 .guard-sum { display: grid; min-width: 0; padding: 4px 14px 10px; border-radius: var(--r-field, 14px); box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 .guard-sum-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 0 6px; }
 .guard-sum-name { margin: 0; }
-.guard-sum-mod { font: 600 12px / 1 var(--text); padding: 4px 8px; border-radius: 999px; color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); white-space: nowrap; }
+.guard-sum-mod { font: 600 12px / 1 var(--text); padding: 4px 8px; border-radius: 999px; color: var(--th-bare-warn, var(--warn)); box-shadow: inset 0 0 0 1px var(--warn); white-space: nowrap; }
 .guard-sum-rows { display: grid; margin: 0; }
 .guard-sum-row { display: grid; grid-template-columns: minmax(min-content, 1fr) minmax(0, auto); column-gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); font: 400 14px / 1.35 var(--text); }
 .guard-sum-k { margin: 0; color: var(--dim); overflow-wrap: break-word; }
@@ -76,7 +76,7 @@
 .guard-sum-why:empty { display: none; }
 .guard-sum-quiet { margin: 0; padding: 8px 0 2px; border-top: 1px solid var(--line); font: 400 13px / 1.4 var(--text); color: var(--dim); }
 /* While something in the form will not do, the rows say the nearest rule in the quietest readable colour. */
-.guard-sum[data-stale="yes"] .guard-sum-v { color: var(--mute); font-weight: 400; }
+.guard-sum[data-stale="yes"] .guard-sum-v { color: var(--off); font-weight: 400; }
 /* The way back to the defaults, and the line said after it, take the same place and height: a thumb's worth. */
 .guard-sum-foot { display: grid; }
 .guard-sum-reset { justify-self: start; min-height: 44px; margin: 0; padding: 0; border: 0; background: none; font: 600 14px / 1.2 var(--text); color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; cursor: pointer; }
@@ -89,8 +89,8 @@
 /* A field of the rules page that will not do: its row in the summary says so in the colour of an error, and a line under
    the rows says how many there are; pressed, it opens the page there. */
 .guard-sum-row[data-bad="yes"] .guard-sum-k { color: var(--ink); }
-.guard-sum .guard-sum-row[data-bad="yes"] .guard-sum-v { color: var(--danger); font-weight: 650; }
-.guard-sum-fix { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin: 0; padding: 6px 0; border: 0; border-top: 1px solid var(--line); background: none; font: 600 14px / 1.3 var(--text); color: var(--danger); text-align: start; cursor: pointer; }
+.guard-sum .guard-sum-row[data-bad="yes"] .guard-sum-v { color: var(--th-bare-danger, var(--danger)); font-weight: 650; }
+.guard-sum-fix { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin: 0; padding: 6px 0; border: 0; border-top: 1px solid var(--line); background: none; font: 600 14px / 1.3 var(--text); color: var(--th-bare-danger, var(--danger)); text-align: start; cursor: pointer; }
 .guard-sum-fix-mark { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--danger); color: var(--surface); font: 700 13px / 1 var(--text); }
 .guard-sum-fix-text { flex: 1; min-width: 0; }
 .guard-sum-fix:disabled { opacity: 0.6; cursor: default; }

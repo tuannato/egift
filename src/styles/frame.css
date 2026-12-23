@@ -268,7 +268,7 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 /* A warning box under a field's messages stands off them as they stand off each other. */
 .field > .field-msg + .warning { margin-top: var(--s2); }
 .field-msg--count { font: 400 var(--t11) / 1.4 var(--mono); letter-spacing: 0.04em; color: var(--mute); text-align: right; }
-.field-msg--bad, .field-msg--count.field-msg--bad { color: var(--danger); }
+.field-msg--bad, .field-msg--count.field-msg--bad { color: var(--th-bare-danger, var(--danger)); }
 .input-row { display: flex; gap: var(--s2); }
 .input-row .input { flex: 1; min-width: 0; }
 .input-row .btn { min-height: var(--control); }
@@ -303,7 +303,7 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 .btn-small { min-height: 44px; padding: 4px var(--s4); font-size: var(--t13); }
 /* Disabled reads as not-yet, never as pressable: no fill, a hairline, quiet text, and a reason under it. */
 .btn:disabled, .btn-primary:disabled {
-    background: transparent; border-color: var(--line-strong); color: var(--mute); cursor: not-allowed;
+    background: transparent; border-color: var(--line-strong); color: var(--off, var(--mute)); cursor: not-allowed;
 }
 .btn-quiet:disabled { border-color: transparent; opacity: 0.5; }
 .btn-reason { margin-top: var(--s2); font-size: var(--t13); line-height: 1.45; color: var(--dim); }
@@ -347,7 +347,7 @@ label[for="th-addr"] { text-transform: none; letter-spacing: 0.04em; }
 .status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
 .status--unfinal .status-dot { background: var(--warn); }
 .status--ok .status-dot { background: var(--ok); }
-.status--ok { color: var(--ok); }
+.status--ok { color: var(--th-bare-ok, var(--ok)); }
 .status--bad .status-dot { background: var(--danger); }
 .loading { display: flex; align-items: center; gap: 10px; color: var(--dim); }
 .loading .status-dot { background: var(--signal); animation: pulse 1.2s ease-in-out infinite; }
@@ -670,7 +670,7 @@ html { touch-action: pan-x pan-y; }
 .guard-row-more .field-msg { margin-top: 0; }
 .guard-row-more .warning { margin: 0; }
 /* The draw while "now" is chosen: its name greys, its reason stays readable. */
-.guard-row[data-off="yes"] .guard-row-name { color: var(--mute); }
+.guard-row[data-off="yes"] .guard-row-name { color: var(--off); }
 /* The stepper cannot shrink: its column is never narrower than it, or it would run past the card's edge. */
 .guard-row .people-countbar { padding-top: 0; min-width: max-content; }
 /* A row whose control takes the whole width: the name, what it means, the choices, and what is said of the choice. */
@@ -754,7 +754,7 @@ html { touch-action: pan-x pan-y; }
 .people-ask-line + .people-ask-line { margin-top: 4px; }
 .people-ask-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .people-ask-btns .btn { flex: 1 1 auto; width: auto; min-height: 46px; padding: 6px 14px; font-size: 14px; }
-.people-ask .people-drop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
+.people-ask .people-drop { color: var(--th-bare-danger, var(--danger)); border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
 .people .input--bad { box-shadow: inset 0 0 0 2px var(--danger); }
 /* The rows read back before several gifts are made. */
 .confirm-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; }

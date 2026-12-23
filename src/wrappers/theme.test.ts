@@ -27,19 +27,29 @@ describe('themes', () => {
         }
     });
 
-    it('on a card in a light wrapper, a text button and the quiet text read at 4.5:1; a dark wrapper keeps its accent and its dim', () => {
+    it('in a panel on a light card, a text button and the quiet text read at 4.5:1; on a dark card the quiet text keeps its colour', () => {
         let changed = 0;
         for (const w of [...WRAPPERS, undefined]) {
             const tk = themeTokens(w);
             const id = w?.id ?? 'neutral';
-            // A card's fill at its most ink: the card, a button on it or the panel it unfolds, the scene seen through glass.
-            const fill = cardFill(tk);
             if (tk.tone === 'dark') {
-                expect(tk.link, id).toBe(tk.accent);
                 expect(tk.cardDim, id).toBe(tk.dim);
-                expect(tk.cardMute, id).toBe(tk.mute);
+                expect(tk.cardMute, id).toBe(tk.bareMute);
+                if (tk.material === 'lacquer') {
+                    // Lacquer is lightest at its head: the bare surface, and the gloss on it (9% white).
+                    expect(contrast(tk.link, tk.surface), `${id} link`).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                    expect(contrast(tk.cardMute, tk.surface), `${id} cardMute`).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                    expect(contrast(tk.cardDim, mix('#ffffff', tk.surface, 0.09)), `${id} cardDim`).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                } else {
+                    // One sees a scene through it, which no colour of a word can answer for: it reads on the surface, and
+                    // the quietest text no longer stands at the very edge of what reads there.
+                    expect(contrast(tk.cardMute, tk.surface), `${id} cardMute`).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                    expect(contrast(tk.cardMute, tk.surface), `${id} cardMute`).toBeGreaterThan(contrast(tk.mute, tk.surface));
+                }
                 continue;
             }
+            // A panel's fill at its most ink: the card, a button on it or the panel it unfolds, the scene seen through glass.
+            const fill = cardFill(tk);
             for (const [name, from, got] of [['link', tk.accent, tk.link], ['cardDim', tk.dim, tk.cardDim], ['cardMute', tk.mute, tk.cardMute]] as const) {
                 expect(contrast(got, fill), `${id} ${name}`).toBeGreaterThanOrEqual(READABLE_FLOOR);
                 // At least the fills alone (12% ink over the surface): the scene seen through glass only adds to them.

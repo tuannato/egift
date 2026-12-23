@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { READABLE_FLOOR, contrast, wrapperProblems } from '../stage';
+import { READABLE_FLOOR, contrast, mix, wrapperProblems } from '../stage';
 import type { Face } from '../stage';
 import { formatRecipe } from '../core/recipe';
 import { cardFill, themeTokens } from '../ui/theme';
@@ -32,13 +32,18 @@ describe('dressing a wrapper', () => {
         }
     });
 
-    it('in every shared accent, the text buttons on a card of a light wrapper read at 4.5:1; on a dark one they are its accent', () => {
+    it('in every shared accent, the text buttons on a card of a light wrapper read at 4.5:1, those on dark lacquer on its surface; on dark glass an accent moves five steps at most', () => {
         for (const w of WRAPPERS) {
             for (let accent = 0; accent < ACCENTS.length; accent++) {
                 const tk = themeTokens(dressed(w, formatRecipe({ accent })));
-                const fill = cardFill(tk);
-                if (tk.tone === 'light') expect(contrast(tk.link, fill), `${w.id} accent ${accent}`).toBeGreaterThanOrEqual(READABLE_FLOOR);
-                else expect(tk.link, `${w.id} accent ${accent}`).toBe(tk.accent);
+                const at = `${w.id} accent ${accent}`;
+                if (tk.tone === 'light') expect(contrast(tk.link, cardFill(tk)), at).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                else if (tk.material === 'lacquer') expect(contrast(tk.link, tk.surface), at).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                else {
+                    const k = Array.from({ length: 6 }, (_, i) => i).find(i => mix(tk.ink, tk.accent, i * 0.04).toLowerCase() === tk.link.toLowerCase());
+                    expect(k, at).toBeDefined();
+                    if (k! < 5) expect(contrast(tk.link, tk.surface), at).toBeGreaterThanOrEqual(READABLE_FLOOR);
+                }
             }
         }
     });
