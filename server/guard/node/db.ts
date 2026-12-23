@@ -109,6 +109,16 @@ export function dbOver(sqlite: DatabaseSync): FileDb {
     };
     /** The rows of one statement, each a plain object by column name, as the platform's database gives them. */
     const run = (s: Bound): DbResult => ({ results: statementOf(s.sql).all(...s.values).map(row => ({ ...row })) });
+    /**
+     * Ends a transaction that neither its commit nor its rollback could end, so that every call, single or a batch,
+     * begins outside any other and its writes stand on their own. Asked only where a call begins, never by `run`,
+     * which a batch uses inside its own transaction. If it cannot be ended now either, the call is refused.
+     */
+    const endLeftOpen = (): void => {
+        if (!sqlite.isTransaction) return;
+        rollback(sqlite);
+        if (sqlite.isTransaction) throw new Error('A transaction of the database could not be ended');
+    };
     const mine = new WeakSet<Bound>();
     const made = (sql: string, values: readonly (string | number)[]): Bound => {
         const self: Bound = {
@@ -117,6 +127,7 @@ export function dbOver(sqlite: DatabaseSync): FileDb {
             bind: (...next: unknown[]) => made(sql, valuesOf(next)),
             all() {
                 try {
+                    endLeftOpen();
                     return Promise.resolve(run(self));
                 } catch (err) {
                     return Promise.reject(err);
@@ -134,8 +145,7 @@ export function dbOver(sqlite: DatabaseSync): FileDb {
                     if (!mine.has(s as Bound)) throw new TypeError('A statement of another database');
                     return s as Bound;
                 });
-                // A transaction that neither its commit nor its rollback could end is ended here, before the next.
-                if (sqlite.isTransaction) rollback(sqlite);
+                endLeftOpen();
                 // From here to the commit nothing waits: no other call can run inside this transaction.
                 sqlite.exec('BEGIN IMMEDIATE');
                 let out: DbResult[];

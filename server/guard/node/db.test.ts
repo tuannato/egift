@@ -94,6 +94,28 @@ describe('the file', () => {
     });
 });
 
+/** A database whose first `times` rollbacks fail and leave their transaction open, and the connection under it. */
+function failingRollbacks(times: number): { real: DatabaseSync; db: FileDb } {
+    const real = new DatabaseSync(':memory:');
+    real.exec(schema);
+    let left = times;
+    const sqlite = {
+        exec(sql: string) {
+            if (sql === 'ROLLBACK' && left > 0) {
+                left--;
+                throw new Error('the rollback failed');
+            }
+            return real.exec(sql);
+        },
+        prepare: (sql: string) => real.prepare(sql),
+        get isTransaction() {
+            return real.isTransaction;
+        },
+        close: () => real.close(),
+    } as unknown as DatabaseSync;
+    return { real, db: dbOver(sqlite) };
+}
+
 describe('a batch', () => {
     const made = (db: Db): Promise<unknown[]> => rowsOf(db, "SELECT v FROM meta WHERE k = 'made'");
 
@@ -131,24 +153,7 @@ describe('a batch', () => {
     });
 
     it('that fails, and whose rollback fails as well, tells the first failure, and the next batch runs', async () => {
-        const real = new DatabaseSync(':memory:');
-        real.exec(schema);
-        let failRollback = true;
-        const sqlite = {
-            exec(sql: string) {
-                if (sql === 'ROLLBACK' && failRollback) {
-                    failRollback = false;
-                    throw new Error('the rollback failed');
-                }
-                return real.exec(sql);
-            },
-            prepare: (sql: string) => real.prepare(sql),
-            get isTransaction() {
-                return real.isTransaction;
-            },
-            close: () => real.close(),
-        } as unknown as DatabaseSync;
-        const db = dbOver(sqlite);
+        const { real, db } = failingRollbacks(1);
         await expect(db.batch([db.prepare("UPDATE meta SET v = 7 WHERE k = 'made'"), db.prepare('INSERT INTO nowhere VALUES (1)')])).rejects.toThrow(/nowhere/);
         // The transaction it could not end is ended before the next one begins.
         expect(real.isTransaction).toBe(true);
@@ -158,6 +163,28 @@ describe('a batch', () => {
             { k: 'ended', v: 1 },
             { k: 'made', v: 0 },
         ]);
+    });
+
+    it('that fails, and whose rollback fails as well, is ended before a single call too, whose write stays', async () => {
+        const { real, db } = failingRollbacks(1);
+        await expect(db.batch([db.prepare("UPDATE meta SET v = 7 WHERE k = 'made'"), db.prepare('INSERT INTO nowhere VALUES (1)')])).rejects.toThrow(/nowhere/);
+        expect(real.isTransaction).toBe(true);
+        expect(await rowsOf(db, "UPDATE meta SET v = v + 5 WHERE k = 'made' RETURNING v")).toEqual([{ v: 5 }]);
+        expect(real.isTransaction).toBe(false);
+        await db.batch([db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'ended'")]);
+        expect(real.prepare("SELECT k, v FROM meta WHERE k IN ('made', 'ended') ORDER BY k").all().map(r => ({ ...r }))).toEqual([
+            { k: 'ended', v: 1 },
+            { k: 'made', v: 5 },
+        ]);
+    });
+
+    it('whose transaction cannot be ended yet refuses a single call, and the next one runs once it can', async () => {
+        const { real, db } = failingRollbacks(2);
+        const up = "UPDATE meta SET v = v + 5 WHERE k = 'made' RETURNING v";
+        await expect(db.batch([db.prepare('INSERT INTO nowhere VALUES (1)')])).rejects.toThrow(/nowhere/);
+        await expect(rowsOf(db, up)).rejects.toThrow(/could not be ended/);
+        expect(await rowsOf(db, up)).toEqual([{ v: 5 }]);
+        expect(real.isTransaction).toBe(false);
     });
 });
 
