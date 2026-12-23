@@ -12,9 +12,12 @@
  * whose tracked files have changes not yet committed makes no file, and neither does one where a file git does not
  * track went into it (a file of the checkout can stand in for a tracked one of the same name). Either way the file
  * would tell a commit whose code it does not hold. The packages it takes in are pinned by the lockfile, not by git.
+ *
+ * The file is there only after a run that passed every check: the one of an earlier run is removed before anything is
+ * asked, and the one just built is removed when a check refuses it. Nothing else in its directory is removed for that.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import { isAbsolute, relative, sep } from 'node:path';
 import { build } from 'vite';
 
@@ -69,8 +72,22 @@ function trackedFiles() {
 /**
  * Makes the file from `entry` into `outDir`, with `commit` written in, and gives its path. A caller that names the
  * commit itself (a test), here or in GUARD_COMMIT, is not asked whether the checkout has changes or what it tracks.
+ * When it throws, there is no file at that path.
  */
 export async function bundle({ entry = ENTRY, outDir = OUT_DIR, commit } = {}) {
+    const file = `${outDir}/${OUT_FILE}`;
+    rmSync(file, { force: true });
+    try {
+        await buildChecked({ entry, outDir, commit, file });
+    } catch (err) {
+        rmSync(file, { force: true });
+        throw err;
+    }
+    return file;
+}
+
+/** Builds `file` in `outDir` and checks it: throws when it may not be used, and leaves it to the caller to remove. */
+async function buildChecked({ entry, outDir, commit, file }) {
     // Only a commit taken from the checkout itself is held to what the checkout tracks.
     const fromCheckout = commit === undefined && namedCommit() === '';
     commit ??= commitOf();
@@ -102,14 +119,12 @@ export async function bundle({ entry = ENTRY, outDir = OUT_DIR, commit } = {}) {
         const stray = untrackedOf(ids, tracked, root);
         if (stray.length > 0) throw new Error(`guard-bundle: files git does not track went into it (${stray.join(', ')}); commit them or remove them, or name the commit with GUARD_COMMIT`);
     }
-    const file = `${outDir}/${OUT_FILE}`;
     const code = readFileSync(file, 'utf8');
     // The file asks Node for its own modules and for nothing else.
     const asked = [...code.matchAll(/(?:^|[\s;])(?:import|export)\s*(?:[^'"]*?\sfrom\s*)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)|\brequire\(\s*['"]([^'"]+)['"]\s*\)/gm)].map(m => m[1] ?? m[2] ?? m[3]);
     const other = asked.filter(spec => !spec.startsWith('node:'));
     if (other.length > 0) throw new Error(`guard-bundle: the file asks for ${[...new Set(other)].join(', ')}`);
     if (entry === ENTRY && !code.includes(JSON.stringify(commit))) throw new Error('guard-bundle: the commit is not in the file');
-    return file;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
