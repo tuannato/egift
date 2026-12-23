@@ -223,4 +223,18 @@ describe('small words on a card', () => {
         expect(cap).toContain('--well: #14181e;');
         expect(cap).toContain('--on-well: #f2f4f7;');
     });
+
+    it('the solid parts by a card have a colour of their own, which is the surface while none is given; the menu and the banner keep the surface', () => {
+        const cap = css('capsule.css');
+        expect(cap).toContain('--solid: var(--th-solid, var(--th-surface));');
+        const el = document.createElement('div');
+        applyTheme(WRAPPERS[0], el);
+        expect(el.style.getPropertyValue('--th-solid')).toBe('');
+        expect(cap).toMatch(/\n\.hold \{[^}]*background: var\(--solid\);/);
+        expect(css('story.css')).toMatch(/\.story-band \{[^}]*background: var\(--solid, #141417\);/);
+        expect(css('story.css')).toMatch(/\.story-row \{[^}]*background: var\(--solid, #141417\);/);
+        expect(css('bar.css')).toMatch(/\n\.sbl \{[^}]*background: var\(--solid\)/);
+        expect(cap).toMatch(/\.lang-menu \{[^}]*background: var\(--th-surface\)/);
+        expect(cap).toMatch(/\.banner \{ background: var\(--surface\); \}/);
+    });
 });

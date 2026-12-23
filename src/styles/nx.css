@@ -6,7 +6,7 @@
 .nx {
     position: absolute; z-index: 4; top: 0; right: 16px; margin: 0; pointer-events: none;
     display: flex; align-items: center; gap: 5px; min-height: 22px; padding: 0.3em 9px 0.3em 8px; box-sizing: border-box; transform: translateY(-50%);
-    border-radius: 999px; background: var(--surface); white-space: nowrap;
+    border-radius: 999px; background: var(--solid); white-space: nowrap;
     box-shadow: inset 0 0 0 1px var(--line-strong), 0 6px 14px -8px rgba(0, 0, 0, 0.7);
     font: 650 11.5px / 1 var(--mono); letter-spacing: 0.01em; font-variant-numeric: tabular-nums; color: var(--ink);
 }

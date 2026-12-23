@@ -44,7 +44,7 @@
 .rounds--days .rounds-box { padding-bottom: 42px; }
 .rounds-line { position: relative; height: 4px; border-radius: 2px; background: var(--line-strong); }
 .rounds-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); }
-.rounds-st { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; box-sizing: border-box; background: var(--th-surface); border: 2.5px solid var(--dim); display: grid; place-items: center; }
+.rounds-st { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; box-sizing: border-box; background: var(--solid); border: 2.5px solid var(--dim); display: grid; place-items: center; }
 .rounds-st--done { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .rounds-st--mark { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
 .rounds-st--start { width: 8px; height: 8px; margin: -4px 0 0 -4px; background: var(--accent); border: 0; }

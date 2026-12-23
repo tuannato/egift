@@ -37,6 +37,8 @@
     /* What the frame builds from it. */
     --void: var(--th-ground);
     --surface: var(--th-surface);
+    /* A solid part beside, over or under the card: a row pinned in it, a sheet, a pill on its edge. The surface itself, unless a colour of its own is given. */
+    --solid: var(--th-solid, var(--th-surface));
     --ink: var(--th-ink);
     --dim: var(--th-dim);
     --mute: var(--th-mute);
@@ -769,7 +771,7 @@ h2, .step-title, .state-title, .done-title { font: var(--d-weight) 17px / 1.25 v
 .hold {
     position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
     margin: 0 -20px; padding: 12px 20px;
-    background: var(--th-surface);
+    background: var(--solid);
     border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
 }
 .hold-label { flex: none; }

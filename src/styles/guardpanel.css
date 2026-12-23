@@ -107,7 +107,7 @@
 .capsule.guard-rules-on .cap-scroll { scroll-padding-top: 72px; }
 .guard-rules { min-width: 0; }
 /* Edge to edge, whatever the capsule's own padding (narrow, with its grabber, wide): the same values as `.cap-inner`. */
-.guard-rules-hd { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px 10px; margin: calc(-1 * var(--cap-pad-top, 22px)) calc(-1 * var(--cap-pad-x, 20px)) 8px; padding: 6px var(--cap-pad-x, 20px); background: var(--surface); box-shadow: 0 1px 0 var(--line); }
+.guard-rules-hd { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px 10px; margin: calc(-1 * var(--cap-pad-top, 22px)) calc(-1 * var(--cap-pad-x, 20px)) 8px; padding: 6px var(--cap-pad-x, 20px); background: var(--solid); box-shadow: 0 1px 0 var(--line); }
 .guard-rules-back { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 0 0 0 -8px; padding: 0 8px; border: 0; border-radius: 10px; background: none; font: 600 15px / 1.2 var(--text); color: var(--ink); cursor: pointer; }
 .guard-rules-back .guard-chev { color: var(--accent); }
 .guard-rules-name { min-width: 0; margin: 0; font: 650 17px / 1.3 var(--text); color: var(--ink); overflow-wrap: anywhere; }
