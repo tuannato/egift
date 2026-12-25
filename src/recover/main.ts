@@ -543,9 +543,9 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
                     const fee = plan.txs.reduce((s, t) => s + t.feeSats, 0n);
                     says = [
                         say('gNet', { to: plan.to, amount: xec(sent), fee: xec(fee) }),
-                        ...(plan.txs.length > 1 ? [say('gTxs', { t: String(plan.txs.length) })] : []),
-                        // The sats a token coin sits on are in the amount, and a wallet does not show them as XEC.
+                        // The sats a token coin sits on are in the amount, and a wallet does not show them as XEC: said right after it.
                         ...(plan.txs.some(t => t.token !== undefined) ? [say('gTokSits')] : []),
+                        ...(plan.txs.length > 1 ? [say('gTxs', { t: String(plan.txs.length) })] : []),
                     ].join(' ');
                     goes = true;
                 } catch (e) {

@@ -530,7 +530,8 @@ describe('the tokens of a guarded link, brought home with the rest', () => {
         // Two coins of Z whose kinds disagree: neither is moved.
         expect(texts('.notes p')).toEqual([en('gTokCome', { k: '3' }), en('gTokStuck', { k: '2' })]);
         expect(netLine().textContent).not.toBe(alone);
-        expect(netLine().textContent).toContain(`${en('gTxs', { t: '2' })} ${en('gTokSits')}`);
+        // What counts the XEC on the tokens follows the amount it speaks of.
+        expect(netLine().textContent).toContain(` XEC of network fee). ${en('gTokSits')} ${en('gTxs', { t: '2' })}`);
         const said = /comes to ([\d,.]+) XEC/.exec(netLine().textContent!)![1]!;
         takeButton()!.click();
         // Nothing can be changed while it runs.
