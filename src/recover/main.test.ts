@@ -42,6 +42,9 @@ import type { Coin, PackageState } from '../core';
 import { formatXec } from '../core/money';
 const formatXecEn = (sats: bigint): string => formatXec(sats, 'en');
 import { mountRecover, setSettleWaitForTests } from './main';
+import { forgetTakes } from '../core/takeAll';
+import { TEXT } from './text';
+import { readFileSync } from 'node:fs';
 
 const secret = Uint8Array.from({ length: 16 }, (_, i) => 40 + i);
 const home = plainPlace(deriveKey(new Uint8Array(16).fill(7))).address;
@@ -426,6 +429,269 @@ describe('a guarded link\'s take when things go unusually', () => {
         await until(() => outText().includes('An earlier take to'));
         expect(outText()).toContain(`An earlier take to ${home} may still be on its way.`);
         setSettleWaitForTests(60_000);
+    }, 60_000);
+});
+
+describe('the tokens of a guarded link, brought home with the rest', () => {
+    const m = Uint8Array.from({ length: 16 }, (_, i) => 90 + i);
+    const placeOf = (i: number): string => plainPlace(deriveKey(m, i)).address;
+    const line = (n: number): string => rescueLine(encodeLink({ version: 1, secret: m, wrapper: 'signal', many: true, ...(n > 100 ? { rootCount: n } : { count: n }) }, 'https://egift.cash'));
+    const X = 'ab'.repeat(32);
+    const Y = 'cd'.repeat(32);
+    const Z = 'ef'.repeat(32);
+    type Demo = import('../core/chain/demo').DemoChain;
+    const token = (d: Demo, i: number, tokenId: string, more: Partial<import('../core').CoinToken> = {}, final = true): void => d.fund(placeOf(i), 546n, { tokenInfo: { tokenId, kind: 'alp', atoms: 5n, baton: false, ...more }, final });
+    const demo = (): Demo => (net.demo = createDemoChain({ delayMs: 5 }));
+    /** A sentence of the page's English, its blanks filled. */
+    const en = (k: keyof (typeof TEXT)['en'], vars: Record<string, string> = {}): string => TEXT.en[k].replace(/\{(\w+)\}/g, (_, x: string) => vars[x] ?? '');
+    const find = <T extends HTMLElement>(sel: string): T => root.querySelector<T>(`.out ${sel}`)!;
+    const texts = (sel: string): string[] => [...root.querySelectorAll(`.out ${sel}`)].map(x => x.textContent!);
+    const row = (): HTMLElement => find('.tokens');
+    const box = (): HTMLInputElement => find<HTMLInputElement>('.tokens input');
+    const shown = (x: HTMLElement): boolean => !x.classList.contains('hidden');
+    const netLine = (): HTMLElement => row().previousElementSibling as HTMLElement;
+    const reread = (): HTMLButtonElement => find<HTMLButtonElement>('.short .again');
+    const tokensAt = async (d: Demo, a: string): Promise<string[]> => (await d.read(a)).coins.flatMap(c => (c.tokenInfo === undefined ? [] : [c.tokenInfo.tokenId])).sort();
+    const idle = (): Promise<void> => until(() => !root.querySelector<HTMLSelectElement>('select.lang')!.disabled);
+    beforeEach(() => forgetTakes());
+
+    it('no switch where no token can be moved now: the page is as it was', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 5000n);
+        token(d, 1, X, { baton: true });
+        token(d, 2, Y, {}, false);
+        await paste(line(12));
+        expect(shown(row())).toBe(false);
+        expect(shown(find('.short'))).toBe(false);
+        expect(texts('.notes p')).toEqual([en('gTokens', { k: '2' })]);
+        expect(netLine().textContent).toBe(en('gNet', { to: home, amount: formatXecEn(4815n), fee: formatXecEn(185n) }));
+        // The button is there to be pressed whatever the address says, as it was.
+        const addr = find<HTMLInputElement>('.field input');
+        addr.value = '';
+        addr.dispatchEvent(new Event('input'));
+        await until(() => netLine().textContent === en('gAddrFirst'));
+        expect(takeButton()!.disabled).toBe(false);
+        takeButton()!.click();
+        expect(texts('.status p')).toEqual([en('badTo')]);
+    }, 60_000);
+
+    it('only tokens that cannot be moved: a note and no form, as it was', async () => {
+        const d = demo();
+        token(d, 1, X, { baton: true });
+        await paste(line(12));
+        expect(outText()).toContain(en('gOnlyTokens', { k: '1' }));
+        expect(root.querySelector('.out .tokens')).toBeNull();
+        expect(takeButton()).toBeUndefined();
+    }, 60_000);
+
+    it('the switch: off at first, right above the button, a finger high; off, the take is of XEC alone and says what stays', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 5000n);
+        token(d, 0, X);
+        token(d, 1, X);
+        await paste(line(12));
+        expect(shown(row())).toBe(true);
+        expect(box().type).toBe('checkbox');
+        expect(box().checked).toBe(false);
+        expect(row().nextElementSibling).toBe(takeButton());
+        expect(row().textContent).toBe(en('gTokSwitch'));
+        const css = readFileSync('scripts/recover-page.mjs', 'utf8');
+        expect(css).toMatch(/\.tokens\{[^}]*min-height:44px/);
+        expect(texts('.notes p')).toEqual([en('gTokens', { k: '2' }), en('gTokLeft')]);
+        expect(netLine().textContent).toBe(en('gNet', { to: home, amount: formatXecEn(4815n), fee: formatXecEn(185n) }));
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        await idle();
+        expect(texts('.tx .state')).toEqual([expect.stringContaining('Transaction 1 (1 gift(s)): 48.15 XEC · final') as unknown as string]);
+        expect(texts('.status .note')).toEqual([en('gTokens', { k: '2' })]);
+        expect(await tokensAt(d, home)).toEqual([]);
+        // The places are read again: only tokens are there now, and they can still go.
+        expect(find('.left').textContent).toBe(en('gLeft', { k: '0', n: '12', x: '0' }));
+        expect(texts('.notes p')).toEqual([en('gOnlyTokens', { k: '2' }), en('gTokLeft')]);
+        expect(shown(netLine())).toBe(false);
+        expect(takeButton()!.disabled).toBe(true);
+        box().click();
+        expect(takeButton()!.disabled).toBe(false);
+    }, 60_000);
+
+    it('on: the tokens go with the take, a row for each by its id in short, and the wallet sentence shows', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 100_000n);
+        token(d, 0, X);
+        token(d, 1, X);
+        token(d, 2, Y, { kind: 'slp' });
+        token(d, 3, Z, {}, false);
+        token(d, 4, Z, { kind: 'other' });
+        await paste(line(120));
+        const alone = netLine().textContent;
+        box().click();
+        expect(row().textContent).toBe(en('gTokSwitch') + en('gTokWallet'));
+        expect(row().nextElementSibling).toBe(takeButton());
+        // Two coins of Z whose kinds disagree: neither is moved.
+        expect(texts('.notes p')).toEqual([en('gTokCome', { k: '3' }), en('gTokStuck', { k: '2' })]);
+        expect(netLine().textContent).not.toBe(alone);
+        expect(netLine().textContent).toContain(`${en('gTxs', { t: '2' })} ${en('gTokSits')}`);
+        const said = /comes to ([\d,.]+) XEC/.exec(netLine().textContent!)![1]!;
+        takeButton()!.click();
+        // Nothing can be changed while it runs.
+        expect([box().disabled, reread().disabled, takeButton()!.disabled]).toEqual([true, true, true]);
+        await until(() => outText().includes('Done.'));
+        await idle();
+        const rows = texts('.tx .state');
+        expect(rows).toHaveLength(2);
+        expect(rows[0]).toBe('Transaction 1 (2 gift(s)): token abababab…ababab, 7.05 XEC · final');
+        expect(rows[1]).toMatch(/^Transaction 2 \(2 gift\(s\)\): token cdcdcdcd…cdcdcd, [\d,.]+ XEC · final$/);
+        expect(await tokensAt(d, home)).toEqual([X, Y]);
+        // What was said before the press is what came.
+        expect(formatXecEn((await d.read(home)).coins.reduce((s, c) => s + c.sats, 0n))).toBe(said);
+        expect(texts('.status .note')).toEqual([en('gTokWent', { k: '3' }), en('gTokStuck', { k: '2' })]);
+        expect(shown(row())).toBe(false);
+    }, 60_000);
+
+    it('tokens only, their own sats enough: the form shows, and the button works once the switch is on and the address is one', async () => {
+        const d = demo();
+        token(d, 0, X);
+        token(d, 1, X);
+        await paste(line(12));
+        expect(texts('.notes p')).toEqual([en('gOnlyTokens', { k: '2' }), en('gTokLeft')]);
+        expect(root.querySelector('.out details.byone')).not.toBeNull();
+        expect(takeButton()!.disabled).toBe(true);
+        box().click();
+        expect(texts('.notes p')).toEqual([en('gOnlyTokens', { k: '2' }), en('gTokCome', { k: '2' })]);
+        const addr = find<HTMLInputElement>('.field input');
+        for (const [to, off] of [['', true], [placeOf(3), true], [home, false]] as const) {
+            addr.value = to;
+            addr.dispatchEvent(new Event('input'));
+            await until(() => takeButton()!.disabled === off);
+        }
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        await idle();
+        expect(await tokensAt(d, home)).toEqual([X]);
+        expect(texts('.notes p')).toEqual([en('gNothing')]);
+        expect(takeButton()!.disabled).toBe(true);
+    }, 60_000);
+
+    it('a lone token of 546 sats: what it needs and its address are said, the button is off; once a coin has arrived and "Read again" is pressed, it goes', async () => {
+        const d = demo();
+        token(d, 7, X);
+        await paste(line(12));
+        expect(shown(find('.short'))).toBe(false);
+        box().click();
+        expect(texts('.notes p')).toEqual([en('gOnlyTokens', { k: '1' })]);
+        expect(texts('.short p')).toEqual([en('gTokShort', { k: '1' }), en('gTokPay', { x: '10', again: 'Read again' })]);
+        expect(texts('.short code')).toEqual([placeOf(7)]);
+        expect(takeButton()!.disabled).toBe(true);
+        expect(root.querySelectorAll('.out a')).toHaveLength(0);
+        // On its way: waited for, not asked for twice.
+        d.fund(placeOf(7), 1000n, { final: false });
+        reread().click();
+        await idle();
+        expect(box().checked).toBe(true);
+        expect(texts('.short p')).toEqual([en('gTokWait', { k: '1' })]);
+        expect(texts('.short code')).toEqual([]);
+        expect(takeButton()!.disabled).toBe(true);
+        d.steal(placeOf(7));
+        d.fund(placeOf(7), 1000n);
+        reread().click();
+        await until(() => !takeButton()!.disabled);
+        expect(shown(find('.short'))).toBe(false);
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        expect(await tokensAt(d, home)).toEqual([X]);
+    }, 60_000);
+
+    it('more short than places: each place that holds a short one, once, and the rest after it', async () => {
+        const d = demo();
+        for (const i of [0, 1]) token(d, i, X);
+        token(d, 5, Y);
+        token(d, 5, Z);
+        await paste(line(12));
+        box().click();
+        // X pays for itself: its places are not named.
+        expect(texts('.short code')).toEqual([placeOf(5)]);
+        expect(texts('.short p')).toEqual([en('gTokShort', { k: '2' }), en('gTokPay', { x: '10', again: 'Read again' }), en('gTokRounds')]);
+        expect(takeButton()!.disabled).toBe(false);
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        await idle();
+        expect(texts('.status .note')).toEqual([en('gTokWent', { k: '2' }), en('gTokShort', { k: '2' })]);
+        expect(takeButton()!.disabled).toBe(true);
+    }, 60_000);
+
+    it('tokens still arriving: said, with "Read again" beside; a little XEC left behind is said too', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 700n);
+        d.fund(placeOf(1), 700n);
+        token(d, 2, X);
+        token(d, 3, Y, {}, false);
+        await paste(line(12));
+        box().click();
+        expect(texts('.notes p')).toEqual([en('gTokCome', { k: '1' }), en('gTokArriving', { k: '1' })]);
+        expect(shown(find('.short'))).toBe(true);
+        expect(texts('.short p')).toEqual([]);
+        takeButton()!.click();
+        await until(() => texts('.status .note').includes(en('gTokDust')));
+        await idle();
+        expect(texts('.status .note')).toEqual([en('gTokWent', { k: '1' }), en('gTokArriving', { k: '1' }), en('gTokDust')]);
+        expect(outText()).not.toContain('Done.');
+    }, 60_000);
+
+    it('one a node does not clear says so in its own row, and nothing is said of XEC coins', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 100_000n);
+        token(d, 1, X);
+        token(d, 2, X);
+        const look = d.validate!.bind(d);
+        d.validate = async raw => {
+            const v = await look(raw);
+            return v.entries.length > 0 ? { ...v, normal: false } : v;
+        };
+        await paste(line(120));
+        box().click();
+        takeButton()!.click();
+        await until(() => root.querySelectorAll('.out .tx').length === 2 && texts('.tx .state')[1]!.endsWith('final'));
+        await idle();
+        expect(texts('.tx .state')[0]).toContain(en('gTokRefused'));
+        expect(texts('.tx .state')[1]).toContain('Transaction 2 (1 gift(s)): ');
+        expect(outText()).not.toContain(en('gTokenStuck'));
+        expect(await tokensAt(d, home)).toEqual([]);
+    }, 60_000);
+
+    it('the XEC gone since the reading, the tokens still there: read again, and why nothing went is said', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 5000n);
+        token(d, 1, X);
+        token(d, 2, X);
+        await paste(line(12));
+        d.steal(placeOf(0));
+        // The reading is a minute old: the take reads the places itself.
+        const now = Date.now();
+        vi.spyOn(Date, 'now').mockImplementation(() => now + 61_000);
+        takeButton()!.click();
+        await until(() => find('.left').textContent === en('gLeft', { k: '0', n: '12', x: '0' }));
+        await idle();
+        expect(outText()).not.toContain(en('nothing'));
+        expect(outText()).not.toContain(en('gNothing'));
+        expect(texts('.status p')).toEqual([en('gTokens', { k: '2' })]);
+        expect(takeButton()!.disabled).toBe(true);
+    }, 60_000);
+
+    it('no host answers "Read again": said, and what was read before stands', async () => {
+        const d = demo();
+        token(d, 7, X);
+        await paste(line(120));
+        box().click();
+        net.demo = null;
+        net.read = async () => {
+            throw new Error('down');
+        };
+        reread().click();
+        await until(() => texts('.status p').length > 0);
+        await idle();
+        expect(texts('.status p')).toEqual([en('gOffline')]);
+        expect(texts('.notes p')).toEqual([en('gOnlyTokens', { k: '1' })]);
+        expect(reread().disabled).toBe(false);
     }, 60_000);
 });
 

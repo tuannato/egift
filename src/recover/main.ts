@@ -8,13 +8,15 @@
  *
  * A guarded link's rescue line (or a big link's root link) opens the take of everything at once (`core/takeAll.ts`):
  * what is left, what arrives after the network fee, one address, one button. For a link of 100 gifts or fewer the
- * gift-by-gift way stays below it, folded. Every other link is read gift by gift, as it always was.
+ * gift-by-gift way stays below it, folded. Every other link is read gift by gift, as it always was. Where the places
+ * hold tokens the take can move, a switch right above its button brings them home too; it is off when the page is drawn.
  */
 import { createChronikChain, formatXec, isValidDestination } from '../core';
 import type { Chain, ChainErrorCode, Coin, PackageState } from '../core';
 import { chronikMany } from '../core/chain/chronikMany';
-import { buildTakeAll, readLeft, settleTakeAll, takeAll, takeOnItsWay } from '../core/takeAll';
-import type { LeftReading, ManyReader, RootGift, TakeAllResult, TakeTxResult } from '../core/takeAll';
+import { FLOOR_SATS } from '../core/limits';
+import { buildTakeAll, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, topUpGifts } from '../core/takeAll';
+import type { LeftReading, ManyReader, RootGift, TakeAllResult, TakeEstimate, TakeTxResult } from '../core/takeAll';
 import { findGifts, findGuardedRoot, namedByLink, namedPlaces, parseCoins, summaryOf, sweepOf, toHex } from './recover';
 import type { Found } from './recover';
 import { LANGS, LANG_INFO, TEXT, pickLang } from './text';
@@ -40,6 +42,10 @@ let many: ManyReader | null = null;
 const getMany = (): ManyReader => (many ??= chronikMany());
 
 const note = (cls: string, text: string): HTMLElement => el('p', cls, text);
+/** A note that counts something, where there is any of it. */
+const counted = (k: Key, n: number): HTMLElement[] => (n > 0 ? [note('note', say(k, { k: String(n) }))] : []);
+/** An id by its two ends: enough to tell one from another. */
+const shortId = (id: string): string => `${id.slice(0, 8)}…${id.slice(-6)}`;
 
 type Draft = { link: string; answer: string; to: string };
 
@@ -284,12 +290,11 @@ async function run(out: HTMLElement, page: Page, byOne?: { readonly link: string
             const sweep = sweepOf(f, coins, dest, r.kind === 'gifts' ? r.found : [f], r.kind === 'gifts' ? namedPlaces(r.link) : []);
             // Said before the bytes: what they do. Coins typed by hand are taken at their word, so a slip shows here or nowhere.
             const sum = summaryOf(sweep, coins, dest);
-            const short = (id: string): string => `${id.slice(0, 8)}…${id.slice(-6)}`;
             const what = el('div', 'does');
             what.append(
                 el('p', 'label', say('does')),
                 note('state', say('doesXec', { x: xec(sum.sentSats), to: sum.to, fee: xec(sum.feeSats), n: String(sum.coins) })),
-                note('state', sum.token ? say('doesToken', { id: short(sum.token.tokenId), atoms: sum.token.atoms.toString() }) : say('doesNoToken')),
+                note('state', sum.token ? say('doesToken', { id: shortId(sum.token.tokenId), atoms: sum.token.atoms.toString() }) : say('doesNoToken')),
             );
             host.append(what);
             const raw = el('textarea', 'raw');
@@ -355,19 +360,34 @@ function stateOf(t: TakeTxResult): string {
               : t.state === 'lost'
                 ? say('sLost')
                 : t.state === 'refused'
-                  ? say('sRefused', { why: whyOf(t.why) })
+                  ? t.token !== undefined && t.why === 'token'
+                      ? say('gTokRefused')
+                      : say('sRefused', { why: whyOf(t.why) })
                   : say('sUnknown');
     return t.earlier === true ? `${s} (${say('sEarlier')})` : s;
+}
+
+/** What a transaction of a take is: the token it carries, by its id in short, or XEC alone. */
+function nameOf(t: TakeTxResult, i: number): string {
+    const vars = { i: String(i + 1), g: String(t.gifts.length), x: xec(t.sentSats) };
+    return t.token !== undefined ? say('gTokTx', { ...vars, id: shortId(t.token.tokenId) }) : say('gTx', vars);
 }
 
 /** What a reading of the places left unsaid elsewhere: places not read, coins still arriving, token coins left alone. */
 function readingNotes(r: { readonly unread: readonly number[]; readonly arriving: number; readonly tokenCoins: number }, onlyTokens = false): HTMLElement[] {
     const out: HTMLElement[] = [];
+    // No XEC is counted above it: the token coins still there are said first.
+    if (onlyTokens) out.push(...counted('gOnlyTokens', r.tokenCoins));
     if (r.unread.length > 0) out.push(note('bad', say('gUnread', { k: String(r.unread.length) })));
     if (r.arriving > 0) out.push(note('note', say('gArriving', { k: String(r.arriving) })));
-    if (r.tokenCoins > 0) out.push(note('note', say(onlyTokens ? 'gOnlyTokens' : 'gTokens', { k: String(r.tokenCoins) })));
+    if (!onlyTokens) out.push(...counted('gTokens', r.tokenCoins));
     return out;
 }
+
+/** The token coins a take that brings them leaves for later, or for good. */
+const tokenNotes = (r: { readonly tokensArriving: number; readonly tokensStuck: number }): HTMLElement[] => [...counted('gTokArriving', r.tokensArriving), ...counted('gTokStuck', r.tokensStuck)];
+/** Token coins that wait for XEC to pay their way: those it is already on its way to, and those it must be paid in for. */
+const shortNotes = (waiting: number, short: number): HTMLElement[] => [...counted('gTokWait', waiting), ...counted('gTokShort', short)];
 
 /** How long a take is followed before "Check again" is offered: the core's own wait unless a test sets a shorter one. */
 let settleWait: { timeoutMs?: number } = {};
@@ -384,6 +404,9 @@ const READING_FRESH_MS = 60_000;
  * was read to hold. For a link of 100 gifts or fewer the gift-by-gift way stays below, folded, in every case (with no
  * host, it is where coins are typed by hand). Nothing is kept beyond the page: the core keeps, for the life of the
  * page, the transactions that may still be on their way, so that a second press settles them first.
+ *
+ * The tokens go with it only where the switch is on. Where there are some to bring, the places are read again after a
+ * take: what is left then is said from what they hold.
  */
 async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootCount?: number }; readonly gifts: readonly RootGift[] }, page: Page, pasted: string): Promise<void> {
     const { gifts } = g;
@@ -395,9 +418,11 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
     out.append(progress);
     const paint = (k: number): void => void (progress.textContent = say('gReading', { k: String(Math.min(k, n)), n: String(n) }));
     paint(0);
-    const left: LeftReading = await readLeft(getChain(), getMany(), gifts, done => paint(done));
+    let left: LeftReading = await readLeft(getChain(), getMany(), gifts, done => paint(done));
     let readAt = Date.now();
-    progress.textContent = say('readOf', { k: String(n - left.unread.length), n: String(n) });
+    const paintRead = (r: LeftReading): void => void (progress.textContent = say('readOf', { k: String(n - r.unread.length), n: String(n) }));
+    paintRead(left);
+    const offlineSays = (): string => say(small ? 'gOfflineFold' : 'gOffline', { each: say('gByOne') });
 
     // The gift-by-gift way, for a link of 100 or fewer: read on its first opening, from the very line read above.
     let fold: HTMLElement | null = null;
@@ -415,15 +440,16 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
     }
     const end = (...els: HTMLElement[]): void => void out.append(...els, ...(fold ? [fold] : []));
 
-    if (left.unread.length === n) return end(note('bad', small ? say('gOfflineFold', { each: say('gByOne') }) : say('gOffline')));
+    if (left.unread.length === n) return end(note('bad', offlineSays()));
     const box = el('div', 'left');
-    box.append(el('p', 'big', say('gLeft', { k: String(left.giftsLeft), n: String(n), x: xec(left.xecSats) })));
-    if (left.giftsLeft === 0) {
-        const notes = readingNotes(left, true);
-        if (left.unread.length === 0 && left.tokenCoins === 0) notes.push(note('state', say('gNothing')));
-        return end(box, ...notes);
-    }
-    out.append(box, ...readingNotes(left));
+    const big = el('p', 'big');
+    box.append(big);
+    const paintLeft = (): void => void (big.textContent = say('gLeft', { k: String(left.giftsLeft), n: String(n), x: xec(left.xecSats) }));
+    paintLeft();
+    const nothingLeft = (): HTMLElement[] => (left.unread.length === 0 && left.giftsLeft === 0 && left.tokenCoins === 0 ? [note('state', say('gNothing'))] : []);
+    if (left.giftsLeft === 0 && left.tokensReady === 0) return end(box, ...readingNotes(left, true), ...nothingLeft());
+    const notes = el('div', 'notes');
+    out.append(box, notes);
 
     const addr = el('input');
     addr.type = 'text';
@@ -436,24 +462,118 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
     const net = el('p', 'state');
     const go = el('button', 'go', say('gGo'));
     go.type = 'button';
+    // The tokens too: right above the button, and off until it is pressed.
+    const withTokens = el('input');
+    withTokens.type = 'checkbox';
+    const walletSays = el('span', 'note');
+    const tokensSay = el('span');
+    tokensSay.append(el('span', '', say('gTokSwitch')), walletSays);
+    const tokensRow = el('label', 'tokens');
+    tokensRow.append(withTokens, tokensSay);
+    // Tokens that wait for XEC, or for the network: where to pay it, and a way to read the places again.
+    const shortSays = el('div');
+    const again = el('button', 'again', say('gTokAgain'));
+    again.type = 'button';
+    const shortBox = el('div', 'short');
+    shortBox.append(shortSays, again);
     const status = el('div', 'status');
-    out.append(label, net, go, note('note', say('gStill')), note('note', say('gRace')), status);
+    out.append(label, net, tokensRow, go, shortBox, note('note', say('gStill')), note('note', say('gRace')), status);
     end();
+
+    let busy = false;
+    /** Would a press send anything? Asked only where there may be nothing for it: no XEC left, or the tokens asked for. */
+    let goes = true;
+    const setBusy = (on: boolean): void => {
+        busy = on;
+        go.disabled = on || !goes;
+        addr.disabled = on;
+        withTokens.disabled = on;
+        again.disabled = on;
+        page.hold(on);
+    };
+    /** The tokens are asked for, and there are some to bring. */
+    const tokensOn = (): boolean => withTokens.checked && left.tokensReady > 0;
+
+    /** The notes over the address, the switch, and what tokens still wait for: all by the reading and the switch. */
+    const paintAround = (est: TakeEstimate, on: boolean): void => {
+        const only = left.giftsLeft === 0;
+        notes.replaceChildren(
+            // On, the tokens are not "left where they are": what comes and what does not is said in place of that.
+            ...readingNotes(on && !only ? { ...left, tokenCoins: 0 } : left, only),
+            ...(on ? [...counted('gTokCome', est.tokenCoins), ...tokenNotes(left)] : left.tokensReady > 0 ? [note('note', say('gTokLeft'))] : []),
+            ...nothingLeft(),
+        );
+        tokensRow.classList.toggle('hidden', left.tokensReady === 0);
+        walletSays.textContent = on ? say('gTokWallet') : '';
+        const pay = est.short.payments > 0 ? topUpGifts(gifts, left, est.short) : [];
+        shortSays.replaceChildren(
+            ...shortNotes(est.waiting, est.short.coins),
+            ...(pay.length > 0 ? [note('note', say('gTokPay', { x: xec(FLOOR_SATS), again: say('gTokAgain') })), ...pay.map(g => el('code', 'addr', g.place.address))] : []),
+            ...(pay.length > 0 && pay.length < est.short.payments ? [note('note', say('gTokRounds'))] : []),
+        );
+        shortBox.classList.toggle('hidden', !on || (est.short.coins === 0 && est.waiting === 0 && left.tokensArriving === 0));
+    };
 
     // What arrives, worked out from the very transactions a press would send to that address, which it names.
     const paintNet = (): void => {
         const to = addr.value.trim();
-        if (!isValidDestination(to)) return void (net.textContent = say('gAddrFirst'));
-        try {
-            const plan = buildTakeAll({ gifts, left, to });
-            const sent = plan.txs.reduce((s, t) => s + t.sentSats, 0n);
-            const fee = plan.txs.reduce((s, t) => s + t.feeSats, 0n);
-            net.textContent = say('gNet', { to: plan.to, amount: xec(sent), fee: xec(fee) }) + (plan.txs.length > 1 ? ' ' + say('gTxs', { t: String(plan.txs.length) }) : '');
-        } catch (e) {
-            net.textContent = say('cannot', { why: whyNot(e) });
+        const valid = isValidDestination(to);
+        const tokens = tokensOn();
+        const est = takeAllEstimate(left, valid ? to : undefined, undefined, { tokens });
+        // With XEC there and the switch off the button is there to be pressed, and a press says what is wrong.
+        const asked = tokens || left.giftsLeft === 0;
+        goes = !asked;
+        let says = '';
+        if (tokens && est.mixed === true) says = say('cannot', { why: say('whyDisagree') });
+        else if (!asked || est.sentSats > 0n) {
+            if (!valid) says = say('gAddrFirst');
+            else
+                try {
+                    const plan = buildTakeAll({ gifts, left, to, tokens });
+                    const sent = plan.txs.reduce((s, t) => s + t.sentSats, 0n);
+                    const fee = plan.txs.reduce((s, t) => s + t.feeSats, 0n);
+                    says = [
+                        say('gNet', { to: plan.to, amount: xec(sent), fee: xec(fee) }),
+                        ...(plan.txs.length > 1 ? [say('gTxs', { t: String(plan.txs.length) })] : []),
+                        // The sats a token coin sits on are in the amount, and a wallet does not show them as XEC.
+                        ...(plan.txs.some(t => t.token !== undefined) ? [say('gTokSits')] : []),
+                    ].join(' ');
+                    goes = true;
+                } catch (e) {
+                    says = say('cannot', { why: whyNot(e) });
+                }
         }
+        net.textContent = says;
+        net.classList.toggle('hidden', says === '');
+        paintAround(est, tokens);
+        go.disabled = busy || !goes;
     };
     paintNet();
+    withTokens.addEventListener('change', paintNet);
+
+    /** Read the places again and draw the box from what they hold now; the switch stays as it is. False: no host answered. */
+    const reread = async (): Promise<boolean> => {
+        paint(0);
+        const fresh = await readLeft(getChain(), getMany(), gifts, done => paint(done));
+        paintRead(fresh);
+        if (fresh.unread.length === n) return false;
+        left = fresh;
+        readAt = Date.now();
+        paintLeft();
+        paintNet();
+        return true;
+    };
+    again.addEventListener('click', () => {
+        if (busy) return;
+        setBusy(true);
+        // What the last take said is over: the box says what is there now.
+        status.replaceChildren();
+        void reread()
+            .then(some => {
+                if (!some) status.replaceChildren(note('bad', offlineSays()));
+            })
+            .finally(() => setBusy(false));
+    });
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The one address on screen: the fold's gift-by-gift signing uses it too.
     addr.addEventListener('input', () => {
@@ -466,9 +586,10 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
         const to = addr.value.trim();
         if (!isValidDestination(to)) return void status.replaceChildren(note('bad', say('badTo')));
         clearTimeout(timer);
-        go.disabled = true;
-        addr.disabled = true;
-        page.hold(true);
+        setBusy(true);
+        const tokens = tokensOn();
+        /** There were tokens to bring: what is left of them is read again once the take is over. */
+        const hadTokens = left.tokensReady > 0;
         const head = note('state', say('gSending', { to }));
         const list = el('ol', 'txs');
         const after = el('div');
@@ -477,28 +598,29 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
             list.replaceChildren(
                 ...txs.map((t, i) => {
                     const li = el('li', 'tx');
-                    li.append(el('p', 'state', `${say('gTx', { i: String(i + 1), g: String(t.gifts.length), x: xec(t.sentSats) })} · ${stateOf(t)}`), el('code', 'addr', t.txid));
+                    li.append(el('p', 'state', `${nameOf(t, i)} · ${stateOf(t)}`), el('code', 'addr', t.txid));
                     if (t.state === 'refused' && t.why !== undefined) li.append(note('note', t.why));
                     return li;
                 }),
             );
-        const done = (): void => {
-            go.disabled = false;
-            addr.disabled = false;
-            page.hold(false);
-        };
         // A reading made just now is signed from; an older one is read again by the take itself.
         const fresh = Date.now() - readAt < READING_FRESH_MS;
-        const asked = takeAll({ chain: getChain(), many: getMany(), gifts, to, left: fresh ? left : undefined, onSent: paintTxs });
+        const asked = takeAll({ chain: getChain(), many: getMany(), gifts, to, left: fresh ? left : undefined, tokens, onSent: paintTxs });
         readAt = 0;
         void asked
             .then(async (r: TakeAllResult) => {
                 if (r.kind === 'error') {
+                    // The XEC went since the reading, and tokens may still be there: what is left now is read and said.
+                    if (hadTokens && (r.code === 'nothing' || (tokens && r.code === 'dust')) && (await reread()) && left.tokenCoins > 0) {
+                        // Where the button can be pressed, so it is said; with the switch off, that only XEC would go.
+                        status.replaceChildren(...(goes ? [note('state', say('gAgain', { go: say('gGo') }))] : tokens ? [] : counted('gTokens', left.tokenCoins)));
+                        return;
+                    }
                     // Refused here, before anything was sent: a take of this link still on its way, or one running now.
                     const way = r.code === 'rejected' ? takeOnItsWay(gifts) : null;
                     const text =
                         r.code === 'offline'
-                            ? say(small ? 'gOfflineFold' : 'gOffline', { each: say('gByOne') })
+                            ? offlineSays()
                             : r.code === 'rejected' && way !== null
                               ? say('gInFlight', { to: way })
                               : r.code === 'rejected'
@@ -510,48 +632,59 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
                     return;
                 }
                 paintTxs(r.txs);
-                const notes = [...(r.rebuilt > 0 ? [note('note', say('gRebuilt', { r: String(r.rebuilt) }))] : []), ...readingNotes({ unread: r.unread, arriving: r.arriving, tokenCoins: r.tokenCoinsSkipped })];
-                after.replaceChildren(...notes);
-                // Followed until the network says, or until the core stops waiting: then a button to look again.
                 let txs = r.txs;
+                const shortOf = (waiting: boolean): number => r.short.filter(x => x.waiting === waiting).reduce((s, x) => s + x.coins, 0);
+                /** What the take says of itself, by what the network has said of each transaction up to now. */
+                const says = (): HTMLElement[] => [
+                    ...(r.rebuilt > 0 ? [note('note', say('gRebuilt', { r: String(r.rebuilt) }))] : []),
+                    ...counted('gTokWent', txs.reduce((s, t) => s + (t.earlier !== true && (t.state === 'sent' || t.state === 'final') ? (t.token?.coins ?? 0) : 0), 0)),
+                    ...readingNotes({ unread: r.unread, arriving: r.arriving, tokenCoins: tokens ? 0 : r.tokenCoinsSkipped }),
+                    ...(tokens ? [...shortNotes(shortOf(true), shortOf(false)), ...tokenNotes(r), ...(r.xecDust > 0 ? [note('note', say('gTokDust'))] : [])] : []),
+                ];
+                after.replaceChildren(...says());
+                // Followed until the network says, or until the core stops waiting: then a button to look again.
                 const open = (): boolean => txs.some(t => t.state === 'sent' || t.state === 'unknown');
-                const finish = (): void => {
-                    // Only what a later press can clear asks for one; coins a node would not clear for tokens are said once.
-                    const rest = r.arriving > 0 || r.unread.length > 0 || txs.some(t => t.state === 'lost' || (t.state === 'refused' && (t.why === 'offline' || t.why === 'conflict')));
-                    const stuck = txs.some(t => t.state === 'refused' && t.why === 'token');
-                    const allFinal = txs.length > 0 && txs.every(t => t.state === 'final') && r.arriving === 0 && r.unread.length === 0;
-                    head.textContent = allFinal ? say('gAllFinal', { to: r.to }) : '';
-                    const more: HTMLElement[] = [...notes];
-                    if (stuck) more.push(note('note', small ? say('gTokenStuckFold', { each: say('gByOne') }) : say('gTokenStuck')));
-                    if (rest) more.push(note('state', say('gAgain', { go: say('gGo') })));
-                    if (open()) {
-                        const again = el('button', '', say('gCheck'));
-                        again.type = 'button';
-                        again.addEventListener('click', () => {
-                            again.disabled = true;
-                            page.hold(true);
-                            head.textContent = say('gWaiting');
-                            void settleTakeAll(getChain(), gifts, txs, settleWait)
-                                .then(s => {
-                                    txs = s;
-                                    paintTxs(txs);
-                                    finish();
-                                })
-                                .finally(() => page.hold(false));
-                        });
-                        more.push(again);
-                    }
-                    after.replaceChildren(...more);
-                };
-                if (open()) {
+                const settle = async (): Promise<void> => {
                     head.textContent = say('gWaiting');
                     txs = await settleTakeAll(getChain(), gifts, txs, settleWait);
                     paintTxs(txs);
-                }
-                finish();
+                };
+                const paintAfter = (): void => {
+                    // Only what a later press can clear asks for one; coins a node would not clear for tokens are said once.
+                    const later = r.arriving > 0 || (tokens && r.tokensArriving > 0) || r.unread.length > 0;
+                    const rest = later || txs.some(t => t.state === 'lost' || (t.state === 'refused' && (t.why === 'offline' || t.why === 'conflict')));
+                    // A token's own transaction says in its row that it was not sent.
+                    const stuck = txs.some(t => t.token === undefined && t.state === 'refused' && t.why === 'token');
+                    const allFinal = txs.length > 0 && txs.every(t => t.state === 'final') && !later;
+                    head.textContent = allFinal ? say('gAllFinal', { to: r.to }) : '';
+                    const more: HTMLElement[] = says();
+                    if (stuck) more.push(note('note', small ? say('gTokenStuckFold', { each: say('gByOne') }) : say('gTokenStuck')));
+                    // Asked for only where the button can be pressed: else what is waited for is said beside "Read again".
+                    if (rest && goes) more.push(note('state', say('gAgain', { go: say('gGo') })));
+                    if (open()) {
+                        const look = el('button', '', say('gCheck'));
+                        look.type = 'button';
+                        look.addEventListener('click', () => {
+                            if (busy) return;
+                            look.disabled = true;
+                            setBusy(true);
+                            void settle()
+                                .then(finish)
+                                .finally(() => setBusy(false));
+                        });
+                        more.push(look);
+                    }
+                    after.replaceChildren(...more);
+                };
+                const finish = async (): Promise<void> => {
+                    if (hadTokens) await reread();
+                    paintAfter();
+                };
+                if (open()) await settle();
+                await finish();
             })
-            .catch(() => status.replaceChildren(note('bad', say(small ? 'gOfflineFold' : 'gOffline', { each: say('gByOne') }))))
-            .finally(done);
+            .catch(() => status.replaceChildren(note('bad', offlineSays())))
+            .finally(() => setBusy(false));
     });
 }
 
