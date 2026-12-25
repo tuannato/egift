@@ -7,14 +7,15 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { Script, parseAlp, parseEmppScript, parseSlp } from 'ecash-lib';
+import { Address, Script, Tx, parseAlp, parseEmppScript, parseSlp } from 'ecash-lib';
 import { createDemoChain, type DemoChain } from './chain/demo';
 import { getEcc } from './keys';
 import { DUST_SATS } from './limits';
 import { encodeLink, giftsOf } from './link';
 import { P2PKH_INPUT_BYTES } from './lock';
 import { rescueLine } from './rescue';
-import { REBUILDS_MAX, TAKE_TX_MAX_BYTES, buildTakeAll, guardedRootGifts, forgetTakes, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, type LeftReading, type RootGift, type ManyReader } from './takeAll';
+import { sendScript } from './tokenTx';
+import { REBUILDS_MAX, TAKE_TX_MAX_BYTES, buildTakeAll, isAsMeant, guardedRootGifts, forgetTakes, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, type LeftReading, type RootGift, type ManyReader, type TxMeant } from './takeAll';
 import { T_2027, hexToBytes, plainGift, pushesOf, readRawTx, sighashAll } from './testkit';
 import { ChainError, SweepError } from './types';
 import type { Chain, Coin, CoinToken, PackageLink, TxDetail } from './types';
@@ -721,6 +722,98 @@ describe('a take that brings the tokens too', () => {
         expect(plan).toMatchObject({ tokenCoinsSkipped: 0, short: [], xecDust: 0 });
     });
 
+    it('to a script address: every payment goes to that script, and the size and the fee are its own', async () => {
+        const gifts = giftsFor(101);
+        const script = Script.p2sh(new Uint8Array(20).fill(5));
+        const to = Address.p2sh('05'.repeat(20)).toString();
+        const left = await readingOf(gifts, { 0: [tok('s-x0', info(X)), tok('s-x1', info(X)), coin('s-a', 5000n)], 1: [tok('s-y', info(Y, 3n, { kind: 'slp' }))] });
+        const plan = buildTakeAll({ gifts, left, to, tokens: true });
+        expect(plan.txs.map(t => t.token?.tokenId)).toEqual([X, Y]);
+        for (const t of plan.txs) {
+            for (const o of outsOf(t.raw).slice(1)) expect(o.script).toEqual(script.bytecode);
+            expect(t.feeSats).toBe(BigInt(t.raw.length));
+        }
+        const est = takeAllEstimate(left, to, undefined, { tokens: true });
+        expect(est).toMatchObject({ sentSats: plan.txs.reduce((s, t) => s + t.sentSats, 0n), feeSats: plan.txs.reduce((s, t) => s + t.feeSats, 0n), txs: 2 });
+        // Two bytes less an output than to a wallet's own address.
+        expect(est.feeSats).toBeLessThan(takeAllEstimate(left, home.address, undefined, { tokens: true }).feeSats);
+    });
+
+    it('a plain coin worth no more than its own bytes pays for no token', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, { 0: [tok('w-x', info(X)), coin('w-a', BigInt(P2PKH_INPUT_BYTES)), coin('w-b', 1000n)] });
+        const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+        expect(plan.txs.map(t => t.spent.map(o => o.txid))).toEqual([[txidOf('w-x'), txidOf('w-b')]]);
+        expect(plan.xecDust).toBe(1);
+    });
+
+    it('signed bytes that are not what was meant do not pass the check made after signing', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, { 0: [tok('v-x0', info(X, 5n)), tok('v-x1', info(X, 7n)), coin('v-a', 5000n)], 1: [tok('v-y', info(Y, 9n))] });
+        const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+        const dest = new Script(homeScript);
+        const all = coinsOf(left);
+        const o = { dest, place: gifts[0]!.place, maxBytes: TAKE_TX_MAX_BYTES, tokenOutpoints: new Set([...all].filter(([, x]) => x.coin.token).map(([k]) => k)) };
+        /** What the transaction is meant to be, written out from its coins and from nothing it says itself. */
+        const meantOf = (n: number, kind: 'alp' | 'slp' | 'nft' = 'alp'): TxMeant => {
+            const t = plan.txs[n]!;
+            const inputs = t.spent.map(x => ({ index: all.get(op(x))!.index, coin: all.get(op(x))!.coin }));
+            const outputs = outsOf(t.raw).map(x => ({ sats: x.sats, script: new Script(x.script) }));
+            return { inputs, outputs, size: t.raw.length, sentSats: t.sentSats, feeSats: t.feeSats, token: { meant: t.token!, kind, amounts: [t.token!.atoms] } };
+        };
+        /** The signed bytes with something changed in them. */
+        const altered = (n: number, change: (tx: Tx) => void): Uint8Array => {
+            const tx = Tx.deser(plan.txs[n]!.raw);
+            change(tx);
+            return tx.ser();
+        };
+        // X alone, its two coins fused; Y with a plain coin beside it and an output of XEC.
+        expect(plan.txs.map(t => [t.token?.tokenId, t.token?.fused])).toEqual([[X, true], [Y, undefined]]);
+        for (const n of [0, 1]) {
+            const m = meantOf(n);
+            const raw = plan.txs[n]!.raw;
+            const { tokenId, atoms } = m.token!.meant;
+            const send = (kind: 'alp' | 'slp', id: string, amounts: bigint[]): Uint8Array => altered(n, tx => (tx.outputs[0]!.script = sendScript(kind, id, amounts, null)));
+            expect(isAsMeant(raw, m, o), 'as signed').toBe(true);
+            expect(isAsMeant(altered(n, () => {}), m, o), 'read and written back').toBe(true);
+            const bad: Record<string, Uint8Array> = {
+                'an atom fewer': send('alp', tokenId, [atoms - 1n]),
+                'an atom more': send('alp', tokenId, [atoms + 1n]),
+                'another token': send('alp', Z, [atoms]),
+                'no SEND': altered(n, tx => (tx.outputs[0]!.script = new Script(new Uint8Array(tx.outputs[0]!.script.bytecode.length).fill(0x51)))),
+                'sats on the SEND': altered(n, tx => ((tx.outputs[0]!.sats = 1n), (tx.outputs[1]!.sats -= 1n))),
+                'another address': altered(n, tx => (tx.outputs[1]!.script = Script.p2pkh(new Uint8Array(20).fill(3)))),
+                'a sat fewer': altered(n, tx => (tx.outputs[1]!.sats -= 1n)),
+                'an output fewer': altered(n, tx => void tx.outputs.pop()),
+                'an input fewer': altered(n, tx => void tx.inputs.pop()),
+                'the inputs in another order': altered(n, tx => void tx.inputs.reverse()),
+                'another coin': altered(n, tx => (tx.inputs[0]!.prevOut = { ...tx.inputs[0]!.prevOut, outIdx: 7 })),
+                'a lock time': altered(n, tx => (tx.locktime = 5)),
+            };
+            for (const [name, bytes] of Object.entries(bad)) expect(isAsMeant(bytes, m, o), name).toBe(false);
+            // The size said to match, so that only the SEND itself is judged: SLP's is another length.
+            const slp = send('slp', tokenId, [atoms]);
+            const grown = BigInt(slp.length - raw.length);
+            const slpOf = (x: Uint8Array): Uint8Array => {
+                const tx = Tx.deser(x);
+                tx.outputs[tx.outputs.length - 1]!.sats -= grown;
+                return tx.ser();
+            };
+            const fits: TxMeant = { ...m, size: slp.length, sentSats: m.sentSats - grown, feeSats: m.feeSats + grown, outputs: m.outputs.map((x, i) => (i === m.outputs.length - 1 ? { ...x, sats: x.sats - grown } : x)) };
+            expect(isAsMeant(slpOf(slp), fits, o), 'an SLP SEND of an ALP token').toBe(false);
+            // The bytes as signed, the coins not what they were taken for.
+            const coins = (change: Partial<CoinToken>): TxMeant => ({ ...m, inputs: m.inputs.map(x => (x.coin.token ? { ...x, coin: { ...x.coin, tokenInfo: { ...x.coin.tokenInfo!, ...change } } } : x)) });
+            for (const [name, change] of Object.entries({ 'a mint baton': { baton: true }, 'coins of another token': { tokenId: Z }, 'coins of another kind': { kind: 'slp' as const }, 'coins with more atoms': { atoms: 50n } })) expect(isAsMeant(raw, coins(change), o), name).toBe(false);
+            // Token coins that no token is said for, and a plain coin the reading also names as a token's.
+            const { token: _token, ...plain } = m;
+            expect(isAsMeant(raw, plain, o), 'token coins as plain XEC').toBe(false);
+            expect(isAsMeant(raw, m, { ...o, maxBytes: raw.length - 1 }), 'over the size').toBe(false);
+        }
+        const y = meantOf(1);
+        const paying = y.inputs.find(x => !x.coin.token)!;
+        expect(isAsMeant(plan.txs[1]!.raw, y, { ...o, tokenOutpoints: new Set([...o.tokenOutpoints, op(paying.coin)]) })).toBe(false);
+    });
+
     it('left out, the tokens stay and the XEC goes as ever', async () => {
         const gifts = giftsFor(101);
         const left = await readingOf(gifts, { 0: [tok('o-x', info(X)), tok('o-x2', info(X)), coin('o-a', 5000n)] });
@@ -990,6 +1083,25 @@ describe('a take that brings the tokens too', () => {
             expect(await atomsAt(d, home.address, Y)).toBe(10n);
         });
 
+        it('one already sent stays sent when a later one is built anew: none of its coins is signed for twice', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            three(d, gifts);
+            const signed: string[][] = [];
+            // The first goes. Just as the second is sent, its receiver takes one of its coins.
+            const chain: Chain = { ...d, broadcast: raw => (signed.push(readRawTx(raw).inputs.map(i => `${[...i.txidLE].join()}:${i.outIdx}`)), signed.length === 2 && d.steal(gifts[2]!.place.address, { token: true }), d.broadcast(raw)) };
+            const r = await takeAll({ chain, many: many(d), gifts, to: home.address, tokens: true });
+            if (r.kind !== 'tried') throw new Error(r.kind);
+            expect(r.rebuilt).toBe(1);
+            expect(r.txs.map(t => [t.token?.tokenId, t.token?.coins, t.state])).toEqual([[X, 2, 'sent'], [Y, 1, 'sent']]);
+            const spent = r.txs.flatMap(t => t.spent.map(op));
+            expect(new Set(spent).size).toBe(spent.length);
+            // Of everything sent, only the second was sent again; the coins of the first are in the first alone.
+            expect(signed.length).toBe(3);
+            expect(signed[0]!.some(c => signed.slice(1).flat().includes(c))).toBe(false);
+            expect(r).toMatchObject({ tokenCoinsBrought: 3, tokenCoinsSkipped: 0 });
+        });
+
         it('one refused is not signed for again when the rest is built anew', async () => {
             const gifts = giftsFor(101);
             const d = createDemoChain({ delayMs: 5 });
@@ -1038,6 +1150,8 @@ describe('a take that brings the tokens too', () => {
         const r3 = await takeAll({ chain: d, many: many(d), gifts, to: home.address, tokens: true });
         if (r3.kind !== 'tried') throw new Error(r3.kind);
         expect(r3.txs.map(t => [t.txid, t.state, t.earlier])).toEqual([[r.txs[0]!.txid, 'sent', true]]);
+        // Counted by the take that signed it, not by this one.
+        expect(r3.tokenCoinsBrought).toBe(0);
         expect(await atomsAt(d, home.address, X)).toBe(10n);
     });
 });

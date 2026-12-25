@@ -150,7 +150,7 @@ const fromChain = new WeakSet<LeftReading>();
 const byOutpoint = (a: Coin, b: Coin): number => (a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : a.outIdx - b.outIdx);
 
 /** A coin a take spends, with the index of the gift whose place holds it. */
-interface Input {
+export interface Input {
     readonly index: number;
     readonly coin: Coin;
 }
@@ -407,7 +407,7 @@ function destinationOf(to: string, gifts: readonly RootGift[]): { address: strin
 }
 
 /** One transaction of a take before it is signed: what it spends, what it pays, and its exact size. */
-interface TxMeant {
+export interface TxMeant {
     readonly inputs: readonly Input[];
     readonly outputs: readonly { readonly sats: bigint; readonly script: Script }[];
     readonly size: number;
@@ -554,6 +554,57 @@ function meanTake(left: LeftReading, dest: Script, maxBytes: number, tokens: boo
     return { ...about, txs: [...txs, ...xecTxs], xec: 'goes', xecLeft: 0 };
 }
 
+/** One output, to the destination, and nothing else. */
+const xecAlone = (tx: Tx, m: TxMeant, dest: Script): boolean =>
+    tx.outputs.length === 1 && sameBytes(tx.outputs[0]!.script.bytecode, dest.bytecode) && tx.outputs[0]!.sats === m.sentSats && tx.outputs.every(o => o.script.bytecode[0] !== OP_RETURN) && m.sentSats >= DUST_SATS;
+
+/** Output 0 one SEND of this token, for every atom of the inputs; every other output to the destination, at the dust limit or more. */
+const carriesToken = (tx: Tx, m: TxMeant, token: NonNullable<TxMeant['token']>, dest: Script): boolean => {
+    const atoms = atomsOf(m.inputs.filter(x => x.coin.token));
+    const paying = tx.outputs.slice(1);
+    return (
+        tx.outputs.length === m.outputs.length &&
+        tx.outputs[0]!.sats === 0n &&
+        tx.outputs[0]!.script.bytecode[0] === OP_RETURN &&
+        isSendOf(tx.outputs[0]!.script, token.kind, token.meant.tokenId, token.amounts) &&
+        token.amounts.reduce((s, a) => s + a, 0n) === atoms &&
+        token.meant.atoms === atoms &&
+        paying.length === token.amounts.length + (token.meant.fused === true ? 0 : 1) &&
+        paying.every((o, i) => sameBytes(o.script.bytecode, dest.bytecode) && o.sats === m.outputs[i + 1]!.sats && o.sats >= DUST_SATS)
+    );
+};
+
+/**
+ * Are these signed bytes the transaction that was meant? Read back from the bytes: their size, their inputs in order (a
+ * token coin only where its own token is carried), their outputs, what they pay and their fee. `tokenOutpoints`: every
+ * token coin of the reading.
+ */
+export function isAsMeant(raw: Uint8Array, m: TxMeant, o: { readonly dest: Script; readonly place: Place; readonly maxBytes: number; readonly tokenOutpoints: ReadonlySet<string> }): boolean {
+    const tx = Tx.deser(raw);
+    const paidOut = tx.outputs.reduce((s, x) => s + x.sats, 0n);
+    const realFee = satsOf(m.inputs) - paidOut;
+    return (
+        raw.length === m.size &&
+        raw.length <= o.maxBytes &&
+        lockIsSet(tx, o.place) &&
+        new Set(m.inputs.map(x => op(x.coin))).size === m.inputs.length &&
+        tx.inputs.length === m.inputs.length &&
+        tx.inputs.every((i, n) => {
+            const id = typeof i.prevOut.txid === 'string' ? i.prevOut.txid : toHexRev(i.prevOut.txid);
+            const { coin } = m.inputs[n]!;
+            if (id !== coin.txid || i.prevOut.outIdx !== coin.outIdx) return false;
+            // A token coin only where its own token is carried; else plain XEC alone.
+            if (!coin.token) return !o.tokenOutpoints.has(op(coin));
+            return m.token !== undefined && isMovableToken(coin, m.token.meant.tokenId) && coin.tokenInfo!.kind === m.token.kind;
+        }) &&
+        (m.token === undefined ? xecAlone(tx, m, o.dest) : carriesToken(tx, m, m.token, o.dest)) &&
+        paidOut === m.sentSats &&
+        realFee === m.feeSats &&
+        realFee >= calcTxFee(raw.length, FEE_PER_KB) &&
+        realFee <= 2n * BigInt(raw.length)
+    );
+}
+
 /**
  * Sign the take of everything final that `left` holds to `to`: as few transactions as `maxBytes` allows (at most
  * `TAKE_TX_MAX_BYTES` by default, never over 100,000), the coins shared evenly between them, each transaction paying
@@ -602,7 +653,6 @@ export function buildTakeAll(p: { readonly gifts: readonly RootGift[]; readonly 
         return s;
     };
     const sign = (m: TxMeant): TakeTx => {
-        const inputSats = satsOf(m.inputs);
         const raw = new TxBuilder({
             inputs: m.inputs.map(({ index, coin }) => {
                 const spend = spendFor(index);
@@ -614,56 +664,17 @@ export function buildTakeAll(p: { readonly gifts: readonly RootGift[]; readonly 
             .ser();
 
         // Held against what was meant, read back from the signed bytes: on any difference nothing of it leaves here.
-        const tx = Tx.deser(raw);
-        const paidOut = tx.outputs.reduce((s, o) => s + o.sats, 0n);
-        const realFee = inputSats - paidOut;
-        const ok =
-            raw.length === m.size &&
-            raw.length <= maxBytes &&
-            lockIsSet(tx, byIndex.get(m.inputs[0]!.index)!.place) &&
-            new Set(m.inputs.map(x => op(x.coin))).size === m.inputs.length &&
-            tx.inputs.length === m.inputs.length &&
-            tx.inputs.every((i, n) => {
-                const id = typeof i.prevOut.txid === 'string' ? i.prevOut.txid : toHexRev(i.prevOut.txid);
-                const { coin } = m.inputs[n]!;
-                if (id !== coin.txid || i.prevOut.outIdx !== coin.outIdx) return false;
-                // A token coin only where its own token is carried; else plain XEC alone.
-                if (!coin.token) return !meant.tokenOutpoints.has(op(coin));
-                return m.token !== undefined && isMovableToken(coin, m.token.meant.tokenId) && coin.tokenInfo!.kind === m.token.kind;
-            }) &&
-            (m.token === undefined ? xecAlone(tx, m) : carriesToken(tx, m, m.token)) &&
-            paidOut === m.sentSats &&
-            realFee === m.feeSats &&
-            realFee >= calcTxFee(raw.length, FEE_PER_KB) &&
-            realFee <= 2n * BigInt(raw.length);
-        if (!ok) throw new SweepError(m.token === undefined ? 'dust' : 'token', 'A signed transaction failed its own checks');
+        const place = byIndex.get(m.inputs[0]!.index)!.place;
+        if (!isAsMeant(raw, m, { dest: dest.script, place, maxBytes, tokenOutpoints: meant.tokenOutpoints })) throw new SweepError(m.token === undefined ? 'dust' : 'token', 'A signed transaction failed its own checks');
         return {
             raw,
-            txid: tx.txid(),
+            txid: Tx.deser(raw).txid(),
             gifts: [...new Set(m.inputs.map(x => x.index))].sort((a, b) => a - b),
             spent: m.inputs.map(x => ({ txid: x.coin.txid, outIdx: x.coin.outIdx })),
             sentSats: m.sentSats,
-            feeSats: realFee,
+            feeSats: m.feeSats,
             ...(m.token === undefined ? {} : { token: m.token.meant }),
         };
-    };
-    /** One output, to the destination, and nothing else. */
-    const xecAlone = (tx: Tx, m: TxMeant): boolean =>
-        tx.outputs.length === 1 && sameBytes(tx.outputs[0]!.script.bytecode, dest.script.bytecode) && tx.outputs[0]!.sats === m.sentSats && tx.outputs.every(o => o.script.bytecode[0] !== OP_RETURN) && m.sentSats >= DUST_SATS;
-    /** Output 0 one SEND of this token, for every atom of the inputs; every other output to the destination, at the dust limit or more. */
-    const carriesToken = (tx: Tx, m: TxMeant, token: NonNullable<TxMeant['token']>): boolean => {
-        const atoms = atomsOf(m.inputs.filter(x => x.coin.token));
-        const paying = tx.outputs.slice(1);
-        return (
-            tx.outputs.length === m.outputs.length &&
-            tx.outputs[0]!.sats === 0n &&
-            tx.outputs[0]!.script.bytecode[0] === OP_RETURN &&
-            isSendOf(tx.outputs[0]!.script, token.kind, token.meant.tokenId, token.amounts) &&
-            token.amounts.reduce((s, a) => s + a, 0n) === atoms &&
-            token.meant.atoms === atoms &&
-            paying.length === token.amounts.length + (token.meant.fused === true ? 0 : 1) &&
-            paying.every((o, i) => sameBytes(o.script.bytecode, dest.script.bytecode) && o.sats === m.outputs[i + 1]!.sats && o.sats >= DUST_SATS)
-        );
     };
     const txs = meant.txs.map(sign);
 
