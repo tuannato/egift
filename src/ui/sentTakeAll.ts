@@ -16,9 +16,9 @@ import '../styles/takeall.css';
 import { parseEcashAddress } from '../core/address';
 import { chronikMany } from '../core/chain/chronikMany';
 import { batchFundLinks, fundLinks } from '../core/bip21';
-import { FLOOR_SATS, GIFTS_MAX, PAY_MAX } from '../core/limits';
+import { FLOOR_SATS, GIFTS_MAX } from '../core/limits';
 import { formatXec } from '../core/money';
-import { guardedRootGifts, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, type LeftReading, type ManyReader, type RootGift, type TakeAllResult, type TakeEstimate, type TakeTxResult } from '../core/takeAll';
+import { guardedRootGifts, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, topUpGifts, type LeftReading, type ManyReader, type RootGift, type TakeAllResult, type TakeEstimate, type TakeTxResult } from '../core/takeAll';
 import type { Chain, FundLinks, PackageLink } from '../core/types';
 import { getLang, t } from '../i18n';
 import type { Key } from '../i18n';
@@ -88,17 +88,9 @@ function stateWords(r: TakeTxResult): string {
     }
 }
 
-/**
- * The payment that lets tokens short of XEC travel: the least a request pays, to as many places as payments are needed,
- * each place once. Only to places that hold a token coin: those that hold a short one first. `all`: it pays for them all.
- */
+/** The payment that lets tokens short of XEC travel, to the places the core names (`topUpGifts`). `all`: it pays for them all. */
 export function topUp(gifts: readonly RootGift[], left: LeftReading, short: TakeEstimate['short']): { readonly links: FundLinks; readonly sats: bigint; readonly all: boolean } | null {
-    const holding = left.holdings.filter(x => x.tokens.length > 0).map(x => x.index);
-    const first = short.gifts.filter(i => holding.includes(i));
-    const places = [...first, ...holding.filter(i => !first.includes(i))]
-        .slice(0, Math.min(short.payments, PAY_MAX))
-        .map(i => gifts.find(g => g.index === i)?.place)
-        .filter(x => x !== undefined);
+    const places = topUpGifts(gifts, left, short).map(g => g.place);
     if (places.length === 0) return null;
     const links = places.length === 1 ? fundLinks(places[0]!, FLOOR_SATS) : batchFundLinks({ gifts: places.map(place => ({ place, sats: FLOOR_SATS })) });
     return { links, sats: FLOOR_SATS * BigInt(places.length), all: places.length >= short.payments };

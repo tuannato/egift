@@ -24,7 +24,7 @@
 import { OP_RETURN, Script, Tx, TxBuilder, calcTxFee, toHex, toHexRev } from 'ecash-lib';
 import { parseEcashAddress } from './address';
 import { getEcc, deriveKey } from './keys';
-import { BIG_GIFTS_MAX, DUST_SATS, FEE_PER_KB, FLOOR_SATS, GIFTS_MAX, MAX_TOKEN_INPUTS, paymentSizes } from './limits';
+import { BIG_GIFTS_MAX, DUST_SATS, FEE_PER_KB, FLOOR_SATS, GIFTS_MAX, MAX_TOKEN_INPUTS, PAY_MAX, paymentSizes } from './limits';
 import { P2PKH_INPUT_BYTES, plainPlace, spendOf, type Spend } from './lock';
 import { giftsOf, readFragment } from './link';
 import { fromRescue } from './rescue';
@@ -738,6 +738,20 @@ export function takeAllEstimate(left: LeftReading, to?: string, maxBytes: number
         },
         waiting: meant.short.filter(x => x.waiting).reduce((s, x) => s + x.coins, 0),
     };
+}
+
+/**
+ * The gifts to whose places XEC is paid so that tokens short of it can travel: one coin of `FLOOR_SATS` to each, as many
+ * places as payments are needed (`PAY_MAX` at most), each once. Only places that hold a token coin: those that hold a
+ * short one first. Fewer than `short.payments`: the rest needs another round.
+ */
+export function topUpGifts(gifts: readonly RootGift[], left: LeftReading, short: TakeEstimate['short']): readonly RootGift[] {
+    const holding = left.holdings.filter(x => x.tokens.length > 0).map(x => x.index);
+    const first = short.gifts.filter(i => holding.includes(i));
+    return [...first, ...holding.filter(i => !first.includes(i))]
+        .slice(0, Math.min(short.payments, PAY_MAX))
+        .map(i => gifts.find(g => g.index === i))
+        .filter(x => x !== undefined);
 }
 
 /**
