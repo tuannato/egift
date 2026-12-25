@@ -720,6 +720,29 @@ describe('the tokens of a guarded link, brought home with the rest', () => {
         expect(await tokensAt(d, home)).toEqual([]);
     }, 60_000);
 
+    it('the switch on, a place no host answers for: once the tokens are gone the button is off, and "Find the gift" is named for that place', async () => {
+        const d = demo();
+        token(d, 1, X);
+        token(d, 2, X);
+        const read = d.read.bind(d);
+        d.readMany = async () => {
+            throw new Error('down');
+        };
+        d.read = async a => {
+            if (a === placeOf(5)) throw new Error('down');
+            return read(a);
+        };
+        await paste(line(12));
+        box().click();
+        takeButton()!.click();
+        await until(() => texts('.tx .state').some(x => x.endsWith('final')));
+        await idle();
+        expect(await tokensAt(d, home)).toEqual([X]);
+        expect(texts('.notes p')).toEqual([en('gUnread', { k: '1' })]);
+        expect(takeButton()!.disabled).toBe(true);
+        expect(outText()).not.toContain(en('gAgain', { go: en('gGo') }));
+    }, 60_000);
+
     it('the switch off, that place answers at the next press and holds XEC: it is taken', async () => {
         const d = demo();
         d.fund(placeOf(0), 5000n);
@@ -786,6 +809,79 @@ describe('the tokens of a guarded link, brought home with the rest', () => {
         expect(outText()).not.toContain(en('gNothing'));
         expect(texts('.status p')).toEqual([en('gTokens', { k: '2' })]);
         expect(takeButton()!.disabled).toBe(true);
+    }, 60_000);
+
+    it('the tokens gone and the XEC too little since the reading: read again, and what is left is said, the switch on', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 5000n);
+        token(d, 1, X);
+        await paste(line(12));
+        box().click();
+        d.steal(placeOf(0));
+        d.steal(placeOf(1), { token: true });
+        d.fund(placeOf(2), 600n);
+        token(d, 3, Y, { baton: true });
+        const now = Date.now();
+        vi.spyOn(Date, 'now').mockImplementation(() => now + 61_000);
+        takeButton()!.click();
+        await until(() => find('.left').textContent === en('gLeft', { k: '1', n: '12', x: '6' }));
+        await idle();
+        expect(netLine().textContent).toBe(en('cannot', { why: en('dust') }));
+        expect(texts('.notes p')).toEqual([en('gTokens', { k: '1' })]);
+        expect(shown(row())).toBe(false);
+    }, 60_000);
+
+    it('a take that found nothing, and tokens that can go read right after it: the button is on, and pressing it again is asked for', async () => {
+        const d = demo();
+        token(d, 0, X);
+        token(d, 1, X);
+        await paste(line(12));
+        box().click();
+        const readMany = d.readMany.bind(d);
+        let blank = true;
+        d.readMany = async a => {
+            if (!blank) return readMany(a);
+            blank = false;
+            return a.map(() => []);
+        };
+        const now = Date.now();
+        vi.spyOn(Date, 'now').mockImplementation(() => now + 61_000);
+        takeButton()!.click();
+        await until(() => texts('.status p').includes(en('gAgain', { go: en('gGo') })));
+        await idle();
+        expect(blank).toBe(false);
+        expect(texts('.status p')).toEqual([en('gAgain', { go: en('gGo') })]);
+        expect(takeButton()!.disabled).toBe(false);
+    }, 60_000);
+
+    it('a reading that names a coin twice: that is said, and the button is off with the switch on', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 5000n);
+        token(d, 1, X);
+        const readMany = d.readMany.bind(d);
+        // The coin of place 1 is told for place 2 as well.
+        d.readMany = async a => {
+            const got = await readMany(a);
+            return got.map((c, i) => (a[i] === placeOf(2) ? got[a.indexOf(placeOf(1))]! : c));
+        };
+        await paste(line(12));
+        box().click();
+        expect(netLine().textContent).toBe(en('cannot', { why: en('whyDisagree') }));
+        expect(takeButton()!.disabled).toBe(true);
+    }, 60_000);
+
+    it('each reading is signed from once: a second press takes what has come since the first', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 5000n);
+        await paste(line(12));
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        await idle();
+        d.fund(placeOf(3), 7000n);
+        takeButton()!.click();
+        await until(() => texts('.tx .state').some(x => x.includes('68.15 XEC · final')));
+        await idle();
+        expect((await d.read(home)).coins.map(c => c.sats).sort()).toEqual([4815n, 6815n]);
     }, 60_000);
 
     it('no host answers "Read again": said, and what was read before stands', async () => {

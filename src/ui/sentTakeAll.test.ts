@@ -4,6 +4,7 @@
  * at most a hundred gifts), a line of another link refused, and nothing of the line kept anywhere.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Address } from 'ecash-lib';
 import { createDemoChain, setGuardedLinksForTests, type DemoChain } from '../core';
 import { encodeLink } from '../core/link';
 import { formatXec } from '../core/money';
@@ -1059,6 +1060,69 @@ describe('the tokens, brought home with the rest', () => {
         expect(go(fold).disabled).toBe(true);
         await until(() => afterSays(fold).length > 0);
         expect(afterSays(fold)).toEqual([t('sent.all.token', { n: 2 })]);
+    }, 40_000);
+
+    it('the tokens gone and the XEC too little since the reading: what is left is read again and said, the switch on', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        token(d, g[1]!, X);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        box(fold).click();
+        d.steal(g[0]!.place.address);
+        d.steal(g[1]!.place.address, { token: true });
+        d.fund(g[2]!.place.address, 600n);
+        go(fold).click();
+        await until(() => head(fold) === t('sent.all.left', { k: 1, n: 3, amount: xec(600n) }) && !box(fold).disabled);
+        expect($(fold, '.take-all-net').textContent).toBe(t('take.err.dust'));
+        expect(go(fold).disabled).toBe(true);
+        expect(row(fold).hidden).toBe(true);
+        expect(afterSays(fold)).toEqual([]);
+    }, 40_000);
+
+    it('a take that found nothing, and tokens that can go read right after it: the button is on, and pressing it again is asked for', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        const readMany = d.readMany.bind(d);
+        let blank = false;
+        d.readMany = async a => {
+            if (!blank) return readMany(a);
+            blank = false;
+            return a.map(() => []);
+        };
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        box(fold).click();
+        blank = true;
+        go(fold).click();
+        await until(() => afterSays(fold).length > 0);
+        expect(blank).toBe(false);
+        expect(afterSays(fold)).toEqual([t('sent.all.again')]);
+        expect(go(fold).disabled).toBe(false);
+    }, 40_000);
+
+    it('the amount is worked out for the very address typed: to a script address the fee is less, and what is said is what comes', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        const script = Address.p2sh('05'.repeat(20)).toString();
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        expect($(fold, '.take-all-net').textContent).toContain(t('take.confirm', { amount: xec(99_815n), fee: xec(185n) }));
+        address(fold, script);
+        expect($(fold, '.take-all-net').textContent).toContain(t('take.confirm', { amount: xec(99_817n), fee: xec(183n) }));
+        go(fold).click();
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
+        expect((await d.read(script)).coins.map(c => c.sats)).toEqual([99_817n]);
     }, 40_000);
 
     it('every sentence of it is there in every language, and none is another language\'s', () => {
