@@ -7,6 +7,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { Script, parseAlp, parseEmppScript, parseSlp } from 'ecash-lib';
 import { createDemoChain, type DemoChain } from './chain/demo';
 import { getEcc } from './keys';
 import { DUST_SATS } from './limits';
@@ -16,7 +17,7 @@ import { rescueLine } from './rescue';
 import { REBUILDS_MAX, TAKE_TX_MAX_BYTES, buildTakeAll, guardedRootGifts, forgetTakes, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, type LeftReading, type RootGift, type ManyReader } from './takeAll';
 import { T_2027, hexToBytes, plainGift, pushesOf, readRawTx, sighashAll } from './testkit';
 import { ChainError, SweepError } from './types';
-import type { Chain, Coin, PackageLink, TxDetail } from './types';
+import type { Chain, Coin, CoinToken, PackageLink, TxDetail } from './types';
 
 const secret = Uint8Array.from({ length: 16 }, (_, i) => 40 + i * 7);
 const O = 'https://egift.cash';
@@ -60,7 +61,7 @@ function readingOf(gifts: readonly RootGift[], coins: Record<number, readonly Co
 beforeEach(() => forgetTakes());
 
 /** Every input of a signed take is spent by the key of the gift whose place held the coin, by the signature rule itself. */
-function holdsSignatures(raw: Uint8Array, gifts: readonly RootGift[], coins: Map<string, { index: number; sats: bigint }>, sample = 12): void {
+function ownKeysSigned(raw: Uint8Array, gifts: readonly RootGift[], coins: Map<string, { index: number; sats: bigint }>, sample = 12): void {
     const tx = readRawTx(raw);
     const ecc = getEcc();
     const picks = new Set([0, tx.inputs.length - 1, ...Array.from({ length: sample }, (_, k) => Math.floor((k * tx.inputs.length) / sample))]);
@@ -79,9 +80,13 @@ function holdsSignatures(raw: Uint8Array, gifts: readonly RootGift[], coins: Map
         // Signed over its own amount and nobody else's key.
         expect(() => ecc.schnorrVerify(sig!.subarray(0, 64), sighashAll(tx, i, hexToBytes(gift.place.script), coin.sats + 1n, sha256), gift.key.pk)).toThrow();
     }
-    expect(tx.outputs.length).toBe(1);
     expect(tx.locktime).toBe(0);
     expect(raw.length).toBeLessThanOrEqual(TAKE_TX_MAX_BYTES);
+}
+/** The same, for a transaction of the XEC alone: one output. */
+function holdsSignatures(raw: Uint8Array, gifts: readonly RootGift[], coins: Map<string, { index: number; sats: bigint }>, sample = 12): void {
+    ownKeysSigned(raw, gifts, coins, sample);
+    expect(readRawTx(raw).outputs.length).toBe(1);
 }
 
 const coinMap = (left: LeftReading): Map<string, { index: number; sats: bigint }> => new Map(left.holdings.flatMap(h => h.coins.map(c => [`${c.txid}:${c.outIdx}`, { index: h.index, sats: c.sats }] as const)));
@@ -631,5 +636,408 @@ describe('a take of the XEC alone, byte for byte', () => {
         const r = await takeAll({ chain, gifts, to: home.address, left });
         expect(r).toMatchObject({ kind: 'tried', txs: [{ state: 'sent' }], tokenCoinsSkipped: 2, arriving: 1, rebuilt: 0 });
         expect(sent).toEqual([hex(buildTakeAll({ gifts, left, to: home.address }).txs[0]!.raw)]);
+    });
+});
+
+describe('a take that brings the tokens too', () => {
+    const X = 'ab'.repeat(32);
+    const Y = 'cd'.repeat(32);
+    const Z = 'ef'.repeat(32);
+    const info = (tokenId: string, atoms = 5n, more: Partial<CoinToken> = {}): CoinToken => ({ tokenId, kind: 'alp', atoms, baton: false, ...more });
+    const tok = (name: string, tokenInfo: CoinToken, more: Partial<Coin> = {}): Coin => coin(name, DUST_SATS, { token: true, tokenInfo, ...more });
+    const op = (o: { txid: string; outIdx: number }): string => `${o.txid}:${o.outIdx}`;
+    const satsLE = (b: Uint8Array): bigint => [...b].reduceRight((s, x) => (s << 8n) | BigInt(x), 0n);
+    /** The outputs of a raw transaction, their amounts as numbers. */
+    const outsOf = (raw: Uint8Array): { sats: bigint; script: Uint8Array }[] => readRawTx(raw).outputs.map(o => ({ sats: satsLE(o.sats), script: o.script }));
+    const homeScript = hexToBytes(home.place.script);
+    /** Every coin of a reading, by outpoint. */
+    const coinsOf = (left: LeftReading): Map<string, { index: number; sats: bigint; coin: Coin }> => new Map(left.holdings.flatMap(h => [...h.coins, ...h.tokens].map(c => [op(c), { index: h.index, sats: c.sats, coin: c }] as const)));
+    /** The one SEND an output script reads back as, by the library's own readers. */
+    const sendOf = (script: Uint8Array): { tokenId: string; type: number; amounts: bigint[] } => {
+        const s = new Script(script);
+        const pushes = parseEmppScript(s);
+        const d = pushes !== undefined ? pushes.map(p => parseAlp(p)) : [parseSlp(s)];
+        expect(d.length).toBe(1);
+        if (d[0]?.txType !== 'SEND') throw new Error('Not a SEND');
+        return { tokenId: d[0].tokenId, type: d[0].tokenType, amounts: d[0].sendAtomsArray };
+    };
+    /** Held against the rule of a token's own transaction: one SEND, every atom, every payment to the destination, no coin that is not its own. */
+    function holdsToken(t: { raw: Uint8Array; token?: { tokenId: string; atoms: bigint; coins: number }; sentSats: bigint; feeSats: bigint }, gifts: readonly RootGift[], left: LeftReading): void {
+        const coins = coinsOf(left);
+        ownKeysSigned(t.raw, gifts, coins);
+        const tx = readRawTx(t.raw);
+        const outs = outsOf(t.raw);
+        const spent = tx.inputs.map(i => coins.get(`${[...i.txidLE].reverse().map(b => b.toString(16).padStart(2, '0')).join('')}:${i.outIdx}`)!.coin);
+        const send = sendOf(outs[0]!.script);
+        expect(send.tokenId).toBe(t.token!.tokenId);
+        expect(outs[0]!.sats).toBe(0n);
+        const carried = spent.filter(c => c.token);
+        expect(carried.length).toBe(t.token!.coins);
+        expect(carried.every(c => c.tokenInfo!.tokenId === send.tokenId && !c.tokenInfo!.baton && c.final)).toBe(true);
+        expect(send.amounts.reduce((a, b) => a + b, 0n)).toBe(carried.reduce((a, c) => a + c.tokenInfo!.atoms, 0n));
+        expect(t.token!.atoms).toBe(send.amounts.reduce((a, b) => a + b, 0n));
+        for (const o of outs.slice(1)) {
+            expect(o.script).toEqual(homeScript);
+            expect(o.sats).toBeGreaterThanOrEqual(DUST_SATS);
+        }
+        expect(outs.length).toBeGreaterThan(send.amounts.length);
+        expect(t.sentSats).toBe(outs.reduce((a, o) => a + o.sats, 0n));
+        expect(t.feeSats).toBe(BigInt(t.raw.length));
+        expect(t.sentSats + t.feeSats).toBe(spent.reduce((a, c) => a + c.sats, 0n));
+    }
+    /** The token coins of an id at an address of the pretend chain, and their atoms. */
+    const atomsAt = async (d: DemoChain, address: string, tokenId: string): Promise<bigint> => (await d.read(address)).coins.filter(c => c.tokenInfo?.tokenId === tokenId).reduce((s, c) => s + c.tokenInfo!.atoms, 0n);
+
+    it('one token a transaction, over all the places, each before the XEC; every atom and the rest go to the address', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, {
+            0: [tok('t-x0', info(X, 5n)), coin('t-a', 5000n)],
+            3: [tok('t-x3', info(X, 7n)), tok('t-y', info(Y, 9n, { kind: 'slp' }))],
+            50: [tok('t-z', info(Z, 1n, { kind: 'nft' })), coin('t-b', 2000n)],
+            60: [coin('t-c', 90_000n)],
+        });
+        expect([left.tokenCoins, left.tokensReady, left.tokensArriving, left.tokensStuck, left.giftsLeft]).toEqual([4, 4, 0, 0, 3]);
+        const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+        expect(plan.txs.map(t => [t.token?.tokenId, t.token?.atoms, t.token?.coins, t.gifts])).toEqual([
+            [X, 12n, 2, [0, 3]],
+            [Y, 9n, 1, [3, 50]],
+            [Z, 1n, 1, [0, 50]],
+            [undefined, undefined, undefined, [60]],
+        ]);
+        for (const t of plan.txs.slice(0, 3)) holdsToken(t, gifts, left);
+        expect(plan.txs.slice(0, 3).map(t => sendOf(outsOf(t.raw)[0]!.script).type)).toEqual([0, 1, 65]);
+        holdsSignatures(plan.txs[3]!.raw, gifts, coinMap(left));
+        // Two coins of 546 sats pay for themselves and what is over rides on the token; a lone one takes the smallest plain coin there is.
+        expect(plan.txs[0]!.token!.fused).toBe(true);
+        expect(outsOf(plan.txs[0]!.raw).map(o => o.sats)).toEqual([0n, DUST_SATS + 159n]);
+        expect(plan.txs[1]!.spent.map(o => o.txid)).toEqual([txidOf('t-y'), txidOf('t-b')]);
+        expect(plan.txs[2]!.spent.map(o => o.txid)).toEqual([txidOf('t-z'), txidOf('t-a')]);
+        expect(plan.txs[1]!.token!.fused).toBeUndefined();
+        expect(outsOf(plan.txs[1]!.raw).map(o => o.sats)).toEqual([0n, DUST_SATS, 2000n - 424n]);
+        // Everything is spent, once.
+        const all = plan.txs.flatMap(t => t.spent.map(op));
+        expect(new Set(all).size).toBe(all.length);
+        expect(all.sort()).toEqual([...coinsOf(left).keys()].sort());
+        expect(plan).toMatchObject({ tokenCoinsSkipped: 0, short: [], xecDust: 0 });
+    });
+
+    it('left out, the tokens stay and the XEC goes as ever', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, { 0: [tok('o-x', info(X)), tok('o-x2', info(X)), coin('o-a', 5000n)] });
+        const plan = buildTakeAll({ gifts, left, to: home.address });
+        expect(plan.txs.map(t => [t.token, t.spent.map(o => o.txid)])).toEqual([[undefined, [txidOf('o-a')]]]);
+        expect(plan).toMatchObject({ tokenCoinsSkipped: 2, short: [] });
+        expect(takeAllEstimate(left, home.address)).toMatchObject({ txs: 1, tokenCoins: 0, short: { txs: 0 } });
+        const only = await readingOf(gifts, { 0: [tok('o-y', info(X)), tok('o-y2', info(X))] });
+        expect(() => buildTakeAll({ gifts, left: only, to: home.address })).toThrow('final XEC');
+        expect(await takeAll({ chain: createDemoChain(), gifts, to: home.address, left: only })).toMatchObject({ kind: 'error', code: 'nothing' });
+    });
+
+    it('a baton, an unknown kind, no atoms, a token whose coins disagree: never spent, and counted', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, {
+            0: [tok('b-baton', info(X, 0n, { baton: true })), tok('b-baton2', info(X, 3n, { baton: true })), tok('b-ok', info(X)), tok('b-ok2', info(X))],
+            1: [tok('b-other', info(Y, 5n, { kind: 'other' })), tok('b-zero', info(Z, 0n))],
+            2: [tok('b-kind', info('12'.repeat(32))), tok('b-kind2', info('12'.repeat(32), 5n, { kind: 'slp' }))],
+            3: [coin('b-dumb', DUST_SATS, { token: true }), tok('b-id', info('nope'))],
+            4: [coin('b-xec', 50_000n)],
+        });
+        expect([left.tokenCoins, left.tokensReady, left.tokensStuck]).toEqual([10, 2, 8]);
+        const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+        expect(plan.txs.map(t => t.spent.map(o => o.txid))).toEqual([[txidOf('b-ok'), txidOf('b-ok2')].sort(), [txidOf('b-xec')]]);
+        expect(plan.tokenCoinsSkipped).toBe(8);
+        const r = await takeAll({ chain: { ...createDemoChain(), broadcast: async () => 'x', validate: async raw => cleanOf(raw) }, gifts, to: home.address, left, tokens: true });
+        expect(r).toMatchObject({ kind: 'tried', tokenCoinsBrought: 2, tokenCoinsSkipped: 8, tokensStuck: 8 });
+    });
+    /** What a node says of a clean SEND, read from the transaction itself; of one with no token, nothing. */
+    const cleanOf = (raw: Uint8Array): Awaited<ReturnType<NonNullable<Chain['validate']>>> => {
+        const outputs = outsOf(raw);
+        if (outputs[0]!.sats !== 0n) return { normal: false, failedParsings: 0, entries: [], outputs: outputs.map(() => null) };
+        const send = sendOf(outputs[0]!.script);
+        return { normal: true, failedParsings: 0, entries: [{ tokenId: send.tokenId, send: true, clean: true }], outputs: outputs.map((_, i) => (i >= 1 && i <= send.amounts.length ? { tokenId: send.tokenId, atoms: send.amounts[i - 1]!, baton: false } : null)) };
+    };
+
+    it('only final coins are spent, of the tokens too; those still arriving are counted on their own', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, { 0: [tok('n-x', info(X)), tok('n-x2', info(X), { final: false })], 1: [coin('n-a', 5000n, { final: false }), coin('n-b', 4000n)] });
+        expect([left.tokensReady, left.tokensArriving, left.arriving]).toEqual([1, 1, 1]);
+        const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+        expect(plan.txs.map(t => t.spent.map(o => o.txid))).toEqual([[txidOf('n-x'), txidOf('n-b')]]);
+        expect(plan).toMatchObject({ tokenCoinsSkipped: 1, arriving: 1 });
+        const d = createDemoChain({ delayMs: 5 });
+        d.fund(gifts[0]!.place.address, DUST_SATS, { tokenInfo: info(X), final: false });
+        expect(await takeAll({ chain: d, many: many(d), gifts, to: home.address, tokens: true })).toMatchObject({ kind: 'tried', txs: [], tokensArriving: 1, arriving: 0, tokenCoinsSkipped: 1 });
+    });
+
+    it('with no XEC: what a token\'s own coins hold decides, and the sats lacking are said', async () => {
+        const gifts = giftsFor(101);
+        const at = async (kind: CoinToken['kind'], ...sats: bigint[]) => {
+            const left = await readingOf(gifts, { 2: sats.map((v, i) => tok(`s-${kind}-${v}-${i}`, info(X, 3n, { kind }), { sats: v })) });
+            return { left, plan: buildTakeAll({ gifts, left, to: home.address, tokens: true }) };
+        };
+        for (const [kind, lacks, least, over] of [['alp', 246n, 792n, 159n], ['slp', 249n, 795n, 156n], ['nft', 249n, 795n, 156n]] as const) {
+            const two = await at(kind, 546n, 546n);
+            expect(two.plan.txs.map(t => t.sentSats)).toEqual([DUST_SATS + over]);
+            holdsToken(two.plan.txs[0]!, gifts, two.left);
+            const one = await at(kind, 546n);
+            expect(one.plan.txs).toEqual([]);
+            expect(one.plan.short).toEqual([{ tokenId: X, gifts: [2], coins: 1, lacksSats: lacks, waiting: false }]);
+            expect((await at(kind, least - 1n)).plan.short[0]!.lacksSats).toBe(1n);
+            const enough = await at(kind, least);
+            expect(enough.plan.txs.map(t => t.sentSats)).toEqual([DUST_SATS]);
+            holdsToken(enough.plan.txs[0]!, gifts, enough.left);
+            expect((await at(kind, 800n)).plan.short).toEqual([]);
+        }
+    });
+
+    it('each plain coin pays once, the smallest first; tokens beyond them are said to lack XEC', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, { 0: [tok('p-x', info(X)), coin('p-big', 1_000_000n)], 1: [tok('p-y', info(Y)), coin('p-small', 1000n)], 7: [tok('p-z', info(Z))] });
+        const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+        expect(plan.txs.map(t => t.spent.map(o => o.txid))).toEqual([[txidOf('p-x'), txidOf('p-small')], [txidOf('p-y'), txidOf('p-big')]]);
+        expect(plan.short).toEqual([{ tokenId: Z, gifts: [7], coins: 1, lacksSats: 246n, waiting: false }]);
+        expect(plan.tokenCoinsSkipped).toBe(1);
+        const est = takeAllEstimate(left, home.address, undefined, { tokens: true });
+        expect(est).toMatchObject({ sentSats: plan.txs.reduce((s, t) => s + t.sentSats, 0n), feeSats: plan.txs.reduce((s, t) => s + t.feeSats, 0n), txs: 2, tokenCoins: 2, short: { txs: 1, coins: 1, gifts: [7], lacksSats: 246n, payments: 1 }, waiting: 0 });
+    });
+
+    it('XEC still arriving is counted against what is short', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, { 0: [tok('w-x', info(X)), coin('w-a', 1000n, { final: false })], 1: [tok('w-y', info(Y))] });
+        const est = takeAllEstimate(left, home.address, undefined, { tokens: true });
+        expect(est).toMatchObject({ sentSats: 0n, txs: 0, tokenCoins: 0, short: { txs: 1, coins: 1, gifts: [1], payments: 1 }, waiting: 1 });
+        expect(buildTakeAll({ gifts, left, to: home.address, tokens: true }).short.map(x => x.waiting)).toEqual([true, false]);
+    });
+
+    it('more atoms than one output carries are split; more than a transaction\'s outputs carry stay, and are counted', async () => {
+        const gifts = giftsFor(101);
+        const max = (1n << 48n) - 1n;
+        const left = await readingOf(gifts, { 0: [tok('m-1', info(X, max)), tok('m-2', info(X, 10n)), coin('m-a', 5000n)] });
+        const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+        holdsToken(plan.txs[0]!, gifts, left);
+        expect(sendOf(outsOf(plan.txs[0]!.raw)[0]!.script).amounts).toEqual([max, 10n]);
+        const over = await readingOf(gifts, { 0: Array.from({ length: 20 }, (_, i) => tok(`m-o${i}`, info(X, max))), 1: [coin('m-b', 100_000n)] });
+        expect([over.tokensReady, over.tokensStuck]).toEqual([0, 20]);
+        expect(buildTakeAll({ gifts, left: over, to: home.address, tokens: true })).toMatchObject({ tokenCoinsSkipped: 20, txs: [{ gifts: [1] }] });
+        // Several outputs and no XEC: as many coins of the least amount as it takes are asked for.
+        const many19 = await readingOf(gifts, { 0: Array.from({ length: 10 }, (_, i) => tok(`m-n${i}`, info(X, max))) });
+        const est = takeAllEstimate(many19, home.address, undefined, { tokens: true });
+        const more = await readingOf(gifts, { 0: many19.holdings[0]!.tokens, 1: Array.from({ length: est.short.payments }, (_, i) => coin(`m-p${i}`, 1000n)) });
+        expect(est.short.payments).toBeGreaterThan(1);
+        expect(takeAllEstimate(more, home.address, undefined, { tokens: true })).toMatchObject({ tokenCoins: 10, short: { txs: 0 } });
+    });
+
+    it('101 coins of one token: 51 and 50, every atom', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, Object.fromEntries(gifts.map(g => [g.index, [tok(`h-${g.index}`, info(X, BigInt(g.index + 1)))]])));
+        const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+        expect(plan.txs.map(t => t.token!.coins)).toEqual([51, 50]);
+        for (const t of plan.txs) holdsToken(t, gifts, left);
+        expect(plan.txs.reduce((s, t) => s + t.token!.atoms, 0n)).toBe(5151n);
+        expect(new Set(plan.txs.flatMap(t => t.spent.map(op))).size).toBe(101);
+    });
+
+    it('signs only from a reading of the chain, and nothing from one that names a coin twice', async () => {
+        const gifts = giftsFor(101);
+        const real = await readingOf(gifts, { 0: [tok('d-x', info(X)), tok('d-x2', info(X)), coin('d-a', 5000n)] });
+        expect(() => buildTakeAll({ gifts, left: { ...real }, to: home.address, tokens: true })).toThrow('reading of the chain');
+        const twice: Record<string, Record<number, readonly Coin[]>> = {
+            'a token coin at two places': { 0: [tok('d-t', info(X)), coin('d-b', 5000n)], 1: [tok('d-t', info(X))] },
+            'one coin as XEC and as a token, at two places': { 0: [tok('d-u', info(X)), coin('d-c', 5000n)], 1: [coin('d-u', 546n)] },
+            'and at one place': { 0: [tok('d-v', info(X)), coin('d-v', 546n), coin('d-d', 5000n)] },
+            'a token coin told in two ways': { 0: [tok('d-w', info(X, 5n)), tok('d-w', info(X, 6n)), coin('d-e', 5000n)] },
+        };
+        for (const [name, coins] of Object.entries(twice)) {
+            const left = await readingOf(gifts, coins);
+            for (const tokens of [true, false]) expect(() => buildTakeAll({ gifts, left, to: home.address, tokens }), name).toThrow('Duplicate coin');
+            expect(await takeAll({ chain: createDemoChain(), gifts, to: home.address, left, tokens: true }), name).toMatchObject({ kind: 'error', code: 'rejected' });
+            expect(takeAllEstimate(left, home.address, undefined, { tokens: true }), name).toMatchObject({ sentSats: 0n, mixed: true });
+        }
+    });
+
+    it('pays only an address that is none of the link\'s own places', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, { 0: [tok('q-x', info(X)), tok('q-x2', info(X))] });
+        expect(() => buildTakeAll({ gifts, left, to: gifts[77]!.place.address, tokens: true })).toThrow('own places');
+    });
+
+    it('two places, a token at both, another at one, no XEC: the first comes home, the second once a coin has arrived', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const gifts = giftsFor(2);
+        d.fund(gifts[0]!.place.address, DUST_SATS, { tokenInfo: info(X, 4n) });
+        d.fund(gifts[1]!.place.address, DUST_SATS, { tokenInfo: info(X, 6n) });
+        d.fund(gifts[1]!.place.address, DUST_SATS, { tokenInfo: info(Y, 1n) });
+        const press = () => takeAll({ chain: d, many: many(d), gifts, to: home.address, tokens: true });
+        const r = await press();
+        if (r.kind !== 'tried') throw new Error(r.kind);
+        expect(r.txs.map(t => [t.state, t.token?.tokenId, t.token?.coins])).toEqual([['sent', X, 2]]);
+        expect(r).toMatchObject({ tokenCoinsBrought: 2, tokenCoinsSkipped: 1, short: [{ tokenId: Y, gifts: [1], coins: 1, lacksSats: 246n, waiting: false }] });
+        expect(await atomsAt(d, home.address, X)).toBe(10n);
+        expect((await settleTakeAll(d, gifts, r.txs, { timeoutMs: 2000 })).map(t => [t.state, t.token?.tokenId])).toEqual([['final', X]]);
+        // Pressed again with nothing to pay it: nothing goes, and it is said why.
+        expect(await press()).toMatchObject({ kind: 'tried', txs: [], short: [{ tokenId: Y }] });
+        d.fund(gifts[0]!.place.address, 1000n);
+        const r2 = await press();
+        if (r2.kind !== 'tried') throw new Error(r2.kind);
+        expect(r2).toMatchObject({ txs: [{ state: 'sent', token: { tokenId: Y, atoms: 1n } }], tokenCoinsSkipped: 0, short: [] });
+        expect(await atomsAt(d, home.address, Y)).toBe(1n);
+        expect(r2.txs[0]!.sentSats).toBe(DUST_SATS + 579n);
+        expect((await readLeft(d, many(d), gifts)).holdings).toEqual([]);
+    });
+
+    it('tokens go though the XEC is too little to come home, and though some place was not read', async () => {
+        const gifts = giftsFor(101);
+        const d = createDemoChain({ delayMs: 5 });
+        for (const i of [0, 1]) d.fund(gifts[i]!.place.address, DUST_SATS, { tokenInfo: info(X) });
+        d.fund(gifts[2]!.place.address, 600n);
+        const r = await takeAll({ chain: d, many: many(d), gifts, to: home.address, tokens: true });
+        expect(r).toMatchObject({ kind: 'tried', txs: [{ state: 'sent', token: { tokenId: X } }], xecDust: 1 });
+        forgetTakes();
+        const d2 = createDemoChain({ delayMs: 5 });
+        for (const i of [0, 1]) d2.fund(gifts[i]!.place.address, DUST_SATS, { tokenInfo: info(X) });
+        const dark: Chain = { ...d2, read: a => (a === gifts[9]!.place.address ? Promise.reject(new ChainError('offline')) : d2.read(a)) };
+        expect(await takeAll({ chain: dark, many: noBatch, gifts, to: home.address, tokens: true })).toMatchObject({ kind: 'tried', txs: [{ state: 'sent' }], unread: [9] });
+        // With nothing to take at all, the answers are those of a take of the XEC.
+        forgetTakes();
+        const empty = createDemoChain();
+        expect(await takeAll({ chain: empty, many: many(empty), gifts, to: home.address, tokens: true })).toMatchObject({ kind: 'error', code: 'nothing' });
+        empty.fund(gifts[2]!.place.address, 600n);
+        expect(await takeAll({ chain: empty, many: many(empty), gifts, to: home.address, tokens: true })).toMatchObject({ kind: 'error', code: 'dust' });
+    });
+
+    describe('a node is asked of each before it goes', () => {
+        const three = (d: DemoChain, gifts: readonly RootGift[]): void => {
+            for (const i of [0, 1]) d.fund(gifts[i]!.place.address, DUST_SATS, { tokenInfo: info(X) });
+            for (const i of [2, 3]) d.fund(gifts[i]!.place.address, DUST_SATS, { tokenInfo: info(Y) });
+            d.fund(gifts[4]!.place.address, 5000n);
+        };
+        const tokenIn = (raw: Uint8Array): string | null => {
+            const o = outsOf(raw)[0]!;
+            return o.sats === 0n ? sendOf(o.script).tokenId : null;
+        };
+
+        it('one it does not clear, its coins all there, is not sent; the others are', async () => {
+            const gifts = giftsFor(101);
+            const no = { normal: false, failedParsings: 0, entries: [{ tokenId: X, send: true, clean: false }], outputs: [null, null] };
+            for (const [answer, why] of [
+                [async () => no, 'token'],
+                [async (raw: Uint8Array) => ({ ...cleanOf(raw), outputs: cleanOf(raw).outputs.map(o => (o === null ? null : { ...o, atoms: o.atoms - 1n })) }), 'token'],
+                [() => Promise.reject(new ChainError('offline')), 'offline'],
+            ] as const) {
+                forgetTakes();
+                const d = createDemoChain({ delayMs: 5 });
+                three(d, gifts);
+                const sent: (string | null)[] = [];
+                const chain: Chain = { ...d, validate: raw => (tokenIn(raw) === X ? answer(raw) : d.validate!(raw)), broadcast: raw => (sent.push(tokenIn(raw)), d.broadcast(raw)) };
+                const r = await takeAll({ chain, many: many(d), gifts, to: home.address, tokens: true });
+                if (r.kind !== 'tried') throw new Error(r.kind);
+                expect(r.txs.map(t => [t.token?.tokenId, t.state, t.why])).toEqual([[X, 'refused', why], [Y, 'sent', undefined], [undefined, 'sent', undefined]]);
+                expect(sent).toEqual([Y, null]);
+                expect(r).toMatchObject({ rebuilt: 0, tokenCoinsBrought: 2, tokenCoinsSkipped: 2 });
+                expect(await atomsAt(d, gifts[0]!.place.address, X)).toBe(5n);
+            }
+        });
+
+        it('where no node can be asked, no token goes, and the XEC does', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            three(d, gifts);
+            const { validate: _none, ...deaf } = d;
+            const r = await takeAll({ chain: deaf, many: many(d), gifts, to: home.address, tokens: true });
+            expect(r).toMatchObject({ kind: 'tried', txs: [{ state: 'refused', why: 'token' }, { state: 'refused', why: 'token' }, { state: 'sent' }], tokenCoinsBrought: 0 });
+        });
+
+        it('a coin gone since the reading: read again and built anew, both kinds, nothing dropped unsaid', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            three(d, gifts);
+            d.fund(gifts[7]!.place.address, DUST_SATS, { tokenInfo: info(Z) });
+            let n = 0;
+            // While the first is looked at, its receiver takes the token at place 0: one coin of X is left, and one of Z. One plain coin pays.
+            const chain: Chain = { ...d, validate: raw => (++n === 1 && d.steal(gifts[0]!.place.address, { token: true }), d.validate!(raw)) };
+            const r = await takeAll({ chain, many: many(d), gifts, to: home.address, tokens: true });
+            if (r.kind !== 'tried') throw new Error(r.kind);
+            expect(r.rebuilt).toBe(1);
+            expect(r.txs.map(t => [t.token?.tokenId, t.token?.coins, t.state])).toEqual([[X, 1, 'sent'], [Y, 2, 'sent']]);
+            expect(r.short).toMatchObject([{ tokenId: Z, gifts: [7], coins: 1 }]);
+            expect(r.tokenCoinsSkipped).toBe(1);
+            expect(new Set(r.txs.flatMap(t => t.spent.map(op))).size).toBe(r.txs.flatMap(t => t.spent).length);
+        });
+
+        it('built anew, what was short at a place not read again is still said', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            for (const i of [0, 1]) d.fund(gifts[i]!.place.address, DUST_SATS, { tokenInfo: info(X) });
+            d.fund(gifts[8]!.place.address, DUST_SATS, { tokenInfo: info(Z) });
+            const chain: Chain = { ...d, validate: raw => (d.steal(gifts[0]!.place.address, { token: true }), d.validate!(raw)) };
+            const r = await takeAll({ chain, many: many(d), gifts, to: home.address, tokens: true });
+            expect(r).toMatchObject({ kind: 'tried', txs: [], rebuilt: 1, tokenCoinsSkipped: 2 });
+            expect(r.kind === 'tried' && r.short.map(x => [x.tokenId, x.gifts])).toEqual([[X, [1]], [Z, [8]]]);
+        });
+
+        it('a conflict on sending does the same, and what waited behind it still goes', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            three(d, gifts);
+            let n = 0;
+            const chain: Chain = { ...d, broadcast: raw => (++n === 1 && d.steal(gifts[1]!.place.address, { token: true }), d.broadcast(raw)) };
+            const r = await takeAll({ chain, many: many(d), gifts, to: home.address, tokens: true });
+            if (r.kind !== 'tried') throw new Error(r.kind);
+            expect(r.rebuilt).toBe(1);
+            // The 5,000 sats now pay for the coin of X that is left.
+            expect(r.txs.map(t => [t.token?.tokenId, t.token?.coins, t.state])).toEqual([[X, 1, 'sent'], [Y, 2, 'sent']]);
+            expect(await atomsAt(d, home.address, X)).toBe(5n);
+            expect(await atomsAt(d, home.address, Y)).toBe(10n);
+        });
+
+        it('one refused is not signed for again when the rest is built anew', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            three(d, gifts);
+            let n = 0;
+            const chain: Chain = {
+                ...d,
+                validate: async raw => (tokenIn(raw) === X ? { ...cleanOf(raw), normal: false } : d.validate!(raw)),
+                broadcast: raw => (++n === 1 && d.steal(gifts[2]!.place.address, { token: true }), d.broadcast(raw)),
+            };
+            const r = await takeAll({ chain, many: many(d), gifts, to: home.address, tokens: true });
+            if (r.kind !== 'tried') throw new Error(r.kind);
+            expect(r.rebuilt).toBe(1);
+            expect(r.txs.map(t => [t.token?.tokenId, t.state, t.why])).toEqual([[X, 'refused', 'token'], [Y, 'sent', undefined]]);
+            expect(r.tokenCoinsSkipped).toBe(2);
+        });
+
+        it('stops building again after a few refusals, and says so', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            for (let i = 0; i < 9; i++) d.fund(gifts[i]!.place.address, DUST_SATS, { tokenInfo: info(X) });
+            let n = 0;
+            const chain: Chain = { ...d, validate: raw => (d.steal(gifts[n++]!.place.address, { token: true }), d.validate!(raw)) };
+            const r = await takeAll({ chain, many: many(d), gifts, to: home.address, tokens: true });
+            expect(r).toMatchObject({ kind: 'tried', rebuilt: REBUILDS_MAX, txs: [{ state: 'refused', why: 'conflict' }] });
+            expect(n).toBe(REBUILDS_MAX + 1);
+        });
+    });
+
+    it('a transaction still on its way keeps its coins: the next press sends it again and signs none of them', async () => {
+        const gifts = giftsFor(101);
+        const d = createDemoChain({ delayMs: 5 });
+        for (const i of [0, 1]) d.fund(gifts[i]!.place.address, DUST_SATS, { tokenInfo: info(X) });
+        const deaf: Chain = { ...d, broadcast: () => Promise.reject(new ChainError('offline')) };
+        const r = await takeAll({ chain: deaf, many: many(d), gifts, to: home.address, tokens: true });
+        if (r.kind !== 'tried') throw new Error(r.kind);
+        expect(r.txs.map(t => t.state)).toEqual(['unknown']);
+        expect(r).toMatchObject({ tokenCoinsBrought: 0, tokenCoinsSkipped: 0 });
+        expect(takeOnItsWay(gifts)).toBe(home.address);
+        // Another address waits.
+        expect(await takeAll({ chain: d, many: many(d), gifts, to: plainGift(new Uint8Array(16).fill(8)).address, tokens: true })).toMatchObject({ kind: 'error', code: 'rejected' });
+        // The nodes still do not take it: the same transaction, and nothing new over its coins.
+        const r2 = await takeAll({ chain: deaf, many: many(d), gifts, to: home.address, tokens: true });
+        if (r2.kind !== 'tried') throw new Error(r2.kind);
+        expect(r2.txs.map(t => [t.txid, t.state, t.earlier, t.token?.tokenId])).toEqual([[r.txs[0]!.txid, 'unknown', true, X]]);
+        const r3 = await takeAll({ chain: d, many: many(d), gifts, to: home.address, tokens: true });
+        if (r3.kind !== 'tried') throw new Error(r3.kind);
+        expect(r3.txs.map(t => [t.txid, t.state, t.earlier])).toEqual([[r.txs[0]!.txid, 'sent', true]]);
+        expect(await atomsAt(d, home.address, X)).toBe(10n);
     });
 });

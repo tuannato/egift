@@ -11,6 +11,10 @@
  * a reload or the recovery tool does not know of a take still on its way, and a take from there to another address
  * may then go out beside it. Both pay the giver's own addresses; the network keeps one of them.
  *
+ * It takes the XEC, and leaves every token coin where it is, unless it is asked to bring the tokens too (`tokens`).
+ * Then each token travels in a transaction of its own, whose one SEND names it and carries every atom of the coins it
+ * spends, held to that after signing and cleared by a node before it goes (`tokenTx.ts`).
+ *
  * There is no road here for signing from coins typed or pasted by hand: a take is signed only from a reading this
  * file made of the chain itself (`readLeft`), whose every coin says, as a node told it, whether it carries a token.
  *
@@ -20,13 +24,14 @@
 import { OP_RETURN, Script, Tx, TxBuilder, calcTxFee, toHex, toHexRev } from 'ecash-lib';
 import { parseEcashAddress } from './address';
 import { getEcc, deriveKey } from './keys';
-import { BIG_GIFTS_MAX, DUST_SATS, FEE_PER_KB, GIFTS_MAX } from './limits';
+import { BIG_GIFTS_MAX, DUST_SATS, FEE_PER_KB, FLOOR_SATS, GIFTS_MAX, MAX_TOKEN_INPUTS, paymentSizes } from './limits';
 import { P2PKH_INPUT_BYTES, plainPlace, spendOf, type Spend } from './lock';
 import { giftsOf, readFragment } from './link';
 import { fromRescue } from './rescue';
+import { MAX_TOKEN_OUTPUTS, isCleanSend, isMovableToken, isSendOf, outputBytes, sendScript, splitAtoms, type SendMeant } from './tokenTx';
 import { lockIsSet } from './tx';
 import { ChainError, SweepError } from './types';
-import type { Chain, ChainErrorCode, Coin, OutPointRef, PackageKey, PackageLink, PackageState, Place, SweepErrorCode, TxLookup } from './types';
+import type { Chain, ChainErrorCode, Coin, OutPointRef, PackageKey, PackageLink, PackageState, Place, SweepErrorCode, TokenKind, TxLookup } from './types';
 
 /** The most bytes one transaction of a take may have: under the network's 100,000-byte limit for a standard transaction, with room to spare. */
 export const TAKE_TX_MAX_BYTES = 95_000;
@@ -106,12 +111,14 @@ export interface ManyReader {
     readMany?(addresses: readonly string[]): Promise<readonly (readonly Coin[])[]>;
 }
 
-/** What one gift's place holds. */
+/** What one gift's place holds. Made by `readLeft`. */
 export interface GiftHolding {
     readonly index: number;
     /** Its XEC coins. Only the final ones are spent by a take. */
     readonly coins: readonly Coin[];
-    /** Token coins at the place: never spent by a take, so never burned. */
+    /** Its token coins, final or not. A take leaves them where they are unless it is asked to bring them. */
+    readonly tokens: readonly Coin[];
+    /** How many they are. */
     readonly tokenCoins: number;
 }
 
@@ -125,8 +132,14 @@ export interface LeftReading {
     readonly xecSats: bigint;
     /** XEC coins the network has not made final yet: a take leaves them for a later press. */
     readonly arriving: number;
-    /** Token coins seen at the places. */
+    /** Token coins seen at the places: the three counts below, together. */
     readonly tokenCoins: number;
+    /** Token coins a take can bring home now: final, of a kind this page moves. */
+    readonly tokensReady: number;
+    /** Token coins it could bring once the network has made them final. */
+    readonly tokensArriving: number;
+    /** Token coins this page does not move (`sortTokens`). */
+    readonly tokensStuck: number;
     /** Gifts whose place could not be read (no node answered for it): nothing is known of them, and nothing of theirs is taken. */
     readonly unread: readonly number[];
 }
@@ -134,13 +147,72 @@ export interface LeftReading {
 /** Readings this file made from the chain: the only ones a take is signed from. */
 const fromChain = new WeakSet<LeftReading>();
 
+const byOutpoint = (a: Coin, b: Coin): number => (a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : a.outIdx - b.outIdx);
+
+/** A coin a take spends, with the index of the gift whose place holds it. */
+interface Input {
+    readonly index: number;
+    readonly coin: Coin;
+}
+
+/** The final coins of one token over all the places, cut into the parts that travel together. */
+interface TokenParts {
+    readonly tokenId: string;
+    readonly kind: TokenKind;
+    readonly parts: readonly (readonly Input[])[];
+}
+
+/**
+ * The token coins of a link's places, sorted: those to bring home by token, at most `most` coins in one part and the
+ * coins shared evenly between the parts, and a count of the others. `stuck` are the coins this page does not move: a
+ * mint baton, a kind it does not know, no atoms, a token whose coins disagree about its kind, or more of a token than
+ * one transaction's outputs can carry. `arriving` could move but are not final yet.
+ */
+function sortTokens(holdings: readonly GiftHolding[], most: number = MAX_TOKEN_INPUTS): { readonly tokens: readonly TokenParts[]; readonly ready: number; readonly arriving: number; readonly stuck: number } {
+    const all: Input[] = [...holdings].sort((a, b) => a.index - b.index).flatMap(h => [...h.tokens].sort(byOutpoint).map(coin => ({ index: h.index, coin })));
+    const kinds = new Map<string, Set<string>>();
+    for (const { coin } of all) {
+        const info = coin.tokenInfo;
+        if (info !== undefined) kinds.set(info.tokenId, (kinds.get(info.tokenId) ?? new Set()).add(info.kind));
+    }
+    const byId = new Map<string, Input[]>();
+    let ready = 0;
+    let arriving = 0;
+    let stuck = 0;
+    for (const x of all) {
+        const id = x.coin.tokenInfo?.tokenId;
+        if (typeof id !== 'string' || !TXID_RE.test(id) || !isMovableToken(x.coin, id) || kinds.get(id)!.size !== 1) stuck++;
+        else if (x.coin.final !== true) arriving++;
+        else byId.set(id, [...(byId.get(id) ?? []), x]);
+    }
+    const tokens: TokenParts[] = [];
+    for (const [tokenId, coins] of byId) {
+        const kind = coins[0]!.coin.tokenInfo!.kind as TokenKind;
+        let at = 0;
+        const parts = paymentSizes(coins.length, most).map(n => coins.slice(at, (at += n)));
+        if (parts.some(part => splitAtoms(kind, atomsOf(part)).length > MAX_TOKEN_OUTPUTS)) {
+            stuck += coins.length;
+            continue;
+        }
+        ready += coins.length;
+        tokens.push({ tokenId, kind, parts });
+    }
+    return { tokens, ready, arriving, stuck };
+}
+const atomsOf = (part: readonly Input[]): bigint => part.reduce((s, x) => s + (x.coin.tokenInfo?.atoms ?? 0n), 0n);
+const satsOf = (part: readonly Input[]): bigint => part.reduce((s, x) => s + x.coin.sats, 0n);
+
 function reading(holdings: readonly GiftHolding[], unread: readonly number[]): LeftReading {
+    const tokens = sortTokens(holdings);
     const left: LeftReading = {
         holdings,
         giftsLeft: holdings.filter(h => h.coins.length > 0).length,
         xecSats: holdings.reduce((s, h) => s + h.coins.reduce((t, c) => t + c.sats, 0n), 0n),
         arriving: holdings.reduce((s, h) => s + h.coins.filter(c => c.final !== true).length, 0),
         tokenCoins: holdings.reduce((s, h) => s + h.tokenCoins, 0),
+        tokensReady: tokens.ready,
+        tokensArriving: tokens.arriving,
+        tokensStuck: tokens.stuck,
         unread: [...unread].sort((a, b) => a - b),
     };
     fromChain.add(left);
@@ -161,6 +233,13 @@ function soundCoin(c: Coin): boolean {
         c.sats > 0n &&
         typeof c.token === 'boolean'
     );
+}
+
+/** What tells one coin of an answer from another: its outpoint, and for a token coin all that was said of its token. The same coin told in two ways stays two. */
+function saidOf(c: Coin): string {
+    if (!c.token) return op(c);
+    const i = c.tokenInfo;
+    return `${op(c)}|${i === undefined ? '' : `${i.tokenId}/${i.kind}/${i.atoms}/${i.baton}`}`;
 }
 
 /**
@@ -185,7 +264,7 @@ export async function readLeft(chain: Chain, many: ManyReader | undefined, gifts
     };
     const put = (index: number, coins: readonly Coin[]): void => {
         const at = found.get(index) ?? new Map<string, Coin>();
-        for (const c of coins) if (soundCoin(c)) at.set(op(c), c);
+        for (const c of coins) if (soundCoin(c)) at.set(saidOf(c), c);
         found.set(index, at);
     };
     let pending = [...gifts];
@@ -238,17 +317,25 @@ export async function readLeft(chain: Chain, many: ManyReader | undefined, gifts
         const at = found.get(g.index);
         if (at === undefined || at.size === 0) continue;
         const all = [...at.values()];
-        holdings.push({ index: g.index, coins: all.filter(c => !c.token), tokenCoins: all.filter(c => c.token).length });
+        holdings.push(holding(g.index, all.filter(c => !c.token), all.filter(c => c.token)));
     }
     return reading(holdings, unread);
 }
 
-/** The same reading without some coins (those a take already spent, or may have). */
+const holding = (index: number, coins: readonly Coin[], tokens: readonly Coin[]): GiftHolding => ({ index, coins, tokens, tokenCoins: tokens.length });
+
+/** The same reading without some coins, XEC or token (those a take already spent, or may have). */
 function without(left: LeftReading, used: ReadonlySet<string>): LeftReading {
+    const free = (c: Coin): boolean => !used.has(op(c));
     return reading(
-        left.holdings.map(h => ({ ...h, coins: h.coins.filter(c => !used.has(op(c))) })),
+        left.holdings.map(h => holding(h.index, h.coins.filter(free), h.tokens.filter(free))),
         left.unread,
     );
+}
+
+/** The same reading with the places in `asked` as `fresh` read them, and every other place as it was. */
+function renewed(left: LeftReading, fresh: LeftReading, asked: ReadonlySet<number>): LeftReading {
+    return reading([...left.holdings.filter(h => !asked.has(h.index)), ...fresh.holdings], [...left.unread.filter(i => !asked.has(i)), ...fresh.unread]);
 }
 
 /** One signed transaction of a take. */
@@ -259,13 +346,33 @@ export interface TakeTx {
     readonly gifts: readonly number[];
     /** The coins it spends, in input order. */
     readonly spent: readonly OutPointRef[];
-    /** What arrives at the destination. */
+    /** Everything that arrives at the destination, in sats: the sats on token coins included. */
     readonly sentSats: bigint;
     readonly feeSats: bigint;
+    /** The one token it carries, when it carries one, and how many token coins it spends. */
+    readonly token?: TakeToken;
+}
+
+export interface TakeToken extends SendMeant {
+    readonly coins: number;
+}
+
+/** Token coins that would travel together, and cannot yet: their own sats and the link's free XEC coins do not pay for it. */
+export interface TokenShort {
+    readonly tokenId: string;
+    /** The gifts whose places hold them, rising. */
+    readonly gifts: readonly number[];
+    /** How many token coins. */
+    readonly coins: number;
+    /** What their own sats lack. A coin added to pay costs its own bytes on top. */
+    readonly lacksSats: bigint;
+    /** XEC already on its way to the link will pay for them once it is final. */
+    readonly waiting: boolean;
 }
 
 /** Every transaction of a take, signed and checked. */
 export interface TakePlan {
+    /** Those that carry a token first, then the XEC. */
     readonly txs: readonly TakeTx[];
     /** The destination, in its one spelling. */
     readonly to: string;
@@ -273,6 +380,10 @@ export interface TakePlan {
     readonly tokenCoinsSkipped: number;
     /** XEC coins left for a later take because the network has not made them final yet. */
     readonly arriving: number;
+    /** Tokens that wait for XEC to pay their way. Empty for a take of the XEC alone. */
+    readonly short: readonly TokenShort[];
+    /** Final XEC coins left because less than the dust limit would arrive. Always 0 for a take of the XEC alone, which throws `dust`. */
+    readonly xecDust: number;
 }
 
 function varSize(n: number): number {
@@ -295,164 +406,338 @@ function destinationOf(to: string, gifts: readonly RootGift[]): { address: strin
     return { address: dest.address, script };
 }
 
+/** One transaction of a take before it is signed: what it spends, what it pays, and its exact size. */
+interface TxMeant {
+    readonly inputs: readonly Input[];
+    readonly outputs: readonly { readonly sats: bigint; readonly script: Script }[];
+    readonly size: number;
+    readonly sentSats: bigint;
+    readonly feeSats: bigint;
+    readonly token?: { readonly meant: TakeToken; readonly kind: TokenKind; readonly amounts: readonly bigint[] };
+}
+
+/** Everything a press would send, before anything is signed. */
+interface TakeMeant {
+    readonly txs: readonly TxMeant[];
+    readonly short: readonly TokenShort[];
+    /** The final XEC coins, whichever transaction spends them. */
+    readonly xecCoins: number;
+    /** How the XEC no token transaction uses goes: `nothing` when there is none, `dust` when a transaction of it would deliver less than the dust limit. */
+    readonly xec: 'goes' | 'nothing' | 'dust';
+    /** Final XEC coins no transaction spends. */
+    readonly xecLeft: number;
+    readonly arriving: number;
+    /** Every token coin of the reading, by outpoint. */
+    readonly tokenOutpoints: ReadonlySet<string>;
+}
+
+/** Room kept in a transaction for a SEND, its token outputs and the coins that pay the fee, beside its token coins. */
+const TOKEN_TX_ROOM = 5_000;
+
+/**
+ * One transaction that brings `coins` of one token home, `fees` paying beside them, or the sats it lacks (a bigint).
+ * Output 0 is the SEND; then the token at the dust limit an output; then the rest of the sats, on an output of its own
+ * when it is at least the dust limit, else on the last token output.
+ */
+function tokenTx(token: { readonly tokenId: string; readonly kind: TokenKind }, coins: readonly Input[], fees: readonly Input[], dest: Script): TxMeant | bigint {
+    const { tokenId, kind } = token;
+    const atoms = atomsOf(coins);
+    const amounts = splitAtoms(kind, atoms);
+    const inputs = [...coins, ...fees];
+    const send = sendScript(kind, tokenId, amounts, null);
+    const sizeFor = (paying: number): number => 4 + varSize(inputs.length) + inputs.length * P2PKH_INPUT_BYTES + varSize(1 + paying) + outputBytes(send) + paying * outputBytes(dest) + 4;
+    const over = (size: number): bigint => satsOf(inputs) - DUST_SATS * BigInt(amounts.length) - calcTxFee(size, FEE_PER_KB);
+    let size = sizeFor(amounts.length + 1);
+    let rest = over(size);
+    const fused = rest < DUST_SATS;
+    if (fused) {
+        size = sizeFor(amounts.length);
+        rest = over(size);
+        if (rest < 0n) return -rest;
+    }
+    const outputs = [
+        { sats: 0n, script: send },
+        ...amounts.map((_, i) => ({ sats: DUST_SATS + (fused && i === amounts.length - 1 ? rest : 0n), script: dest })),
+        ...(fused ? [] : [{ sats: rest, script: dest }]),
+    ];
+    const meant: TakeToken = { tokenId, atoms, coins: coins.length, ...(fused ? { fused: true as const } : {}) };
+    return { inputs, outputs, size, sentSats: DUST_SATS * BigInt(amounts.length) + rest, feeSats: calcTxFee(size, FEE_PER_KB), token: { meant, kind, amounts } };
+}
+
+/**
+ * `coins` of one token in a transaction that pays for itself: by their own sats when these are enough, else with coins
+ * of `pool`, the smallest first and only as many as it takes. Those used leave the pool. The sats lacking when even
+ * the whole pool does not pay: then the pool is as it was.
+ */
+function paidTokenTx(token: { readonly tokenId: string; readonly kind: TokenKind }, coins: readonly Input[], pool: Input[], dest: Script): TxMeant | bigint {
+    let tx = tokenTx(token, coins, [], dest);
+    // A coin worth no more than its own bytes pays for nothing.
+    const paying = pool.filter(x => x.coin.sats > BigInt(P2PKH_INPUT_BYTES)).sort((a, b) => (a.coin.sats < b.coin.sats ? -1 : a.coin.sats > b.coin.sats ? 1 : byOutpoint(a.coin, b.coin)));
+    const fees: Input[] = [];
+    while (typeof tx === 'bigint' && fees.length < paying.length) {
+        fees.push(paying[fees.length]!);
+        tx = tokenTx(token, coins, fees, dest);
+    }
+    if (typeof tx !== 'bigint') for (const x of fees) pool.splice(pool.indexOf(x), 1);
+    return tx;
+}
+
+/**
+ * What a press sends, worked out from a reading: the one place it is decided, for the take, for the amount said before
+ * it, and for every time it is built again. With `tokens`, the transactions that carry a token come first, one token
+ * each; then the XEC no such transaction uses, in as few transactions as `maxBytes` allows, its coins shared evenly.
+ * Nothing is signed here. Throws for a reading that does not hold together: a coin in it twice, under two places or
+ * both as XEC and as a token.
+ */
+function meanTake(left: LeftReading, dest: Script, maxBytes: number, tokens: boolean): TakeMeant {
+    // Every final XEC coin with the gift it belongs to, in the gifts' order and each gift's coins by outpoint. A coin
+    // read twice (under two places) is a reading that does not hold together: nothing is signed from it.
+    const seen = new Set<string>();
+    const tokenOutpoints = new Set<string>();
+    const xec: Input[] = [];
+    const onTheWay: Input[] = [];
+    const once = (c: Coin): void => {
+        if (!soundCoin(c)) throw new Error('Malformed coin');
+        if (seen.has(op(c))) throw new Error('Duplicate coin');
+        seen.add(op(c));
+    };
+    for (const h of [...left.holdings].sort((a, b) => a.index - b.index)) {
+        for (const coin of [...h.coins].sort(byOutpoint)) {
+            once(coin);
+            // A token coin among the XEC is left where it is.
+            if (coin.token) tokenOutpoints.add(op(coin));
+            else (coin.final === true ? xec : onTheWay).push({ index: h.index, coin });
+        }
+        for (const coin of h.tokens) {
+            once(coin);
+            tokenOutpoints.add(op(coin));
+        }
+    }
+
+    const txs: TxMeant[] = [];
+    const short: TokenShort[] = [];
+    const free = [...xec];
+    if (tokens) {
+        const most = Math.max(1, Math.min(MAX_TOKEN_INPUTS, Math.floor((maxBytes - TOKEN_TX_ROOM) / P2PKH_INPUT_BYTES)));
+        const lacking: { token: TokenParts; part: readonly Input[]; lacks: bigint }[] = [];
+        for (const token of sortTokens(left.holdings, most).tokens) {
+            for (const part of token.parts) {
+                const tx = paidTokenTx(token, part, free, dest);
+                if (typeof tx !== 'bigint') txs.push(tx);
+                else lacking.push({ token, part, lacks: tokenTx(token, part, [], dest) as bigint });
+            }
+        }
+        const coming = [...onTheWay];
+        for (const { token, part, lacks } of lacking) {
+            const waiting = typeof paidTokenTx(token, part, coming, dest) !== 'bigint';
+            short.push({ tokenId: token.tokenId, gifts: [...new Set(part.map(x => x.index))], coins: part.length, lacksSats: lacks, waiting });
+        }
+    }
+
+    const about = { txs, short, xecCoins: xec.length, arriving: onTheWay.length, tokenOutpoints };
+    if (free.length === 0) return { ...about, xec: 'nothing', xecLeft: 0 };
+    let fit = 0;
+    while (takeSize(fit + 1, dest) <= maxBytes) fit++;
+    if (fit === 0) throw new Error('No input fits in a transaction of that size');
+    // As few transactions as fit, the coins shared evenly between them.
+    const count = Math.ceil(free.length / fit);
+    const each = Math.ceil(free.length / count);
+    const xecTxs: TxMeant[] = [];
+    for (let at = 0; at < free.length; at += each) {
+        const inputs = free.slice(at, at + each);
+        const size = takeSize(inputs.length, dest);
+        const feeSats = calcTxFee(size, FEE_PER_KB);
+        const sentSats = satsOf(inputs) - feeSats;
+        if (sentSats < DUST_SATS) return { ...about, xec: 'dust', xecLeft: free.length };
+        xecTxs.push({ inputs, outputs: [{ sats: sentSats, script: dest }], size, sentSats, feeSats });
+    }
+    return { ...about, txs: [...txs, ...xecTxs], xec: 'goes', xecLeft: 0 };
+}
+
 /**
  * Sign the take of everything final that `left` holds to `to`: as few transactions as `maxBytes` allows (at most
  * `TAKE_TX_MAX_BYTES` by default, never over 100,000), the coins shared evenly between them, each transaction paying
  * one output to `to` and nothing else (no marker, as every take this page signs). Every coin is signed with the key of
- * the gift whose place holds it. Token coins are never spent; XEC coins not final yet are left for a later take
+ * the gift whose place holds it. Token coins are not spent; XEC coins not final yet are left for a later take
  * (`arriving`), so that one coin that may still go away cannot hold up hundreds of others.
+ *
+ * With `tokens`, the final token coins this page moves come home too, in transactions of their own that go first: one
+ * token each, at most `MAX_TOKEN_INPUTS` of its coins, paid by the coins' own sats and, where these are not enough, by
+ * plain coins of the link. What still cannot pay is not built, and said (`short`).
  *
  * `left` must be a reading `readLeft` made: nothing else is signed from.
  *
  * Throws `SweepError`: `bad-address` (not an address, or one of the link's own places), `nothing` (no final XEC left),
- * `dust` (a transaction would deliver less than the dust limit, or failed its own checks: nothing of it leaves here).
+ * `dust` (a transaction would deliver less than the dust limit, or failed its own checks: nothing of it leaves here),
+ * `token` (one that carries a token failed its own checks). With `tokens`, XEC that is not there or is too little is no
+ * error: the plan holds the rest, or no transaction at all.
  * Throws a plain error for a reading not made here, or one that does not hold together.
  */
-export function buildTakeAll(p: { readonly gifts: readonly RootGift[]; readonly left: LeftReading; readonly to: string; readonly maxBytes?: number }): TakePlan {
+export function buildTakeAll(p: { readonly gifts: readonly RootGift[]; readonly left: LeftReading; readonly to: string; readonly maxBytes?: number; readonly tokens?: boolean }): TakePlan {
     const { gifts, left } = p;
     if (!fromChain.has(left)) throw new Error('A take is signed only from a reading of the chain');
     const dest = destinationOf(p.to, gifts);
     const maxBytes = Math.min(p.maxBytes ?? TAKE_TX_MAX_BYTES, TX_HARD_MAX_BYTES);
     const byIndex = new Map(gifts.map(g => [g.index, g]));
+    if (left.holdings.some(h => !byIndex.has(h.index))) throw new Error('A holding names no gift of this link');
 
-    // Every final XEC coin with the gift it belongs to, in the gifts' order and each gift's coins by outpoint. A coin
-    // read twice (under two places) is a reading that does not hold together: nothing is signed from it.
-    const seen = new Set<string>();
-    const tokenOutpoints = new Set<string>();
-    const inputs: { gift: RootGift; coin: Coin }[] = [];
-    let tokenCoinsSkipped = 0;
-    let arriving = 0;
-    for (const h of [...left.holdings].sort((a, b) => a.index - b.index)) {
-        const gift = byIndex.get(h.index);
-        if (gift === undefined) throw new Error('A holding names no gift of this link');
-        tokenCoinsSkipped += h.tokenCoins;
-        const coins = [...h.coins].sort((a, b) => (a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : a.outIdx - b.outIdx));
-        for (const c of coins) {
-            if (!soundCoin(c)) throw new Error('Malformed coin');
-            if (seen.has(op(c))) throw new Error('Duplicate coin');
-            seen.add(op(c));
-            // A token coin among the XEC is left where it is, and counted.
-            if (c.token) {
-                tokenOutpoints.add(op(c));
-                tokenCoinsSkipped++;
-                continue;
-            }
-            if (c.final !== true) {
-                arriving++;
-                continue;
-            }
-            inputs.push({ gift, coin: c });
-        }
+    const meant = meanTake(left, dest.script, maxBytes, p.tokens === true);
+    if (p.tokens !== true) {
+        if (meant.xec === 'nothing') throw new SweepError('nothing', 'No gift of the link holds final XEC');
+        if (meant.xec === 'dust') throw new SweepError('dust', 'After the fee, less than the dust limit would arrive');
     }
-    if (inputs.length === 0) throw new SweepError('nothing', 'No gift of the link holds final XEC');
-
-    let fit = 0;
-    while (takeSize(fit + 1, dest.script) <= maxBytes) fit++;
-    if (fit === 0) throw new Error('No input fits in a transaction of that size');
-    // As few transactions as fit, the coins shared evenly between them.
-    const count = Math.ceil(inputs.length / fit);
-    const each = Math.ceil(inputs.length / count);
 
     const ecc = getEcc();
     const spends = new Map<number, Spend>();
-    const spendFor = (g: RootGift): Spend => {
-        let s = spends.get(g.index);
+    const spendFor = (index: number): Spend => {
+        let s = spends.get(index);
         if (s === undefined) {
+            const g = byIndex.get(index)!;
             if (!sameBytes(ecc.derivePubkey(g.key.sk), g.key.pk)) throw new Error('Inconsistent package key');
             // Throws unless the place is this key's own, in every byte.
             s = spendOf(g.key, g.place);
             if (s.sequence !== undefined || s.locktime !== undefined) throw new Error('A guarded link\'s gifts have no lock time');
-            spends.set(g.index, s);
+            spends.set(index, s);
         }
         return s;
     };
-    const txs: TakeTx[] = [];
-    for (let at = 0; at < inputs.length; at += each) {
-        const part = inputs.slice(at, at + each);
-        const inputSats = part.reduce((s, x) => s + x.coin.sats, 0n);
-        const size = takeSize(part.length, dest.script);
-        const fee = calcTxFee(size, FEE_PER_KB);
-        const sentSats = inputSats - fee;
-        if (sentSats < DUST_SATS) throw new SweepError('dust', 'After the fee, less than the dust limit would arrive');
-        const builder = new TxBuilder({
-            inputs: part.map(({ gift, coin }) => {
-                const spend = spendFor(gift);
+    const sign = (m: TxMeant): TakeTx => {
+        const inputSats = satsOf(m.inputs);
+        const raw = new TxBuilder({
+            inputs: m.inputs.map(({ index, coin }) => {
+                const spend = spendFor(index);
                 return { input: { prevOut: { txid: coin.txid, outIdx: coin.outIdx }, signData: spend.signData(coin.sats) }, signatory: spend.signatory };
             }),
-            outputs: [{ sats: sentSats, script: dest.script }],
-        });
-        const raw = builder.sign({ ecc }).ser();
+            outputs: m.outputs.map(o => ({ ...o })),
+        })
+            .sign({ ecc })
+            .ser();
 
         // Held against what was meant, read back from the signed bytes: on any difference nothing of it leaves here.
         const tx = Tx.deser(raw);
-        const realFee = inputSats - tx.outputs.reduce((s, o) => s + o.sats, 0n);
+        const paidOut = tx.outputs.reduce((s, o) => s + o.sats, 0n);
+        const realFee = inputSats - paidOut;
         const ok =
-            raw.length === size &&
+            raw.length === m.size &&
             raw.length <= maxBytes &&
-            lockIsSet(tx, part[0]!.gift.place) &&
-            tx.inputs.length === part.length &&
+            lockIsSet(tx, byIndex.get(m.inputs[0]!.index)!.place) &&
+            new Set(m.inputs.map(x => op(x.coin))).size === m.inputs.length &&
+            tx.inputs.length === m.inputs.length &&
             tx.inputs.every((i, n) => {
                 const id = typeof i.prevOut.txid === 'string' ? i.prevOut.txid : toHexRev(i.prevOut.txid);
-                return id === part[n]!.coin.txid && i.prevOut.outIdx === part[n]!.coin.outIdx && !tokenOutpoints.has(`${id}:${i.prevOut.outIdx}`);
+                const { coin } = m.inputs[n]!;
+                if (id !== coin.txid || i.prevOut.outIdx !== coin.outIdx) return false;
+                // A token coin only where its own token is carried; else plain XEC alone.
+                if (!coin.token) return !meant.tokenOutpoints.has(op(coin));
+                return m.token !== undefined && isMovableToken(coin, m.token.meant.tokenId) && coin.tokenInfo!.kind === m.token.kind;
             }) &&
-            tx.outputs.length === 1 &&
-            sameBytes(tx.outputs[0]!.script.bytecode, dest.script.bytecode) &&
-            tx.outputs[0]!.sats === sentSats &&
-            tx.outputs.every(o => o.script.bytecode[0] !== OP_RETURN) &&
-            sentSats >= DUST_SATS &&
-            realFee === fee &&
+            (m.token === undefined ? xecAlone(tx, m) : carriesToken(tx, m, m.token)) &&
+            paidOut === m.sentSats &&
+            realFee === m.feeSats &&
             realFee >= calcTxFee(raw.length, FEE_PER_KB) &&
             realFee <= 2n * BigInt(raw.length);
-        if (!ok) throw new SweepError('dust', 'A signed transaction failed its own checks');
-        txs.push({
+        if (!ok) throw new SweepError(m.token === undefined ? 'dust' : 'token', 'A signed transaction failed its own checks');
+        return {
             raw,
             txid: tx.txid(),
-            gifts: [...new Set(part.map(x => x.gift.index))],
-            spent: part.map(x => ({ txid: x.coin.txid, outIdx: x.coin.outIdx })),
-            sentSats,
+            gifts: [...new Set(m.inputs.map(x => x.index))].sort((a, b) => a - b),
+            spent: m.inputs.map(x => ({ txid: x.coin.txid, outIdx: x.coin.outIdx })),
+            sentSats: m.sentSats,
             feeSats: realFee,
-        });
-    }
-    // Together they spend every final XEC coin once and pay out all of it but the fees.
-    const spentAll = txs.reduce((s, t) => s + t.spent.length, 0);
+            ...(m.token === undefined ? {} : { token: m.token.meant }),
+        };
+    };
+    /** One output, to the destination, and nothing else. */
+    const xecAlone = (tx: Tx, m: TxMeant): boolean =>
+        tx.outputs.length === 1 && sameBytes(tx.outputs[0]!.script.bytecode, dest.script.bytecode) && tx.outputs[0]!.sats === m.sentSats && tx.outputs.every(o => o.script.bytecode[0] !== OP_RETURN) && m.sentSats >= DUST_SATS;
+    /** Output 0 one SEND of this token, for every atom of the inputs; every other output to the destination, at the dust limit or more. */
+    const carriesToken = (tx: Tx, m: TxMeant, token: NonNullable<TxMeant['token']>): boolean => {
+        const atoms = atomsOf(m.inputs.filter(x => x.coin.token));
+        const paying = tx.outputs.slice(1);
+        return (
+            tx.outputs.length === m.outputs.length &&
+            tx.outputs[0]!.sats === 0n &&
+            tx.outputs[0]!.script.bytecode[0] === OP_RETURN &&
+            isSendOf(tx.outputs[0]!.script, token.kind, token.meant.tokenId, token.amounts) &&
+            token.amounts.reduce((s, a) => s + a, 0n) === atoms &&
+            token.meant.atoms === atoms &&
+            paying.length === token.amounts.length + (token.meant.fused === true ? 0 : 1) &&
+            paying.every((o, i) => sameBytes(o.script.bytecode, dest.script.bytecode) && o.sats === m.outputs[i + 1]!.sats && o.sats >= DUST_SATS)
+        );
+    };
+    const txs = meant.txs.map(sign);
+
+    // Together they spend every final XEC coin once (but those said to stay) and pay out all they spend but the fees.
+    const spent = meant.txs.flatMap(m => m.inputs);
     const paid = txs.reduce((s, t) => s + t.sentSats + t.feeSats, 0n);
-    if (spentAll !== inputs.length || new Set(txs.flatMap(t => t.spent.map(op))).size !== inputs.length || paid !== inputs.reduce((s, x) => s + x.coin.sats, 0n)) {
+    if (new Set(txs.flatMap(t => t.spent.map(op))).size !== spent.length || spent.filter(x => !x.coin.token).length + meant.xecLeft !== meant.xecCoins || paid !== satsOf(spent)) {
         throw new SweepError('dust', 'The transactions do not add up');
     }
-    return { txs, to: dest.address, tokenCoinsSkipped, arriving };
+    return { txs, to: dest.address, tokenCoinsSkipped: meant.tokenOutpoints.size - spent.filter(x => x.coin.token).length, arriving: meant.arriving, short: meant.short, xecDust: meant.xecLeft };
+}
+
+/** What a press would do, worked out without signing (`takeAllEstimate`). */
+export interface TakeEstimate {
+    /** Everything that would arrive at the destination, in sats. 0 when a press would send nothing. */
+    readonly sentSats: bigint;
+    readonly feeSats: bigint;
+    readonly txs: number;
+    /** Final XEC coins there are. */
+    readonly coins: number;
+    /** Token coins it would bring. */
+    readonly tokenCoins: number;
+    /** Tokens that need XEC paid in before they can go. */
+    readonly short: {
+        readonly txs: number;
+        readonly coins: number;
+        readonly lacksSats: bigint;
+        /** The gifts whose places hold them, rising. */
+        readonly gifts: readonly number[];
+        /** How many coins of `FLOOR_SATS` would pay for them all. */
+        readonly payments: number;
+    };
+    /** Token coins that wait only for XEC already on its way to the link. */
+    readonly waiting: number;
+    /** The reading names a coin twice: a press signs nothing from it. */
+    readonly mixed?: true;
 }
 
 /**
- * What a take of `left` would bring home to `to`: the final XEC coins it would spend, cut into transactions as
- * `buildTakeAll` cuts them, each paying that one address. Without `to` (or with text that is no address), a standard
+ * What a take of `left` would bring home to `to`: the transactions `buildTakeAll` would sign, each paying that one
+ * address. Without `to` (or with text that is no address), a standard
  * wallet address is assumed (`p2pkh`; a script address is two bytes shorter, so its fee can only be the same or
  * lower). Nothing is signed. `sentSats` is 0 when nothing would
- * arrive above the dust limit.
+ * arrive above the dust limit. With `tokens`, both kinds are counted, and what the tokens still need is said.
  */
-export function takeAllEstimate(left: LeftReading, to?: string, maxBytes: number = TAKE_TX_MAX_BYTES): { readonly sentSats: bigint; readonly feeSats: bigint; readonly txs: number; readonly coins: number } {
-    const coins = left.holdings.flatMap(h => h.coins.filter(c => soundCoin(c) && !c.token && c.final === true));
-    if (coins.length === 0) return { sentSats: 0n, feeSats: 0n, txs: 0, coins: 0 };
+export function takeAllEstimate(left: LeftReading, to?: string, maxBytes: number = TAKE_TX_MAX_BYTES, o: { readonly tokens?: boolean } = {}): TakeEstimate {
+    const coins = left.holdings.reduce((s, h) => s + h.coins.filter(c => soundCoin(c) && !c.token && c.final === true).length, 0);
+    const none: TakeEstimate = { sentSats: 0n, feeSats: 0n, txs: 0, coins, tokenCoins: 0, short: { txs: 0, coins: 0, lacksSats: 0n, gifts: [], payments: 0 }, waiting: 0 };
     const parsed = to === undefined ? null : parseEcashAddress(to);
     const dest = parsed === null ? Script.p2pkh(new Uint8Array(20)) : parsed.type === 'p2pkh' ? Script.p2pkh(parsed.hash) : Script.p2sh(parsed.hash);
-    const max = Math.min(maxBytes, TX_HARD_MAX_BYTES);
-    let fit = 0;
-    while (takeSize(fit + 1, dest) <= max) fit++;
-    if (fit === 0) return { sentSats: 0n, feeSats: 0n, txs: 0, coins: coins.length };
-    const count = Math.ceil(coins.length / fit);
-    const each = Math.ceil(coins.length / count);
-    let sent = 0n;
-    let fee = 0n;
-    let txs = 0;
-    for (let at = 0; at < coins.length; at += each) {
-        const part = coins.slice(at, at + each);
-        const f = calcTxFee(takeSize(part.length, dest), FEE_PER_KB);
-        const s = part.reduce((t, c) => t + c.sats, 0n) - f;
-        if (s < DUST_SATS) return { sentSats: 0n, feeSats: 0n, txs: 0, coins: coins.length };
-        sent += s;
-        fee += f;
-        txs++;
+    let meant: TakeMeant;
+    try {
+        meant = meanTake(left, dest, Math.min(maxBytes, TX_HARD_MAX_BYTES), o.tokens === true);
+    } catch {
+        return { ...none, mixed: true };
     }
-    return { sentSats: sent, feeSats: fee, txs, coins: coins.length };
+    const need = meant.short.filter(x => !x.waiting);
+    // What one coin of the least amount a request pays brings, once its own bytes are paid.
+    const brings = FLOOR_SATS - BigInt(P2PKH_INPUT_BYTES);
+    return {
+        sentSats: meant.txs.reduce((s, t) => s + t.sentSats, 0n),
+        feeSats: meant.txs.reduce((s, t) => s + t.feeSats, 0n),
+        txs: meant.txs.length,
+        coins,
+        tokenCoins: meant.txs.reduce((s, t) => s + (t.token?.meant.coins ?? 0), 0),
+        short: {
+            txs: need.length,
+            coins: need.reduce((s, x) => s + x.coins, 0),
+            lacksSats: need.reduce((s, x) => s + x.lacksSats, 0n),
+            gifts: [...new Set(need.flatMap(x => x.gifts))].sort((a, b) => a - b),
+            payments: need.reduce((s, x) => s + Number((x.lacksSats + brings - 1n) / brings), 0),
+        },
+        waiting: meant.short.filter(x => x.waiting).reduce((s, x) => s + x.coins, 0),
+    };
 }
 
 /**
@@ -473,7 +758,12 @@ export interface TakeTxResult {
     readonly sentSats: bigint;
     readonly feeSats: bigint;
     readonly state: TakeTxState;
-    /** Only for `refused`: the network's reason, or `token` when a node would not confirm the transaction leaves every token alone. */
+    /** The token it carries, when it carries one. */
+    readonly token?: TakeToken;
+    /**
+     * Only for `refused`: the network's reason, or `token` when a node would not confirm that the transaction leaves
+     * every token alone or, for one that carries a token, that it is one clean SEND of it.
+     */
     readonly why?: ChainErrorCode | 'token';
     /** A transaction of an earlier take of this link, looked up (or sent again) before anything new was signed. */
     readonly earlier?: true;
@@ -487,6 +777,10 @@ export type TakeAllResult =
      * `tokenCoinsSkipped`: token coins left at the places. `arriving`: XEC coins not final yet, left for a later press.
      * `unread`: gifts whose place no node answered for (nothing of theirs was taken). `rebuilt`: how many times the take
      * was read and built again after one of its coins was found already spent.
+     *
+     * With `tokens`: `tokenCoinsBrought`, the token coins in transactions a node took now; `short`, tokens that wait for
+     * XEC to pay their way. `tokensArriving` and `tokensStuck`: of the token coins left, those not final yet and those
+     * this page does not move. `xecDust`: final XEC coins left because less than the dust limit would arrive.
      */
     | {
           readonly kind: 'tried';
@@ -496,6 +790,11 @@ export type TakeAllResult =
           readonly arriving: number;
           readonly unread: readonly number[];
           readonly rebuilt: number;
+          readonly tokenCoinsBrought: number;
+          readonly short: readonly TokenShort[];
+          readonly tokensArriving: number;
+          readonly tokensStuck: number;
+          readonly xecDust: number;
       };
 
 /**
@@ -549,6 +848,7 @@ const resultOf = (t: TakeTx, state: TakeTxState, more: { why?: ChainErrorCode | 
     spent: t.spent,
     sentSats: t.sentSats,
     feeSats: t.feeSats,
+    ...(t.token === undefined ? {} : { token: t.token }),
     state,
     ...more,
 });
@@ -594,6 +894,19 @@ async function tokensUntouched(chain: Chain, raw: Uint8Array): Promise<'ok' | 't
     }
 }
 
+/**
+ * Is this signed transaction one clean SEND of the very token and atoms it means to carry, by a node's own reading? Where
+ * the chain cannot be asked, no such transaction goes.
+ */
+async function tokenCleared(chain: Chain, raw: Uint8Array, token: TakeToken): Promise<'ok' | 'token' | 'offline'> {
+    if (chain.validate === undefined) return 'token';
+    try {
+        return isCleanSend(await chain.validate(raw), { token }) ? 'ok' : 'token';
+    } catch {
+        return 'offline';
+    }
+}
+
 const running = new Map<string, { asked: string; run: Promise<TakeAllResult> }>();
 
 export interface TakeAllParams {
@@ -605,12 +918,15 @@ export interface TakeAllParams {
     /** A reading `readLeft` made just before; read here when absent. */
     readonly left?: LeftReading | undefined;
     readonly maxBytes?: number | undefined;
+    /** Bring the token coins home too. Left out: they stay where they are, and nothing of theirs is built. */
+    readonly tokens?: boolean | undefined;
     /** Told after each transaction a node took, with what has been tried so far. */
     readonly onSent?: ((so: readonly TakeTxResult[]) => void) | undefined;
 }
 
 async function takeAllOnce(p: TakeAllParams): Promise<TakeAllResult> {
     const { chain, gifts } = p;
+    const withTokens = p.tokens === true;
     const id = linkId(gifts);
     let to: string;
     try {
@@ -630,17 +946,26 @@ async function takeAllOnce(p: TakeAllParams): Promise<TakeAllResult> {
     const read = p.left ?? (await readLeft(chain, p.many, gifts));
     const unread = new Set(read.unread);
     // Nothing found while some places went unread: not "nothing there", which it may not be.
-    if (read.giftsLeft === 0 && read.unread.length > 0 && out.length === 0) return { kind: 'error', code: 'offline', message: 'No node answered for some of the places' };
-    const opts = p.maxBytes === undefined ? {} : { maxBytes: p.maxBytes };
+    if (read.giftsLeft === 0 && !(withTokens && read.tokenCoins > 0) && read.unread.length > 0 && out.length === 0) return { kind: 'error', code: 'offline', message: 'No node answered for some of the places' };
+    const opts = { tokens: withTokens, ...(p.maxBytes === undefined ? {} : { maxBytes: p.maxBytes }) };
+    /** All that is known of the places, each as it was last read. */
+    let known = read;
     let plan: TakePlan;
     try {
         plan = buildTakeAll({ gifts, left: fromChain.has(read) ? without(read, used) : read, to, ...opts });
     } catch (e) {
         const arriving = read.arriving;
         // Nothing to sign now, but something to say: earlier transactions, or coins still arriving.
-        if (e instanceof SweepError && e.code === 'nothing' && (out.length > 0 || arriving > 0)) return { kind: 'tried', to, txs: out, tokenCoinsSkipped: read.tokenCoins, arriving, unread: [...unread], rebuilt: 0 };
+        if (e instanceof SweepError && e.code === 'nothing' && (out.length > 0 || arriving > 0)) {
+            const rest = without(read, used);
+            return { kind: 'tried', to, txs: out, tokenCoinsSkipped: rest.tokenCoins, arriving, unread: [...unread], rebuilt: 0, tokenCoinsBrought: 0, short: [], tokensArriving: rest.tokensArriving, tokensStuck: rest.tokensStuck, xecDust: 0 };
+        }
         if (e instanceof SweepError) return { kind: 'error', code: e.code, message: e.message };
         return { kind: 'error', code: 'rejected', message: 'What was read could not be signed from' };
+    }
+    // The same for a take that brings the tokens: tokens that wait for XEC, or for the network, are something to say.
+    if (plan.txs.length === 0 && out.length === 0 && plan.short.length === 0 && plan.arriving === 0 && known.tokensArriving === 0 && unread.size === 0) {
+        return plan.xecDust > 0 ? { kind: 'error', code: 'dust', message: 'After the fee, less than the dust limit would arrive' } : { kind: 'error', code: 'nothing', message: 'Nothing final is left that a take could bring' };
     }
 
     let rebuilt = 0;
@@ -658,30 +983,60 @@ async function takeAllOnce(p: TakeAllParams): Promise<TakeAllResult> {
         out.push(resultOf(t, state));
         if (state === 'sent') tell();
     };
+    /** Coins of transactions refused in this take: with the tokens, not signed for again before the next press. */
+    const held = new Set<string>();
+    const refuse = (t: TakeTx, why: ChainErrorCode | 'token'): void => {
+        for (const o of t.spent) held.add(op(o));
+        out.push(resultOf(t, 'refused', { why }));
+    };
     /** Read the places of `t` and of those not sent yet again, each read as `readLeft` reads. */
     const readAgain = async (t: TakeTx): Promise<LeftReading> => {
         const again = new Set([...t.gifts, ...queue.flatMap(q => q.gifts)]);
         const fresh = await readLeft(chain, p.many, gifts.filter(g => again.has(g.index)));
         for (const i of fresh.unread) unread.add(i);
+        if (withTokens) known = renewed(known, fresh, again);
         return fresh;
     };
-    /** Build what was not sent anew from a fresh reading, without what this take already sent or may have. */
+    /**
+     * Build what was not sent anew from a fresh reading, without what this take already sent or may have. With the
+     * tokens, from all that is known of the link: XEC one token no longer needs may pay for another that lies elsewhere.
+     */
     const rebuildFrom = (fresh: LeftReading, t: TakeTx): void => {
         rebuilt++;
         try {
-            queue = [...buildTakeAll({ gifts, left: without(fresh, used), to, ...opts }).txs];
+            const again = buildTakeAll({ gifts, left: withTokens ? without(known, new Set([...used, ...held])) : without(fresh, used), to, ...opts });
+            queue = [...again.txs];
+            if (withTokens) plan = again;
         } catch (e) {
             // Nothing left to take there: what was sent stands. Anything else: those not sent are said, not dropped.
-            if (!(e instanceof SweepError && e.code === 'nothing')) for (const q of [t, ...queue]) out.push(resultOf(q, 'refused', { why: 'rejected' }));
+            if (!(e instanceof SweepError && e.code === 'nothing')) for (const q of [t, ...queue]) refuse(q, 'rejected');
             queue = [];
         }
+    };
+    /**
+     * A transaction that carries a token did not go. One of its coins may be gone since the reading: that is asked
+     * first, and then what was not sent is built anew. Its coins all there, it is refused, for `why`.
+     */
+    const anewOr = async (t: TakeTx, why: ChainErrorCode | 'token'): Promise<void> => {
+        const fresh = await readAgain(t);
+        const live = new Set(fresh.holdings.flatMap(h => [...h.coins, ...h.tokens].map(op)));
+        if (t.spent.every(o => live.has(op(o)))) refuse(t, why);
+        else if (rebuilt < REBUILDS_MAX) rebuildFrom(fresh, t);
+        else refuse(t, t.gifts.some(i => fresh.unread.includes(i)) ? 'offline' : 'conflict');
     };
 
     while (queue.length > 0) {
         const t = queue.shift()!;
-        const tokens = await tokensUntouched(chain, t.raw);
+        if (t.token !== undefined) {
+            const said = await tokenCleared(chain, t.raw, t.token);
+            if (said !== 'ok') {
+                await anewOr(t, said);
+                continue;
+            }
+        }
+        const tokens = t.token !== undefined ? 'ok' : await tokensUntouched(chain, t.raw);
         if (tokens === 'token') {
-            out.push(resultOf(t, 'refused', { why: 'token' }));
+            refuse(t, 'token');
             continue;
         }
         if (tokens === 'offline') {
@@ -694,7 +1049,7 @@ async function takeAllOnce(p: TakeAllParams): Promise<TakeAllResult> {
                     continue;
                 }
             }
-            out.push(resultOf(t, 'refused', { why: 'offline' }));
+            refuse(t, 'offline');
             continue;
         }
         try {
@@ -716,11 +1071,29 @@ async function takeAllOnce(p: TakeAllParams): Promise<TakeAllResult> {
                 continue;
             }
             // Refused in so many words, and no node knows it: nothing went. Any other case may have gone.
-            if (code !== 'offline' && lk === 'absent') out.push(resultOf(t, 'refused', { why: code }));
-            else sent(t, 'unknown');
+            // (A node may say no to a token's transaction in other words than "already spent" when one of its coins is gone.)
+            if (code !== 'offline' && lk === 'absent') {
+                if (t.token !== undefined && code !== 'conflict') await anewOr(t, code);
+                else refuse(t, code);
+            } else sent(t, 'unknown');
         }
     }
-    return { kind: 'tried', to, txs: out, tokenCoinsSkipped: plan.tokenCoinsSkipped, arriving: plan.arriving, unread: [...unread].sort((a, b) => a - b), rebuilt };
+    // What stays: for a take that brings the tokens, by the latest reading of each place and what went since.
+    const rest = without(known, used);
+    return {
+        kind: 'tried',
+        to,
+        txs: out,
+        tokenCoinsSkipped: withTokens ? rest.tokenCoins : plan.tokenCoinsSkipped,
+        arriving: withTokens ? rest.arriving : plan.arriving,
+        unread: [...unread].sort((a, b) => a - b),
+        rebuilt,
+        tokenCoinsBrought: out.reduce((s, t) => s + (t.earlier !== true && t.state === 'sent' ? (t.token?.coins ?? 0) : 0), 0),
+        short: plan.short,
+        tokensArriving: rest.tokensArriving,
+        tokensStuck: rest.tokensStuck,
+        xecDust: plan.xecDust,
+    };
 }
 
 /**
@@ -731,7 +1104,8 @@ async function takeAllOnce(p: TakeAllParams): Promise<TakeAllResult> {
  * every transaction is signed, and for each in turn a node is asked that it leaves every token alone (where the chain
  * can be asked), and it is sent. A transaction one of whose coins is found already spent (a receiver took that gift at
  * the same moment) makes the take read those places again and build what was not sent anew without it, at most
- * `REBUILDS_MAX` times. Each result says `sent` (not yet final) at best: `settleTakeAll` follows them.
+ * `REBUILDS_MAX` times. With `tokens`, those that carry a token go first, and a node must say of each that it is one
+ * clean SEND of that token: one it does not clear stays unsent, and the others go on. Each result says `sent` (not yet final) at best: `settleTakeAll` follows them.
  *
  * The guard is not asked anything: a gift it hands out while the take runs is one a receiver takes at the same
  * moment, and is left out as above. A second call while one runs for the same link gets the same answer when it asks
