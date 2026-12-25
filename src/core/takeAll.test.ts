@@ -1219,6 +1219,21 @@ describe('a take that brings the tokens too', () => {
             expect(await play(d, gifts)).toEqual([{ paid: [[1, 4000n]], freed: [X, Y] }]);
         });
 
+        it('a coin on its way that a token no longer waits for is waited for by another, before XEC is asked for', async () => {
+            const gifts = giftsFor(101);
+            const full = (name: string, id: string, n: number): Coin[] => Array.from({ length: n }, (_, i) => tok(`${name}${i}`, info(id, FULL)));
+            const left = await readingOf(gifts, {
+                0: [...full('q-w', ids(0), 14), coin('q-a', 976n), coin('q-b', 2000n)],
+                1: [...full('q-x', ids(1), 10), coin('q-c', 789n, { final: false }), coin('q-d', 968n, { final: false })],
+                2: [...full('q-y', ids(2), 6), coin('q-e', 2000n, { final: false }), coin('q-f', 2000n, { final: false })],
+                3: [tok('q-z', info(ids(3)))],
+            });
+            // The last goes with the coin of 976 sats: the 789 it would have waited for, with one of 2,000, are for the second.
+            expect(takeAllEstimate(left, home.address, undefined, { tokens: true })).toMatchObject({ tokenCoins: 7, waiting: 24, short: { txs: 0, needs: [] } });
+            const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+            expect(plan.txs.map(t => t.token?.tokenId)).toEqual([ids(2), ids(3)]);
+        });
+
         it('a token that can go now goes, though a smaller coin is on its way, where nothing more has to be asked for', async () => {
             const gifts = giftsFor(101);
             const left = await readingOf(gifts, { 0: [tok('g-x', info(X)), coin('g-a', 3000n), coin('g-b', 1000n, { final: false })] });

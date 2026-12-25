@@ -543,7 +543,14 @@ function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], com
             const waits = [...ways].filter(([, w]) => w.by === 'coming');
             for (const [i] of waits) ways.delete(i);
             pay(['final']);
-            for (const [i, w] of waits) if (!ways.has(i)) ways.set(i, w);
+            // The coins still coming of those that go now are free again: for one that is still short.
+            const freed: Input[] = [];
+            for (const [i, w] of waits) {
+                if (ways.has(i)) freed.push(...fees(w.tx));
+                else ways.set(i, w);
+            }
+            pools.coming = [...pools.coming, ...freed];
+            pay(['coming']);
         } else {
             pay(['final']);
             pay(['coming']);
