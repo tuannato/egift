@@ -486,6 +486,58 @@ function paidTokenTx(token: { readonly tokenId: string; readonly kind: TokenKind
     return tx;
 }
 
+/** What the tokens of a take do: the transactions that go, those that cannot yet, and the final XEC coins neither uses. */
+interface TokensMeant {
+    readonly txs: readonly TxMeant[];
+    readonly short: readonly TokenShort[];
+    readonly free: readonly Input[];
+}
+
+/**
+ * Every token's transactions, paid by `final` coins; what these do not pay for waits for coins `coming`, or is short.
+ * All that can go now goes. Only where something would then be short of XEC is it looked at once more with each left to
+ * the coin still coming where that pays with less than the final ones do: a coin paid in for a larger need is then not
+ * used by a smaller one whose own is seconds away. That way is taken where it leaves less to ask for.
+ */
+function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], coming: readonly Input[], dest: Script): TokensMeant {
+    const plan = (waits: boolean): TokensMeant => {
+        const txs: TxMeant[] = [];
+        const short: TokenShort[] = [];
+        let free = [...final];
+        const later = [...coming];
+        const fees = (tx: TxMeant): readonly Input[] => tx.inputs.filter(x => !x.coin.token);
+        /** With fewer coins, or as many and no more sats. */
+        const asWell = (a: readonly Input[], b: readonly Input[]): boolean => a.length < b.length || (a.length === b.length && satsOf(a) <= satsOf(b));
+        for (const token of tokens) {
+            for (const part of token.parts) {
+                const rest = [...free];
+                const now = paidTokenTx(token, part, rest, dest);
+                if (typeof now !== 'bigint' && !waits) {
+                    txs.push(now);
+                    free = rest;
+                    continue;
+                }
+                const left = [...later];
+                const then = paidTokenTx(token, part, left, dest);
+                if (typeof now !== 'bigint' && (typeof then === 'bigint' || asWell(fees(now), fees(then)))) {
+                    txs.push(now);
+                    free = rest;
+                    continue;
+                }
+                const waiting = typeof then !== 'bigint';
+                if (waiting) later.splice(0, later.length, ...left);
+                short.push({ tokenId: token.tokenId, gifts: [...new Set(part.map(x => x.index))], coins: part.length, lacksSats: tokenTx(token, part, [], dest) as bigint, waiting });
+            }
+        }
+        return { txs, short, free };
+    };
+    const asks = (p: TokensMeant): number => p.short.filter(x => !x.waiting).length;
+    const now = plan(false);
+    if (asks(now) === 0 || coming.length === 0) return now;
+    const patient = plan(true);
+    return asks(patient) < asks(now) ? patient : now;
+}
+
 /**
  * What a press sends, worked out from a reading: the one place it is decided, for the take, for the amount said before
  * it, and for every time it is built again. With `tokens`, the transactions that carry a token come first, one token
@@ -518,25 +570,8 @@ function meanTake(left: LeftReading, dest: Script, maxBytes: number, tokens: boo
         }
     }
 
-    const txs: TxMeant[] = [];
-    const short: TokenShort[] = [];
-    const free = [...xec];
-    if (tokens) {
-        const most = Math.max(1, Math.min(MAX_TOKEN_INPUTS, Math.floor((maxBytes - TOKEN_TX_ROOM) / P2PKH_INPUT_BYTES)));
-        const lacking: { token: TokenParts; part: readonly Input[]; lacks: bigint }[] = [];
-        for (const token of sortTokens(left.holdings, most).tokens) {
-            for (const part of token.parts) {
-                const tx = paidTokenTx(token, part, free, dest);
-                if (typeof tx !== 'bigint') txs.push(tx);
-                else lacking.push({ token, part, lacks: tokenTx(token, part, [], dest) as bigint });
-            }
-        }
-        const coming = [...onTheWay];
-        for (const { token, part, lacks } of lacking) {
-            const waiting = typeof paidTokenTx(token, part, coming, dest) !== 'bigint';
-            short.push({ tokenId: token.tokenId, gifts: [...new Set(part.map(x => x.index))], coins: part.length, lacksSats: lacks, waiting });
-        }
-    }
+    const most = Math.max(1, Math.min(MAX_TOKEN_INPUTS, Math.floor((maxBytes - TOKEN_TX_ROOM) / P2PKH_INPUT_BYTES)));
+    const { txs, short, free } = tokens ? tokensMeant(sortTokens(left.holdings, most).tokens, xec, onTheWay, dest) : { txs: [], short: [], free: xec };
 
     const about = { txs, short, xecCoins: xec.length, arriving: onTheWay.length, tokenOutpoints };
     if (free.length === 0) return { ...about, xec: 'nothing', xecLeft: 0 };

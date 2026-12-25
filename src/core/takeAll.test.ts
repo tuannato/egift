@@ -1076,6 +1076,44 @@ describe('a take that brings the tokens too', () => {
             expect(plan.txs.map(t => t.spent.map(o => o.txid).filter(id => !full.some(c => c.txid === id)))).toEqual([[txidOf('c-a'), txidOf('c-b')], [txidOf('c-c')]]);
         });
 
+        it('payments on their way are each waited for, whichever token comes first and whichever of them is final first', async () => {
+            const gifts = giftsFor(101);
+            /** How many coins of one token, and the payment that brings them home. */
+            const needs = [[X, 1, 1000n], [Y, 10, 3000n], [Z, 16, 4000n]] as const;
+            for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+                for (let bits = 0; bits < 8; bits++) {
+                    const isFinal = (k: number): boolean => ((bits >> k) & 1) === 1;
+                    const left = await readingOf(
+                        gifts,
+                        Object.fromEntries(
+                            order.map((k, at) => {
+                                const [id, n, sats] = needs[k]!;
+                                return [at, [...Array.from({ length: n }, (_, i) => tok(`o-${k}-${i}`, info(id, n === 1 ? 5n : FULL))), coin(`o-${k}`, sats, { final: isFinal(k) })]];
+                            }),
+                        ),
+                    );
+                    const name = `order ${order.join()}, final ${bits}`;
+                    const coins = (of: boolean): number => needs.reduce((s, [, n], k) => s + (isFinal(k) === of ? n : 0), 0);
+                    const est = takeAllEstimate(left, home.address, undefined, { tokens: true });
+                    expect(est, name).toMatchObject({ tokenCoins: coins(true), waiting: coins(false), short: { txs: 0, needs: [] } });
+                    // A press sends just that: each token with the coin sent for it, and only with a final one.
+                    const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+                    const paidBy = needs.flatMap(([id], k) => (isFinal(k) ? [[id, txidOf(`o-${k}`)]] : []));
+                    expect(plan.txs.map(t => [t.token?.tokenId, t.spent.at(-1)!.txid]).sort(), name).toEqual(paidBy);
+                    expect(plan.txs.every(t => t.spent.length === t.token!.coins + 1), name).toBe(true);
+                }
+            }
+        });
+
+        it('a token that can go now goes, though a smaller coin is on its way, where nothing more has to be asked for', async () => {
+            const gifts = giftsFor(101);
+            const left = await readingOf(gifts, { 0: [tok('g-x', info(X)), coin('g-a', 3000n), coin('g-b', 1000n, { final: false })] });
+            expect(takeAllEstimate(left, home.address, undefined, { tokens: true })).toMatchObject({ tokenCoins: 1, waiting: 0, short: { txs: 0 } });
+            // Nor where another is short whichever way it goes.
+            const more = await readingOf(gifts, { 0: [tok('g-x', info(X)), coin('g-a', 3000n), coin('g-b', 1000n, { final: false })], 1: Array.from({ length: 16 }, (_, i) => tok(`g-y${i}`, info(Y, FULL))) });
+            expect(takeAllEstimate(more, home.address, undefined, { tokens: true })).toMatchObject({ tokenCoins: 1, waiting: 0, short: { txs: 1, needs: [{ gifts: [1], sats: 4000n }] } });
+        });
+
         it('only XEC on its way is waited for: a final coin beside it goes home with the press, and pays for none later', async () => {
             const gifts = giftsFor(101);
             const full = Array.from({ length: 10 }, (_, i) => tok(`n-x${i}`, info(X, FULL)));
