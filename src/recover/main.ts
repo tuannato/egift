@@ -612,8 +612,8 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
                     return li;
                 }),
             );
-        // A reading made just now is signed from; an older one, or one with nothing this press takes, is read again by the take itself.
-        const fresh = Date.now() - readAt < READING_FRESH_MS && (tokens || left.giftsLeft > 0);
+        // A reading made just now is signed from; an older one, or one from which this press would send nothing, is read again by the take itself.
+        const fresh = Date.now() - readAt < READING_FRESH_MS && takeAllEstimate(left, to, undefined, { tokens }).sentSats > 0n;
         const asked = takeAll({ chain: getChain(), many: getMany(), gifts, to, left: fresh ? left : undefined, tokens, onSent: paintTxs });
         readAt = 0;
         void asked

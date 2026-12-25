@@ -771,6 +771,27 @@ describe('the tokens of a guarded link, brought home with the rest', () => {
         expect(takeButton()!.disabled).toBe(true);
     }, 60_000);
 
+    it('the switch off, tokens beside: XEC that was arriving and is final by the next press is taken by that press', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 5000n);
+        d.fund(placeOf(3), 7000n, { final: false });
+        token(d, 1, X);
+        token(d, 2, X);
+        await paste(line(12));
+        takeButton()!.click();
+        await until(() => outText().includes(en('gAgain', { go: en('gGo') })));
+        await idle();
+        expect(find('.left').textContent).toBe(en('gLeft', { k: '1', n: '12', x: '70' }));
+        d.steal(placeOf(3));
+        d.fund(placeOf(3), 7000n);
+        takeButton()!.click();
+        await until(() => texts('.status .state').some(x => x.includes('final') || x.includes(en('gAgain', { go: en('gGo') }))));
+        await idle();
+        expect(texts('.tx .state')).toEqual([expect.stringContaining('68.15 XEC · final') as unknown as string]);
+        expect((await d.read(home)).coins.map(c => c.sats).sort()).toEqual([4815n, 6815n]);
+        expect(await tokensAt(d, home)).toEqual([]);
+    }, 60_000);
+
     it('one a node does not clear says so in its own row, and nothing is said of XEC coins', async () => {
         const d = demo();
         d.fund(placeOf(0), 100_000n);
