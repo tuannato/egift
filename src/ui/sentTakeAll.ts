@@ -211,7 +211,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     const tokensOn = (): boolean => withTokens.checked && left !== null && left.tokensReady > 0;
     /** The tokens are asked for, and some are not final yet: "Read again" stays, though nothing else may be left to press. */
     const tokensAwaited = (): boolean => withTokens.checked && left !== null && left.tokensArriving > 0;
-    /** A take was made from the line pasted last, which has left its box since. */
+    /** A take was made, or tried and nothing was found for it, from the line pasted last. */
     let taken = false;
     /** "Read again" is there for what a later reading may find: after a take, for the places not read and the XEC still arriving too. */
     const canReread = (): boolean => tokensAwaited() || (taken && left !== null && (left.unread.length > 0 || left.arriving > 0));
@@ -252,7 +252,8 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
             r.unread.length > 0 ? t('sent.all.unread', { n: r.unread.length }) : null,
             r.arriving > 0 ? t('sent.all.arriving', { n: r.arriving }) : null,
             ...tokens,
-            r.giftsLeft === 0 && r.tokenCoins === 0 ? t('sent.all.none') : null,
+            // Not while a place was not read: something may be left there.
+            r.giftsLeft === 0 && r.tokenCoins === 0 && r.unread.length === 0 ? t('sent.all.none') : null,
         ]);
     };
 
@@ -431,8 +432,11 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         if (!o.alive() || gifts !== of) return;
         setBusy(false);
         said.textContent = '';
-        if (r.kind === 'error' && only === undefined && (r.code === 'nothing' || (tokens && r.code === 'dust')) && left !== null && left.tokensReady > 0) {
-            // The XEC went since the reading, and tokens may still be there: what is left now is read and said.
+        const goneSince = r.kind === 'error' && only === undefined && (r.code === 'nothing' || (tokens && r.code === 'dust')) && left !== null && left.tokensReady > 0;
+        const unreadBeside = r.kind === 'error' && r.code === 'nothing' && left !== null && left.unread.length > 0;
+        if (goneSince || unreadBeside) {
+            // The XEC went since the reading, and tokens may still be there, or gifts at places not read: what is left now is read and said.
+            taken = true;
             await readNow();
             if (!o.alive() || gifts !== of || mine !== takeNo) return;
             sayAfter = () => paragraphs(after, [canPress() ? t('sent.all.again') : left !== null && left.giftsLeft === 0 && left.tokenCoins > 0 && !tokens ? t('sent.all.token', { n: left.tokenCoins }) : null]);

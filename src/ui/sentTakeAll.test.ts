@@ -255,11 +255,43 @@ describe('the way back of a guarded batch of three gifts', () => {
         await takeTo(fold, home.address);
         await until(() => head(fold) === t('sent.all.left', { k: 0, n: 3, amount: xec(0n) }));
         expect(seen(fold)).toEqual([false, false, true, false]);
+        // That none is left is not said beside it: that place may hold one.
+        expect(texts(fold, '.take-all-notes p')).toEqual([t('sent.all.unread', { n: 1 })]);
         deaf = false;
         $<HTMLButtonElement>(fold, '.take-all-reread').click();
         await until(() => head(fold) === t('sent.all.left', { k: 1, n: 3, amount: xec(70_000n) }));
         expect(seen(fold)).toEqual([true, true, false, false]);
         expect($<HTMLButtonElement>(fold, '.take-all-go').disabled).toBe(false);
+    }, 40_000);
+
+    it('a gift pressed on its own and gone already, a place still not read: what is left is read again, and that none is left is said only once every place is read', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        const [readMany, read] = [d.readMany.bind(d), d.read.bind(d)];
+        let deaf = true;
+        d.readMany = async a => {
+            if (deaf) throw new Error('down');
+            return readMany(a);
+        };
+        d.read = async a => {
+            if (deaf && a === g[1]!.place.address) throw new Error('down');
+            return read(a);
+        };
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        type($<HTMLInputElement>(fold, '.take-all-form input'), home.address);
+        d.steal(g[0]!.place.address);
+        $<HTMLButtonElement>(fold, '.take-all-row button').click();
+        await until(() => head(fold) === t('sent.all.left', { k: 0, n: 3, amount: xec(0n) }));
+        expect(texts(fold, '.take-all-notes p')).toEqual([t('sent.all.unread', { n: 1 })]);
+        expect(fold.textContent).not.toContain(t('sent.all.none'));
+        expect(seen(fold)).toEqual([false, false, true, false]);
+        deaf = false;
+        $<HTMLButtonElement>(fold, '.take-all-reread').click();
+        await until(() => texts(fold, '.take-all-notes p')[0] !== t('sent.all.unread', { n: 1 }));
+        expect(texts(fold, '.take-all-notes p')).toEqual([t('sent.all.none')]);
     }, 40_000);
 
     it('a coin that was arriving is final once the take is over: pressing again is offered, by a button that is on, and it brings it', async () => {
