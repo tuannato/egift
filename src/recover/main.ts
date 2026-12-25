@@ -492,6 +492,8 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
     };
     /** The tokens are asked for, and there are some to bring. */
     const tokensOn = (): boolean => withTokens.checked && left.tokensReady > 0;
+    /** The tokens are asked for, and some are not final yet: "Read again" stays, though nothing else may be left to press. */
+    const tokensAwaited = (): boolean => withTokens.checked && left.tokensArriving > 0;
 
     /** One payment: how much, then where, the address alone in its own line. */
     const payRow = (x: TopUp): HTMLElement => {
@@ -506,7 +508,7 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
         notes.replaceChildren(
             // On, the tokens are not "left where they are": what comes and what does not is said in place of that.
             ...readingNotes(on && !only ? { ...left, tokenCoins: 0 } : left, only),
-            ...(on ? [...counted('gTokCome', est.tokenCoins), ...tokenNotes(left)] : left.tokensReady > 0 ? [note('note', say('gTokLeft'))] : []),
+            ...(on ? [...counted('gTokCome', est.tokenCoins), ...tokenNotes(left)] : left.tokensReady > 0 ? [note('note', say('gTokLeft'))] : tokensAwaited() ? counted('gTokArriving', left.tokensArriving) : []),
             ...nothingLeft(),
         );
         tokensRow.classList.toggle('hidden', left.tokensReady === 0);
@@ -517,7 +519,7 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
             ...(pay.length > 0 ? [note('note', say('gTokPay', { again: say('gTokAgain') })), ...pay.map(payRow)] : []),
             ...(pay.length > 0 && pay.length < est.short.txs ? [note('note', say('gTokRounds'))] : []),
         );
-        shortBox.classList.toggle('hidden', !on || (est.short.coins === 0 && est.waiting === 0 && left.tokensArriving === 0));
+        shortBox.classList.toggle('hidden', !tokensAwaited() && (!on || (est.short.coins === 0 && est.waiting === 0)));
     };
 
     // What arrives, worked out from the very transactions a press would send to that address, which it names.

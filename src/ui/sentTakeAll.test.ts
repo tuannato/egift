@@ -774,6 +774,46 @@ describe('the tokens, brought home with the rest', () => {
         expect(afterSays(fold)).toContain(t('sent.all.again'));
     }, 40_000);
 
+    it('only a token still arriving is left after a take with the switch on: "Read again" alone is there, and brings the rest of the box back', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        token(d, g[2]!, Y, {}, false);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        box(fold).click();
+        go(fold).click();
+        await until(() => notes(fold)[0] === t('sent.all.tok.there', { n: 1 }) && !box(fold).disabled);
+        const reread = $<HTMLButtonElement>(fold, '.take-all-reread');
+        const seen = (): boolean[] => [form(fold), $(fold, '.take-all-short'), reread, payBtn(fold), go(fold), row(fold), $(fold, '.take-all-net'), $(fold, '.take-all-form .field')].map(x => !x.hidden);
+        expect(seen()).toEqual([true, true, true, false, false, false, false, false]);
+        expect(reread.disabled).toBe(false);
+        expect(notes(fold)).toEqual([t('sent.all.tok.there', { n: 1 }), t('sent.all.tok.arriving', { n: 1 })]);
+        expect(shortSays(fold)).toEqual([]);
+        // No button to take with is there: nothing asks for it to be pressed.
+        await until(() => !afterSays(fold).includes(t('sent.all.again')));
+        expect(afterSays(fold)).toContain(t('take.confirm.to', { to: home.address }));
+        // Final now, and paid for: the form is back, with the switch as it was.
+        d.steal(g[2]!.place.address, { token: true });
+        token(d, g[2]!, Y);
+        d.fund(g[2]!.place.address, 1000n);
+        reread.click();
+        await until(() => !go(fold).hidden);
+        expect(seen()).toEqual([true, false, true, false, true, true, true, true]);
+        expect(box(fold).checked).toBe(true);
+        expect(go(fold).disabled).toBe(false);
+        // Without a take, and the switch never on, there is nothing of the form.
+        d.steal(g[2]!.place.address);
+        d.steal(g[2]!.place.address, { token: true });
+        token(d, g[2]!, Y, {}, false);
+        await pasteAndRead(fold, `${lineOf(secret, 3)} `);
+        expect(form(fold).hidden).toBe(true);
+        expect(notes(fold)).toEqual([t('sent.all.tok.there', { n: 1 })]);
+    }, 40_000);
+
     it('a reading that names a coin twice: that is said, and the button is off', async () => {
         const d = createDemoChain({ delayMs: 5 });
         const g = giftsOf(secret, 3);

@@ -174,7 +174,8 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     };
     // A card knows the day its server forgets the link; the box at the top does not, and says what may be so.
     const live = isLive() ? h('p', { class: 'warning take-all-live' }, liveSays()) : o.card === undefined ? h('p', { class: 'note take-all-live' }, t('sent.all.live.maybe')) : stopped();
-    const form = h('div', { class: 'stack take-all-form' }, h('div', { class: 'field' }, h('label', { class: 'label', for: `${o.id}-addr` }, t('take.addr.label')), addr, addrMsg), net, tokensRow, go, shortBox, live);
+    const field = h('div', { class: 'field' }, h('label', { class: 'label', for: `${o.id}-addr` }, t('take.addr.label')), addr, addrMsg);
+    const form = h('div', { class: 'stack take-all-form' }, field, net, tokensRow, go, shortBox, live);
     const txList = h('ul', { class: 'take-all-txs' });
     const after = h('div', { class: 'stack take-all-after' });
     const check = h('button', { type: 'button', class: 'btn btn-secondary btn-small', hidden: true }, t('take.check'));
@@ -208,6 +209,8 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
 
     /** The tokens are asked for, and there are some to bring. */
     const tokensOn = (): boolean => withTokens.checked && left !== null && left.tokensReady > 0;
+    /** The tokens are asked for, and some are not final yet: "Read again" stays, though nothing else may be left to press. */
+    const tokensAwaited = (): boolean => withTokens.checked && left !== null && left.tokensArriving > 0;
     /** A press would send something, as last painted (`paintNet`). */
     let sends = false;
 
@@ -235,7 +238,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
                   r.tokensArriving > 0 ? t('sent.all.tok.arriving', { n: r.tokensArriving }) : null,
                   r.tokensStuck > 0 ? t('sent.all.tok.stuck', { n: r.tokensStuck }) : null,
               ]
-            : [r.tokenCoins > 0 && !onlyTokens ? t('sent.all.token', { n: r.tokenCoins }) : null, r.tokensReady > 0 ? t('sent.all.tok.left') : null];
+            : [r.tokenCoins > 0 && !onlyTokens ? t('sent.all.token', { n: r.tokenCoins }) : null, r.tokensReady > 0 ? t('sent.all.tok.left') : null, tokensAwaited() ? t('sent.all.tok.arriving', { n: r.tokensArriving }) : null];
         paragraphs(notes, [
             onlyTokens ? t('sent.all.tok.there', { n: r.tokenCoins }) : null,
             r.unread.length > 0 ? t('sent.all.unread', { n: r.unread.length }) : null,
@@ -250,7 +253,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         const top = gifts !== null ? topUp(gifts, est.short) : null;
         pay = top?.links ?? null;
         payBtn.hidden = pay === null;
-        shortBox.hidden = est.short.txs === 0 && est.waiting === 0;
+        shortBox.hidden = est.short.txs === 0 && est.waiting === 0 && !tokensAwaited();
         paragraphs(shortSays, [
             est.waiting > 0 ? t('sent.all.tok.wait', { n: est.waiting }) : null,
             est.short.coins > 0 ? t('sent.all.tok.short', { n: est.short.coins }) : null,
@@ -270,7 +273,9 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         const on = tokensOn();
         const est = takeAllEstimate(left, dest ?? undefined, undefined, { tokens: on });
         sends = est.sentSats > 0n;
-        form.hidden = est.coins === 0 && left.tokensReady === 0;
+        const nothingToGo = est.coins === 0 && left.tokensReady === 0;
+        form.hidden = nothingToGo && !tokensAwaited();
+        for (const x of [field, go, live]) if (x !== null) x.hidden = nothingToGo;
         tokensRow.hidden = left.tokensReady === 0;
         walletSays.textContent = on ? t('take.token.wallet') : '';
         // Too little to send is not said where the switch is on: the tokens may go, or are said to be short.
@@ -431,14 +436,19 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         // The line has done its work: out of the box, kept in this box's memory only for pressing again.
         line.value = '';
         paintTxs(r.txs);
-        const rest = r.arriving > 0 || (tokens && r.tokensArriving > 0) || r.unread.length > 0 || r.txs.some(x => x.state === 'refused' || x.state === 'lost');
-        paragraphs(after, [
-            r.rebuilt > 0 ? t('sent.all.rebuilt') : null,
-            r.txs.some(x => x.state !== 'refused') ? t('take.confirm.to', { to: r.to }) : null,
-            tokens && r.xecDust > 0 ? t('sent.all.tok.dust') : null,
-            rest ? t('sent.all.again') : null,
-        ]);
+        const awaited = tokens && r.tokensArriving > 0;
+        const rest = r.arriving > 0 || awaited || r.unread.length > 0 || r.txs.some(x => x.state === 'refused' || x.state === 'lost');
+        const says = (pressAgain: boolean): void =>
+            paragraphs(after, [
+                r.rebuilt > 0 ? t('sent.all.rebuilt') : null,
+                r.txs.some(x => x.state !== 'refused') ? t('take.confirm.to', { to: r.to }) : null,
+                tokens && r.xecDust > 0 ? t('sent.all.tok.dust') : null,
+                pressAgain ? t('sent.all.again') : null,
+            ]);
+        says(rest);
         await settle(r.txs, mine);
+        // Read again since: with only tokens still arriving, there is "Read again" and no button to take with.
+        if (rest && o.alive() && gifts === of && mine === takeNo && tokensAwaited() && go.hidden) says(false);
     };
     go.addEventListener('click', () => void take());
 

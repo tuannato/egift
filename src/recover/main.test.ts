@@ -656,6 +656,31 @@ describe('the tokens of a guarded link, brought home with the rest', () => {
         expect(outText()).not.toContain('Done.');
     }, 60_000);
 
+    it('only a token still arriving is left after a take with the switch on: "Read again" is there for it, the switch is not', async () => {
+        const d = demo();
+        token(d, 0, X);
+        token(d, 1, X);
+        token(d, 2, Y, {}, false);
+        await paste(line(12));
+        box().click();
+        takeButton()!.click();
+        await until(() => find('.notes').textContent!.startsWith(en('gOnlyTokens', { k: '1' })));
+        await idle();
+        expect(texts('.notes p')).toEqual([en('gOnlyTokens', { k: '1' }), en('gTokArriving', { k: '1' })]);
+        expect([shown(row()), shown(find('.short')), reread().disabled, takeButton()!.disabled]).toEqual([false, true, false, true]);
+        expect(texts('.short p')).toEqual([]);
+        expect(outText()).not.toContain(en('gAgain', { go: en('gGo') }));
+        d.steal(placeOf(2), { token: true });
+        token(d, 2, Y);
+        d.fund(placeOf(2), 1000n);
+        reread().click();
+        await until(() => !takeButton()!.disabled);
+        expect([shown(row()), shown(find('.short')), box().checked]).toEqual([true, false, true]);
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        expect(await tokensAt(d, home)).toEqual([X, Y]);
+    }, 60_000);
+
     it('one a node does not clear says so in its own row, and nothing is said of XEC coins', async () => {
         const d = demo();
         d.fund(placeOf(0), 100_000n);
