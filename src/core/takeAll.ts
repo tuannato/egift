@@ -753,16 +753,13 @@ export function takeAllEstimate(left: LeftReading, to?: string, maxBytes: number
 
 /**
  * The gifts to whose places XEC is paid so that tokens short of it can travel: one coin of `FLOOR_SATS` to each, as many
- * places as payments are needed (`PAY_MAX` at most), each once. Only places that hold a token coin: those that hold a
- * short one first. Fewer than `short.payments`: the rest needs another round.
+ * places as payments are needed (`PAY_MAX` at most), each once. Only places that hold a short token now, never one whose
+ * token goes home in the same press. Fewer than `short.payments`: the rest needs another round.
  */
 export function topUpGifts(gifts: readonly RootGift[], left: LeftReading, short: TakeEstimate['short']): readonly RootGift[] {
-    const holding = left.holdings.filter(x => x.tokens.length > 0).map(x => x.index);
-    const first = short.gifts.filter(i => holding.includes(i));
-    return [...first, ...holding.filter(i => !first.includes(i))]
-        .slice(0, Math.min(short.payments, PAY_MAX))
-        .map(i => gifts.find(g => g.index === i))
-        .filter(x => x !== undefined);
+    const holding = new Set(left.holdings.filter(x => x.tokens.length > 0).map(x => x.index));
+    const paid = new Set(short.gifts.filter(i => holding.has(i)).slice(0, Math.min(short.payments, PAY_MAX)));
+    return gifts.filter(g => paid.has(g.index));
 }
 
 /**

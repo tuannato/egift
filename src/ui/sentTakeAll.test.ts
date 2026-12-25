@@ -768,7 +768,7 @@ describe('the tokens, brought home with the rest', () => {
         expect(go(fold).disabled).toBe(true);
     }, 40_000);
 
-    it('the payment goes to places that hold a token coin, short ones first, a hundred at most', async () => {
+    it('the payment goes only to places that hold a short token, a hundred at most', async () => {
         const gifts = giftsOf(secret, 300);
         const read = async (at: readonly (readonly [number, string])[], xecAt: readonly number[] = []) => {
             const d = createDemoChain();
@@ -778,11 +778,13 @@ describe('the tokens, brought home with the rest', () => {
         };
         const idOf = (n: number): string => n.toString(16).padStart(64, '0');
         const places = (links: { bip21: string } | undefined): string[] => links!.bip21.match(/ecash:q[a-z0-9]+/g)!;
-        // X pays for itself at 0 and 1; two lone tokens lie at 5: the second payment goes to 0, which holds a token too, never to an empty place.
+        // X pays for itself at 0 and 1; two lone tokens lie at 5: that place is paid once, and those X leaves never.
         const a = await read([[0, X], [1, X], [5, Y], [5, Z]]);
-        const one = topUp(gifts, a, takeAllEstimate(a, home.address, undefined, { tokens: true }).short);
-        expect(places(one?.links)).toEqual([gifts[5]!.place.address, gifts[0]!.place.address]);
-        expect(one).toMatchObject({ sats: 2000n, all: true });
+        const est = takeAllEstimate(a, home.address, undefined, { tokens: true }).short;
+        expect(est.payments).toBe(2);
+        const one = topUp(gifts, a, est);
+        expect(places(one?.links)).toEqual([gifts[5]!.place.address]);
+        expect(one).toMatchObject({ sats: 1000n, all: false });
         const b = await read(Array.from({ length: 150 }, (_, i) => [i, idOf(i + 1)] as const));
         const most = topUp(gifts, b, takeAllEstimate(b, home.address, undefined, { tokens: true }).short);
         expect(new Set(places(most?.links)).size).toBe(100);
