@@ -213,6 +213,10 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     const tokensAwaited = (): boolean => withTokens.checked && left !== null && left.tokensArriving > 0;
     /** A press would send something, as last painted (`paintNet`). */
     let sends = false;
+    /** The take button can be pressed, or can be once what runs now is over. */
+    const canPress = (): boolean => sends && dest !== null && !form.hidden && !go.hidden;
+    /** What the latest take says of itself. Said anew with every painting: it asks for another press only where one can be made. */
+    let sayAfter: (() => void) | null = null;
 
     const setBusy = (on: boolean): void => {
         busy = on;
@@ -288,6 +292,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         paintNotes(left, est);
         paintShort(est);
         setBusy(busy);
+        sayAfter?.();
     };
     withTokens.addEventListener('change', paintNet);
 
@@ -397,6 +402,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         // A take to another address waits while an earlier one is under way or may still be out there: two could race.
         const away = takeRunning(of) ?? takeOnItsWay(of);
         if (away !== null && away !== to) {
+            sayAfter = null;
             after.replaceChildren(h('p', { class: 'warning' }, t('sent.all.elsewhere', { to: away })));
             return;
         }
@@ -408,6 +414,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         const mine = ++takeNo;
         setBusy(true);
         ++gen;
+        sayAfter = null;
         after.replaceChildren();
         said.textContent = t('take.working');
         let r: TakeAllResult;
@@ -424,8 +431,8 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
             // The XEC went since the reading, and tokens may still be there: what is left now is read and said.
             await readNow();
             if (!o.alive() || gifts !== of || mine !== takeNo) return;
-            const why = !go.disabled ? t('sent.all.again') : left.giftsLeft === 0 && left.tokenCoins > 0 && !tokens ? t('sent.all.token', { n: left.tokenCoins }) : null;
-            paragraphs(after, [why]);
+            sayAfter = () => paragraphs(after, [canPress() ? t('sent.all.again') : left !== null && left.giftsLeft === 0 && left.tokenCoins > 0 && !tokens ? t('sent.all.token', { n: left.tokenCoins }) : null]);
+            sayAfter();
             return;
         }
         if (r.kind === 'error') {
@@ -436,19 +443,16 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         // The line has done its work: out of the box, kept in this box's memory only for pressing again.
         line.value = '';
         paintTxs(r.txs);
-        const awaited = tokens && r.tokensArriving > 0;
-        const rest = r.arriving > 0 || awaited || r.unread.length > 0 || r.txs.some(x => x.state === 'refused' || x.state === 'lost');
-        const says = (pressAgain: boolean): void =>
+        const rest = r.arriving > 0 || (tokens && r.tokensArriving > 0) || r.unread.length > 0 || r.txs.some(x => x.state === 'refused' || x.state === 'lost');
+        sayAfter = () =>
             paragraphs(after, [
                 r.rebuilt > 0 ? t('sent.all.rebuilt') : null,
                 r.txs.some(x => x.state !== 'refused') ? t('take.confirm.to', { to: r.to }) : null,
                 tokens && r.xecDust > 0 ? t('sent.all.tok.dust') : null,
-                pressAgain ? t('sent.all.again') : null,
+                rest && canPress() ? t('sent.all.again') : null,
             ]);
-        says(rest);
+        sayAfter();
         await settle(r.txs, mine);
-        // Read again since: with only tokens still arriving, there is "Read again" and no button to take with.
-        if (rest && o.alive() && gifts === of && mine === takeNo && tokensAwaited() && go.hidden) says(false);
     };
     go.addEventListener('click', () => void take());
 
@@ -462,6 +466,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         work.hidden = true;
         retry.hidden = true;
         txList.replaceChildren();
+        sayAfter = null;
         after.replaceChildren();
         if (text === '') {
             said.textContent = '';

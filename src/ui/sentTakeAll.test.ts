@@ -180,7 +180,7 @@ describe('the way back of a guarded batch of three gifts', () => {
         expect((await d.read(g[2]!.place.address)).kind).toBe('taken');
     }, 40_000);
 
-    it('a coin still arriving and a token coin are left and said; pressing again is offered', async () => {
+    it('a coin still arriving and a token coin are left and said; no press is asked for where there is no button', async () => {
         const d = createDemoChain({ delayMs: 5 });
         const g = giftsOf(secret, 3);
         d.fund(g[0]!.place.address, 100_000n);
@@ -193,11 +193,40 @@ describe('the way back of a guarded batch of three gifts', () => {
         // Only the final coin is counted in what arrives, and offered gift by gift.
         expect(fold.querySelectorAll('.take-all-row').length).toBe(1);
         await takeTo(fold, home.address);
-        await until(() => texts(fold, '.take-all-after p').includes(t('sent.all.again')));
-        await until(() => $(fold, '.take-all-tx').dataset.state === 'final');
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
         await until(() => head(fold) === t('sent.all.left', { k: 1, n: 3, amount: xec(50_000n) }));
+        expect(texts(fold, '.take-all-notes p')).toEqual([t('sent.all.arriving', { n: 1 }), t('sent.all.token', { n: 1 })]);
+        expect(texts(fold, '.take-all-after p')).toEqual([t('take.confirm.to', { to: home.address })]);
         expect((await d.read(g[1]!.place.address)).xecSats).toBe(50_000n);
         expect((await d.read(g[2]!.place.address)).hasToken).toBe(true);
+    }, 40_000);
+
+    it('a coin that was arriving is final once the take is over: pressing again is offered, by a button that is on, and it brings it', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        d.fund(g[1]!.place.address, 50_000n, { final: false });
+        const settle = d.settle.bind(d);
+        let done = false;
+        d.settle = (...a) => {
+            if (!done) {
+                done = true;
+                d.steal(g[1]!.place.address);
+                d.fund(g[1]!.place.address, 50_000n);
+            }
+            return settle(...a);
+        };
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        await takeTo(fold, home.address);
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final' && head(fold) === t('sent.all.left', { k: 1, n: 3, amount: xec(50_000n) }));
+        expect(texts(fold, '.take-all-after p')).toEqual([t('take.confirm.to', { to: home.address }), t('sent.all.again')]);
+        const go = $<HTMLButtonElement>(fold, '.take-all-go');
+        expect([go.disabled, $(fold, '.take-all-form').hidden]).toEqual([false, false]);
+        go.click();
+        await until(() => head(fold) === t('sent.all.left', { k: 0, n: 3, amount: xec(0n) }));
+        expect(texts(fold, '.take-all-after p')).not.toContain(t('sent.all.again'));
     }, 40_000);
 
     it('a gift a receiver takes at the same moment: read again, built anew without it, and said', async () => {
@@ -748,7 +777,7 @@ describe('the tokens, brought home with the rest', () => {
         expect(await tokensAt(d, g[0]!.place.address)).toEqual([X, X]);
     }, 40_000);
 
-    it('during a take the switch and "Read again" cannot be used; after it, tokens still arriving ask for another press', async () => {
+    it('during a take the switch and "Read again" cannot be used; after it "Read again" can, and no press is asked for while the button is off', async () => {
         const d = createDemoChain({ delayMs: 5 });
         const g = giftsOf(secret, 3);
         token(d, g[0]!, X);
@@ -770,9 +799,42 @@ describe('the tokens, brought home with the rest', () => {
         await until(() => go(fold).disabled);
         expect([box(fold).disabled, reread.disabled]).toEqual([true, true]);
         free();
-        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final' && !box(fold).disabled);
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final' && !box(fold).disabled && notes(fold)[0] === t('sent.all.tok.there', { n: 2 }));
         expect(reread.disabled).toBe(false);
-        expect(afterSays(fold)).toContain(t('sent.all.again'));
+        expect(go(fold).disabled).toBe(true);
+        expect(afterSays(fold)).toEqual([t('take.confirm.to', { to: home.address })]);
+    }, 40_000);
+
+    it('a lone token that is final once the take is over needs XEC first: what to pay and "Read again" are there, and no press is asked for until it is paid', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        token(d, g[2]!, Y, {}, false);
+        const settle = d.settle.bind(d);
+        let done = false;
+        d.settle = (...a) => {
+            if (!done) {
+                done = true;
+                d.steal(g[2]!.place.address, { token: true });
+                token(d, g[2]!, Y);
+            }
+            return settle(...a);
+        };
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        box(fold).click();
+        go(fold).click();
+        await until(() => notes(fold)[0] === t('sent.all.tok.there', { n: 1 }));
+        expect([form(fold).hidden, go(fold).hidden, go(fold).disabled, payBtn(fold).hidden, $<HTMLButtonElement>(fold, '.take-all-reread').disabled]).toEqual([false, false, true, false, false]);
+        expect(afterSays(fold)).toEqual([t('take.confirm.to', { to: home.address })]);
+        // Paid for, the button is on: now it is asked for.
+        d.fund(g[2]!.place.address, 1000n);
+        $<HTMLButtonElement>(fold, '.take-all-reread').click();
+        await until(() => !go(fold).disabled);
+        expect(afterSays(fold)).toEqual([t('take.confirm.to', { to: home.address }), t('sent.all.again')]);
     }, 40_000);
 
     it('only a token still arriving is left after a take with the switch on: "Read again" alone is there, and brings the rest of the box back', async () => {
