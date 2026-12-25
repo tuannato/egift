@@ -1217,6 +1217,14 @@ describe('a take that brings the tokens too', () => {
             expect(takeAllEstimate(more, home.address, undefined, { tokens: true })).toMatchObject({ tokenCoins: 1, waiting: 0, short: { txs: 1, needs: [{ gifts: [1], sats: 4000n }] } });
         });
 
+        it('where one is short whichever way it goes, the first token goes with the final coin, and the next waits for the smaller one', async () => {
+            const gifts = giftsFor(101);
+            const left = await readingOf(gifts, { 0: [tok('f-x', info(X)), coin('f-a', 2000n)], 1: [tok('f-y', info(Y)), coin('f-b', 600n, { final: false })], 2: [tok('f-z', info(Z))] });
+            const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+            expect(plan.txs.map(t => t.token?.tokenId)).toEqual([X]);
+            expect(plan.short.map(x => [x.tokenId, x.waiting])).toEqual([[Y, true], [Z, false]]);
+        });
+
         it('only XEC on its way is waited for: a final coin beside it goes home with the press, and pays for none later', async () => {
             const gifts = giftsFor(101);
             const full = Array.from({ length: 10 }, (_, i) => tok(`n-x${i}`, info(X, FULL)));

@@ -506,8 +506,7 @@ interface TokensMeant {
 function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], coming: readonly Input[], dest: Script): TokensMeant {
     const parts = tokens.flatMap(token => token.parts.map(part => ({ token, part })));
     const fees = (tx: TxMeant): readonly Input[] => tx.inputs.filter(x => !x.coin.token);
-    /** With fewer coins, or as many and no more sats. */
-    const asWell = (a: readonly Input[], b: readonly Input[]): boolean => a.length < b.length || (a.length === b.length && satsOf(a) <= satsOf(b));
+    const costs = (tx: TxMeant): bigint => satsOf(fees(tx));
     type Pool = 'final' | 'coming';
     const plan = (patient: boolean): TokensMeant => {
         const pools: Record<Pool, readonly Input[]> = { final, coming };
@@ -522,7 +521,7 @@ function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], com
                         const rest = [...pools[by]];
                         const tx = paidTokenTx(token, part, rest, dest);
                         if (typeof tx === 'bigint' || fees(tx).length > most) continue;
-                        if (best === undefined || !asWell(fees(best.tx), fees(tx))) best = { tx, by, rest };
+                        if (best === undefined || costs(tx) < costs(best.tx)) best = { tx, by, rest };
                     }
                     if (best === undefined) continue;
                     pools[best.by] = best.rest;
