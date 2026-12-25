@@ -1208,6 +1208,17 @@ describe('a take that brings the tokens too', () => {
             expect(plan.short).toMatchObject([{ tokenId: Y, waiting: true }]);
         });
 
+        it('a payment made for a large token is left to it by a smaller one that several plain coins bring home together', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            large(d, [gifts[0]!], X, 7);
+            large(d, [gifts[1]!], Y, 17);
+            d.fund(gifts[2]!.place.address, 1234n);
+            d.fund(gifts[3]!.place.address, 1142n);
+            // Asked for once, one press; what goes is still listed by the places.
+            expect(await play(d, gifts)).toEqual([{ paid: [[1, 4000n]], freed: [X, Y] }]);
+        });
+
         it('a token that can go now goes, though a smaller coin is on its way, where nothing more has to be asked for', async () => {
             const gifts = giftsFor(101);
             const left = await readingOf(gifts, { 0: [tok('g-x', info(X)), coin('g-a', 3000n), coin('g-b', 1000n, { final: false })] });

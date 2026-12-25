@@ -496,7 +496,8 @@ interface TokensMeant {
 /**
  * Every token's transactions, paid by `final` coins; what these do not pay for waits for coins `coming`, or is short.
  * Those that pay for themselves or that one coin pays for come first, then those that take several: a coin paid in for
- * one token is not used up beside others by a larger one.
+ * one token is not used up beside others by a larger one. Among these the one that lacks most chooses first: what pays
+ * for it pays for a smaller one too, which can use coins the larger one cannot.
  *
  * Where that leaves nothing short of XEC, all that can go now goes. Else it is looked at once more, each token left to
  * the coin still coming where that pays with less than the final ones do: a coin paid in for a larger need is then not
@@ -504,7 +505,14 @@ interface TokensMeant {
  * could go now may wait in it: only where no final coin is left over that would pay for it.
  */
 function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], coming: readonly Input[], dest: Script): TokensMeant {
-    const parts = tokens.flatMap(token => token.parts.map(part => ({ token, part })));
+    const parts = tokens.flatMap(token =>
+        token.parts.map(part => {
+            const alone = tokenTx(token, part, [], dest);
+            return { token, part, lacks: typeof alone === 'bigint' ? alone : 0n };
+        }),
+    );
+    /** The one that lacks most first; those that lack the same, in the order of the places. What goes is still listed in that order. */
+    const byNeed = [...parts.entries()].sort(([i, a], [j, b]) => (a.lacks > b.lacks ? -1 : a.lacks < b.lacks ? 1 : i - j));
     const fees = (tx: TxMeant): readonly Input[] => tx.inputs.filter(x => !x.coin.token);
     const costs = (tx: TxMeant): bigint => satsOf(fees(tx));
     type Pool = 'final' | 'coming';
@@ -514,7 +522,7 @@ function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], com
         const ways = new Map<number, { readonly tx: TxMeant; readonly by: Pool }>();
         const pay = (from: readonly Pool[]): void => {
             for (const most of [1, Infinity]) {
-                for (const [i, { token, part }] of parts.entries()) {
+                for (const [i, { token, part }] of byNeed) {
                     if (ways.has(i)) continue;
                     let best: { readonly tx: TxMeant; readonly by: Pool; readonly rest: readonly Input[] } | undefined;
                     for (const by of from) {
@@ -542,10 +550,10 @@ function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], com
         }
         return {
             txs: parts.flatMap((_, i) => (ways.get(i)?.by === 'final' ? [ways.get(i)!.tx] : [])),
-            short: parts.flatMap(({ token, part }, i) => {
+            short: parts.flatMap(({ token, part, lacks }, i) => {
                 const by = ways.get(i)?.by;
                 if (by === 'final') return [];
-                return [{ tokenId: token.tokenId, gifts: [...new Set(part.map(x => x.index))], coins: part.length, lacksSats: tokenTx(token, part, [], dest) as bigint, waiting: by === 'coming' }];
+                return [{ tokenId: token.tokenId, gifts: [...new Set(part.map(x => x.index))], coins: part.length, lacksSats: lacks, waiting: by === 'coming' }];
             }),
             free: pools.final,
         };
