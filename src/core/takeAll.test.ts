@@ -5,9 +5,9 @@
  * out by hand, `testkit.ts`); token coins stay where they are; a gift taken by a receiver at the same moment is left
  * out of a transaction built again; a take that may still be on its way is settled before another is signed.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { Address, Script, Tx, parseAlp, parseEmppScript, parseSlp } from 'ecash-lib';
+import { Address, Script, Tx, TxBuilder, parseAlp, parseEmppScript, parseSlp } from 'ecash-lib';
 import { createDemoChain, type DemoChain } from './chain/demo';
 import { getEcc } from './keys';
 import { DUST_SATS } from './limits';
@@ -814,6 +814,37 @@ describe('a take that brings the tokens too', () => {
         expect(isAsMeant(plan.txs[1]!.raw, y, { ...o, tokenOutpoints: new Set([...o.tokenOutpoints, op(paying.coin)]) })).toBe(false);
     });
 
+    it('a take holds what it signed against what was meant: bytes that differ are not sent, of XEC or of a token', async () => {
+        const gifts = giftsFor(101);
+        const elsewhere = Script.p2pkh(new Uint8Array(20).fill(3));
+        for (const [tokens, code] of [[false, 'dust'], [true, 'token']] as const) {
+            const d = createDemoChain({ delayMs: 5 });
+            d.fund(gifts[0]!.place.address, 5000n);
+            if (tokens) for (const i of [1, 2]) d.fund(gifts[i]!.place.address, DUST_SATS, { tokenInfo: info(X) });
+            const left = await readLeft(d, many(d), gifts);
+            const sent: Uint8Array[] = [];
+            const chain: Chain = { ...d, broadcast: raw => (sent.push(raw), d.broadcast(raw)) };
+            const real = TxBuilder.prototype.sign;
+            // The first transaction signed comes back with its last output paying another script.
+            const spy = vi.spyOn(TxBuilder.prototype, 'sign').mockImplementationOnce(function (this: TxBuilder, ...a: Parameters<typeof real>) {
+                const tx = real.apply(this, a);
+                tx.outputs[tx.outputs.length - 1]!.script = elsewhere;
+                return tx;
+            });
+            try {
+                expect(await takeAll({ chain, many: many(d), gifts, to: home.address, left, tokens })).toMatchObject({ kind: 'error', code });
+                expect(spy).toHaveBeenCalled();
+            } finally {
+                spy.mockRestore();
+            }
+            expect(sent).toEqual([]);
+            // Signed as meant, the same take goes.
+            expect(await takeAll({ chain, many: many(d), gifts, to: home.address, left, tokens })).toMatchObject({ kind: 'tried' });
+            expect(sent.length).toBe(tokens ? 2 : 1);
+            forgetTakes();
+        }
+    });
+
     it('left out, the tokens stay and the XEC goes as ever', async () => {
         const gifts = giftsFor(101);
         const left = await readingOf(gifts, { 0: [tok('o-x', info(X)), tok('o-x2', info(X)), coin('o-a', 5000n)] });
@@ -1002,10 +1033,10 @@ describe('a take that brings the tokens too', () => {
     describe('tokens short of XEC, paid for and taken home round by round', () => {
         const FULL = (1n << 48n) - 1n;
         const ids = (n: number): string => (n + 1).toString(16).padStart(64, '0');
-        /** One coin of 546 sats lacks 246; ten full coins, which need as many outputs, lack 1,876. */
+        /** One coin of 546 sats lacks 246; ten full coins, which need as many outputs, lack 1,876, and sixteen 2,962. */
         const small = (d: DemoChain, g: RootGift, id: string): void => d.fund(g.place.address, DUST_SATS, { tokenInfo: info(id) });
-        const large = (d: DemoChain, at: readonly RootGift[], id: string): void => {
-            for (let i = 0; i < 10; i++) d.fund(at[i % at.length]!.place.address, DUST_SATS, { tokenInfo: info(id, FULL) });
+        const large = (d: DemoChain, at: readonly RootGift[], id: string, coins = 10): void => {
+            for (let i = 0; i < coins; i++) d.fund(at[i % at.length]!.place.address, DUST_SATS, { tokenInfo: info(id, FULL) });
         };
         /** Pay what is asked, press once, and again until no token is left: what was paid each round, and the tokens it freed. */
         const play = async (d: DemoChain, gifts: readonly RootGift[]): Promise<{ paid: (readonly [number, bigint])[]; freed: string[] }[]> => {
@@ -1037,6 +1068,14 @@ describe('a take that brings the tokens too', () => {
             large(d, [gifts[4]!], X);
             expect(await play(d, gifts)).toEqual([{ paid: [[4, 3000n]], freed: [X] }]);
             expect(await atomsAt(d, home.address, X)).toBe(10n * FULL);
+        });
+
+        it('sixteen full coins of one token: one payment of 40 XEC, one press', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            large(d, [gifts[4]!], X, 16);
+            expect(await play(d, gifts)).toEqual([{ paid: [[4, 4000n]], freed: [X] }]);
+            expect(await atomsAt(d, home.address, X)).toBe(16n * FULL);
         });
 
         it('two short tokens at one place: one payment a round, two rounds, a small and a large need too', async () => {
