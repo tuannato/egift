@@ -495,6 +495,8 @@ interface TokensMeant {
 
 /**
  * Every token's transactions, paid by `final` coins; what these do not pay for waits for coins `coming`, or is short.
+ * Those that pay for themselves or that one coin pays for come first, then those that take several: a coin paid in for
+ * one token is not used up beside others by a larger one.
  *
  * All that can go now goes. Only where something would then be short of XEC is it looked at once more with each left to
  * the coin still coming where that pays with less than the final ones do: a coin paid in for a larger need is then not
@@ -512,18 +514,20 @@ function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], com
         /** Each part's transaction, once something pays for it, and whether that is there now or still coming. */
         const ways = new Map<number, { readonly tx: TxMeant; readonly by: Pool }>();
         const pay = (from: readonly Pool[]): void => {
-            for (const [i, { token, part }] of parts.entries()) {
-                if (ways.has(i)) continue;
-                let best: { readonly tx: TxMeant; readonly by: Pool; readonly rest: readonly Input[] } | undefined;
-                for (const by of from) {
-                    const rest = [...pools[by]];
-                    const tx = paidTokenTx(token, part, rest, dest);
-                    if (typeof tx === 'bigint') continue;
-                    if (best === undefined || !asWell(fees(best.tx), fees(tx))) best = { tx, by, rest };
+            for (const most of [1, Infinity]) {
+                for (const [i, { token, part }] of parts.entries()) {
+                    if (ways.has(i)) continue;
+                    let best: { readonly tx: TxMeant; readonly by: Pool; readonly rest: readonly Input[] } | undefined;
+                    for (const by of from) {
+                        const rest = [...pools[by]];
+                        const tx = paidTokenTx(token, part, rest, dest);
+                        if (typeof tx === 'bigint' || fees(tx).length > most) continue;
+                        if (best === undefined || !asWell(fees(best.tx), fees(tx))) best = { tx, by, rest };
+                    }
+                    if (best === undefined) continue;
+                    pools[best.by] = best.rest;
+                    ways.set(i, best);
                 }
-                if (best === undefined) continue;
-                pools[best.by] = best.rest;
-                ways.set(i, best);
             }
         };
         if (patient) {

@@ -1157,6 +1157,36 @@ describe('a take that brings the tokens too', () => {
             expect(plan.short).toMatchObject([{ tokenId: Y, waiting: true }]);
         });
 
+        it('two at one place, others elsewhere: a payment is used by the token it was made for, each is asked for once', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            large(d, [gifts[0]!], ids(0), 5);
+            large(d, [gifts[0]!], ids(1), 11);
+            large(d, [gifts[1]!], ids(2), 5);
+            large(d, [gifts[2]!], ids(3), 5);
+            expect(await play(d, gifts)).toEqual([
+                { paid: [[0, 2000n], [1, 2000n], [2, 2000n]], freed: [ids(0), ids(2), ids(3)] },
+                { paid: [[0, 3000n]], freed: [ids(1)] },
+            ]);
+        });
+
+        it('two plain coins beside a large and a small token: one pays for the small one, the large one is asked for once, and all of it comes home', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            large(d, [gifts[0]!], X);
+            small(d, gifts[1]!, Y);
+            d.fund(gifts[2]!.place.address, 1100n);
+            d.fund(gifts[3]!.place.address, 1300n);
+            expect(await play(d, gifts)).toEqual([{ paid: [[0, 3000n]], freed: [X, Y] }]);
+            const got = (await d.read(home.address)).coins.reduce((s, c) => s + c.sats, 0n);
+            const left = await readLeft(d, many(d), gifts);
+            expect([left.xecSats, left.tokenCoins]).toEqual([0n, 0]);
+            // What was paid in and what was there, less three fees.
+            const all = 3000n + 1100n + 1300n + 11n * DUST_SATS;
+            expect(got).toBeLessThan(all);
+            expect(got).toBeGreaterThan(all - 3500n);
+        });
+
         it('a token that can go now goes, though a smaller coin is on its way, where nothing more has to be asked for', async () => {
             const gifts = giftsFor(101);
             const left = await readingOf(gifts, { 0: [tok('g-x', info(X)), coin('g-a', 3000n), coin('g-b', 1000n, { final: false })] });
