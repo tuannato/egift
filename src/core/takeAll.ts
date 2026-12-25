@@ -465,17 +465,21 @@ function tokenTx(token: { readonly tokenId: string; readonly kind: TokenKind }, 
 }
 
 /**
- * `coins` of one token in a transaction that pays for itself: by their own sats when these are enough, else with coins
- * of `pool`, the smallest first and only as many as it takes. Those used leave the pool. The sats lacking when even
+ * `coins` of one token in a transaction that pays for itself: by their own sats when these are enough, else with the
+ * smallest coin of `pool` that pays alone, so that a coin paid in for another token is left to it; where none does, with
+ * coins of `pool` from the smallest up, only as many as it takes. Those used leave the pool. The sats lacking when even
  * the whole pool does not pay: then the pool is as it was.
  */
 function paidTokenTx(token: { readonly tokenId: string; readonly kind: TokenKind }, coins: readonly Input[], pool: Input[], dest: Script): TxMeant | bigint {
     let tx = tokenTx(token, coins, [], dest);
     // A coin worth no more than its own bytes pays for nothing.
     const paying = pool.filter(x => x.coin.sats > BigInt(P2PKH_INPUT_BYTES)).sort((a, b) => (a.coin.sats < b.coin.sats ? -1 : a.coin.sats > b.coin.sats ? 1 : byOutpoint(a.coin, b.coin)));
+    const lacks = typeof tx === 'bigint' ? tx + BigInt(P2PKH_INPUT_BYTES) : 0n;
+    const alone = paying.find(x => x.coin.sats >= lacks);
+    const order = alone === undefined ? paying : [alone];
     const fees: Input[] = [];
-    while (typeof tx === 'bigint' && fees.length < paying.length) {
-        fees.push(paying[fees.length]!);
+    while (typeof tx === 'bigint' && fees.length < order.length) {
+        fees.push(order[fees.length]!);
         tx = tokenTx(token, coins, fees, dest);
     }
     if (typeof tx !== 'bigint') for (const x of fees) pool.splice(pool.indexOf(x), 1);

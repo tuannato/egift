@@ -1055,20 +1055,34 @@ describe('a take that brings the tokens too', () => {
             expect(mixed.flatMap(r => r.freed).sort()).toEqual([X, Y]);
         });
 
-        it('a small and a large need at two places, both paid: both go, or the small one in the next round', async () => {
+        it('a small and a large need at two places, both paid: both go in one round, whichever comes first', async () => {
             const gifts = giftsFor(101);
             const d = createDemoChain({ delayMs: 5 });
             small(d, gifts[2]!, X);
             large(d, [gifts[5]!], Y);
             expect(await play(d, gifts)).toEqual([{ paid: [[2, 1000n], [5, 3000n]], freed: [X, Y] }]);
-            // The large one first: it takes the small coin before its own, and the small one is paid for once more.
+            // The large one first: it takes the coin that pays for it alone, and leaves the small one its own.
             const e = createDemoChain({ delayMs: 5 });
             large(e, [gifts[2]!], X);
             small(e, gifts[5]!, Y);
-            expect(await play(e, gifts)).toEqual([
-                { paid: [[2, 3000n], [5, 1000n]], freed: [X] },
-                { paid: [[5, 1000n]], freed: [Y] },
-            ]);
+            expect(await play(e, gifts)).toEqual([{ paid: [[2, 3000n], [5, 1000n]], freed: [X, Y] }]);
+        });
+
+        it('coins that pay for it only together are used from the smallest up, and only as many as it takes', async () => {
+            const gifts = giftsFor(101);
+            const full = Array.from({ length: 10 }, (_, i) => tok(`c-x${i}`, info(X, FULL)));
+            const left = await readingOf(gifts, { 0: full, 1: [coin('c-c', 1900n), coin('c-a', 1100n), coin('c-b', 1300n)] });
+            const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+            expect(plan.txs.map(t => t.spent.map(o => o.txid).filter(id => !full.some(c => c.txid === id)))).toEqual([[txidOf('c-a'), txidOf('c-b')], [txidOf('c-c')]]);
+        });
+
+        it('only XEC on its way is waited for: a final coin beside it goes home with the press, and pays for none later', async () => {
+            const gifts = giftsFor(101);
+            const full = Array.from({ length: 10 }, (_, i) => tok(`n-x${i}`, info(X, FULL)));
+            // Together the two would pay for it; neither does alone.
+            const left = await readingOf(gifts, { 0: full, 1: [coin('n-a', 1200n), coin('n-b', 1200n, { final: false })] });
+            expect(takeAllEstimate(left, home.address, undefined, { tokens: true })).toMatchObject({ waiting: 0, short: { txs: 1, coins: 10, needs: [{ gifts: [0], sats: 3000n }] } });
+            expect(buildTakeAll({ gifts, left, to: home.address, tokens: true }).txs.map(t => t.spent.map(o => o.txid))).toEqual([[txidOf('n-a')]]);
         });
 
         it('one that lies at two places leaves the only place of another to it: both are paid in one round', async () => {
