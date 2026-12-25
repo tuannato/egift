@@ -50,7 +50,7 @@ const TYPE_NUMBER: Record<TokenKind, number> = { alp: 0, slp: 1, nft: 65 };
 /** The most atoms one output can carry: ALP amounts are 6 bytes, SLP amounts 8. */
 const MAX_ATOMS: Record<TokenKind, bigint> = { alp: (1n << 48n) - 1n, slp: (1n << 64n) - 1n, nft: (1n << 64n) - 1n };
 /** The most token outputs of one sweep. SLP allows 19 in all; ALP more, but a gift never needs them. */
-const MAX_TOKEN_OUTPUTS = 19;
+export const MAX_TOKEN_OUTPUTS = 19;
 
 /** Is this a coin this page may move as part of `tokenId`? */
 export function isMovableToken(c: Coin, tokenId: string): boolean {
@@ -61,7 +61,8 @@ export function isMovableToken(c: Coin, tokenId: string): boolean {
 function varSize(n: number): number {
     return n < 0xfd ? 1 : n <= 0xffff ? 3 : 5;
 }
-function outputBytes(script: Script): number {
+/** The bytes an output of this script takes in a transaction. */
+export function outputBytes(script: Script): number {
     return 8 + varSize(script.bytecode.length) + script.bytecode.length;
 }
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -70,8 +71,19 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
     return true;
 }
 
+/** `atoms` cut into as few amounts as one output of this kind can carry, the full ones first. */
+export function splitAtoms(kind: TokenKind, atoms: bigint): bigint[] {
+    const amounts: bigint[] = [];
+    for (let left = atoms; left > 0n; ) {
+        const part = left > MAX_ATOMS[kind] ? MAX_ATOMS[kind] : left;
+        amounts.push(part);
+        left -= part;
+    }
+    return amounts;
+}
+
 /** The SEND script: all `amounts` to outputs 1..n. For ALP the "taken home"/"re-keyed" marker rides along as a second push. */
-function sendScript(kind: TokenKind, tokenId: string, amounts: bigint[], marker: SweepMarker): Script {
+export function sendScript(kind: TokenKind, tokenId: string, amounts: bigint[], marker: SweepMarker): Script {
     if (kind === 'alp') {
         const pushes = [alpSend(tokenId, TYPE_NUMBER.alp, amounts)];
         if (marker !== null) pushes.push(new Uint8Array([...strToBytes('EGIF'), 0x00, marker === 'home' ? 0x01 : 0x02]));
@@ -97,6 +109,19 @@ function readSend(script: Script): { kind: 'alp' | 'slp-any'; type: number; toke
     } catch {
         return null;
     }
+}
+
+/** Does this script read back as exactly one SEND of `tokenId`, of the type of `kind`, with these very amounts? */
+export function isSendOf(script: Script, kind: TokenKind, tokenId: string, amounts: readonly bigint[]): boolean {
+    const back = readSend(script);
+    return (
+        back !== null &&
+        (kind === 'alp' ? back.kind === 'alp' : back.kind === 'slp-any') &&
+        back.type === TYPE_NUMBER[kind] &&
+        back.tokenId === tokenId &&
+        back.amounts.length === amounts.length &&
+        back.amounts.every((a, i) => a === amounts[i])
+    );
 }
 
 /**
@@ -151,12 +176,7 @@ export function buildGiftSweep(p: { key: PackageKey; place: Place; coins: readon
     if (marker === 'rekey' && kind !== 'alp') throw new SweepError('token', 'This kind of token cannot be re-keyed');
     const tokenCoins = movable.length <= MAX_TOKEN_INPUTS ? movable : [...movable].sort(bySize(c => c.tokenInfo!.atoms)).slice(0, MAX_TOKEN_INPUTS);
     const atoms = tokenCoins.reduce((s, c) => s + c.tokenInfo!.atoms, 0n);
-    const amounts: bigint[] = [];
-    for (let left = atoms; left > 0n; ) {
-        const part = left > MAX_ATOMS[kind] ? MAX_ATOMS[kind] : left;
-        amounts.push(part);
-        left -= part;
-    }
+    const amounts = splitAtoms(kind, atoms);
     if (amounts.length > MAX_TOKEN_OUTPUTS) throw new SweepError('token', 'More of this token than one transaction can carry');
 
     // The XEC: every coin that is not a token coin, exactly as `buildSweep` chooses them.
@@ -201,7 +221,6 @@ export function buildGiftSweep(p: { key: PackageKey; place: Place; coins: readon
     const raw = tx.ser();
     const allowed = new Set(inputs.map(c => `${c.txid}:${c.outIdx}`));
     const strangers = coins.filter(c => c.token === true && !isMovableToken(c, tokenId)).map(c => `${c.txid}:${c.outIdx}`);
-    const back = readSend(tx.outputs[0]!.script);
     const outSum = tx.outputs.reduce((s, o) => s + o.sats, 0n);
     const realFee = inputSats - outSum;
     const ok =
@@ -213,13 +232,8 @@ export function buildGiftSweep(p: { key: PackageKey; place: Place; coins: readon
         tx.outputs.length === nOut &&
         tx.outputs[0]!.sats === 0n &&
         tx.outputs[0]!.script.bytecode[0] === OP_RETURN &&
-        back !== null &&
-        (kind === 'alp' ? back.kind === 'alp' : back.kind === 'slp-any') &&
-        back.type === TYPE_NUMBER[kind] &&
-        back.tokenId === tokenId &&
-        back.amounts.length === amounts.length &&
-        back.amounts.every((a, i) => a === amounts[i]) &&
-        back.amounts.reduce((s, a) => s + a, 0n) === atoms &&
+        isSendOf(tx.outputs[0]!.script, kind, tokenId, amounts) &&
+        amounts.reduce((s, a) => s + a, 0n) === atoms &&
         tx.outputs.slice(1).every(o => sameBytes(o.script.bytecode, destScript.bytecode)) &&
         tx.outputs.slice(1, 1 + amounts.length).every((o, i) => o.sats === tokenOutSats[i] && o.sats >= DUST_SATS) &&
         (xecOut ? tx.outputs[nOut - 1]!.sats === sentSats && sentSats >= DUST_SATS : sentSats >= 0n) &&
@@ -240,15 +254,23 @@ export function buildGiftSweep(p: { key: PackageKey; place: Place; coins: readon
     };
 }
 
+/** What a signed transaction means to do with its one token. `fused`: it has no XEC output, the rest rides on the last token coin. */
+export interface SendMeant {
+    readonly tokenId: string;
+    readonly atoms: bigint;
+    readonly fused?: true;
+}
+
 /**
- * Does the node agree that this sweep is one clean SEND of its token and
+ * Does the node agree that this sweep (or one transaction of a take of
+ * everything, `takeAll.ts`) is one clean SEND of its token and
  * nothing else? All of: the token part is in order; every push was read; one
  * entry, a SEND of this token, burning nothing; the outputs that carry a
  * token carry this one, no baton, and together exactly the atoms meant; the
  * OP_RETURN and the XEC output carry none. (A `fused` sweep has no XEC
  * output: its last output is a token coin.)
  */
-export function isCleanSend(v: TokenVerdict, sweep: Sweep): boolean {
+export function isCleanSend(v: TokenVerdict, sweep: { readonly token?: SendMeant }): boolean {
     try {
         const tk = sweep.token;
         if (tk === undefined || v.normal !== true || v.failedParsings !== 0 || v.entries.length !== 1) return false;
