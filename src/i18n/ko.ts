@@ -1125,6 +1125,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'sent.all.file.note': "복구 파일은 egift.cash가 열리지 않을 때 씁니다. 기기에서 파일을 열고 구조 줄을 붙여 넣으세요.",
     'sent.all.live.maybe': "링크가 아직 선물을 나눠 주고 있다면, 모두 되찾은 뒤 링크를 여는 사람은 아무것도 받지 못합니다.",
     'sent.all.tok.switch': "토큰도 함께 되찾기",
+    'sent.all.tok.there': "토큰 코인 {n}개가 아직 링크에 남아 있어요.",
     'sent.all.tok.left': "남겨 둔 토큰에는 네트워크 수수료를 낼 XEC가 없어요. 나중에 되찾으려면 링크에 XEC를 다시 넣어야 해요.",
     'sent.all.tok.come': "토큰 코인 {n}개도 함께 돌아와요.",
     'sent.all.tok.arriving': "아직 들어오는 중이고 확정되지 않은 토큰 코인 {n}개: 나중에 다시 눌러 주세요.",

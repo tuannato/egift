@@ -1125,6 +1125,7 @@ export const pt: Record<keyof typeof vi, string> = {
     'sent.all.file.note': "O arquivo de recuperação é para quando egift.cash não abre: abra o arquivo no seu aparelho e cole nele a linha de resgate.",
     'sent.all.live.maybe': "Se o link ainda distribui presentes e você pegar tudo de volta, quem abrir o link depois não recebe nada.",
     'sent.all.tok.switch': "Pegar os tokens de volta também",
+    'sent.all.tok.there': "{n} moeda(s) de token ainda estão no link.",
     'sent.all.tok.left': "Os tokens que ficarem não terão XEC para pagar a taxa de rede: para pegá-los depois, será preciso colocar XEC no link de novo.",
     'sent.all.tok.come': "{n} moeda(s) de token voltam junto.",
     'sent.all.tok.arriving': "{n} moeda(s) de token ainda chegando, não definitivas: toque de novo mais tarde.",

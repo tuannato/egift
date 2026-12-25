@@ -1125,6 +1125,7 @@ export const fr: Record<keyof typeof vi, string> = {
     'sent.all.file.note': "Le fichier de récupération sert quand egift.cash ne s’ouvre pas : ouvrez le fichier sur votre appareil et collez-y la ligne de secours.",
     'sent.all.live.maybe': "Si le lien distribue encore des cadeaux et que vous reprenez tout, ceux qui l’ouvriront ensuite ne recevront rien.",
     'sent.all.tok.switch': "Reprendre aussi les jetons",
+    'sent.all.tok.there': "{n} pièce(s) de jeton sont encore sur le lien.",
     'sent.all.tok.left': "Les jetons laissés sur place n’auront plus de XEC pour payer les frais de réseau : pour les reprendre plus tard, il faudra de nouveau verser des XEC sur le lien.",
     'sent.all.tok.come': "{n} pièce(s) de jeton reviennent aussi.",
     'sent.all.tok.arriving': "{n} pièce(s) de jeton encore en route, pas encore définitives : appuyez de nouveau plus tard.",

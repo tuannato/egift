@@ -1125,6 +1125,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'sent.all.file.note': "復旧用ファイルは egift.cash が開けないときに使います。端末でファイルを開き、救出行を貼り付けてください。",
     'sent.all.live.maybe': "リンクがまだギフトを配っている場合、すべて取り戻すと、その後にリンクを開いた人は何も受け取れません。",
     'sent.all.tok.switch': "トークンも一緒に取り戻す",
+    'sent.all.tok.there': "{n} 個のトークンコインがまだリンクに残っています。",
     'sent.all.tok.left': "残したトークンには、ネットワーク手数料を払う XEC がなくなります。後で取り戻すには、もう一度リンクに XEC を入れる必要があります。",
     'sent.all.tok.come': "{n} 個のトークンコインも一緒に戻ります。",
     'sent.all.tok.arriving': "{n} 個のトークンコインがまだ届く途中で確定していません。後でもう一度押してください。",

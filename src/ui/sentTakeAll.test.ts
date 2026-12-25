@@ -700,7 +700,7 @@ describe('the tokens, brought home with the rest', () => {
         expect(await tokensAt(d, g[0]!.place.address)).toEqual([X]);
         // Only tokens are left: they can still go, so nothing says that all is gone.
         expect(form(fold).hidden).toBe(false);
-        expect(notes(fold)).toEqual([t('sent.all.token', { n: 2 }), t('sent.all.tok.left')]);
+        expect(notes(fold)).toEqual([t('sent.all.tok.there', { n: 2 }), t('sent.all.tok.left')]);
         expect(go(fold).disabled).toBe(true);
         expect($(fold, '.take-all-net').hidden).toBe(true);
         box(fold).click();
@@ -722,11 +722,12 @@ describe('the tokens, brought home with the rest', () => {
         expect(go(fold).disabled).toBe(true);
         box(fold).click();
         expect(shortSays(fold)).toEqual([t('sent.all.tok.short', { n: 1 }), t('sent.all.tok.pay', { amount: xec(1000n) })]);
-        expect(notes(fold)).toEqual([t('sent.all.tok.come', { n: 2 })]);
+        expect(notes(fold)).toEqual([t('sent.all.tok.there', { n: 3 }), t('sent.all.tok.come', { n: 2 })]);
         expect(paid(fold)).toBe(`https://cashtab.com/#/send?bip21=${g[1]!.place.address}?amount=10.00`);
         go(fold).click();
         await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
-        await until(() => !$<HTMLButtonElement>(fold, '.take-all-reread').disabled && notes(fold).length === 0);
+        await until(() => !$<HTMLButtonElement>(fold, '.take-all-reread').disabled && notes(fold).length === 1);
+        expect(notes(fold)).toEqual([t('sent.all.tok.there', { n: 1 })]);
         // The other is still short, and a press would send nothing: the button is off, and nothing says all is gone.
         expect(box(fold).checked).toBe(true);
         expect(go(fold).disabled).toBe(true);
@@ -789,6 +790,40 @@ describe('the tokens, brought home with the rest', () => {
         expect(topUp(gifts, await read([], [3]), { txs: 1, coins: 1, lacksSats: 246n, gifts: [3], payments: 1 })).toBeNull();
     });
 
+    it('with no XEC left, the line right under the heading counts every token coin still there, the switch off or on', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        rememberThree();
+        const fold = await openBox(d);
+        // The heading's own element, then the notes: nothing stands between them.
+        expect($(fold, '.take-all-left').nextElementSibling).toBe($(fold, '.take-all-notes'));
+        const first = async (n: number): Promise<void> => {
+            await pasteAndRead(fold, `${lineOf(secret, 3)}${' '.repeat(n)}`);
+            expect(head(fold)).toBe(t('sent.all.left', { k: 0, n: 3, amount: xec(0n) }));
+            const says = t('sent.all.tok.there', { n });
+            expect(notes(fold)[0]).toBe(says);
+            expect(notes(fold)).not.toContain(t('sent.all.none'));
+            if (row(fold).hidden) return;
+            box(fold).click();
+            expect(box(fold).checked).toBe(true);
+            expect(notes(fold)[0]).toBe(says);
+        };
+        // One still arriving; with it one this page does not move: no switch. Then one that waits for XEC, and two that go.
+        token(d, g[2]!, Y, {}, false);
+        await first(1);
+        token(d, g[2]!, Z, { baton: true });
+        await first(2);
+        expect(row(fold).hidden).toBe(true);
+        token(d, g[0]!, 'aa'.repeat(32));
+        await first(3);
+        expect(row(fold).hidden).toBe(false);
+        expect(shortSays(fold)[0]).toBe(t('sent.all.tok.short', { n: 1 }));
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        await first(5);
+        expect(notes(fold)).toContain(t('sent.all.tok.come', { n: 2 }));
+    }, 40_000);
+
     it('one a node does not clear says so in its own row, true when others went', async () => {
         const d = createDemoChain({ delayMs: 5 });
         const g = giftsOf(secret, 3);
@@ -831,7 +866,7 @@ describe('the tokens, brought home with the rest', () => {
     it('every sentence of it is there in every language, and none is another language\'s', () => {
         const all = tables_forTest();
         const keys = Object.keys(all.en).filter(k => k.startsWith('sent.all.tok.')) as (keyof typeof all.en)[];
-        expect(keys.length).toBe(12);
+        expect(keys.length).toBe(13);
         expect(Object.keys(all).length).toBe(13);
         for (const k of keys) expect(new Set(Object.values(all).map(table => table[k])).size, k).toBeGreaterThanOrEqual(k.startsWith('sent.all.tok.tx') ? 9 : 13);
     });

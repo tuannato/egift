@@ -1125,6 +1125,7 @@ export const zhHant: Record<keyof typeof vi, string> = {
     'sent.all.file.note': "復原檔案用於 egift.cash 打不開的時候：在你的裝置上打開該檔案，把救援行貼進去。",
     'sent.all.live.maybe': "如果該連結仍在發放禮物，全部取回後，之後打開連結的人什麼也領不到。",
     'sent.all.tok.switch': "把代幣也一起取回",
+    'sent.all.tok.there': "連結裡還有 {n} 個代幣幣。",
     'sent.all.tok.left': "留下的代幣將沒有 XEC 支付網路手續費：以後想取回，需要重新往連結裡存入 XEC。",
     'sent.all.tok.come': "{n} 個代幣幣會一起取回。",
     'sent.all.tok.arriving': "{n} 個代幣幣還在入帳，尚未確認：稍後再按一次。",

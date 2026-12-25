@@ -1123,6 +1123,7 @@ export const vi = {
     'sent.all.file.note': "Tệp khôi phục dùng khi egift.cash không mở được: mở tệp trên máy rồi dán dòng cứu quà vào đó.",
     'sent.all.live.maybe': "Nếu link còn đang phát quà, lấy về hết thì ai mở link sau đó không còn gì để nhận.",
     'sent.all.tok.switch': "Mang cả token về",
+    'sent.all.tok.there': "{n} khoản token vẫn còn trong link.",
     'sent.all.tok.left': "Token ở lại sẽ không còn XEC để trả phí mạng lưới: sau này muốn mang về, phải nạp thêm XEC vào link.",
     'sent.all.tok.come': "{n} khoản token sẽ về cùng.",
     'sent.all.tok.arriving': "{n} khoản token đang tới, mạng lưới chưa chốt: bấm lại sau.",

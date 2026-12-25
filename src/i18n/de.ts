@@ -1125,6 +1125,7 @@ export const de: Record<keyof typeof vi, string> = {
     'sent.all.file.note': "Die Wiederherstellungsdatei ist für den Fall, dass egift.cash nicht aufgeht: öffne die Datei auf deinem Gerät und füge die Rettungszeile dort ein.",
     'sent.all.live.maybe': "Verteilt der Link noch Geschenke, bekommt nach dem Zurückholen niemand mehr etwas, der ihn öffnet.",
     'sent.all.tok.switch': "Auch die Token zurückholen",
+    'sent.all.tok.there': "{n} Token-Münze(n) liegen noch auf dem Link.",
     'sent.all.tok.left': "Zurückgelassene Token haben dann keine XEC mehr für die Netzwerkgebühr: Um sie später zu holen, müssen erst wieder XEC auf den Link eingezahlt werden.",
     'sent.all.tok.come': "{n} Token-Münze(n) kommen mit.",
     'sent.all.tok.arriving': "{n} Token-Münze(n) kommen noch an und sind noch nicht endgültig: drück später noch einmal.",

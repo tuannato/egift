@@ -1125,6 +1125,7 @@ export const en: Record<keyof typeof vi, string> = {
     'sent.all.file.note': "The recovery file is for when egift.cash cannot be opened: open the file on your device and paste the rescue line into it.",
     'sent.all.live.maybe': "If the link is still handing out gifts, take it all home and anyone who opens the link after that gets nothing.",
     'sent.all.tok.switch': "Bring the tokens home too",
+    'sent.all.tok.there': "{n} token coin(s) are still there in the link.",
     'sent.all.tok.left': "Tokens left behind will have no XEC to pay the network fee: to bring them home later, XEC must be paid into the link again.",
     'sent.all.tok.come': "{n} token coin(s) come home too.",
     'sent.all.tok.arriving': "{n} token coin(s) still arriving, not final yet: press again later.",

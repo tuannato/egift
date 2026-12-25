@@ -1125,6 +1125,7 @@ export const id: Record<keyof typeof vi, string> = {
     'sent.all.file.note': "Berkas pemulihan dipakai saat egift.cash tidak bisa dibuka: buka berkas itu di perangkat Anda lalu tempel baris penyelamat di dalamnya.",
     'sent.all.live.maybe': "Jika tautan masih membagikan hadiah dan semua diambil kembali, siapa pun yang membukanya setelah itu tidak mendapat apa-apa.",
     'sent.all.tok.switch': "Bawa pulang tokennya juga",
+    'sent.all.tok.there': "{n} koin token masih ada di tautan.",
     'sent.all.tok.left': "Token yang ditinggal tidak akan punya XEC untuk membayar biaya jaringan: untuk mengambilnya nanti, XEC harus diisi lagi ke tautan.",
     'sent.all.tok.come': "{n} koin token ikut dibawa pulang.",
     'sent.all.tok.arriving': "{n} koin token masih dalam perjalanan, belum final: tekan lagi nanti.",

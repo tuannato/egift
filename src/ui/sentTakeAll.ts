@@ -222,20 +222,25 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
 
     const paragraphs = (host: HTMLElement, says: readonly (string | null)[]): void => host.replaceChildren(...says.filter((x): x is string => x !== null).map(x => h('p', { class: 'note' }, x)));
 
-    /** What the reading found that needs a word: places not read, coins still arriving, and the token coins, by the switch. */
+    /**
+     * What the reading found that needs a word: places not read, coins still arriving, and the token coins, by the
+     * switch. With no XEC left the heading counts nothing: the token coins still there are counted right under it.
+     */
     const paintNotes = (r: LeftReading, est: TakeEstimate): void => {
+        const onlyTokens = r.giftsLeft === 0 && r.tokenCoins > 0;
         const tokens = tokensOn()
             ? [
                   est.tokenCoins > 0 ? t('sent.all.tok.come', { n: est.tokenCoins }) : null,
                   r.tokensArriving > 0 ? t('sent.all.tok.arriving', { n: r.tokensArriving }) : null,
                   r.tokensStuck > 0 ? t('sent.all.tok.stuck', { n: r.tokensStuck }) : null,
               ]
-            : [r.tokenCoins > 0 ? t('sent.all.token', { n: r.tokenCoins }) : null, r.tokensReady > 0 ? t('sent.all.tok.left') : null];
+            : [r.tokenCoins > 0 && !onlyTokens ? t('sent.all.token', { n: r.tokenCoins }) : null, r.tokensReady > 0 ? t('sent.all.tok.left') : null];
         paragraphs(notes, [
+            onlyTokens ? t('sent.all.tok.there', { n: r.tokenCoins }) : null,
             r.unread.length > 0 ? t('sent.all.unread', { n: r.unread.length }) : null,
             r.arriving > 0 ? t('sent.all.arriving', { n: r.arriving }) : null,
             ...tokens,
-            r.giftsLeft === 0 && r.tokensReady === 0 ? t('sent.all.none') : null,
+            r.giftsLeft === 0 && r.tokenCoins === 0 ? t('sent.all.none') : null,
         ]);
     };
 
