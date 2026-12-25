@@ -834,7 +834,7 @@ describe('the tokens, brought home with the rest', () => {
         expect(go(fold).disabled).toBe(true);
     }, 40_000);
 
-    it('the amount with tokens in it says that some of it sits on them; without them it does not', async () => {
+    it('the amount with tokens in it says that it counts the XEC on them; without them it does not', async () => {
         const d = createDemoChain({ delayMs: 5 });
         const g = giftsOf(secret, 3);
         d.fund(g[0]!.place.address, 100_000n);
