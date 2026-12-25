@@ -594,3 +594,42 @@ describe('what the giver\'s page asks of a take before the press', () => {
         expect(est.txs).toBe(plan.txs.length);
     });
 });
+
+describe('a take of the XEC alone, byte for byte', () => {
+    const hex = (raw: Uint8Array): string => [...sha256(raw)].map(b => b.toString(16).padStart(2, '0')).join('');
+    const tok = { tokenId: 'ab'.repeat(32), kind: 'alp' as const, atoms: 5n, baton: false };
+    /** XEC at three gifts, one coin of it not final, and token coins of two kinds beside it. */
+    const coins: Record<number, readonly Coin[]> = {
+        0: [coin('pin-a', 5000n), coin('pin-b', 1234n, { outIdx: 3 }), coin('pin-t', 546n, { token: true, tokenInfo: tok })],
+        4: [coin('pin-c', 100_000n), coin('pin-n', 7000n, { final: false })],
+        60: [coin('pin-u', 546n, { token: true })],
+        100: [coin('pin-d', 777n, { outIdx: 7 }), coin('pin-e', 60_000n)],
+    };
+
+    it('the same reading gives the same transactions, in one and in several', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, coins);
+        const one = buildTakeAll({ gifts, left, to: home.address });
+        expect(one.txs.map(t => [t.gifts, t.sentSats, t.feeSats, t.raw.length, hex(t.raw)])).toEqual([[[0, 4, 100], 166_262n, 749n, 749, '3729aa773b7ebb690ecb05f3dce8e34bc22b22243454ec13e2c370c0941c2203']]);
+        expect([one.tokenCoinsSkipped, one.arriving]).toEqual([2, 1]);
+        const three = buildTakeAll({ gifts, left, to: home.address, maxBytes: 400 });
+        expect(three.txs.map(t => hex(t.raw))).toEqual([
+            '27fb0735dcb65280c7c79c211489469ca82360e658c6a42add89a90bd58ff221',
+            '1b6958be198fd14da6e4a621334433b6f6388fe3a4d331378eb681e176aaa526',
+            '67bf97da242f4353982aa64cc40b805917231c8fc79370d0724c1e567d592489',
+        ]);
+        const est = takeAllEstimate(left, home.address);
+        expect(est).toMatchObject({ sentSats: one.txs[0]!.sentSats, feeSats: one.txs[0]!.feeSats, txs: 1, coins: 5 });
+    });
+
+    it('and a press sends those very bytes', async () => {
+        const gifts = giftsFor(101);
+        const left = await readingOf(gifts, coins);
+        const d = createDemoChain({ delayMs: 5 });
+        const sent: string[] = [];
+        const chain: Chain = { ...d, validate: async () => ({ normal: false, failedParsings: 0, entries: [], outputs: [null] }), broadcast: async raw => (sent.push(hex(raw)), 'x') };
+        const r = await takeAll({ chain, gifts, to: home.address, left });
+        expect(r).toMatchObject({ kind: 'tried', txs: [{ state: 'sent' }], tokenCoinsSkipped: 2, arriving: 1, rebuilt: 0 });
+        expect(sent).toEqual([hex(buildTakeAll({ gifts, left, to: home.address }).txs[0]!.raw)]);
+    });
+});
