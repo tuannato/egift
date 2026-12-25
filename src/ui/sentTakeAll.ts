@@ -4,6 +4,10 @@
  * gifts, the same gift by gift. Fetched by the giver's page only when the giver opens the way back (`heavy.ts` names
  * it, so it is never part of what a gift's recipient fetches).
  *
+ * Where the places hold tokens the page can move, a switch right above the button brings them home with the rest. It is
+ * off whenever the box is drawn or a line is pasted. Tokens that wait for XEC to pay their way are said before the
+ * press, with a way to pay it in.
+ *
  * Nothing here is stored: the pasted line, the keys it opens and the coins read live in this box's memory for as
  * long as the card is on the page, and the box is emptied once a take is tried. The line must be the card's own: a
  * line of another link is said so, and nothing is taken with it.
@@ -11,13 +15,14 @@
 import '../styles/takeall.css';
 import { parseEcashAddress } from '../core/address';
 import { chronikMany } from '../core/chain/chronikMany';
-import { GIFTS_MAX } from '../core/limits';
+import { batchFundLinks, fundLinks } from '../core/bip21';
+import { FLOOR_SATS, GIFTS_MAX, PAY_MAX } from '../core/limits';
 import { formatXec } from '../core/money';
-import { guardedRootGifts, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, type LeftReading, type ManyReader, type RootGift, type TakeAllResult, type TakeTxResult } from '../core/takeAll';
-import type { Chain, PackageLink } from '../core/types';
+import { guardedRootGifts, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, type LeftReading, type ManyReader, type RootGift, type TakeAllResult, type TakeEstimate, type TakeTxResult } from '../core/takeAll';
+import type { Chain, FundLinks, PackageLink } from '../core/types';
 import { getLang, t } from '../i18n';
 import type { Key } from '../i18n';
-import { h } from './dom';
+import { h, openOut } from './dom';
 import { explorerRef } from './explorer';
 import { shortDest, shortId } from './amount';
 import { linkMark } from '../core/linkMark';
@@ -77,10 +82,26 @@ function stateWords(r: TakeTxResult): string {
         case 'unknown':
             return t('take.pending');
         case 'refused':
-            if (r.why === 'token') return t('take.err.token');
+            if (r.why === 'token') return t(r.token !== undefined ? 'sent.all.tok.refused' : 'take.err.token');
             if (r.why === 'conflict') return t('sent.all.tx.lost');
             return t(`take.err.${r.why ?? 'rejected'}` as Key);
     }
+}
+
+/**
+ * The payment that lets tokens short of XEC travel: the least a request pays, to as many places as payments are needed,
+ * each place once. Only to places that hold a token coin: those that hold a short one first. `all`: it pays for them all.
+ */
+export function topUp(gifts: readonly RootGift[], left: LeftReading, short: TakeEstimate['short']): { readonly links: FundLinks; readonly sats: bigint; readonly all: boolean } | null {
+    const holding = left.holdings.filter(x => x.tokens.length > 0).map(x => x.index);
+    const first = short.gifts.filter(i => holding.includes(i));
+    const places = [...first, ...holding.filter(i => !first.includes(i))]
+        .slice(0, Math.min(short.payments, PAY_MAX))
+        .map(i => gifts.find(g => g.index === i)?.place)
+        .filter(x => x !== undefined);
+    if (places.length === 0) return null;
+    const links = places.length === 1 ? fundLinks(places[0]!, FLOOR_SATS) : batchFundLinks({ gifts: places.map(place => ({ place, sats: FLOOR_SATS })) });
+    return { links, sats: FLOOR_SATS * BigInt(places.length), all: places.length >= short.payments };
 }
 
 /** Why nothing was sent, in words. */
@@ -132,6 +153,16 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     const addr = h('input', { id: `${o.id}-addr`, class: 'input mono', type: 'text', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', placeholder: 'ecash:…', 'aria-describedby': `${o.id}-addr-msg` });
     const addrMsg = h('p', { id: `${o.id}-addr-msg`, class: 'field-msg', role: 'alert' });
     const go = h('button', { type: 'button', class: 'btn btn-primary take-all-go' }, t('sent.all.go'));
+    // The tokens too: right above the button, and off until it is pressed.
+    const withTokens = h('input', { id: `${o.id}-tokens`, class: 'check-box', type: 'checkbox', role: 'switch' });
+    const walletSays = h('span', { class: 'check-why' });
+    const tokensRow = h('label', { class: 'check take-all-tokens', for: `${o.id}-tokens`, hidden: true }, withTokens, h('span', null, h('span', null, t('sent.all.tok.switch')), walletSays));
+    // Tokens that wait for XEC: what they need, a way to pay it in, and one to read the places again.
+    const shortSays = h('div', { class: 'stack take-all-short-says' });
+    let pay: FundLinks | null = null;
+    const payBtn = h('button', { type: 'button', class: 'btn btn-secondary btn-small take-all-pay', onclick: () => pay !== null && openOut(pay.web) }, t('created.fund.web'));
+    const again = h('button', { type: 'button', class: 'btn btn-secondary btn-small take-all-reread', onclick: () => void readNow() }, t('board.again'));
+    const shortBox = h('div', { class: 'stack take-all-short', hidden: true }, shortSays, h('div', { class: 'btn-row' }, payBtn, again));
     const stops = o.card?.stops;
     // A link that stops after its rounds hands out nothing new from then on: it is live only until then.
     const until = stops !== undefined ? Math.min(stops.at, o.card?.until ?? stops.at) : o.card?.until;
@@ -151,7 +182,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     };
     // A card knows the day its server forgets the link; the box at the top does not, and says what may be so.
     const live = isLive() ? h('p', { class: 'warning take-all-live' }, liveSays()) : o.card === undefined ? h('p', { class: 'note take-all-live' }, t('sent.all.live.maybe')) : stopped();
-    const form = h('div', { class: 'stack take-all-form' }, h('div', { class: 'field' }, h('label', { class: 'label', for: `${o.id}-addr` }, t('take.addr.label')), addr, addrMsg), net, go, live);
+    const form = h('div', { class: 'stack take-all-form' }, h('div', { class: 'field' }, h('label', { class: 'label', for: `${o.id}-addr` }, t('take.addr.label')), addr, addrMsg), net, tokensRow, go, shortBox, live);
     const txList = h('ul', { class: 'take-all-txs' });
     const after = h('div', { class: 'stack take-all-after' });
     const check = h('button', { type: 'button', class: 'btn btn-secondary btn-small', hidden: true }, t('take.check'));
@@ -183,26 +214,74 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     /** The address typed, once it is one money may go to (checked as it is typed), else null. */
     let dest: string | null = null;
 
+    /** The tokens are asked for, and there are some to bring. */
+    const tokensOn = (): boolean => withTokens.checked && left !== null && left.tokensReady > 0;
+    const estimate = (r: LeftReading): TakeEstimate => takeAllEstimate(r, dest ?? undefined, undefined, { tokens: tokensOn() });
+
     const setBusy = (on: boolean): void => {
         busy = on;
-        go.disabled = on || left === null || dest === null || takeAllEstimate(left, dest).sentSats === 0n;
+        go.disabled = on || left === null || dest === null || estimate(left).sentSats === 0n;
+        withTokens.disabled = on;
+        again.disabled = on;
         addr.disabled = on;
         line.disabled = on;
         for (const b of eachList.querySelectorAll('button')) (b as HTMLButtonElement).disabled = on || dest === null;
     };
 
+    const paragraphs = (host: HTMLElement, says: readonly (string | null)[]): void => host.replaceChildren(...says.filter((x): x is string => x !== null).map(x => h('p', { class: 'note' }, x)));
+
+    /** What the reading found that needs a word: places not read, coins still arriving, and the token coins, by the switch. */
+    const paintNotes = (r: LeftReading, est: TakeEstimate): void => {
+        const tokens = tokensOn()
+            ? [
+                  est.tokenCoins > 0 ? t('sent.all.tok.come', { n: est.tokenCoins }) : null,
+                  r.tokensArriving > 0 ? t('sent.all.tok.arriving', { n: r.tokensArriving }) : null,
+                  r.tokensStuck > 0 ? t('sent.all.tok.stuck', { n: r.tokensStuck }) : null,
+              ]
+            : [r.tokenCoins > 0 ? t('sent.all.token', { n: r.tokenCoins }) : null, r.tokensReady > 0 ? t('sent.all.tok.left') : null];
+        paragraphs(notes, [
+            r.unread.length > 0 ? t('sent.all.unread', { n: r.unread.length }) : null,
+            r.arriving > 0 ? t('sent.all.arriving', { n: r.arriving }) : null,
+            ...tokens,
+            r.giftsLeft === 0 && r.tokensReady === 0 ? t('sent.all.none') : null,
+        ]);
+    };
+
+    /** The tokens that cannot pay their way yet. XEC already on its way is waited for: nobody is asked to pay it twice. */
+    const paintShort = (r: LeftReading, est: TakeEstimate): void => {
+        const top = est.short.payments > 0 && gifts !== null ? topUp(gifts, r, est.short) : null;
+        pay = top?.links ?? null;
+        payBtn.hidden = pay === null;
+        shortBox.hidden = est.short.txs === 0 && est.waiting === 0;
+        paragraphs(shortSays, [
+            est.waiting > 0 ? t('sent.all.tok.wait', { n: est.waiting }) : null,
+            est.short.coins > 0 ? t('sent.all.tok.short', { n: est.short.coins }) : null,
+            top !== null ? t('sent.all.tok.pay', { amount: xec(top.sats) }) : null,
+            top !== null && !top.all ? t('sent.all.tok.rounds') : null,
+        ]);
+    };
+
     /**
      * What a press would bring home, said before it: with an address that is one, where it goes (its start and its
      * end, enough to tell a wrong paste from the right one at a glance) and the amount after the fee to that address.
+     * With it everything that follows the switch and the address: the notes, what is short, and the button.
      */
     const paintNet = (): void => {
         if (left === null) return;
-        const est = takeAllEstimate(left, dest ?? undefined);
-        net.hidden = est.coins === 0;
-        const sum = est.sentSats > 0n ? t('take.confirm', { amount: xec(est.sentSats), fee: xec(est.feeSats) }) : t('take.err.dust');
-        net.textContent = dest !== null && est.sentSats > 0n ? `${t('take.confirm.to', { to: shortDest(dest) })} ${sum}` : sum;
+        const est = estimate(left);
+        tokensRow.hidden = left.tokensReady === 0;
+        walletSays.textContent = tokensOn() ? t('take.token.wallet') : '';
+        // Too little to send is said only when no token could go either.
+        const sum = est.mixed === true ? t('take.err.disagree') : est.sentSats > 0n ? t('take.confirm', { amount: xec(est.sentSats), fee: xec(est.feeSats) }) : est.coins > 0 && left.tokensReady === 0 ? t('take.err.dust') : null;
+        net.hidden = sum === null;
+        net.textContent = sum === null ? '' : dest !== null && est.sentSats > 0n ? `${t('take.confirm.to', { to: shortDest(dest) })} ${sum}` : sum;
+        // Tokens go only with the whole take.
+        each.hidden = eachList.childElementCount === 0 || tokensOn();
+        paintNotes(left, est);
+        paintShort(left, est);
         setBusy(busy);
     };
+    withTokens.addEventListener('change', paintNet);
 
     const paintLeft = (): void => {
         if (left === null || gifts === null) return;
@@ -219,16 +298,9 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         work.hidden = false;
         const amount = xec(r.xecSats);
         head.textContent = n !== null ? t('sent.all.left', { k: r.giftsLeft, n, amount }) : t('sent.all.left.some', { k: r.giftsLeft, amount });
-        notes.replaceChildren(
-            ...[r.unread.length > 0 ? t('sent.all.unread', { n: r.unread.length }) : null, r.arriving > 0 ? t('sent.all.arriving', { n: r.arriving }) : null, r.tokenCoins > 0 ? t('sent.all.token', { n: r.tokenCoins }) : null, r.giftsLeft === 0 ? t('sent.all.none') : null]
-                .filter((x): x is string => x !== null)
-                .map(x => h('p', { class: 'note' }, x)),
-        );
-        const est = takeAllEstimate(r);
-        form.hidden = est.coins === 0;
+        form.hidden = takeAllEstimate(r).coins === 0 && r.tokensReady === 0;
         // Gift by gift, for a link of at most a hundred gifts: each gift that holds XEC, with its own press.
         const rows = gifts.length <= GIFTS_MAX ? r.holdings.filter(x => x.coins.some(c => c.final === true)) : [];
-        each.hidden = rows.length === 0;
         eachList.replaceChildren(
             ...rows.map(x => {
                 const g = gifts!.find(y => y.index === x.index)!;
@@ -263,6 +335,11 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         let i = 0;
         txList.replaceChildren(
             ...txs.map(r => {
+                if (r.token !== undefined) {
+                    // The token by its id alone, which opens the explorer. The blank left in the sentence is where it stands.
+                    const [before, tail] = (r.earlier === true ? t('sent.all.tok.tx.earlier') : t('sent.all.tok.tx', { i: ++i })).split('{id}');
+                    return h('li', { class: 'take-all-tx', 'data-state': r.state }, h('span', null, before, explorerRef('token', r.token.tokenId, shortId(r.token.tokenId)), `${tail ?? ''} · ${stateWords(r)} `), explorerRef('tx', r.txid, shortId(r.txid)));
+                }
                 const label = r.earlier === true ? t('sent.all.tx.earlier', { amount: xec(r.sentSats) }) : t('sent.all.tx', { i: ++i, amount: xec(r.sentSats) });
                 return h('li', { class: 'take-all-tx', 'data-state': r.state }, h('span', null, `${label} · ${stateWords(r)} `), explorerRef('tx', r.txid, shortId(r.txid)));
             }),
@@ -320,6 +397,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         // kept for its receiver: asked once more, in words, before anything goes.
         const ask = only === undefined ? (isLive() ? liveSays() : waitSays()) : null;
         if (ask !== null && !window.confirm(ask)) return;
+        const tokens = only === undefined && tokensOn();
         const mine = ++takeNo;
         setBusy(true);
         ++gen;
@@ -328,13 +406,18 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         let r: TakeAllResult;
         try {
             const part = only === undefined ? undefined : await readLeft(o.chain, many, [only]);
-            r = await takeAll({ chain: o.chain, many, gifts: of, to, left: part, onSent: so => o.alive() && paintTxs(so) });
+            r = await takeAll({ chain: o.chain, many, gifts: of, to, left: part, tokens, onSent: so => o.alive() && paintTxs(so) });
         } catch {
             r = { kind: 'error', code: 'offline', message: '' };
         }
         if (!o.alive() || gifts !== of) return;
         setBusy(false);
         said.textContent = '';
+        if (r.kind === 'error' && (r.code === 'nothing' || r.code === 'dust') && left !== null && left.tokensReady > 0) {
+            // The XEC went since the reading, and tokens may still be there: what is left now is read and said.
+            await readNow();
+            return;
+        }
         if (r.kind === 'error') {
             const elsewhere = takeRunning(of) ?? takeOnItsWay(of);
             after.replaceChildren(h('p', { class: 'warning' }, elsewhere !== null && elsewhere !== to ? t('sent.all.elsewhere', { to: elsewhere }) : errorWords(r.code)));
@@ -343,7 +426,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         // The line has done its work: out of the box, kept in this box's memory only for pressing again.
         line.value = '';
         paintTxs(r.txs);
-        const rest = r.arriving > 0 || r.unread.length > 0 || r.txs.some(x => x.state === 'refused' || x.state === 'lost');
+        const rest = r.arriving > 0 || (tokens && r.tokensArriving > 0) || r.unread.length > 0 || r.txs.some(x => x.state === 'refused' || x.state === 'lost');
         after.replaceChildren(
             ...[r.rebuilt > 0 ? t('sent.all.rebuilt') : null, r.txs.some(x => x.state !== 'refused') ? t('take.confirm.to', { to: r.to }) : null, rest ? t('sent.all.again') : null]
                 .filter((x): x is string => x !== null)
@@ -359,6 +442,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         ++gen;
         gifts = null;
         left = null;
+        withTokens.checked = false;
         work.hidden = true;
         retry.hidden = true;
         txList.replaceChildren();

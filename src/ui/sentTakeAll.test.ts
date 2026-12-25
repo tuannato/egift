@@ -8,15 +8,16 @@ import { createDemoChain, setGuardedLinksForTests, type DemoChain } from '../cor
 import { encodeLink } from '../core/link';
 import { formatXec } from '../core/money';
 import { rescueLine } from '../core/rescue';
-import { forgetTakes, guardedRootGifts, type RootGift } from '../core/takeAll';
+import { forgetTakes, guardedRootGifts, readLeft, takeAllEstimate, type RootGift } from '../core/takeAll';
 import { plainGift } from '../core/testkit';
-import type { PackageLink, TxDetail } from '../core/types';
-import { t } from '../i18n';
+import type { CoinToken, PackageLink, TxDetail } from '../core/types';
+import { t, tables_forTest } from '../i18n';
 const t_ = t;
 import { loadBig, rememberBig } from './bigSent';
 import { forgetSent, loadSent, rememberSent, rememberSentMany } from './kept';
 import { boot, buttonByText, flush, resetPage, type, type Booted } from './testkit';
-import { shortDest } from './amount';
+import { shortDest, shortId } from './amount';
+import { topUp } from './sentTakeAll';
 import { linkMark } from '../core/linkMark';
 import { capFirst, fmtDay } from './guardWords';
 import { fmtEnd, fmtWhen } from './timedText';
@@ -431,6 +432,13 @@ describe('what is shipped', () => {
         expect(/from\s+['"][^'"]*\/sentTakeAll['"]/.test(heavySrc)).toBe(false);
         expect(heavySrc).toContain("import('./ui/sentTakeAll')");
     });
+
+    it('the switch for the tokens is a row at least a finger high', async () => {
+        const { readFileSync } = await import('node:fs');
+        const read = (p: string): string => readFileSync(new URL(p, import.meta.url), 'utf8');
+        const css = read('../styles/takeall.css');
+        expect(Number(/\.take-all-tokens \{[^}]*min-height: (\d+)px/.exec(css)?.[1])).toBeGreaterThanOrEqual(44);
+    });
 });
 
 describe('the way back of a link that stops after its rounds', () => {
@@ -570,4 +578,261 @@ describe('the way back of a link with an end', () => {
         expect($(fold, '.take-all-live').textContent).toBe(t_('sent.all.ended', { time: fmtEnd(end) }));
         expect($(fold, '.take-all-live').classList.contains('note')).toBe(true);
     }, 40_000);
+});
+
+describe('the tokens, brought home with the rest', () => {
+    const X = 'ab'.repeat(32);
+    const Y = 'cd'.repeat(32);
+    const Z = 'ef'.repeat(32);
+    const info = (tokenId: string, more: Partial<CoinToken> = {}): CoinToken => ({ tokenId, kind: 'alp', atoms: 5n, baton: false, ...more });
+    const token = (d: DemoChain, g: RootGift, tokenId: string, more: Partial<CoinToken> = {}, final = true): void => d.fund(g.place.address, 546n, { tokenInfo: info(tokenId, more), final });
+    const box = (fold: HTMLElement): HTMLInputElement => $<HTMLInputElement>(fold, '.take-all-tokens input');
+    const row = (fold: HTMLElement): HTMLElement => $(fold, '.take-all-tokens');
+    const go = (fold: HTMLElement): HTMLButtonElement => $<HTMLButtonElement>(fold, '.take-all-go');
+    const form = (fold: HTMLElement): HTMLElement => $(fold, '.take-all-form');
+    const notes = (fold: HTMLElement): string[] => texts(fold, '.take-all-notes p');
+    const address = (fold: HTMLElement, to: string): void => type($<HTMLInputElement>(fold, '.take-all-form input.mono'), to);
+    const shortSays = (fold: HTMLElement): string[] => ($(fold, '.take-all-short').hidden ? [] : texts(fold, '.take-all-short-says p'));
+    const payBtn = (fold: HTMLElement): HTMLButtonElement => $<HTMLButtonElement>(fold, '.take-all-pay');
+    const tokensAt = async (d: DemoChain, a: string): Promise<string[]> => (await d.read(a)).coins.flatMap(c => (c.tokenInfo === undefined ? [] : [c.tokenInfo.tokenId]));
+    /** Press the pay button, and what it opened in the wallet. */
+    const paid = (fold: HTMLElement): string => {
+        const open = vi.spyOn(window, 'open').mockReturnValue(null);
+        payBtn(fold).click();
+        expect(open).toHaveBeenCalledTimes(1);
+        const url = String(open.mock.calls[0]![0]);
+        open.mockRestore();
+        return url;
+    };
+
+    it('no switch where no token can be moved now: the box is as it was', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        token(d, g[1]!, X, { baton: true });
+        token(d, g[2]!, Y, {}, false);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        expect(row(fold).hidden).toBe(true);
+        expect(notes(fold)).toEqual([t('sent.all.token', { n: 2 })]);
+        expect(shortSays(fold)).toEqual([]);
+        expect($(fold, '.take-all-each-fold').hidden).toBe(false);
+    }, 40_000);
+
+    it('a switch right above the button, off at first and after a new line, kept through a reading; on, it says what comes and hides gift by gift', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        token(d, g[2]!, Y, {}, false);
+        token(d, g[2]!, Z, { kind: 'other' });
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        expect(row(fold).hidden).toBe(false);
+        expect(box(fold).getAttribute('role')).toBe('switch');
+        expect(row(fold).nextElementSibling).toBe(go(fold));
+        expect($(fold, '.take-all-net').nextElementSibling).toBe(row(fold));
+        expect(box(fold).checked).toBe(false);
+        expect(row(fold).textContent).toBe(t('sent.all.tok.switch'));
+        expect(notes(fold)).toEqual([t('sent.all.token', { n: 4 }), t('sent.all.tok.left')]);
+        const alone = $(fold, '.take-all-net').textContent;
+        box(fold).click();
+        expect(notes(fold)).toEqual([t('sent.all.tok.come', { n: 2 }), t('sent.all.tok.arriving', { n: 1 }), t('sent.all.tok.stuck', { n: 1 })]);
+        expect(row(fold).textContent).toBe(t('sent.all.tok.switch') + t('take.token.wallet'));
+        expect($(fold, '.take-all-each-fold').hidden).toBe(true);
+        expect($(fold, '.take-all-net').textContent).not.toBe(alone);
+        // Off again: as before.
+        box(fold).click();
+        expect($(fold, '.take-all-net').textContent).toBe(alone);
+        expect($(fold, '.take-all-each-fold').hidden).toBe(false);
+        // A new line starts with it off.
+        box(fold).click();
+        await pasteAndRead(fold, `${lineOf(secret, 3)} `);
+        expect(box(fold).checked).toBe(false);
+        expect(notes(fold)).toEqual([t('sent.all.token', { n: 4 }), t('sent.all.tok.left')]);
+        nothingKept(lineOf(secret, 3));
+        expect(Object.values(localStorage).join('')).not.toContain('tokens');
+    }, 40_000);
+
+    it('off, a press leaves the tokens; on, it brings them, a row for each token, by its id alone', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.describe(X, { ticker: 'NAME', name: 'A name', decimals: 0 } as never);
+        d.fund(g[0]!.place.address, 100_000n);
+        d.fund(g[1]!.place.address, 5_000n);
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        token(d, g[2]!, Y);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        box(fold).click();
+        address(fold, home.address);
+        const est = $(fold, '.take-all-net').textContent!;
+        go(fold).click();
+        await until(() => fold.querySelectorAll('.take-all-tx').length === 3 && [...fold.querySelectorAll<HTMLElement>('.take-all-tx')].every(x => x.dataset.state === 'final'));
+        const rows = texts(fold, '.take-all-tx');
+        for (const [i, id] of [X, Y].entries()) expect(rows[i]).toContain(`${t('sent.all.tok.tx', { i: i + 1, id: shortId(id) })}↗ · ${t('take.done.title')}`);
+        expect(rows[2]).toContain(t('sent.all.tx', { i: 3, amount: xec(100_000n - 185n) }));
+        expect(fold.textContent).not.toContain('NAME');
+        expect((await tokensAt(d, home.address)).sort()).toEqual([X, Y]);
+        // What was said before the press is what came.
+        const got = (await d.read(home.address)).coins.reduce((s, c) => s + c.sats, 0n);
+        expect(est).toContain(xec(got));
+        await until(() => notes(fold).includes(t('sent.all.none')));
+        expect(row(fold).hidden).toBe(true);
+    }, 40_000);
+
+    it('off, the tokens stay where they are', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        await takeTo(fold, home.address);
+        await until(() => head(fold) === t('sent.all.left', { k: 0, n: 3, amount: xec(0n) }));
+        expect(await tokensAt(d, g[0]!.place.address)).toEqual([X]);
+        // Only tokens are left: they can still go, so nothing says that all is gone.
+        expect(form(fold).hidden).toBe(false);
+        expect(notes(fold)).toEqual([t('sent.all.token', { n: 2 }), t('sent.all.tok.left')]);
+        expect(go(fold).disabled).toBe(true);
+        expect($(fold, '.take-all-net').hidden).toBe(true);
+        box(fold).click();
+        expect(go(fold).disabled).toBe(false);
+    }, 40_000);
+
+    it('only a short token: said before the press, paid at its own place, read again, and brought home', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        token(d, g[1]!, Y);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        expect(form(fold).hidden).toBe(false);
+        address(fold, home.address);
+        expect(shortSays(fold)).toEqual([]);
+        expect(go(fold).disabled).toBe(true);
+        box(fold).click();
+        expect(shortSays(fold)).toEqual([t('sent.all.tok.short', { n: 1 }), t('sent.all.tok.pay', { amount: xec(1000n) })]);
+        expect(notes(fold)).toEqual([t('sent.all.tok.come', { n: 2 })]);
+        expect(paid(fold)).toBe(`https://cashtab.com/#/send?bip21=${g[1]!.place.address}?amount=10.00`);
+        go(fold).click();
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
+        await until(() => !$<HTMLButtonElement>(fold, '.take-all-reread').disabled && notes(fold).length === 0);
+        // The other is still short, and a press would send nothing: the button is off, and nothing says all is gone.
+        expect(box(fold).checked).toBe(true);
+        expect(go(fold).disabled).toBe(true);
+        expect($(fold, '.take-all-net').hidden).toBe(true);
+        // The payment is on its way: waited for, and not asked for again.
+        d.fund(g[1]!.place.address, 1000n, { final: false });
+        $<HTMLButtonElement>(fold, '.take-all-reread').click();
+        await until(() => shortSays(fold)[0] === t('sent.all.tok.wait', { n: 1 }));
+        expect(shortSays(fold).length).toBe(1);
+        expect(payBtn(fold).hidden).toBe(true);
+        expect($<HTMLButtonElement>(fold, '.take-all-reread').disabled).toBe(false);
+        expect(go(fold).disabled).toBe(true);
+        d.steal(g[1]!.place.address);
+        d.fund(g[1]!.place.address, 1000n);
+        $<HTMLButtonElement>(fold, '.take-all-reread').click();
+        await until(() => !go(fold).disabled);
+        expect(box(fold).checked).toBe(true);
+        expect(shortSays(fold)).toEqual([]);
+        go(fold).click();
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final' && notes(fold).includes(t('sent.all.none')));
+        expect((await tokensAt(d, home.address)).sort()).toEqual([X, Y]);
+    }, 40_000);
+
+    it('more short than places: one payment to each place that holds a token, and the rest after another round', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        token(d, g[2]!, X);
+        token(d, g[2]!, Y);
+        token(d, g[0]!, Z);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        box(fold).click();
+        expect(shortSays(fold)).toEqual([t('sent.all.tok.short', { n: 3 }), t('sent.all.tok.pay', { amount: xec(2000n) }), t('sent.all.tok.rounds')]);
+        expect(paid(fold)).toBe(`https://cashtab.com/#/send?bip21=${g[0]!.place.address}?amount=10.00&addr=${g[2]!.place.address}&amount=10.00`);
+        // Without an address the button is off, with one too: nothing would go.
+        address(fold, home.address);
+        expect(go(fold).disabled).toBe(true);
+    }, 40_000);
+
+    it('the payment goes to places that hold a token coin, short ones first, a hundred at most', async () => {
+        const gifts = giftsOf(secret, 300);
+        const read = async (at: readonly (readonly [number, string])[], xecAt: readonly number[] = []) => {
+            const d = createDemoChain();
+            for (const [i, id] of at) token(d, gifts[i]!, id);
+            for (const i of xecAt) d.fund(gifts[i]!.place.address, 600n);
+            return readLeft(d, { readMany: a => d.readMany(a) }, gifts);
+        };
+        const idOf = (n: number): string => n.toString(16).padStart(64, '0');
+        const places = (links: { bip21: string } | undefined): string[] => links!.bip21.match(/ecash:q[a-z0-9]+/g)!;
+        // X pays for itself at 0 and 1; two lone tokens lie at 5: the second payment goes to 0, which holds a token too, never to an empty place.
+        const a = await read([[0, X], [1, X], [5, Y], [5, Z]]);
+        const one = topUp(gifts, a, takeAllEstimate(a, home.address, undefined, { tokens: true }).short);
+        expect(places(one?.links)).toEqual([gifts[5]!.place.address, gifts[0]!.place.address]);
+        expect(one).toMatchObject({ sats: 2000n, all: true });
+        const b = await read(Array.from({ length: 150 }, (_, i) => [i, idOf(i + 1)] as const));
+        const most = topUp(gifts, b, takeAllEstimate(b, home.address, undefined, { tokens: true }).short);
+        expect(new Set(places(most?.links)).size).toBe(100);
+        expect(most).toMatchObject({ sats: 100_000n, all: false });
+        expect(topUp(gifts, await read([], [3]), { txs: 1, coins: 1, lacksSats: 246n, gifts: [3], payments: 1 })).toBeNull();
+    });
+
+    it('one a node does not clear says so in its own row, true when others went', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        const look = d.validate!.bind(d);
+        d.validate = async raw => {
+            const v = await look(raw);
+            return v.entries.length > 0 ? { ...v, normal: false } : v;
+        };
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        box(fold).click();
+        address(fold, home.address);
+        go(fold).click();
+        await until(() => fold.querySelectorAll('.take-all-tx').length === 2 && fold.querySelectorAll<HTMLElement>('.take-all-tx')[1]!.dataset.state === 'final');
+        expect(fold.querySelectorAll<HTMLElement>('.take-all-tx')[0]!.dataset.state).toBe('refused');
+        expect(texts(fold, '.take-all-tx')[0]).toContain(t('sent.all.tok.refused'));
+        expect(await tokensAt(d, g[0]!.place.address)).toEqual([X]);
+    }, 40_000);
+
+    it('the XEC gone since the reading, the tokens still there: what is left is read again and said', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        token(d, g[1]!, X);
+        token(d, g[2]!, X);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        d.steal(g[0]!.place.address);
+        await takeTo(fold, home.address);
+        await until(() => head(fold) === t('sent.all.left', { k: 0, n: 3, amount: xec(0n) }));
+        expect(fold.textContent).not.toContain(t('sent.all.none'));
+        expect(row(fold).hidden).toBe(false);
+    }, 40_000);
+
+    it('every sentence of it is there in every language, and none is another language\'s', () => {
+        const all = tables_forTest();
+        const keys = Object.keys(all.en).filter(k => k.startsWith('sent.all.tok.')) as (keyof typeof all.en)[];
+        expect(keys.length).toBe(12);
+        expect(Object.keys(all).length).toBe(13);
+        for (const k of keys) expect(new Set(Object.values(all).map(table => table[k])).size, k).toBeGreaterThanOrEqual(k.startsWith('sent.all.tok.tx') ? 9 : 13);
+    });
 });
