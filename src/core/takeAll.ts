@@ -495,41 +495,57 @@ interface TokensMeant {
 
 /**
  * Every token's transactions, paid by `final` coins; what these do not pay for waits for coins `coming`, or is short.
+ *
  * All that can go now goes. Only where something would then be short of XEC is it looked at once more with each left to
  * the coin still coming where that pays with less than the final ones do: a coin paid in for a larger need is then not
- * used by a smaller one whose own is seconds away. That way is taken where it leaves less to ask for.
+ * used by a smaller one whose own is seconds away. That way is taken where it leaves less to ask for; a token waits in
+ * it only where no final coin is left over that would pay for it.
  */
 function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], coming: readonly Input[], dest: Script): TokensMeant {
-    const plan = (waits: boolean): TokensMeant => {
-        const txs: TxMeant[] = [];
-        const short: TokenShort[] = [];
-        let free = [...final];
-        const later = [...coming];
-        const fees = (tx: TxMeant): readonly Input[] => tx.inputs.filter(x => !x.coin.token);
-        /** With fewer coins, or as many and no more sats. */
-        const asWell = (a: readonly Input[], b: readonly Input[]): boolean => a.length < b.length || (a.length === b.length && satsOf(a) <= satsOf(b));
-        for (const token of tokens) {
-            for (const part of token.parts) {
-                const rest = [...free];
-                const now = paidTokenTx(token, part, rest, dest);
-                if (typeof now !== 'bigint' && !waits) {
-                    txs.push(now);
-                    free = rest;
-                    continue;
+    const parts = tokens.flatMap(token => token.parts.map(part => ({ token, part })));
+    const fees = (tx: TxMeant): readonly Input[] => tx.inputs.filter(x => !x.coin.token);
+    /** With fewer coins, or as many and no more sats. */
+    const asWell = (a: readonly Input[], b: readonly Input[]): boolean => a.length < b.length || (a.length === b.length && satsOf(a) <= satsOf(b));
+    type Pool = 'final' | 'coming';
+    const plan = (patient: boolean): TokensMeant => {
+        const pools: Record<Pool, readonly Input[]> = { final, coming };
+        /** Each part's transaction, once something pays for it, and whether that is there now or still coming. */
+        const ways = new Map<number, { readonly tx: TxMeant; readonly by: Pool }>();
+        const pay = (from: readonly Pool[]): void => {
+            for (const [i, { token, part }] of parts.entries()) {
+                if (ways.has(i)) continue;
+                let best: { readonly tx: TxMeant; readonly by: Pool; readonly rest: readonly Input[] } | undefined;
+                for (const by of from) {
+                    const rest = [...pools[by]];
+                    const tx = paidTokenTx(token, part, rest, dest);
+                    if (typeof tx === 'bigint') continue;
+                    if (best === undefined || !asWell(fees(best.tx), fees(tx))) best = { tx, by, rest };
                 }
-                const left = [...later];
-                const then = paidTokenTx(token, part, left, dest);
-                if (typeof now !== 'bigint' && (typeof then === 'bigint' || asWell(fees(now), fees(then)))) {
-                    txs.push(now);
-                    free = rest;
-                    continue;
-                }
-                const waiting = typeof then !== 'bigint';
-                if (waiting) later.splice(0, later.length, ...left);
-                short.push({ tokenId: token.tokenId, gifts: [...new Set(part.map(x => x.index))], coins: part.length, lacksSats: tokenTx(token, part, [], dest) as bigint, waiting });
+                if (best === undefined) continue;
+                pools[best.by] = best.rest;
+                ways.set(i, best);
             }
+        };
+        if (patient) {
+            pay(['final', 'coming']);
+            // Final coins nobody uses are offered to those that wait, before they go home as XEC alone.
+            const waits = [...ways].filter(([, w]) => w.by === 'coming');
+            for (const [i] of waits) ways.delete(i);
+            pay(['final']);
+            for (const [i, w] of waits) if (!ways.has(i)) ways.set(i, w);
+        } else {
+            pay(['final']);
+            pay(['coming']);
         }
-        return { txs, short, free };
+        return {
+            txs: parts.flatMap((_, i) => (ways.get(i)?.by === 'final' ? [ways.get(i)!.tx] : [])),
+            short: parts.flatMap(({ token, part }, i) => {
+                const by = ways.get(i)?.by;
+                if (by === 'final') return [];
+                return [{ tokenId: token.tokenId, gifts: [...new Set(part.map(x => x.index))], coins: part.length, lacksSats: tokenTx(token, part, [], dest) as bigint, waiting: by === 'coming' }];
+            }),
+            free: pools.final,
+        };
     };
     const asks = (p: TokensMeant): number => p.short.filter(x => !x.waiting).length;
     const now = plan(false);

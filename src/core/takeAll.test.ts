@@ -1144,6 +1144,19 @@ describe('a take that brings the tokens too', () => {
             }
         });
 
+        it('a final coin nobody else uses brings a token that would wait, before it goes home as XEC', async () => {
+            const gifts = giftsFor(101);
+            const left = await readingOf(gifts, {
+                0: [tok('i-x', info(X)), coin('i-a', 1200n)],
+                1: [tok('i-y', info(Y)), coin('i-b', 1000n, { final: false })],
+                2: [...Array.from({ length: 10 }, (_, i) => tok(`i-z${i}`, info(Z, FULL))), coin('i-c', 3000n), coin('i-d', 1000n, { final: false })],
+            });
+            expect(takeAllEstimate(left, home.address, undefined, { tokens: true })).toMatchObject({ tokenCoins: 11, waiting: 1, short: { txs: 0 } });
+            const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+            expect(plan.txs.map(t => [t.token?.tokenId, t.spent.at(-1)!.txid])).toEqual([[X, txidOf('i-a')], [Z, txidOf('i-c')]]);
+            expect(plan.short).toMatchObject([{ tokenId: Y, waiting: true }]);
+        });
+
         it('a token that can go now goes, though a smaller coin is on its way, where nothing more has to be asked for', async () => {
             const gifts = giftsFor(101);
             const left = await readingOf(gifts, { 0: [tok('g-x', info(X)), coin('g-a', 3000n), coin('g-b', 1000n, { final: false })] });
