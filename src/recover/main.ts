@@ -530,7 +530,8 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
         const est = takeAllEstimate(left, valid ? to : undefined, undefined, { tokens });
         // With XEC there and the switch off the button is there to be pressed, and a press says what is wrong.
         const asked = tokens || left.giftsLeft === 0;
-        goes = !asked;
+        // A place no host answered for may hold XEC: with the switch off a press asks for it again, and says what it finds.
+        goes = !asked || (!withTokens.checked && left.unread.length > 0);
         let says = '';
         if (tokens && est.mixed === true) says = say('cannot', { why: say('whyDisagree') });
         else if (!asked || est.sentSats > 0n) {
@@ -611,8 +612,8 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
                     return li;
                 }),
             );
-        // A reading made just now is signed from; an older one is read again by the take itself.
-        const fresh = Date.now() - readAt < READING_FRESH_MS;
+        // A reading made just now is signed from; an older one, or one with nothing this press takes, is read again by the take itself.
+        const fresh = Date.now() - readAt < READING_FRESH_MS && (tokens || left.giftsLeft > 0);
         const asked = takeAll({ chain: getChain(), many: getMany(), gifts, to, left: fresh ? left : undefined, tokens, onSent: paintTxs });
         readAt = 0;
         void asked

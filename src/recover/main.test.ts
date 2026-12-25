@@ -681,6 +681,73 @@ describe('the tokens of a guarded link, brought home with the rest', () => {
         expect(await tokensAt(d, home)).toEqual([X, Y]);
     }, 60_000);
 
+    it('the switch off, a place no host answers for: the button stays on and is asked for again; a press reads the places, and says so when it finds nothing', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 5000n);
+        token(d, 1, X);
+        token(d, 2, X);
+        const [readMany, read] = [d.readMany.bind(d), d.read.bind(d)];
+        let deaf = true;
+        d.readMany = async a => {
+            if (deaf) throw new Error('down');
+            return readMany(a);
+        };
+        d.read = async a => {
+            if (deaf && a === placeOf(5)) throw new Error('down');
+            return read(a);
+        };
+        const again = en('gAgain', { go: en('gGo') });
+        await paste(line(12));
+        takeButton()!.click();
+        await until(() => outText().includes(again));
+        await idle();
+        expect(texts('.status .note')).toEqual([en('gTokens', { k: '2' })]);
+        expect(texts('.status .bad')).toEqual([en('gUnread', { k: '1' })]);
+        expect(takeButton()!.disabled).toBe(false);
+        // Pressed while that place is still not read: no host answered for it.
+        takeButton()!.click();
+        await until(() => texts('.status p').length > 0 && !outText().includes(again));
+        await idle();
+        expect(texts('.status .bad')).toEqual([en('gOfflineFold', { each: en('gByOne') })]);
+        expect(takeButton()!.disabled).toBe(false);
+        // It answers, and holds nothing: only the tokens are left, and only XEC would go.
+        deaf = false;
+        takeButton()!.click();
+        await until(() => takeButton()!.disabled && texts('.status p').length === 1 && texts('.status p')[0] !== en('gOfflineFold', { each: en('gByOne') }));
+        await idle();
+        expect(texts('.status p')).toEqual([en('gTokens', { k: '2' })]);
+        expect(takeButton()!.disabled).toBe(true);
+        expect(await tokensAt(d, home)).toEqual([]);
+    }, 60_000);
+
+    it('the switch off, that place answers at the next press and holds XEC: it is taken', async () => {
+        const d = demo();
+        d.fund(placeOf(0), 5000n);
+        d.fund(placeOf(5), 7000n);
+        token(d, 1, X);
+        token(d, 2, X);
+        const [readMany, read] = [d.readMany.bind(d), d.read.bind(d)];
+        let deaf = true;
+        d.readMany = async a => {
+            if (deaf) throw new Error('down');
+            return readMany(a);
+        };
+        d.read = async a => {
+            if (deaf && a === placeOf(5)) throw new Error('down');
+            return read(a);
+        };
+        await paste(line(12));
+        takeButton()!.click();
+        await until(() => outText().includes(en('gAgain', { go: en('gGo') })));
+        await idle();
+        deaf = false;
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        await idle();
+        expect((await d.read(home)).coins.map(c => c.sats).sort()).toEqual([4815n, 6815n]);
+        expect(takeButton()!.disabled).toBe(true);
+    }, 60_000);
+
     it('one a node does not clear says so in its own row, and nothing is said of XEC coins', async () => {
         const d = demo();
         d.fund(placeOf(0), 100_000n);
