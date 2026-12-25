@@ -32,6 +32,12 @@ describe('the recovery tool speaks the site\'s thirteen languages', () => {
         }
     });
 
+    it('the sentences on bringing the tokens home are there in every language, each its own', () => {
+        const keys = (Object.keys(TEXT.en) as (keyof (typeof TEXT)['en'])[]).filter(k => k.startsWith('gTok') && !['gTokens', 'gTokenStuck', 'gTokenStuckFold'].includes(k));
+        expect(keys.length).toBe(16);
+        for (const k of keys) expect(new Set(LANGS.map(l => TEXT[l][k])).size, k).toBe(13);
+    });
+
     it('the language is the browser\'s first one the tool speaks, else English', () => {
         expect(pickLang(['vi-VN', 'en'])).toBe('vi');
         expect(pickLang(['xx', 'pt-BR'])).toBe('pt');
