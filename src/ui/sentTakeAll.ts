@@ -211,6 +211,10 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     const tokensOn = (): boolean => withTokens.checked && left !== null && left.tokensReady > 0;
     /** The tokens are asked for, and some are not final yet: "Read again" stays, though nothing else may be left to press. */
     const tokensAwaited = (): boolean => withTokens.checked && left !== null && left.tokensArriving > 0;
+    /** A take was made from the line pasted last, which has left its box since. */
+    let taken = false;
+    /** "Read again" is there for what a later reading may find: after a take, for the places not read and the XEC still arriving too. */
+    const canReread = (): boolean => tokensAwaited() || (taken && left !== null && (left.unread.length > 0 || left.arriving > 0));
     /** A press would send something, as last painted (`paintNet`). */
     let sends = false;
     /** The take button can be pressed, or can be once what runs now is over. */
@@ -257,7 +261,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         const top = gifts !== null ? topUp(gifts, est.short) : null;
         pay = top?.links ?? null;
         payBtn.hidden = pay === null;
-        shortBox.hidden = est.short.txs === 0 && est.waiting === 0 && !tokensAwaited();
+        shortBox.hidden = est.short.txs === 0 && est.waiting === 0 && !canReread();
         paragraphs(shortSays, [
             est.waiting > 0 ? t('sent.all.tok.wait', { n: est.waiting }) : null,
             est.short.coins > 0 ? t('sent.all.tok.short', { n: est.short.coins }) : null,
@@ -278,7 +282,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         const est = takeAllEstimate(left, dest ?? undefined, undefined, { tokens: on });
         sends = est.sentSats > 0n;
         const nothingToGo = est.coins === 0 && left.tokensReady === 0;
-        form.hidden = nothingToGo && !tokensAwaited();
+        form.hidden = nothingToGo && !canReread();
         for (const x of [field, go, live]) if (x !== null) x.hidden = nothingToGo;
         tokensRow.hidden = left.tokensReady === 0;
         walletSays.textContent = on ? t('take.token.wallet') : '';
@@ -442,6 +446,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         }
         // The line has done its work: out of the box, kept in this box's memory only for pressing again.
         line.value = '';
+        taken = true;
         paintTxs(r.txs);
         const rest = r.arriving > 0 || (tokens && r.tokensArriving > 0) || r.unread.length > 0 || r.txs.some(x => x.state === 'refused' || x.state === 'lost');
         sayAfter = () =>
@@ -463,6 +468,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         gifts = null;
         left = null;
         withTokens.checked = false;
+        taken = false;
         work.hidden = true;
         retry.hidden = true;
         txList.replaceChildren();

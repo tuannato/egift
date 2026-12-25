@@ -201,6 +201,67 @@ describe('the way back of a guarded batch of three gifts', () => {
         expect((await d.read(g[2]!.place.address)).hasToken).toBe(true);
     }, 40_000);
 
+    /** What of the form can be seen: its field, its button to take with, "Read again", and the button that pays XEC in. */
+    const seen = (fold: HTMLElement): boolean[] => {
+        const inForm = (sel: string): boolean => !$(fold, '.take-all-form').hidden && !$(fold, sel).hidden;
+        return [inForm('.take-all-form .field'), inForm('.take-all-go'), inForm('.take-all-short') && inForm('.take-all-reread'), inForm('.take-all-short') && inForm('.take-all-pay')];
+    };
+
+    it('only XEC still arriving is left after a take: "Read again" alone is there, and brings the form back once it is final', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        d.fund(g[1]!.place.address, 50_000n, { final: false });
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        // Not before a take: the line is still in its box.
+        expect(seen(fold)).toEqual([true, true, false, false]);
+        await takeTo(fold, home.address);
+        await until(() => head(fold) === t('sent.all.left', { k: 1, n: 3, amount: xec(50_000n) }));
+        expect(seen(fold)).toEqual([false, false, true, false]);
+        d.steal(g[1]!.place.address);
+        d.fund(g[1]!.place.address, 50_000n);
+        $<HTMLButtonElement>(fold, '.take-all-reread').click();
+        await until(() => !$(fold, '.take-all-go').hidden);
+        expect(seen(fold)).toEqual([true, true, false, false]);
+        expect($<HTMLButtonElement>(fold, '.take-all-go').disabled).toBe(false);
+        // A line pasted anew is read as at first: nothing of the form where only arriving XEC is there.
+        d.steal(g[1]!.place.address);
+        d.fund(g[1]!.place.address, 50_000n, { final: false });
+        await pasteAndRead(fold, lineOf(secret, 3));
+        expect($(fold, '.take-all-form').hidden).toBe(true);
+    }, 40_000);
+
+    it('a place no node answered for is left after a take: "Read again" alone is there, and reads it', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        d.fund(g[1]!.place.address, 70_000n);
+        const [readMany, read] = [d.readMany.bind(d), d.read.bind(d)];
+        let deaf = true;
+        d.readMany = async a => {
+            if (deaf) throw new Error('down');
+            return readMany(a);
+        };
+        d.read = async a => {
+            if (deaf && a === g[1]!.place.address) throw new Error('down');
+            return read(a);
+        };
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        expect(seen(fold)).toEqual([true, true, false, false]);
+        await takeTo(fold, home.address);
+        await until(() => head(fold) === t('sent.all.left', { k: 0, n: 3, amount: xec(0n) }));
+        expect(seen(fold)).toEqual([false, false, true, false]);
+        deaf = false;
+        $<HTMLButtonElement>(fold, '.take-all-reread').click();
+        await until(() => head(fold) === t('sent.all.left', { k: 1, n: 3, amount: xec(70_000n) }));
+        expect(seen(fold)).toEqual([true, true, false, false]);
+        expect($<HTMLButtonElement>(fold, '.take-all-go').disabled).toBe(false);
+    }, 40_000);
+
     it('a coin that was arriving is final once the take is over: pressing again is offered, by a button that is on, and it brings it', async () => {
         const d = createDemoChain({ delayMs: 5 });
         const g = giftsOf(secret, 3);
