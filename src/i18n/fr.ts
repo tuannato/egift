@@ -1135,7 +1135,7 @@ export const fr: Record<keyof typeof vi, string> = {
     'sent.all.tok.tx': "Transaction {i} : jeton {id}",
     'sent.all.tok.tx.earlier': "Reprise précédente : jeton {id}",
     'sent.all.tok.refused': "Ce jeton n’a pas pu être déplacé en toute sécurité, il n’a donc pas été envoyé : il est toujours à sa place.",
-    'sent.all.tok.short': "{n} pièce(s) de jeton ne peuvent pas encore partir : chaque jeton voyage dans sa propre transaction, et pour ceux-ci il n’y a pas encore de pièce de XEC pour payer les frais de réseau.",
+    'sent.all.tok.short': "{n} pièce(s) de jeton ne peuvent pas encore partir : chaque jeton voyage dans sa propre transaction, et pour ceux-ci il n’y a pas encore de pièce de XEC suffisante pour payer les frais de réseau.",
     'sent.all.tok.pay': "Le bouton ci-dessous envoie {amount} XEC sur le lien. Ce qui reste après les frais de réseau revient avec le jeton.",
     'sent.all.tok.then': "Après le versement, appuyez sur « {again} », puis reprenez les jetons.",
     'sent.all.tok.rounds': "Cela ne suffit que pour une partie : une fois celles-ci reprises, faites de même pour le reste.",

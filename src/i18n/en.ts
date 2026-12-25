@@ -1135,7 +1135,7 @@ export const en: Record<keyof typeof vi, string> = {
     'sent.all.tok.tx': "Transaction {i}: token {id}",
     'sent.all.tok.tx.earlier': "Earlier take: token {id}",
     'sent.all.tok.refused': "This token could not be moved safely, so it was not sent: it is still where it was.",
-    'sent.all.tok.short': "{n} token coin(s) cannot go yet: each token travels in a transaction of its own, and there is no XEC coin yet to pay the network fee for these.",
+    'sent.all.tok.short': "{n} token coin(s) cannot go yet: each token travels in a transaction of its own, and there is no XEC coin large enough yet to pay the network fee for these.",
     'sent.all.tok.pay': "The button below sends {amount} XEC into the link. What is left after the network fee comes home with the token.",
     'sent.all.tok.then': "After paying, press “{again}”, then take the tokens home.",
     'sent.all.tok.rounds': "That is enough for some of them only: once those are home, do the same for the rest.",

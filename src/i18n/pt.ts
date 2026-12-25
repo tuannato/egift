@@ -1135,7 +1135,7 @@ export const pt: Record<keyof typeof vi, string> = {
     'sent.all.tok.tx': "Transação {i}: token {id}",
     'sent.all.tok.tx.earlier': "Retirada anterior: token {id}",
     'sent.all.tok.refused': "Não foi possível mover este token com segurança, então ele não foi enviado: continua onde estava.",
-    'sent.all.tok.short': "{n} moeda(s) de token ainda não podem ir: cada token viaja em sua própria transação, e para estes ainda não há moeda de XEC que pague a taxa de rede.",
+    'sent.all.tok.short': "{n} moeda(s) de token ainda não podem ir: cada token viaja em sua própria transação, e para estes ainda não há moeda de XEC suficiente para pagar a taxa de rede.",
     'sent.all.tok.pay': "O botão abaixo envia {amount} XEC para o link. O que sobrar depois da taxa de rede volta junto com o token.",
     'sent.all.tok.then': "Depois de pagar, toque em “{again}” e então pegue os tokens de volta.",
     'sent.all.tok.rounds': "Isso dá só para uma parte: quando essas tiverem voltado, faça o mesmo com o resto.",

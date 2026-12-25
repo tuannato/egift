@@ -1135,7 +1135,7 @@ export const de: Record<keyof typeof vi, string> = {
     'sent.all.tok.tx': "Transaktion {i}: Token {id}",
     'sent.all.tok.tx.earlier': "Früheres Zurückholen: Token {id}",
     'sent.all.tok.refused': "Dieser Token konnte nicht sicher bewegt werden und wurde deshalb nicht gesendet: Er liegt noch da, wo er war.",
-    'sent.all.tok.short': "{n} Token-Münze(n) können noch nicht mitkommen: Jeder Token reist in einer eigenen Transaktion, und für diese ist noch keine XEC-Münze da, die die Netzwerkgebühr bezahlt.",
+    'sent.all.tok.short': "{n} Token-Münze(n) können noch nicht mitkommen: Jeder Token reist in einer eigenen Transaktion, und für diese ist noch keine XEC-Münze da, die groß genug für die Netzwerkgebühr ist.",
     'sent.all.tok.pay': "Der Knopf unten zahlt {amount} XEC auf den Link ein. Was nach der Netzwerkgebühr übrig bleibt, kommt mit dem Token zurück.",
     'sent.all.tok.then': "Drück nach dem Einzahlen auf „{again}“ und hol dann die Token zurück.",
     'sent.all.tok.rounds': "Das reicht nur für einen Teil: Wenn diese zurück sind, mach für den Rest dasselbe noch einmal.",

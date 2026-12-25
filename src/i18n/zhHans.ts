@@ -1135,7 +1135,7 @@ export const zhHans: Record<keyof typeof vi, string> = {
     'sent.all.tok.tx': "交易 {i}：代币 {id}",
     'sent.all.tok.tx.earlier': "之前的取回：代币 {id}",
     'sent.all.tok.refused': "无法安全地转移这个代币，所以没有发送：它仍在原处。",
-    'sent.all.tok.short': "{n} 笔代币还不能转出：每种代币都要单独走一笔交易，而这些代币还没有可用来支付网络手续费的 XEC。",
+    'sent.all.tok.short': "{n} 笔代币还不能转出：每种代币都要单独走一笔交易，而这些代币还没有哪一笔 XEC 足够支付网络手续费。",
     'sent.all.tok.pay': "下面的按钮会往链接里存入 {amount} XEC。扣除网络手续费后剩下的部分会和代币一起取回。",
     'sent.all.tok.then': "付款后按“{again}”，然后取回代币。",
     'sent.all.tok.rounds': "这只够其中一部分：等这些取回后，再用同样的方法取回其余部分。",

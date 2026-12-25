@@ -1135,7 +1135,7 @@ export const id: Record<keyof typeof vi, string> = {
     'sent.all.tok.tx': "Transaksi {i}: token {id}",
     'sent.all.tok.tx.earlier': "Pengambilan sebelumnya: token {id}",
     'sent.all.tok.refused': "Token ini tidak bisa dipindahkan dengan aman, jadi tidak dikirim: token itu masih di tempatnya.",
-    'sent.all.tok.short': "{n} koin token belum bisa dibawa: setiap token berjalan dalam transaksinya sendiri, dan untuk token ini belum ada koin XEC yang membayar biaya jaringannya.",
+    'sent.all.tok.short': "{n} koin token belum bisa dibawa: setiap token berjalan dalam transaksinya sendiri, dan untuk token ini belum ada koin XEC yang cukup untuk membayar biaya jaringannya.",
     'sent.all.tok.pay': "Tombol di bawah mengirim {amount} XEC ke tautan. Sisanya setelah biaya jaringan ikut pulang bersama token.",
     'sent.all.tok.then': "Setelah membayar, tekan “{again}”, lalu ambil tokennya.",
     'sent.all.tok.rounds': "Itu hanya cukup untuk sebagian: setelah yang itu kembali, lakukan hal yang sama untuk sisanya.",

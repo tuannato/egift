@@ -1135,7 +1135,7 @@ export const ko: Record<keyof typeof vi, string> = {
     'sent.all.tok.tx': "거래 {i}: 토큰 {id}",
     'sent.all.tok.tx.earlier': "이전 되찾기: 토큰 {id}",
     'sent.all.tok.refused': "이 토큰은 안전하게 옮길 수 없어서 보내지 않았어요. 있던 자리에 그대로 있어요.",
-    'sent.all.tok.short': "토큰 코인 {n}개는 아직 옮길 수 없어요. 토큰은 종류마다 따로 거래로 옮겨지는데, 이 토큰들의 네트워크 수수료를 낼 XEC 코인이 아직 없어요.",
+    'sent.all.tok.short': "토큰 코인 {n}개는 아직 옮길 수 없어요. 토큰은 종류마다 따로 거래로 옮겨지는데, 이 토큰들의 네트워크 수수료를 내기에 충분한 XEC 코인이 아직 없어요.",
     'sent.all.tok.pay': "아래 버튼은 링크로 {amount} XEC를 보내요. 네트워크 수수료를 내고 남은 금액은 토큰과 함께 돌아와요.",
     'sent.all.tok.then': "입금한 뒤 “{again}”를 누르고 나서 토큰을 되찾으세요.",
     'sent.all.tok.rounds': "이만큼으로는 일부만 옮길 수 있어요. 그것들이 돌아오면 나머지도 똑같이 하세요.",

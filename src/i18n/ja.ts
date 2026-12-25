@@ -1135,7 +1135,7 @@ export const ja: Record<keyof typeof vi, string> = {
     'sent.all.tok.tx': "取引 {i}: トークン {id}",
     'sent.all.tok.tx.earlier': "前回の取り戻し: トークン {id}",
     'sent.all.tok.refused': "このトークンは安全に移せなかったため、送信していません。元の場所に残っています。",
-    'sent.all.tok.short': "{n} 個のトークンコインはまだ送れません。トークンは種類ごとに別々の取引で移りますが、これらのネットワーク手数料を払う XEC のコインがまだありません。",
+    'sent.all.tok.short': "{n} 個のトークンコインはまだ送れません。トークンは種類ごとに別々の取引で移りますが、これらのネットワーク手数料を払うのに足りる XEC のコインがまだありません。",
     'sent.all.tok.pay': "下のボタンでリンクに {amount} XEC を送ります。ネットワーク手数料を引いた残りは、トークンと一緒に戻ります。",
     'sent.all.tok.then': "入金したら「{again}」を押し、それからトークンを取り戻してください。",
     'sent.all.tok.rounds': "これで足りるのは一部だけです。その分が戻ったら、残りも同じようにしてください。",

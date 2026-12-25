@@ -3,6 +3,7 @@
  * language is picked from the browser as the site picks it.
  */
 import { describe, expect, it } from 'vitest';
+import { loadLang, tables_forTest } from '../i18n';
 import { LANGS, LANG_INFO, TEXT, langOf, pickLang } from './text';
 
 const blanks = (s: string): string[] => [...s.matchAll(/\{(\w+)\}/g)].map(m => m[1]!).sort();
@@ -36,6 +37,16 @@ describe('the recovery tool speaks the site\'s thirteen languages', () => {
         const keys = (Object.keys(TEXT.en) as (keyof (typeof TEXT)['en'])[]).filter(k => k.startsWith('gTok') && !['gTokens', 'gTokenStuck', 'gTokenStuckFold'].includes(k));
         expect(keys.length).toBe(16);
         for (const k of keys) expect(new Set(LANGS.map(l => TEXT[l][k])).size, k).toBe(13);
+    });
+
+    it('a token short of XEC: that no coin is large enough is said, by the tool and by the site, in every language', async () => {
+        const enough: Record<string, string> = { en: 'large enough', de: 'groß genug', es: 'que alcance', fr: 'suffisante', id: 'yang cukup', ja: '足りる', ko: '충분한', pt: 'suficiente', ru: 'хватило бы', th: 'พอจ่าย', vi: 'nào đủ', 'zh-Hans': '足够', 'zh-Hant': '足夠' };
+        await Promise.all(LANGS.map(l => loadLang(l)));
+        const site = tables_forTest();
+        for (const l of LANGS) {
+            expect(TEXT[l].gTokShort, l).toContain(enough[l]);
+            expect(site[l]['sent.all.tok.short'], l).toContain(enough[l]);
+        }
     });
 
     it('the language is the browser\'s first one the tool speaks, else English', () => {

@@ -1133,7 +1133,7 @@ export const vi = {
     'sent.all.tok.tx': "Giao dịch {i}: token {id}",
     'sent.all.tok.tx.earlier': "Lần lấy trước: token {id}",
     'sent.all.tok.refused': "Chưa chuyển được token này một cách an toàn nên trang không gửi: nó vẫn ở chỗ cũ.",
-    'sent.all.tok.short': "{n} khoản token chưa về được: mỗi token đi trong giao dịch riêng, và các token này chưa có khoản XEC nào để trả phí mạng lưới.",
+    'sent.all.tok.short': "{n} khoản token chưa về được: mỗi token đi trong giao dịch riêng, và các token này chưa có khoản XEC nào đủ để trả phí mạng lưới.",
     'sent.all.tok.pay': "Nút dưới đây gửi {amount} XEC vào link. Trừ phí mạng lưới xong, phần còn lại về ví cùng token.",
     'sent.all.tok.then': "Nạp xong, bấm “{again}”, rồi lấy token về.",
     'sent.all.tok.rounds': "Lần này chỉ đủ cho một phần: lấy các khoản đó về xong, làm lại như vậy cho phần còn lại.",
