@@ -1187,6 +1187,27 @@ describe('a take that brings the tokens too', () => {
             expect(got).toBeGreaterThan(all - 3500n);
         });
 
+        it('a coin that pays to the very sat pays, alone; one sat less does not', async () => {
+            const gifts = giftsFor(101);
+            const enough = 246n + BigInt(P2PKH_INPUT_BYTES);
+            const at = await readingOf(gifts, { 0: [tok('s-x', info(X)), coin('s-a', 200n), coin('s-b', enough)] });
+            expect(buildTakeAll({ gifts, left: at, to: home.address, tokens: true }).txs.map(t => t.spent.map(o => o.txid))).toEqual([[txidOf('s-x'), txidOf('s-b')]]);
+            const under = await readingOf(gifts, { 0: [tok('s-x', info(X)), coin('s-b', enough - 1n)] });
+            expect(takeAllEstimate(under, home.address, undefined, { tokens: true })).toMatchObject({ tokenCoins: 0, short: { txs: 1, lacksSats: 246n } });
+        });
+
+        it('of two equal coins the final one is used first: the first token goes, the next waits', async () => {
+            const gifts = giftsFor(101);
+            const left = await readingOf(gifts, {
+                0: [tok('e-x', info(X)), coin('e-a', 1000n, { final: false })],
+                1: [tok('e-y', info(Y)), coin('e-b', 1000n)],
+                2: [...Array.from({ length: 10 }, (_, i) => tok(`e-z${i}`, info(Z, FULL))), coin('e-c', 3000n)],
+            });
+            const plan = buildTakeAll({ gifts, left, to: home.address, tokens: true });
+            expect(plan.txs.map(t => [t.token?.tokenId, t.spent.at(-1)!.txid])).toEqual([[X, txidOf('e-b')], [Z, txidOf('e-c')]]);
+            expect(plan.short).toMatchObject([{ tokenId: Y, waiting: true }]);
+        });
+
         it('a token that can go now goes, though a smaller coin is on its way, where nothing more has to be asked for', async () => {
             const gifts = giftsFor(101);
             const left = await readingOf(gifts, { 0: [tok('g-x', info(X)), coin('g-a', 3000n), coin('g-b', 1000n, { final: false })] });

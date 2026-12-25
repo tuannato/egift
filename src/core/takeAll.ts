@@ -498,10 +498,10 @@ interface TokensMeant {
  * Those that pay for themselves or that one coin pays for come first, then those that take several: a coin paid in for
  * one token is not used up beside others by a larger one.
  *
- * All that can go now goes. Only where something would then be short of XEC is it looked at once more with each left to
+ * Where that leaves nothing short of XEC, all that can go now goes. Else it is looked at once more, each token left to
  * the coin still coming where that pays with less than the final ones do: a coin paid in for a larger need is then not
- * used by a smaller one whose own is seconds away. That way is taken where it leaves less to ask for; a token waits in
- * it only where no final coin is left over that would pay for it.
+ * used by a smaller one whose own is seconds away. That way is taken where it leaves less to ask for, and a token that
+ * could go now may wait in it: only where no final coin is left over that would pay for it.
  */
 function tokensMeant(tokens: readonly TokenParts[], final: readonly Input[], coming: readonly Input[], dest: Script): TokensMeant {
     const parts = tokens.flatMap(token => token.parts.map(part => ({ token, part })));
