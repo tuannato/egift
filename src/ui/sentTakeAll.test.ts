@@ -686,6 +686,144 @@ describe('the tokens, brought home with the rest', () => {
         expect(row(fold).hidden).toBe(true);
     }, 40_000);
 
+    /** One gift of 600 sats, one token at the two other places. */
+    const small = async (): Promise<{ d: DemoChain; g: readonly RootGift[]; fold: HTMLElement }> => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 600n);
+        token(d, g[1]!, X);
+        token(d, g[2]!, X);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        return { d, g, fold };
+    };
+    const pressRow = (fold: HTMLElement): void => $<HTMLButtonElement>(fold, '.take-all-row button').click();
+    const afterSays = (fold: HTMLElement): string[] => texts(fold, '.take-all-after p');
+
+    it('the switch untouched, a gift too small to send: the button is off and the reason is said; on, the tokens go', async () => {
+        const { fold } = await small();
+        expect(go(fold).disabled).toBe(true);
+        expect($(fold, '.take-all-net').hidden).toBe(false);
+        expect($(fold, '.take-all-net').textContent).toBe(t('take.err.dust'));
+        box(fold).click();
+        expect(go(fold).disabled).toBe(false);
+        expect($(fold, '.take-all-net').textContent).not.toContain(t('take.err.dust'));
+    }, 40_000);
+
+    it('the switch untouched, that gift pressed on its own: the same reason is said', async () => {
+        const { fold } = await small();
+        pressRow(fold);
+        await until(() => afterSays(fold).length > 0);
+        expect(afterSays(fold)).toEqual([t('take.err.dust')]);
+    }, 40_000);
+
+    it('the switch untouched, a gift its receiver has just taken, pressed on its own: said', async () => {
+        const { d, g, fold } = await small();
+        d.steal(g[0]!.place.address);
+        pressRow(fold);
+        await until(() => afterSays(fold).length > 0);
+        expect(afterSays(fold)).toEqual([t('sent.all.none')]);
+    }, 40_000);
+
+    it('a gift on its own never brings a token, though the switch was on before', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        token(d, g[0]!, X);
+        token(d, g[0]!, X);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        // The row is out of sight with the switch on; pressed all the same, it takes the XEC of its gift alone.
+        box(fold).click();
+        expect($(fold, '.take-all-each-fold').hidden).toBe(true);
+        pressRow(fold);
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
+        expect(fold.querySelectorAll('.take-all-tx').length).toBe(1);
+        expect(await tokensAt(d, home.address)).toEqual([]);
+        expect(await tokensAt(d, g[0]!.place.address)).toEqual([X, X]);
+    }, 40_000);
+
+    it('during a take the switch and "Read again" cannot be used; after it, tokens still arriving ask for another press', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        token(d, g[0]!, X);
+        token(d, g[1]!, X);
+        token(d, g[1]!, Y);
+        token(d, g[2]!, X, {}, false);
+        let free = (): void => {};
+        const held = new Promise<void>(done => (free = done));
+        const send = d.broadcast.bind(d);
+        d.broadcast = async raw => (await held, send(raw));
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        box(fold).click();
+        const reread = $<HTMLButtonElement>(fold, '.take-all-reread');
+        expect([box(fold).disabled, reread.disabled, $(fold, '.take-all-short').hidden]).toEqual([false, false, false]);
+        go(fold).click();
+        await until(() => go(fold).disabled);
+        expect([box(fold).disabled, reread.disabled]).toEqual([true, true]);
+        free();
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final' && !box(fold).disabled);
+        expect(reread.disabled).toBe(false);
+        expect(afterSays(fold)).toContain(t('sent.all.again'));
+    }, 40_000);
+
+    it('a reading that names a coin twice: that is said, and the button is off', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        token(d, g[1]!, X);
+        const readMany = d.readMany.bind(d);
+        // The coin of place 1 is told for place 2 as well.
+        d.readMany = async a => {
+            const got = await readMany(a);
+            return got.map((c, i) => (a[i] === g[2]!.place.address ? got[a.indexOf(g[1]!.place.address)]! : c));
+        };
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        box(fold).click();
+        expect($(fold, '.take-all-net').textContent).toBe(t('take.err.disagree'));
+        expect(go(fold).disabled).toBe(true);
+    }, 40_000);
+
+    it('the amount with tokens in it says that some of it sits on them; without them it does not', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 100_000n);
+        token(d, g[0]!, X);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        expect($(fold, '.take-all-net').textContent).not.toContain(t('sent.all.tok.sits'));
+        box(fold).click();
+        expect($(fold, '.take-all-net').textContent).toContain(` XEC of network fee). ${t('sent.all.tok.sits')}`);
+    }, 40_000);
+
+    it('a little XEC that stays behind once the tokens are gone is said', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        d.fund(g[0]!.place.address, 700n);
+        d.fund(g[1]!.place.address, 700n);
+        token(d, g[2]!, X);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        address(fold, home.address);
+        box(fold).click();
+        go(fold).click();
+        await until(() => $(fold, '.take-all-tx')?.dataset.state === 'final');
+        expect(afterSays(fold)).toContain(t('sent.all.tok.dust'));
+        await until(() => head(fold) === t('sent.all.left', { k: 1, n: 3, amount: xec(700n) }));
+    }, 40_000);
+
     it('off, the tokens stay where they are', async () => {
         const d = createDemoChain({ delayMs: 5 });
         const g = giftsOf(secret, 3);
@@ -721,7 +859,7 @@ describe('the tokens, brought home with the rest', () => {
         expect(shortSays(fold)).toEqual([]);
         expect(go(fold).disabled).toBe(true);
         box(fold).click();
-        expect(shortSays(fold)).toEqual([t('sent.all.tok.short', { n: 1 }), t('sent.all.tok.pay', { amount: xec(1000n) })]);
+        expect(shortSays(fold)).toEqual([t('sent.all.tok.short', { n: 1 }), t('sent.all.tok.pay', { amount: xec(1000n) }), t('sent.all.tok.then', { again: t('board.again') })]);
         expect(notes(fold)).toEqual([t('sent.all.tok.there', { n: 3 }), t('sent.all.tok.come', { n: 2 })]);
         expect(paid(fold)).toBe(`https://cashtab.com/#/send?bip21=${g[1]!.place.address}?amount=10.00`);
         go(fold).click();
@@ -761,7 +899,7 @@ describe('the tokens, brought home with the rest', () => {
         const fold = await openBox(d);
         await pasteAndRead(fold, lineOf(secret, 3));
         box(fold).click();
-        expect(shortSays(fold)).toEqual([t('sent.all.tok.short', { n: 3 }), t('sent.all.tok.pay', { amount: xec(2000n) }), t('sent.all.tok.rounds')]);
+        expect(shortSays(fold)).toEqual([t('sent.all.tok.short', { n: 3 }), t('sent.all.tok.pay', { amount: xec(2000n) }), t('sent.all.tok.then', { again: t('board.again') }), t('sent.all.tok.rounds')]);
         expect(paid(fold)).toBe(`https://cashtab.com/#/send?bip21=${g[0]!.place.address}?amount=10.00&addr=${g[2]!.place.address}&amount=10.00`);
         // Without an address the button is off, with one too: nothing would go.
         address(fold, home.address);
@@ -863,12 +1001,16 @@ describe('the tokens, brought home with the rest', () => {
         await until(() => head(fold) === t('sent.all.left', { k: 0, n: 3, amount: xec(0n) }));
         expect(fold.textContent).not.toContain(t('sent.all.none'));
         expect(row(fold).hidden).toBe(false);
+        // The button is off, and why is said: with the switch off, only XEC would go.
+        expect(go(fold).disabled).toBe(true);
+        await until(() => afterSays(fold).length > 0);
+        expect(afterSays(fold)).toEqual([t('sent.all.token', { n: 2 })]);
     }, 40_000);
 
     it('every sentence of it is there in every language, and none is another language\'s', () => {
         const all = tables_forTest();
         const keys = Object.keys(all.en).filter(k => k.startsWith('sent.all.tok.')) as (keyof typeof all.en)[];
-        expect(keys.length).toBe(13);
+        expect(keys.length).toBe(16);
         expect(Object.keys(all).length).toBe(13);
         for (const k of keys) expect(new Set(Object.values(all).map(table => table[k])).size, k).toBeGreaterThanOrEqual(k.startsWith('sent.all.tok.tx') ? 9 : 13);
     });

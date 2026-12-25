@@ -208,11 +208,12 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
 
     /** The tokens are asked for, and there are some to bring. */
     const tokensOn = (): boolean => withTokens.checked && left !== null && left.tokensReady > 0;
-    const estimate = (r: LeftReading): TakeEstimate => takeAllEstimate(r, dest ?? undefined, undefined, { tokens: tokensOn() });
+    /** A press would send something, as last painted (`paintNet`). */
+    let sends = false;
 
     const setBusy = (on: boolean): void => {
         busy = on;
-        go.disabled = on || left === null || dest === null || estimate(left).sentSats === 0n;
+        go.disabled = on || left === null || dest === null || !sends;
         withTokens.disabled = on;
         again.disabled = on;
         addr.disabled = on;
@@ -254,6 +255,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
             est.waiting > 0 ? t('sent.all.tok.wait', { n: est.waiting }) : null,
             est.short.coins > 0 ? t('sent.all.tok.short', { n: est.short.coins }) : null,
             top !== null ? t('sent.all.tok.pay', { amount: xec(top.sats) }) : null,
+            top !== null ? t('sent.all.tok.then', { again: t('board.again') }) : null,
             top !== null && !top.all ? t('sent.all.tok.rounds') : null,
         ]);
     };
@@ -265,15 +267,19 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
      */
     const paintNet = (): void => {
         if (left === null) return;
-        const est = estimate(left);
+        const on = tokensOn();
+        const est = takeAllEstimate(left, dest ?? undefined, undefined, { tokens: on });
+        sends = est.sentSats > 0n;
+        form.hidden = est.coins === 0 && left.tokensReady === 0;
         tokensRow.hidden = left.tokensReady === 0;
-        walletSays.textContent = tokensOn() ? t('take.token.wallet') : '';
-        // Too little to send is said only when no token could go either.
-        const sum = est.mixed === true ? t('take.err.disagree') : est.sentSats > 0n ? t('take.confirm', { amount: xec(est.sentSats), fee: xec(est.feeSats) }) : est.coins > 0 && left.tokensReady === 0 ? t('take.err.dust') : null;
+        walletSays.textContent = on ? t('take.token.wallet') : '';
+        // Too little to send is not said where the switch is on: the tokens may go, or are said to be short.
+        const sum = est.mixed === true ? t('take.err.disagree') : sends ? t('take.confirm', { amount: xec(est.sentSats), fee: xec(est.feeSats) }) : est.coins > 0 && !on ? t('take.err.dust') : null;
         net.hidden = sum === null;
-        net.textContent = sum === null ? '' : dest !== null && est.sentSats > 0n ? `${t('take.confirm.to', { to: shortDest(dest) })} ${sum}` : sum;
+        // The sats a token coin sits on are in the amount, and a wallet does not show them as XEC.
+        net.textContent = [dest !== null && sends ? t('take.confirm.to', { to: shortDest(dest) }) : null, sum, est.tokenCoins > 0 ? t('sent.all.tok.sits') : null].filter(x => x !== null).join(' ');
         // Tokens go only with the whole take.
-        each.hidden = eachList.childElementCount === 0 || tokensOn();
+        each.hidden = eachList.childElementCount === 0 || on;
         paintNotes(left, est);
         paintShort(left, est);
         setBusy(busy);
@@ -295,7 +301,6 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         work.hidden = false;
         const amount = xec(r.xecSats);
         head.textContent = n !== null ? t('sent.all.left', { k: r.giftsLeft, n, amount }) : t('sent.all.left.some', { k: r.giftsLeft, amount });
-        form.hidden = takeAllEstimate(r).coins === 0 && r.tokensReady === 0;
         // Gift by gift, for a link of at most a hundred gifts: each gift that holds XEC, with its own press.
         const rows = gifts.length <= GIFTS_MAX ? r.holdings.filter(x => x.coins.some(c => c.final === true)) : [];
         eachList.replaceChildren(
@@ -410,9 +415,12 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         if (!o.alive() || gifts !== of) return;
         setBusy(false);
         said.textContent = '';
-        if (r.kind === 'error' && (r.code === 'nothing' || r.code === 'dust') && left !== null && left.tokensReady > 0) {
+        if (r.kind === 'error' && only === undefined && (r.code === 'nothing' || (tokens && r.code === 'dust')) && left !== null && left.tokensReady > 0) {
             // The XEC went since the reading, and tokens may still be there: what is left now is read and said.
             await readNow();
+            if (!o.alive() || gifts !== of || mine !== takeNo) return;
+            const why = !go.disabled ? t('sent.all.again') : left.giftsLeft === 0 && left.tokenCoins > 0 && !tokens ? t('sent.all.token', { n: left.tokenCoins }) : null;
+            paragraphs(after, [why]);
             return;
         }
         if (r.kind === 'error') {
@@ -424,11 +432,12 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         line.value = '';
         paintTxs(r.txs);
         const rest = r.arriving > 0 || (tokens && r.tokensArriving > 0) || r.unread.length > 0 || r.txs.some(x => x.state === 'refused' || x.state === 'lost');
-        after.replaceChildren(
-            ...[r.rebuilt > 0 ? t('sent.all.rebuilt') : null, r.txs.some(x => x.state !== 'refused') ? t('take.confirm.to', { to: r.to }) : null, rest ? t('sent.all.again') : null]
-                .filter((x): x is string => x !== null)
-                .map(x => h('p', { class: 'note' }, x)),
-        );
+        paragraphs(after, [
+            r.rebuilt > 0 ? t('sent.all.rebuilt') : null,
+            r.txs.some(x => x.state !== 'refused') ? t('take.confirm.to', { to: r.to }) : null,
+            tokens && r.xecDust > 0 ? t('sent.all.tok.dust') : null,
+            rest ? t('sent.all.again') : null,
+        ]);
         await settle(r.txs, mine);
     };
     go.addEventListener('click', () => void take());
