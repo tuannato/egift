@@ -702,16 +702,17 @@ export interface TakeEstimate {
         readonly txs: number;
         readonly coins: number;
         readonly lacksSats: bigint;
-        /** The gifts whose places hold them, rising. */
-        readonly gifts: readonly number[];
-        /** How many coins of `FLOOR_SATS` would pay for them all. */
-        readonly payments: number;
+        /** For each of their transactions, the gifts whose places hold its token coins, and the one coin that pays for it (`coinFor`). */
+        readonly needs: readonly { readonly gifts: readonly number[]; readonly sats: bigint }[];
     };
     /** Token coins that wait only for XEC already on its way to the link. */
     readonly waiting: number;
     /** The reading names a coin twice: a press signs nothing from it. */
     readonly mixed?: true;
 }
+
+/** The coin that pays for a transaction lacking `lacks` sats: these and its own bytes, in whole steps of the least a request pays. */
+const coinFor = (lacks: bigint): bigint => ((lacks + BigInt(P2PKH_INPUT_BYTES) + FLOOR_SATS - 1n) / FLOOR_SATS) * FLOOR_SATS;
 
 /**
  * What a take of `left` would bring home to `to`: the transactions `buildTakeAll` would sign, each paying that one
@@ -722,7 +723,7 @@ export interface TakeEstimate {
  */
 export function takeAllEstimate(left: LeftReading, to?: string, maxBytes: number = TAKE_TX_MAX_BYTES, o: { readonly tokens?: boolean } = {}): TakeEstimate {
     const coins = left.holdings.reduce((s, h) => s + h.coins.filter(c => soundCoin(c) && !c.token && c.final === true).length, 0);
-    const none: TakeEstimate = { sentSats: 0n, feeSats: 0n, txs: 0, coins, tokenCoins: 0, short: { txs: 0, coins: 0, lacksSats: 0n, gifts: [], payments: 0 }, waiting: 0 };
+    const none: TakeEstimate = { sentSats: 0n, feeSats: 0n, txs: 0, coins, tokenCoins: 0, short: { txs: 0, coins: 0, lacksSats: 0n, needs: [] }, waiting: 0 };
     const parsed = to === undefined ? null : parseEcashAddress(to);
     const dest = parsed === null ? Script.p2pkh(new Uint8Array(20)) : parsed.type === 'p2pkh' ? Script.p2pkh(parsed.hash) : Script.p2sh(parsed.hash);
     let meant: TakeMeant;
@@ -732,8 +733,6 @@ export function takeAllEstimate(left: LeftReading, to?: string, maxBytes: number
         return { ...none, mixed: true };
     }
     const need = meant.short.filter(x => !x.waiting);
-    // What one coin of the least amount a request pays brings, once its own bytes are paid.
-    const brings = FLOOR_SATS - BigInt(P2PKH_INPUT_BYTES);
     return {
         sentSats: meant.txs.reduce((s, t) => s + t.sentSats, 0n),
         feeSats: meant.txs.reduce((s, t) => s + t.feeSats, 0n),
@@ -744,22 +743,31 @@ export function takeAllEstimate(left: LeftReading, to?: string, maxBytes: number
             txs: need.length,
             coins: need.reduce((s, x) => s + x.coins, 0),
             lacksSats: need.reduce((s, x) => s + x.lacksSats, 0n),
-            gifts: [...new Set(need.flatMap(x => x.gifts))].sort((a, b) => a - b),
-            payments: need.reduce((s, x) => s + Number((x.lacksSats + brings - 1n) / brings), 0),
+            needs: need.map(x => ({ gifts: x.gifts, sats: coinFor(x.lacksSats) })),
         },
         waiting: meant.short.filter(x => x.waiting).reduce((s, x) => s + x.coins, 0),
     };
 }
 
+/** One payment to a gift's place. */
+export interface TopUp {
+    readonly gift: RootGift;
+    readonly sats: bigint;
+}
+
 /**
- * The gifts to whose places XEC is paid so that tokens short of it can travel: one coin of `FLOOR_SATS` to each, as many
- * places as payments are needed (`PAY_MAX` at most), each once. Only places that hold a short token now, never one whose
- * token goes home in the same press. Fewer than `short.payments`: the rest needs another round.
+ * What to pay into the link now so that tokens short of XEC can travel: for each of their transactions one coin, of all
+ * it lacks, to a place that holds a coin of that very token; a place is paid once, at most `PAY_MAX` of them. One that
+ * finds each of its places paid already waits for the next round: then there are fewer payments than `short.txs`. The
+ * transactions with the fewest places choose first. In the gifts' order.
  */
-export function topUpGifts(gifts: readonly RootGift[], left: LeftReading, short: TakeEstimate['short']): readonly RootGift[] {
-    const holding = new Set(left.holdings.filter(x => x.tokens.length > 0).map(x => x.index));
-    const paid = new Set(short.gifts.filter(i => holding.has(i)).slice(0, Math.min(short.payments, PAY_MAX)));
-    return gifts.filter(g => paid.has(g.index));
+export function topUps(gifts: readonly RootGift[], short: TakeEstimate['short']): readonly TopUp[] {
+    const paid = new Map<number, bigint>();
+    for (const need of [...short.needs].sort((a, b) => a.gifts.length - b.gifts.length)) {
+        const at = need.gifts.find(i => !paid.has(i));
+        if (at !== undefined && paid.size < PAY_MAX) paid.set(at, need.sats);
+    }
+    return gifts.flatMap(gift => (paid.has(gift.index) ? [{ gift, sats: paid.get(gift.index)! }] : []));
 }
 
 /**

@@ -14,9 +14,8 @@
 import { createChronikChain, formatXec, isValidDestination } from '../core';
 import type { Chain, ChainErrorCode, Coin, PackageState } from '../core';
 import { chronikMany } from '../core/chain/chronikMany';
-import { FLOOR_SATS } from '../core/limits';
-import { buildTakeAll, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, topUpGifts } from '../core/takeAll';
-import type { LeftReading, ManyReader, RootGift, TakeAllResult, TakeEstimate, TakeTxResult } from '../core/takeAll';
+import { buildTakeAll, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, topUps } from '../core/takeAll';
+import type { LeftReading, ManyReader, RootGift, TakeAllResult, TakeEstimate, TakeTxResult, TopUp } from '../core/takeAll';
 import { findGifts, findGuardedRoot, namedByLink, namedPlaces, parseCoins, summaryOf, sweepOf, toHex } from './recover';
 import type { Found } from './recover';
 import { LANGS, LANG_INFO, TEXT, pickLang } from './text';
@@ -494,6 +493,13 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
     /** The tokens are asked for, and there are some to bring. */
     const tokensOn = (): boolean => withTokens.checked && left.tokensReady > 0;
 
+    /** One payment: how much, then where, the address alone in its own line. */
+    const payRow = (x: TopUp): HTMLElement => {
+        const li = el('div', 'pay');
+        li.append(el('p', 'state', `${xec(x.sats)} XEC`), el('code', 'addr', x.gift.place.address));
+        return li;
+    };
+
     /** The notes over the address, the switch, and what tokens still wait for: all by the reading and the switch. */
     const paintAround = (est: TakeEstimate, on: boolean): void => {
         const only = left.giftsLeft === 0;
@@ -505,11 +511,11 @@ async function runGuarded(out: HTMLElement, g: { readonly link: { readonly rootC
         );
         tokensRow.classList.toggle('hidden', left.tokensReady === 0);
         walletSays.textContent = on ? say('gTokWallet') : '';
-        const pay = est.short.payments > 0 ? topUpGifts(gifts, left, est.short) : [];
+        const pay = topUps(gifts, est.short);
         shortSays.replaceChildren(
             ...shortNotes(est.waiting, est.short.coins),
-            ...(pay.length > 0 ? [note('note', say('gTokPay', { x: xec(FLOOR_SATS), again: say('gTokAgain') })), ...pay.map(g => el('code', 'addr', g.place.address))] : []),
-            ...(pay.length > 0 && pay.length < est.short.payments ? [note('note', say('gTokRounds'))] : []),
+            ...(pay.length > 0 ? [note('note', say('gTokPay', { again: say('gTokAgain') })), ...pay.map(payRow)] : []),
+            ...(pay.length > 0 && pay.length < est.short.txs ? [note('note', say('gTokRounds'))] : []),
         );
         shortBox.classList.toggle('hidden', !on || (est.short.coins === 0 && est.waiting === 0 && left.tokensArriving === 0));
     };

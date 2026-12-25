@@ -16,9 +16,9 @@ import '../styles/takeall.css';
 import { parseEcashAddress } from '../core/address';
 import { chronikMany } from '../core/chain/chronikMany';
 import { batchFundLinks, fundLinks } from '../core/bip21';
-import { FLOOR_SATS, GIFTS_MAX } from '../core/limits';
+import { GIFTS_MAX } from '../core/limits';
 import { formatXec } from '../core/money';
-import { guardedRootGifts, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, topUpGifts, type LeftReading, type ManyReader, type RootGift, type TakeAllResult, type TakeEstimate, type TakeTxResult } from '../core/takeAll';
+import { guardedRootGifts, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, topUps, type LeftReading, type ManyReader, type RootGift, type TakeAllResult, type TakeEstimate, type TakeTxResult } from '../core/takeAll';
 import type { Chain, FundLinks, PackageLink } from '../core/types';
 import { getLang, t } from '../i18n';
 import type { Key } from '../i18n';
@@ -88,12 +88,12 @@ function stateWords(r: TakeTxResult): string {
     }
 }
 
-/** The payment that lets tokens short of XEC travel, to the places the core names (`topUpGifts`). `all`: it pays for them all. */
-export function topUp(gifts: readonly RootGift[], left: LeftReading, short: TakeEstimate['short']): { readonly links: FundLinks; readonly sats: bigint; readonly all: boolean } | null {
-    const places = topUpGifts(gifts, left, short).map(g => g.place);
-    if (places.length === 0) return null;
-    const links = places.length === 1 ? fundLinks(places[0]!, FLOOR_SATS) : batchFundLinks({ gifts: places.map(place => ({ place, sats: FLOOR_SATS })) });
-    return { links, sats: FLOOR_SATS * BigInt(places.length), all: places.length >= short.payments };
+/** The payment that lets tokens short of XEC travel: the core's places and amounts (`topUps`). `all`: it pays for them all. */
+export function topUp(gifts: readonly RootGift[], short: TakeEstimate['short']): { readonly links: FundLinks; readonly sats: bigint; readonly all: boolean } | null {
+    const pays = topUps(gifts, short).map(x => ({ place: x.gift.place, sats: x.sats }));
+    if (pays.length === 0) return null;
+    const links = pays.length === 1 ? fundLinks(pays[0]!.place, pays[0]!.sats) : batchFundLinks({ gifts: pays });
+    return { links, sats: pays.reduce((s, x) => s + x.sats, 0n), all: pays.length === short.txs };
 }
 
 /** Why nothing was sent, in words. */
@@ -246,8 +246,8 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
     };
 
     /** The tokens that cannot pay their way yet. XEC already on its way is waited for: nobody is asked to pay it twice. */
-    const paintShort = (r: LeftReading, est: TakeEstimate): void => {
-        const top = est.short.payments > 0 && gifts !== null ? topUp(gifts, r, est.short) : null;
+    const paintShort = (est: TakeEstimate): void => {
+        const top = gifts !== null ? topUp(gifts, est.short) : null;
         pay = top?.links ?? null;
         payBtn.hidden = pay === null;
         shortBox.hidden = est.short.txs === 0 && est.waiting === 0;
@@ -281,7 +281,7 @@ export function mountTakeAll(host: HTMLElement, o: TakeAllOpts): void {
         // Tokens go only with the whole take.
         each.hidden = eachList.childElementCount === 0 || on;
         paintNotes(left, est);
-        paintShort(left, est);
+        paintShort(est);
         setBusy(busy);
     };
     withTokens.addEventListener('change', paintNet);

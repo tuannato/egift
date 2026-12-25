@@ -906,6 +906,20 @@ describe('the tokens, brought home with the rest', () => {
         expect(go(fold).disabled).toBe(true);
     }, 40_000);
 
+    it('a token that lacks more is asked for in one coin: each place has its own amount in the link, and the sentence says the sum', async () => {
+        const d = createDemoChain({ delayMs: 5 });
+        const g = giftsOf(secret, 3);
+        for (let i = 0; i < 10; i++) token(d, g[0]!, X, { atoms: (1n << 48n) - 1n });
+        token(d, g[2]!, Y);
+        rememberThree();
+        const fold = await openBox(d);
+        await pasteAndRead(fold, lineOf(secret, 3));
+        box(fold).click();
+        // Both are paid for: nothing is said of another round.
+        expect(shortSays(fold)).toEqual([t('sent.all.tok.short', { n: 11 }), t('sent.all.tok.pay', { amount: xec(4000n) }), t('sent.all.tok.then', { again: t('board.again') })]);
+        expect(paid(fold)).toBe(`https://cashtab.com/#/send?bip21=${g[0]!.place.address}?amount=30.00&addr=${g[2]!.place.address}&amount=10.00`);
+    }, 40_000);
+
     it('the payment goes only to places that hold a short token, a hundred at most', async () => {
         const gifts = giftsOf(secret, 300);
         const read = async (at: readonly (readonly [number, string])[], xecAt: readonly number[] = []) => {
@@ -919,15 +933,15 @@ describe('the tokens, brought home with the rest', () => {
         // X pays for itself at 0 and 1; two lone tokens lie at 5: that place is paid once, and those X leaves never.
         const a = await read([[0, X], [1, X], [5, Y], [5, Z]]);
         const est = takeAllEstimate(a, home.address, undefined, { tokens: true }).short;
-        expect(est.payments).toBe(2);
-        const one = topUp(gifts, a, est);
+        expect(est.txs).toBe(2);
+        const one = topUp(gifts, est);
         expect(places(one?.links)).toEqual([gifts[5]!.place.address]);
         expect(one).toMatchObject({ sats: 1000n, all: false });
         const b = await read(Array.from({ length: 150 }, (_, i) => [i, idOf(i + 1)] as const));
-        const most = topUp(gifts, b, takeAllEstimate(b, home.address, undefined, { tokens: true }).short);
+        const most = topUp(gifts, takeAllEstimate(b, home.address, undefined, { tokens: true }).short);
         expect(new Set(places(most?.links)).size).toBe(100);
         expect(most).toMatchObject({ sats: 100_000n, all: false });
-        expect(topUp(gifts, await read([], [3]), { txs: 1, coins: 1, lacksSats: 246n, gifts: [3], payments: 1 })).toBeNull();
+        expect(topUp(gifts, takeAllEstimate(await read([], [3]), home.address, undefined, { tokens: true }).short)).toBeNull();
     });
 
     it('with no XEC left, the line right under the heading counts every token coin still there, the switch off or on', async () => {

@@ -92,7 +92,9 @@ select{font:15px/1.2 inherit;padding:6px 8px;border:1px solid var(--line);border
 .tokens input{flex:none;width:24px;height:24px;margin:0;padding:0;accent-color:var(--accent)}
 .tokens .note{display:block}
 .short{margin:12px 0}
-.short .addr{margin:8px 0;user-select:all;-webkit-user-select:all}
+.pay{margin:12px 0}
+.pay p{margin:0}
+.short .addr{user-select:all;-webkit-user-select:all}
 .again{min-height:44px}
 .hidden{display:none}
 .state{overflow-wrap:anywhere}

@@ -15,7 +15,7 @@ import { encodeLink, giftsOf } from './link';
 import { P2PKH_INPUT_BYTES } from './lock';
 import { rescueLine } from './rescue';
 import { sendScript } from './tokenTx';
-import { REBUILDS_MAX, TAKE_TX_MAX_BYTES, buildTakeAll, isAsMeant, guardedRootGifts, forgetTakes, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, type LeftReading, type RootGift, type ManyReader, type TxMeant } from './takeAll';
+import { REBUILDS_MAX, TAKE_TX_MAX_BYTES, buildTakeAll, isAsMeant, guardedRootGifts, forgetTakes, readLeft, settleTakeAll, takeAll, takeAllEstimate, takeOnItsWay, takeRunning, topUps, type LeftReading, type RootGift, type ManyReader, type TxMeant } from './takeAll';
 import { T_2027, hexToBytes, plainGift, pushesOf, readRawTx, sighashAll } from './testkit';
 import { ChainError, SweepError } from './types';
 import type { Chain, Coin, CoinToken, PackageLink, TxDetail } from './types';
@@ -891,14 +891,14 @@ describe('a take that brings the tokens too', () => {
         expect(plan.short).toEqual([{ tokenId: Z, gifts: [7], coins: 1, lacksSats: 246n, waiting: false }]);
         expect(plan.tokenCoinsSkipped).toBe(1);
         const est = takeAllEstimate(left, home.address, undefined, { tokens: true });
-        expect(est).toMatchObject({ sentSats: plan.txs.reduce((s, t) => s + t.sentSats, 0n), feeSats: plan.txs.reduce((s, t) => s + t.feeSats, 0n), txs: 2, tokenCoins: 2, short: { txs: 1, coins: 1, gifts: [7], lacksSats: 246n, payments: 1 }, waiting: 0 });
+        expect(est).toMatchObject({ sentSats: plan.txs.reduce((s, t) => s + t.sentSats, 0n), feeSats: plan.txs.reduce((s, t) => s + t.feeSats, 0n), txs: 2, tokenCoins: 2, short: { txs: 1, coins: 1, lacksSats: 246n, needs: [{ gifts: [7], sats: 1000n }] }, waiting: 0 });
     });
 
     it('XEC still arriving is counted against what is short', async () => {
         const gifts = giftsFor(101);
         const left = await readingOf(gifts, { 0: [tok('w-x', info(X)), coin('w-a', 1000n, { final: false })], 1: [tok('w-y', info(Y))] });
         const est = takeAllEstimate(left, home.address, undefined, { tokens: true });
-        expect(est).toMatchObject({ sentSats: 0n, txs: 0, tokenCoins: 0, short: { txs: 1, coins: 1, gifts: [1], payments: 1 }, waiting: 1 });
+        expect(est).toMatchObject({ sentSats: 0n, txs: 0, tokenCoins: 0, short: { txs: 1, coins: 1, needs: [{ gifts: [1], sats: 1000n }] }, waiting: 1 });
         expect(buildTakeAll({ gifts, left, to: home.address, tokens: true }).short.map(x => x.waiting)).toEqual([true, false]);
     });
 
@@ -912,12 +912,13 @@ describe('a take that brings the tokens too', () => {
         const over = await readingOf(gifts, { 0: Array.from({ length: 20 }, (_, i) => tok(`m-o${i}`, info(X, max))), 1: [coin('m-b', 100_000n)] });
         expect([over.tokensReady, over.tokensStuck]).toEqual([0, 20]);
         expect(buildTakeAll({ gifts, left: over, to: home.address, tokens: true })).toMatchObject({ tokenCoinsSkipped: 20, txs: [{ gifts: [1] }] });
-        // Several outputs and no XEC: as many coins of the least amount as it takes are asked for.
+        // Several outputs and no XEC: one coin is asked for, of all they lack and its own bytes, and not a step more than that.
         const many19 = await readingOf(gifts, { 0: Array.from({ length: 10 }, (_, i) => tok(`m-n${i}`, info(X, max))) });
         const est = takeAllEstimate(many19, home.address, undefined, { tokens: true });
-        const more = await readingOf(gifts, { 0: many19.holdings[0]!.tokens, 1: Array.from({ length: est.short.payments }, (_, i) => coin(`m-p${i}`, 1000n)) });
-        expect(est.short.payments).toBeGreaterThan(1);
-        expect(takeAllEstimate(more, home.address, undefined, { tokens: true })).toMatchObject({ tokenCoins: 10, short: { txs: 0 } });
+        expect(est.short).toMatchObject({ txs: 1, lacksSats: 1876n, needs: [{ gifts: [0], sats: 3000n }] });
+        const paidWith = async (sats: bigint) => takeAllEstimate(await readingOf(gifts, { 0: [...many19.holdings[0]!.tokens, coin('m-p', sats)] }), home.address, undefined, { tokens: true });
+        expect(await paidWith(3000n)).toMatchObject({ tokenCoins: 10, short: { txs: 0 } });
+        expect(await paidWith(2000n)).toMatchObject({ tokenCoins: 0, short: { txs: 1 } });
     });
 
     it('101 coins of one token: 51 and 50, every atom', async () => {
@@ -996,6 +997,108 @@ describe('a take that brings the tokens too', () => {
         expect(await takeAll({ chain: empty, many: many(empty), gifts, to: home.address, tokens: true })).toMatchObject({ kind: 'error', code: 'nothing' });
         empty.fund(gifts[2]!.place.address, 600n);
         expect(await takeAll({ chain: empty, many: many(empty), gifts, to: home.address, tokens: true })).toMatchObject({ kind: 'error', code: 'dust' });
+    });
+
+    describe('tokens short of XEC, paid for and taken home round by round', () => {
+        const FULL = (1n << 48n) - 1n;
+        const ids = (n: number): string => (n + 1).toString(16).padStart(64, '0');
+        /** One coin of 546 sats lacks 246; ten full coins, which need as many outputs, lack 1,876. */
+        const small = (d: DemoChain, g: RootGift, id: string): void => d.fund(g.place.address, DUST_SATS, { tokenInfo: info(id) });
+        const large = (d: DemoChain, at: readonly RootGift[], id: string): void => {
+            for (let i = 0; i < 10; i++) d.fund(at[i % at.length]!.place.address, DUST_SATS, { tokenInfo: info(id, FULL) });
+        };
+        /** Pay what is asked, press once, and again until no token is left: what was paid each round, and the tokens it freed. */
+        const play = async (d: DemoChain, gifts: readonly RootGift[]): Promise<{ paid: (readonly [number, bigint])[]; freed: string[] }[]> => {
+            forgetTakes();
+            const rounds: { paid: (readonly [number, bigint])[]; freed: string[] }[] = [];
+            for (;;) {
+                const left = await readLeft(d, many(d), gifts);
+                if (left.tokenCoins === 0) return rounds;
+                const { short } = takeAllEstimate(left, home.address, undefined, { tokens: true });
+                const pays = topUps(gifts, short);
+                expect(new Set(pays.map(x => x.gift.index)).size).toBe(pays.length);
+                for (const x of pays) {
+                    // Only where a coin of a short token lies.
+                    expect(short.needs.some(n => n.gifts.includes(x.gift.index))).toBe(true);
+                    d.fund(x.gift.place.address, x.sats);
+                }
+                const r = await takeAll({ chain: d, many: many(d), gifts, to: home.address, tokens: true });
+                if (r.kind !== 'tried') throw new Error(r.kind);
+                const freed = r.txs.flatMap(t => (t.token !== undefined && t.earlier !== true && t.state === 'sent' ? [t.token.tokenId] : []));
+                // No round ends where it began.
+                expect(freed.length).toBeGreaterThan(0);
+                rounds.push({ paid: pays.map(x => [x.gift.index, x.sats] as const), freed });
+            }
+        };
+
+        it('ten full coins of one token at one place: one payment of 30 XEC, one press', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            large(d, [gifts[4]!], X);
+            expect(await play(d, gifts)).toEqual([{ paid: [[4, 3000n]], freed: [X] }]);
+            expect(await atomsAt(d, home.address, X)).toBe(10n * FULL);
+        });
+
+        it('two short tokens at one place: one payment a round, two rounds, a small and a large need too', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            small(d, gifts[4]!, X);
+            small(d, gifts[4]!, Y);
+            const two = await play(d, gifts);
+            expect(two.map(r => r.paid)).toEqual([[[4, 1000n]], [[4, 1000n]]]);
+            expect(two.flatMap(r => r.freed).sort()).toEqual([X, Y]);
+            const e = createDemoChain({ delayMs: 5 });
+            small(e, gifts[4]!, X);
+            large(e, [gifts[4]!], Y);
+            const mixed = await play(e, gifts);
+            expect(mixed.length).toBe(2);
+            expect(mixed.flatMap(r => r.freed).sort()).toEqual([X, Y]);
+        });
+
+        it('a small and a large need at two places, both paid: both go, or the small one in the next round', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            small(d, gifts[2]!, X);
+            large(d, [gifts[5]!], Y);
+            expect(await play(d, gifts)).toEqual([{ paid: [[2, 1000n], [5, 3000n]], freed: [X, Y] }]);
+            // The large one first: it takes the small coin before its own, and the small one is paid for once more.
+            const e = createDemoChain({ delayMs: 5 });
+            large(e, [gifts[2]!], X);
+            small(e, gifts[5]!, Y);
+            expect(await play(e, gifts)).toEqual([
+                { paid: [[2, 3000n], [5, 1000n]], freed: [X] },
+                { paid: [[5, 1000n]], freed: [Y] },
+            ]);
+        });
+
+        it('one that lies at two places leaves the only place of another to it: both are paid in one round', async () => {
+            const gifts = giftsFor(101);
+            const d = createDemoChain({ delayMs: 5 });
+            large(d, [gifts[1]!, gifts[2]!], X);
+            small(d, gifts[1]!, Y);
+            const left = await readLeft(d, many(d), gifts);
+            const { short } = takeAllEstimate(left, home.address, undefined, { tokens: true });
+            expect(topUps(gifts, short).map(x => [x.gift.index, x.sats])).toEqual([[1, 1000n], [2, 3000n]]);
+        });
+
+        it('whatever the mix, every round frees one at least, until none is left', async () => {
+            const gifts = giftsFor(101);
+            let seed = 7;
+            const next = (n: number): number => (seed = (seed * 48271) % 2147483647) % n;
+            for (let k = 0; k < 12; k++) {
+                const d = createDemoChain({ delayMs: 5 });
+                const n = 2 + next(5);
+                for (let i = 0; i < n; i++) {
+                    const at = [gifts[next(4)]!, gifts[next(4)]!];
+                    if (next(2) === 0) small(d, at[0]!, ids(i));
+                    else large(d, at, ids(i));
+                }
+                if (next(2) === 0) d.fund(gifts[next(4)]!.place.address, BigInt(200 + next(2000)));
+                const rounds = await play(d, gifts);
+                expect(rounds.length, `mix ${k}`).toBeLessThanOrEqual(n);
+                expect(new Set(rounds.flatMap(r => r.freed)).size, `mix ${k}`).toBe(n);
+            }
+        });
     });
 
     describe('a node is asked of each before it goes', () => {

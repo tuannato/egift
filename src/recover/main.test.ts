@@ -579,7 +579,7 @@ describe('the tokens of a guarded link, brought home with the rest', () => {
         expect(shown(find('.short'))).toBe(false);
         box().click();
         expect(texts('.notes p')).toEqual([en('gOnlyTokens', { k: '1' })]);
-        expect(texts('.short p')).toEqual([en('gTokShort', { k: '1' }), en('gTokPay', { x: '10', again: 'Read again' })]);
+        expect(texts('.short p')).toEqual([en('gTokShort', { k: '1' }), en('gTokPay', { again: 'Read again' }), '10 XEC']);
         expect(texts('.short code')).toEqual([placeOf(7)]);
         expect(takeButton()!.disabled).toBe(true);
         expect(root.querySelectorAll('.out a')).toHaveLength(0);
@@ -610,13 +610,32 @@ describe('the tokens of a guarded link, brought home with the rest', () => {
         box().click();
         // X pays for itself: its places are not named.
         expect(texts('.short code')).toEqual([placeOf(5)]);
-        expect(texts('.short p')).toEqual([en('gTokShort', { k: '2' }), en('gTokPay', { x: '10', again: 'Read again' }), en('gTokRounds')]);
+        expect(texts('.short p')).toEqual([en('gTokShort', { k: '2' }), en('gTokPay', { again: 'Read again' }), '10 XEC', en('gTokRounds')]);
         expect(takeButton()!.disabled).toBe(false);
         takeButton()!.click();
         await until(() => outText().includes('Done.'));
         await idle();
         expect(texts('.status .note')).toEqual([en('gTokWent', { k: '2' }), en('gTokShort', { k: '2' })]);
         expect(takeButton()!.disabled).toBe(true);
+    }, 60_000);
+
+    it('each address has its own amount: a token that lacks more is paid for in one coin, and goes after one press', async () => {
+        const d = demo();
+        for (let i = 0; i < 10; i++) token(d, 3, X, { atoms: (1n << 48n) - 1n });
+        token(d, 8, Y);
+        await paste(line(12));
+        box().click();
+        expect(texts('.short .pay').sort()).toEqual([`10 XEC${placeOf(8)}`, `30 XEC${placeOf(3)}`]);
+        expect(outText()).not.toContain(en('gTokRounds'));
+        d.fund(placeOf(3), 3000n);
+        reread().click();
+        await until(() => !takeButton()!.disabled);
+        takeButton()!.click();
+        await until(() => outText().includes('Done.'));
+        await idle();
+        expect(await tokensAt(d, placeOf(3))).toEqual([]);
+        expect(new Set(await tokensAt(d, home))).toEqual(new Set([X]));
+        expect(texts('.short .pay')).toEqual([`10 XEC${placeOf(8)}`]);
     }, 60_000);
 
     it('tokens still arriving: said, with "Read again" beside; a little XEC left behind is said too', async () => {
